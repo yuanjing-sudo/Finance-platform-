@@ -39,6 +39,7 @@ import {
 import { analyticsRouter } from './server/routes/analyticsRoutes.ts';
 import { liveRouter } from './server/routes/liveRoutes.ts';
 import { assessProviderFeedHealth, getFeedHealth } from './server/data/feedHealth.ts';
+import { getProviderResilienceSnapshot } from './server/data/providerResilience.ts';
 import { loadState, placePaperOrder, saveState } from './server/store.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -78,6 +79,11 @@ function getErrStatusAndMessage(err: unknown): { status: number; message: string
 app.use('/api', analyticsRouter);
 app.use('/api', liveRouter);
 // ---------- Feed integrity / provider health ----------
+app.get('/api/system/provider-resilience', (_req, res) => {
+  const providers = getProviderResilienceSnapshot();
+  res.json({ providers, checkedAt: new Date().toISOString() });
+});
+
 app.get('/api/system/feed-health', (_req, res) => {
   const referenceSnapshot = getFeedHealth({
     sourceLabel: DATA_SOURCE_LABEL,
