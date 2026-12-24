@@ -100,7 +100,9 @@ export function assessProviderFeedHealth(input: ProviderFeedHealthInput): Provid
     reason = 'The provider is marked as simulated.';
   } else if (input.providerStatus === 'Unreachable' || input.providerStatus === 'Key Required' || input.providerStatus === 'Commercial License' || input.providerStatus === 'Not Integrated') {
     status = 'UNAVAILABLE';
-    reason = 'The provider is unavailable or not configured.';
+    reason = input.providerStatus === 'Not Integrated'
+      ? 'No adapter is implemented for this provider in the current build.'
+      : 'The provider is unavailable or not configured.';
   } else if (input.providerStatus === 'Degraded') {
     status = 'DEGRADED';
     reason = 'The provider reported a degraded or partial response.';
