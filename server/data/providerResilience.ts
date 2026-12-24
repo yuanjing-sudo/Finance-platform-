@@ -147,6 +147,10 @@ export async function fetchWithResilience(
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(new Error('Provider request timed out')), timeoutMs);
+    const externalSignal = init.signal;
+    const abortFromCaller = () => controller.abort(externalSignal?.reason);
+    if (externalSignal?.aborted) controller.abort(externalSignal.reason);
+    else externalSignal?.addEventListener('abort', abortFromCaller, { once: true });
     try {
       const response = await fetchImpl(input, { ...init, signal: controller.signal });
       lastResponse = response;
@@ -156,23 +160,25 @@ export async function fetchWithResilience(
       }
       if (!isRetryableStatus(response.status) || attempt === maxAttempts - 1) {
         if (isRetryableStatus(response.status)) markFailure(record, Date.now(), threshold, resetAfterMs);
-        else {
-          // A valid 4xx response proves reachability; do not trip the circuit.
-          markSuccess(record, Date.now());
-        }
+        else markSuccess(record, Date.now());
         return response;
       }
-      await sleep(retryDelay(response, attempt, baseMs));
+      await response.body?.cancel().catch(() => undefined);
     } catch (error) {
       lastError = error;
+      if (externalSignal?.aborted) {
+        markFailure(record, Date.now(), threshold, resetAfterMs);
+        throw error;
+      }
       if (attempt === maxAttempts - 1) {
         markFailure(record, Date.now(), threshold, resetAfterMs);
         throw error;
       }
-      await sleep(retryDelay(null, attempt, baseMs));
     } finally {
       clearTimeout(timeout);
+      externalSignal?.removeEventListener('abort', abortFromCaller);
     }
+    await sleep(retryDelay(lastResponse, attempt, baseMs));
   }
   if (lastResponse) return lastResponse;
   throw lastError instanceof Error ? lastError : new Error('Provider request failed.');
