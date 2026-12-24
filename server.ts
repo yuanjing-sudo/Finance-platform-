@@ -10,6 +10,7 @@ import {
   SNAPSHOT_TIMESTAMP,
   SPY_BARS,
 } from './server/data/marketData.ts';
+import { getFeedHealth } from './server/data/feedHealth.ts';
 import { runEventDrivenBacktest } from './server/engines/backtestEngine.ts';
 import {
   generateDailyMarketBrief,
@@ -65,6 +66,12 @@ function getErrStatusAndMessage(err: unknown): { status: number; message: string
 }
 
 app.use('/api', analyticsRouter);
+
+// ---------- Feed integrity / live-data eligibility ----------
+app.get('/api/system/feed-health', (_req, res) => {
+  const health = getFeedHealth({ sourceLabel: DATA_SOURCE_LABEL, snapshotTimestamp: SNAPSHOT_TIMESTAMP });
+  res.json({ ...health, checkedAt: new Date().toISOString(), policy: 'Fail closed: only verified, fresh LIVE feeds may power live signals.' });
+});
 
 // ---------- Market Overview & Regime ----------
 app.get('/api/market/overview', (_req, res) => {
