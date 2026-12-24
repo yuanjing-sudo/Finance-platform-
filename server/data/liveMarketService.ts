@@ -188,11 +188,11 @@ const providerRegistry = new Map<string, LiveProviderStatus>([
       id: 'sec_edgar',
       name: 'SEC EDGAR',
       coverage: 'Official 10-K, 10-Q, 8-K, DEF 14A & Form 4 Filings',
-      status: 'Live',
+      status: 'Syncing',
       latencyMs: null,
       lastSync: null,
       recordsLoaded: 0,
-      note: 'Official data.sec.gov submissions API',
+      note: 'Official data.sec.gov submissions API; awaiting first successful request',
     },
   ],
   [
@@ -227,11 +227,11 @@ const providerRegistry = new Map<string, LiveProviderStatus>([
       id: 'finnhub',
       name: 'Finnhub / Polygon / FRED',
       coverage: 'Institutional Tick, News, Options & Macro Series',
-      status: process.env.FINNHUB_API_KEY || process.env.POLYGON_API_KEY || process.env.FRED_API_KEY ? 'Live' : 'Key Required',
+      status: 'Not Integrated',
       latencyMs: null,
       lastSync: null,
       recordsLoaded: 0,
-      note: 'Optional: add FINNHUB_API_KEY, POLYGON_API_KEY, or FRED_API_KEY in Secrets',
+      note: 'Reserved provider slots only; these API adapters are not wired into this build.',
     },
   ],
   [
@@ -240,12 +240,12 @@ const providerRegistry = new Map<string, LiveProviderStatus>([
       id: 'twelvedata',
       name: 'Twelve Data',
       coverage: 'Real-Time Equities, ETFs, Crypto & Intraday OHLCV Cross-Check',
-      status: isTwelveDataConfigured() ? 'Live' : 'Key Required',
+      status: isTwelveDataConfigured() ? 'Syncing' : 'Key Required',
       latencyMs: null,
       lastSync: null,
       recordsLoaded: 0,
       note: isTwelveDataConfigured()
-        ? 'Server-side TWELVE_DATA_API_KEY active (cached to respect plan limits)'
+        ? 'API key configured; awaiting a successful quote or series response'
         : 'Set TWELVE_DATA_API_KEY in Secrets to enable live Twelve Data quotes',
     },
   ],
@@ -283,20 +283,24 @@ export function isTickerLive(ticker: string): boolean {
 
 export function getLiveStatusSummary(): LiveStatusSummary {
   const td = getTwelveDataMeta();
+  const freshnessWindowMs = 15 * 60 * 1000;
+  const twelveDataAge = td.lastSync ? Date.now() - Date.parse(td.lastSync) : Number.POSITIVE_INFINITY;
+  const twelveDataHasFreshRecords = td.cachedSymbols > 0 && Number.isFinite(twelveDataAge) && twelveDataAge >= 0 && twelveDataAge <= freshnessWindowMs;
   updateProvider('twelvedata', {
-    status: td.configured ? 'Live' : 'Key Required',
+    status: !td.configured ? 'Key Required' : twelveDataHasFreshRecords ? 'Live' : 'Syncing',
     latencyMs: td.latencyMs,
     lastSync: td.lastSync,
     recordsLoaded: td.cachedSymbols,
-    note: td.configured
-      ? td.usage
-        ? `Live (${td.usage.planCategory}) · ${td.usage.dailyUsage}/${td.usage.planDailyLimit} daily credits used`
-        : 'Server-side TWELVE_DATA_API_KEY active (3m quote / 5m series cache)'
-      : 'Set TWELVE_DATA_API_KEY in Secrets to enable live Twelve Data quotes',
+    note: !td.configured
+      ? 'Set TWELVE_DATA_API_KEY in Secrets to enable Twelve Data.'
+      : twelveDataHasFreshRecords && td.usage
+      ? `Live (${td.usage.planCategory}) · ${td.usage.dailyUsage}/${td.usage.planDailyLimit} daily credits used`
+      : twelveDataHasFreshRecords
+      ? 'Successful quote or series response cached server-side.'
+      : 'API key configured; awaiting a successful quote or series response.',
   });
 
   const providers = Array.from(providerRegistry.values());
-  const freshnessWindowMs = 15 * 60 * 1000;
   const equitySyncAge = lastEquitySync ? Date.now() - Date.parse(lastEquitySync) : Number.POSITIVE_INFINITY;
   const hasLiveEquities = liveEquitiesCount > 0 && Number.isFinite(equitySyncAge) && equitySyncAge >= 0 && equitySyncAge <= freshnessWindowMs;
   const hasLiveCrypto = Boolean(cryptoCache && Date.now() - cryptoCache.fetchedAt <= freshnessWindowMs);
@@ -309,7 +313,7 @@ export function getLiveStatusSummary(): LiveStatusSummary {
 
   return {
     mode,
-    activeDataSource: td.configured && !activeDataSource.includes('Twelve Data')
+    activeDataSource: twelveDataHasFreshRecords && !activeDataSource.includes('Twelve Data')
       ? `${activeDataSource} + Twelve Data`
       : activeDataSource,
     lastEquitySync,
@@ -475,7 +479,7 @@ export async function syncLiveEquitiesAndIndices(
     if (equitiesSynced > 0 || indicesSynced > 0) {
       lastEquitySync = nowIso;
       liveTimestamp = nowIso;
-      activeDataSource = `Live Yahoo Finance (${equitiesSynced}/${tickers.length} equities) + CoinGecko/Coinbase/Binance + SEC EDGAR`;
+      activeDataSource = `Live Yahoo Finance (${equitiesSynced}/${tickers.length} equities)`;
       updateProvider('yahoo', {
         status: equitiesSynced >= Math.floor(tickers.length * 0.6) ? 'Live' : 'Degraded',
         latencyMs: Math.round(elapsed / Math.max(1, equitiesSynced + indicesSynced)),
@@ -506,6 +510,13 @@ export async function syncSingleSecurityLive(ticker: string, onUpdated?: () => v
   liveSyncedTickers.add(tk);
   liveEquitiesCount = liveSyncedTickers.size;
   liveTimestamp = new Date().toISOString();
+  lastEquitySync = liveTimestamp;
+  updateProvider('yahoo', {
+    status: 'Live',
+    lastSync: liveTimestamp,
+    recordsLoaded: liveSyncedTickers.size,
+    note: `${liveSyncedTickers.size} individual equity quotes/bars verified`,
+  });
   if (onUpdated) onUpdated();
   return true;
 }
@@ -716,11 +727,11 @@ export async function fetchLiveCrypto(force = false): Promise<LiveCryptoResponse
         }
         sourcesActive.push('CoinMarketCap');
         updateProvider('coinmarketcap', {
-          status: 'Live',
+          status: cmcPrices.size > 0 ? 'Live' : 'Degraded',
           latencyMs: Date.now() - cmcStart,
           lastSync: nowIso,
           recordsLoaded: cmcPrices.size,
-          note: `${cmcPrices.size} quotes verified via CoinMarketCap Pro`,
+          note: cmcPrices.size > 0 ? `${cmcPrices.size} quotes accepted via CoinMarketCap Pro` : 'No valid quote records returned by CoinMarketCap Pro',
         });
       } else {
         updateProvider('coinmarketcap', { status: 'Degraded', note: `HTTP ${r.status} from CoinMarketCap Pro` });
