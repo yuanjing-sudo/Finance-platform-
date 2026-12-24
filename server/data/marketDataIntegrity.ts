@@ -71,6 +71,20 @@ export function assessCrossVenueConsensus(
   if (valid.length === 0) {
     return { consensusPrice: null, acceptedSources: [], outlierSources: [], maxDeviationBps: null, qualityStatus: 'UNAVAILABLE' };
   }
+  if (valid.length < 3) {
+    const prices = valid.map((item) => item.price as number).sort((a, b) => a - b);
+    const consensusPrice = prices.length === 1 ? prices[0] : (prices[0] + prices[1]) / 2;
+    const maxDeviationBps = prices.length === 1 ? 0 : Number(
+      (Math.max(...prices.map((price) => Math.abs(price - consensusPrice))) / consensusPrice * 10_000).toFixed(1)
+    );
+    return {
+      consensusPrice,
+      acceptedSources: valid.map((item) => item.source),
+      outlierSources: [],
+      maxDeviationBps,
+      qualityStatus: valid.length === 1 ? 'LIMITED' : maxDeviationBps > 150 ? 'WARNING' : 'VERIFIED',
+    };
+  }
   const sorted = valid.map((item) => item.price as number).sort((a, b) => a - b);
   const medianOf = (values: number[]) => {
     const mid = Math.floor(values.length / 2);
