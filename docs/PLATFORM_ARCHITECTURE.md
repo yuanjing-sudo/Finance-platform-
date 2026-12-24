@@ -61,3 +61,6 @@ Build one coherent institutional-style research terminal. Research, market data,
 
 ## Known limitations
 The static market snapshot and generated historical bars are simulated reference data. Live public-provider endpoints are opportunistic integrations, not institutional-grade consolidated feeds. The current server has in-memory caches and JSON persistence; it does not yet provide durable market-data history, guaranteed uptime, exchange-grade sequencing or production execution controls.
+
+## Provider runtime resilience
+The provider runtime uses bounded request timeouts, a small retry budget for transient HTTP/network failures, capped Retry-After handling and per-provider circuit breakers. Repeated upstream failures open a circuit; after cooldown, one half-open probe is admitted. HTTP 4xx responses other than retryable rate-limit/timeout classes do not trip the breaker. Provider health and resilience are separate dimensions: a reachable provider can still have stale or zero accepted data.
