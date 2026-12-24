@@ -98,7 +98,7 @@ export function assessProviderFeedHealth(input: ProviderFeedHealthInput): Provid
   if (/simulat|mock|fixture|demo/i.test(input.providerName)) {
     status = 'SIMULATED';
     reason = 'The provider is marked as simulated.';
-  } else if (input.providerStatus === 'Unreachable' || input.providerStatus === 'Key Required' || input.providerStatus === 'Commercial License') {
+  } else if (input.providerStatus === 'Unreachable' || input.providerStatus === 'Key Required' || input.providerStatus === 'Commercial License' || input.providerStatus === 'Not Integrated') {
     status = 'UNAVAILABLE';
     reason = 'The provider is unavailable or not configured.';
   } else if (input.providerStatus === 'Degraded') {
