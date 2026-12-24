@@ -64,3 +64,20 @@ The static market snapshot and generated historical bars are simulated reference
 
 ## Provider runtime resilience
 The provider runtime uses bounded request timeouts, a small retry budget for transient HTTP/network failures, capped Retry-After handling and per-provider circuit breakers. Repeated upstream failures open a circuit; after cooldown, one half-open probe is admitted. HTTP 4xx responses other than retryable rate-limit/timeout classes do not trip the breaker. Provider health and resilience are separate dimensions: a reachable provider can still have stale or zero accepted data.
+
+
+## Research data plane — implementation status
+
+The research-data-plane branch adds independently testable foundations:
+- `server/data/normalizedOhlcv.ts` validates normalized OHLCV bars, canonicalizes symbols/currencies, rejects invalid OHLC relationships, deduplicates provider/symbol/interval/time keys, prefers the latest-ingested revision and reports time-series gaps.
+- `server/data/pointInTimeFundamentals.ts` filters observations by both public publication time and system ingestion time, then resolves restatements without leaking later revisions into earlier historical decisions.
+- `server/quant/walkForwardEvaluation.ts` provides a chronological holdout with a purged training boundary, transaction-cost/slippage deductions and descriptive train/test metrics.
+- `server/db/migrations/001_research_data_plane.sql` defines PostgreSQL tables and indexes for bar history, fundamental observations, reproducible research runs and run-input manifests.
+
+### Persistence rollout boundary
+
+The migration is a schema artifact only. This branch does not provision PostgreSQL, add a database driver, run migrations, or switch the current JSON state store. Before production use, configure a managed PostgreSQL instance, secrets, connection pooling, migration runner, backups and restore drills. The next integration step is a repository interface with transactional upserts and immutable revision history, then route provider ingestion through that interface.
+
+### Backtest interpretation
+
+The new walk-forward evaluator is a leakage-aware evaluation primitive, not a complete portfolio simulator. It requires upstream scores to be point-in-time feature-safe and does not model overlapping positions, capital allocation, borrow, corporate actions, delistings or intraday execution. Its Sharpe estimate is explicitly descriptive until supplied with a verified periodic return series.
