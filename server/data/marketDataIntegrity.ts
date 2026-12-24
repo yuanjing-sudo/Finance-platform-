@@ -42,3 +42,68 @@ export function validPositivePrices(values: Array<number | null | undefined>): n
     typeof value === 'number' && Number.isFinite(value) && value > 0
   );
 }
+
+export interface VenuePriceCandidate {
+  source: string;
+  price: number | null | undefined;
+}
+export type VenueQualityStatus = 'VERIFIED' | 'WARNING' | 'LIMITED' | 'UNAVAILABLE';
+export interface CrossVenueConsensus {
+  consensusPrice: number | null;
+  acceptedSources: string[];
+  outlierSources: string[];
+  maxDeviationBps: number | null;
+  qualityStatus: VenueQualityStatus;
+}
+
+/** Median-based robust consensus; isolated venue prints are flagged, never silently averaged in. */
+export function assessCrossVenueConsensus(
+  candidates: VenuePriceCandidate[],
+  minimumOutlierThresholdBps = 100,
+): CrossVenueConsensus {
+  const valid = candidates.filter((item) =>
+    typeof item.source === 'string' &&
+    item.source.trim().length > 0 &&
+    typeof item.price === 'number' &&
+    Number.isFinite(item.price) &&
+    item.price > 0
+  );
+  if (valid.length === 0) {
+    return { consensusPrice: null, acceptedSources: [], outlierSources: [], maxDeviationBps: null, qualityStatus: 'UNAVAILABLE' };
+  }
+  const sorted = valid.map((item) => item.price as number).sort((a, b) => a - b);
+  const medianOf = (values: number[]) => {
+    const mid = Math.floor(values.length / 2);
+    return values.length % 2 ? values[mid] : (values[mid - 1] + values[mid]) / 2;
+  };
+  const initialMedian = medianOf(sorted);
+  const deviations = sorted.map((price) => Math.abs(price - initialMedian));
+  const mad = medianOf(deviations);
+  const robustThresholdBps = Math.max(
+    minimumOutlierThresholdBps,
+    initialMedian > 0 ? (3.5 * 1.4826 * mad / initialMedian) * 10_000 : minimumOutlierThresholdBps,
+  );
+  const accepted = valid.filter((item) =>
+    (Math.abs((item.price as number) - initialMedian) / initialMedian) * 10_000 <= robustThresholdBps
+  );
+  const outliers = valid.filter((item) => !accepted.includes(item));
+  const acceptedPrices = accepted.map((item) => item.price as number).sort((a, b) => a - b);
+  const consensusPrice = acceptedPrices.length ? medianOf(acceptedPrices) : null;
+  const maxDeviationBps = consensusPrice === null ? null : Number(
+    (Math.max(...acceptedPrices.map((price) => Math.abs(price - consensusPrice))) / consensusPrice * 10_000).toFixed(1)
+  );
+  const qualityStatus: VenueQualityStatus = accepted.length === 0
+    ? 'UNAVAILABLE'
+    : accepted.length === 1
+    ? 'LIMITED'
+    : (maxDeviationBps ?? 0) > 150
+    ? 'WARNING'
+    : 'VERIFIED';
+  return {
+    consensusPrice,
+    acceptedSources: accepted.map((item) => item.source),
+    outlierSources: outliers.map((item) => item.source),
+    maxDeviationBps,
+    qualityStatus,
+  };
+}
