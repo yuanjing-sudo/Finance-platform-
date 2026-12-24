@@ -17,6 +17,7 @@ import {
 } from './marketData.ts';
 import { getTwelveDataMeta, isTwelveDataConfigured } from './twelveDataService.ts';
 import { normalizeQuoteCandidate, validPositivePrices } from './marketDataIntegrity.ts';
+import { fetchWithResilience } from './providerResilience.ts';
 
 const YF_HEADERS = {
   'User-Agent': 'Mozilla/5.0 (compatible; MeridianTerminal/2.0)',
@@ -378,7 +379,7 @@ export async function fetchYahooChart(symbol: string, range = '1y'): Promise<{ b
   if (!/^[A-Z0-9^.=/-]{1,12}$/.test(safeSymbol)) return null;
 
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(safeSymbol)}?range=${encodeURIComponent(range)}&interval=1d`;
-  const resp = await fetch(url, { headers: YF_HEADERS, signal: AbortSignal.timeout(7000) });
+  const resp = await fetchWithResilience(url, { headers: YF_HEADERS }, { providerId: 'yahoo', timeoutMs: 7_000, maxAttempts: 2 });
   if (!resp.ok) return null;
   const json = (await resp.json()) as { chart?: { result?: YahooChartResult[] } };
   const result = json.chart?.result?.[0];
@@ -536,10 +537,11 @@ export async function fetchLiveCrypto(force = false): Promise<LiveCryptoResponse
   const cgStart = Date.now();
   try {
     const [gRes, mRes] = await Promise.all([
-      fetch('https://api.coingecko.com/api/v3/global', { signal: AbortSignal.timeout(7000) }),
-      fetch(
+      fetchWithResilience('https://api.coingecko.com/api/v3/global', {}, { providerId: 'coingecko', timeoutMs: 7_000, maxAttempts: 2 }),
+      fetchWithResilience(
         'https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=25&page=1&sparkline=true&price_change_percentage=24h,7d',
-        { signal: AbortSignal.timeout(8000) }
+        {},
+        { providerId: 'coingecko', timeoutMs: 8_000, maxAttempts: 2 },
       ),
     ]);
     if (gRes.ok) {
@@ -638,10 +640,9 @@ export async function fetchLiveCrypto(force = false): Promise<LiveCryptoResponse
   await Promise.all(
     CRYPTO_PAIRS.map(async (pair) => {
       try {
-        const r = await fetch(`https://api.exchange.coinbase.com/products/${pair.cbProduct}/ticker`, {
+        const r = await fetchWithResilience(`https://api.exchange.coinbase.com/products/${pair.cbProduct}/ticker`, {
           headers: { 'User-Agent': 'MeridianTerminal/2.0' },
-          signal: AbortSignal.timeout(5000),
-        });
+        }, { providerId: 'coinbase', timeoutMs: 5_000, maxAttempts: 2 });
         if (!r.ok) return;
         const j = (await r.json()) as { price?: string; bid?: string; ask?: string };
         const quote = normalizeQuoteCandidate({
@@ -677,8 +678,8 @@ export async function fetchLiveCrypto(force = false): Promise<LiveCryptoResponse
   await Promise.all(
     CRYPTO_PAIRS.map(async (pair) => {
       try {
-        const r = await fetch(`https://api.binance.com/api/v3/ticker/24hr?symbol=${pair.bnSymbol}`, {
-          signal: AbortSignal.timeout(5000),
+        const r = await fetchWithResilience(`https://api.binance.com/api/v3/ticker/24hr?symbol=${pair.bnSymbol}`, {}, {
+          providerId: 'binance', timeoutMs: 5_000, maxAttempts: 2,
         });
         if (!r.ok) return;
         const j = (await r.json()) as { lastPrice?: string; priceChangePercent?: string };
@@ -714,10 +715,9 @@ export async function fetchLiveCrypto(force = false): Promise<LiveCryptoResponse
     const cmcStart = Date.now();
     try {
       const syms = CRYPTO_PAIRS.map((p) => p.symbol).join(',');
-      const r = await fetch(`https://pro-api.coinmarketcap.com/v1/cryptocurrency/quotes/latest?symbol=${syms}&convert=USD`, {
+      const r = await fetchWithResilience(`https://pro-api.coinmarketcap.com/v1/cryptocurrency/quotes/latest?symbol=${syms}&convert=USD`, {
         headers: { 'X-CMC_PRO_API_KEY': cmcKey, Accept: 'application/json' },
-        signal: AbortSignal.timeout(6000),
-      });
+      }, { providerId: 'coinmarketcap', timeoutMs: 6_000, maxAttempts: 2 });
       if (r.ok) {
         const j = (await r.json()) as { data?: Record<string, { quote?: { USD?: { price?: number } } }> };
         for (const p of CRYPTO_PAIRS) {
@@ -789,8 +789,8 @@ export async function fetchCryptoChart(coinId: string, days = 30): Promise<Array
   const safeId = coinId.trim().toLowerCase();
   if (!/^[a-z0-9-]{2,40}$/.test(safeId)) return [];
   const safeDays = [7, 30, 90, 180, 365].includes(days) ? days : 30;
-  const r = await fetch(`https://api.coingecko.com/api/v3/coins/${safeId}/market_chart?vs_currency=usd&days=${safeDays}`, {
-    signal: AbortSignal.timeout(8000),
+  const r = await fetchWithResilience(`https://api.coingecko.com/api/v3/coins/${safeId}/market_chart?vs_currency=usd&days=${safeDays}`, {}, {
+    providerId: 'coingecko', timeoutMs: 8_000, maxAttempts: 2,
   });
   if (!r.ok) return [];
   const j = (await r.json()) as { prices?: Array<[number, number]>; total_volumes?: Array<[number, number]> };
