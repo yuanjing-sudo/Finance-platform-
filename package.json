@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx tests/engine.test.ts && tsx tests/feedHealth.test.ts && tsx tests/marketDataIntegrity.test.ts && tsx tests/providerResilience.test.ts"
+    "test": "tsx tests/engine.test.ts && tsx tests/feedHealth.test.ts && tsx tests/marketDataIntegrity.test.ts && tsx tests/providerResilience.test.ts && tsx tests/normalizedOhlcv.test.ts && tsx tests/pointInTimeFundamentals.test.ts && tsx tests/walkForwardEvaluation.test.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
