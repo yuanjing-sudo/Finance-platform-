@@ -16,6 +16,7 @@ import {
   SPY_BARS,
 } from './marketData.ts';
 import { getTwelveDataMeta, isTwelveDataConfigured } from './twelveDataService.ts';
+import { normalizeQuoteCandidate, validPositivePrices } from './marketDataIntegrity.ts';
 
 const YF_HEADERS = {
   'User-Agent': 'Mozilla/5.0 (compatible; MeridianTerminal/2.0)',
@@ -568,25 +569,31 @@ export async function fetchLiveCrypto(force = false): Promise<LiveCryptoResponse
         circulating_supply?: number;
         sparkline_in_7d?: { price?: number[] };
       }>;
-      assets = list.map((c) => ({
-        id: c.id,
-        symbol: c.symbol.toUpperCase(),
-        name: c.name,
-        image: c.image,
-        price: c.current_price ?? 0,
-        marketCap: c.market_cap ?? 0,
-        marketCapRank: c.market_cap_rank ?? 0,
-        volume24h: c.total_volume ?? 0,
-        change24hPct: Number((c.price_change_percentage_24h ?? 0).toFixed(2)),
-        change7dPct: Number((c.price_change_percentage_7d_in_currency ?? 0).toFixed(2)),
-        high24h: c.high_24h ?? 0,
-        low24h: c.low_24h ?? 0,
-        ath: c.ath ?? 0,
-        athChangePct: Number((c.ath_change_percentage ?? 0).toFixed(2)),
-        circulatingSupply: Math.round(c.circulating_supply ?? 0),
-        sparkline7d: (c.sparkline_in_7d?.price ?? []).filter((_, idx) => idx % 4 === 0),
-        source: 'CoinGecko',
-      }));
+      assets = list
+        .map((c) => {
+          const quote = normalizeQuoteCandidate({ symbol: c.symbol, source: 'CoinGecko', price: c.current_price });
+          if (!quote) return null;
+          return {
+            id: c.id,
+            symbol: quote.symbol,
+            name: c.name,
+            image: c.image,
+            price: quote.price,
+            marketCap: c.market_cap ?? 0,
+            marketCapRank: c.market_cap_rank ?? 0,
+            volume24h: c.total_volume ?? 0,
+            change24hPct: Number((c.price_change_percentage_24h ?? 0).toFixed(2)),
+            change7dPct: Number((c.price_change_percentage_7d_in_currency ?? 0).toFixed(2)),
+            high24h: c.high_24h ?? 0,
+            low24h: c.low_24h ?? 0,
+            ath: c.ath ?? 0,
+            athChangePct: Number((c.ath_change_percentage ?? 0).toFixed(2)),
+            circulatingSupply: Math.round(c.circulating_supply ?? 0),
+            sparkline7d: (c.sparkline_in_7d?.price ?? []).filter((_, idx) => idx % 4 === 0),
+            source: 'CoinGecko' as const,
+          };
+        })
+        .filter((asset): asset is LiveCryptoAsset => asset !== null);
       sourcesActive.push('CoinGecko');
       updateProvider('coingecko', {
         status: 'Live',
@@ -624,11 +631,15 @@ export async function fetchLiveCrypto(force = false): Promise<LiveCryptoResponse
         });
         if (!r.ok) return;
         const j = (await r.json()) as { price?: string; bid?: string; ask?: string };
-        if (j.price) {
+        const quote = normalizeQuoteCandidate({
+          symbol: pair.symbol, source: 'Coinbase', price: j.price,
+          bid: j.bid ?? j.price, ask: j.ask ?? j.price,
+        });
+        if (quote) {
           cbPrices.set(pair.symbol, {
-            price: Number(j.price),
-            bid: Number(j.bid ?? j.price),
-            ask: Number(j.ask ?? j.price),
+            price: quote.price,
+            bid: quote.bid ?? quote.price,
+            ask: quote.ask ?? quote.price,
           });
         }
       } catch {
@@ -658,10 +669,12 @@ export async function fetchLiveCrypto(force = false): Promise<LiveCryptoResponse
         });
         if (!r.ok) return;
         const j = (await r.json()) as { lastPrice?: string; priceChangePercent?: string };
-        if (j.lastPrice) {
+        const quote = normalizeQuoteCandidate({ symbol: pair.symbol, source: 'Binance', price: j.lastPrice });
+        if (quote) {
+          const change24h = Number(j.priceChangePercent ?? 0);
           bnPrices.set(pair.symbol, {
-            price: Number(j.lastPrice),
-            change24h: Number(j.priceChangePercent ?? 0),
+            price: quote.price,
+            change24h: Number.isFinite(change24h) ? change24h : 0,
           });
         }
       } catch {
@@ -719,7 +732,7 @@ export async function fetchLiveCrypto(force = false): Promise<LiveCryptoResponse
     const cb = cbPrices.get(pair.symbol) ?? null;
     const bn = bnPrices.get(pair.symbol) ?? null;
     const cmc = cmcPrices.get(pair.symbol) ?? null;
-    const prices = [cg, cb?.price ?? null, bn?.price ?? null, cmc].filter((p): p is number => typeof p === 'number' && p > 0);
+    const prices = validPositivePrices([cg, cb?.price ?? null, bn?.price ?? null, cmc]);
     let maxSpreadBps: number | null = null;
     if (prices.length >= 2) {
       const minP = Math.min(...prices);
