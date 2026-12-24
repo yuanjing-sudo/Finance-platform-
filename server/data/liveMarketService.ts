@@ -16,7 +16,7 @@ import {
   SPY_BARS,
 } from './marketData.ts';
 import { getTwelveDataMeta, isTwelveDataConfigured } from './twelveDataService.ts';
-import { normalizeQuoteCandidate, validPositivePrices } from './marketDataIntegrity.ts';
+import { assessCrossVenueConsensus, normalizeQuoteCandidate, validPositivePrices } from './marketDataIntegrity.ts';
 import { fetchWithResilience } from './providerResilience.ts';
 
 const YF_HEADERS = {
@@ -753,6 +753,12 @@ export async function fetchLiveCrypto(force = false): Promise<LiveCryptoResponse
       const maxP = Math.max(...prices);
       maxSpreadBps = Number((((maxP - minP) / minP) * 10000).toFixed(1));
     }
+    const consensus = assessCrossVenueConsensus([
+      { source: 'CoinGecko', price: cg },
+      { source: 'Coinbase', price: cb?.price ?? null },
+      { source: 'Binance', price: bn?.price ?? null },
+      { source: 'CoinMarketCap', price: cmc },
+    ]);
     return {
       symbol: pair.symbol,
       coinGeckoPrice: cg,
@@ -763,6 +769,7 @@ export async function fetchLiveCrypto(force = false): Promise<LiveCryptoResponse
       binanceChange24hPct: bn?.change24h ?? null,
       coinMarketCapPrice: cmc,
       maxSpreadBps,
+      ...consensus,
       updatedAt: nowIso,
     };
   });
