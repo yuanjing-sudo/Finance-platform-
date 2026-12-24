@@ -867,6 +867,11 @@ export interface CrossVenueCryptoQuote {
   binanceChange24hPct: number | null;
   coinMarketCapPrice: number | null;
   maxSpreadBps: number | null;
+  consensusPrice?: number | null;
+  acceptedSources?: string[];
+  outlierSources?: string[];
+  maxDeviationBps?: number | null;
+  qualityStatus?: 'VERIFIED' | 'WARNING' | 'LIMITED' | 'UNAVAILABLE';
   updatedAt: string;
 }
 
