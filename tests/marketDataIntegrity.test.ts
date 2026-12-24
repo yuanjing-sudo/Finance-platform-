@@ -36,3 +36,11 @@ assert.equal(singleVenue.consensusPrice, 100);
 const emptyVenues = assessCrossVenueConsensus([{ source: 'Bad', price: Number.NaN }]);
 assert.equal(emptyVenues.qualityStatus, 'UNAVAILABLE');
 assert.equal(emptyVenues.consensusPrice, null);
+
+const twoVenueDisagreement = assessCrossVenueConsensus([
+  { source: 'Venue A', price: 100 },
+  { source: 'Venue B', price: 110 },
+]);
+assert.equal(twoVenueDisagreement.qualityStatus, 'WARNING');
+assert.equal(twoVenueDisagreement.acceptedSources.length, 2);
+assert.equal(twoVenueDisagreement.outlierSources.length, 0);
