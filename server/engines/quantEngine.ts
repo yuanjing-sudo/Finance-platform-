@@ -31,6 +31,7 @@ import {
   EXPANDED_NEWS,
   EXPANDED_SECURITY_SEEDS,
 } from '../data/universeExpanded.ts';
+import { getLiveTimestamp, isTickerLive } from '../data/liveMarketService.ts';
 
 export const ALL_SECURITY_SEEDS: RawSecuritySeed[] = [...SECURITY_SEEDS, ...EXPANDED_SECURITY_SEEDS];
 export const ALL_CATALYSTS = [...RAW_CATALYSTS, ...EXPANDED_CATALYSTS];
@@ -725,6 +726,11 @@ function matchAnalogues(seed: RawSecuritySeed): HistoricalAnalogue[] {
 let cachedUniverse: SecurityProfile[] | null = null;
 let cachedRegime: MarketRegimeSnapshot | null = null;
 
+export function invalidateQuantCache(): void {
+  cachedUniverse = null;
+  cachedRegime = null;
+}
+
 export function getMarketRegime(): MarketRegimeSnapshot {
   if (!cachedRegime) cachedRegime = computeMarketRegime();
   return cachedRegime;
@@ -848,9 +854,9 @@ export function getSecurityUniverse(): SecurityProfile[] {
       beta: seed.beta,
       description: seed.description,
       competitors: seed.competitors,
-      dataSource: DATA_SOURCE_LABEL,
+      dataSource: isTickerLive(seed.ticker) ? 'Yahoo Finance (Live Market Data)' : DATA_SOURCE_LABEL,
       dataQuality: 'Verified',
-      lastUpdated: SNAPSHOT_TIMESTAMP,
+      lastUpdated: isTickerLive(seed.ticker) ? getLiveTimestamp() : SNAPSHOT_TIMESTAMP,
       fundamentals: seed.fundamentals,
       structure: seed.structure,
       bars,

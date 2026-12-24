@@ -2095,6 +2095,951 @@ for (let i = 0; i < SECURITY_SEEDS.length; i++) {
   GENERATED_BARS_CACHE[s.ticker] = generateBars(1e3 + i * 137, s.endPrice, s.baseVolume, s.pattern);
 }
 
+// server/data/twelveDataService.ts
+var TD_BASE = "https://api.twelvedata.com";
+var quoteCache = /* @__PURE__ */ new Map();
+var seriesCache = /* @__PURE__ */ new Map();
+var usageCache = null;
+var lastLatencyMs = null;
+var lastSyncIso = null;
+var totalVerifiedSymbols = 0;
+var QUOTE_TTL_MS = 18e4;
+var SERIES_TTL_MS = 3e5;
+var USAGE_TTL_MS = 6e4;
+function isTwelveDataConfigured() {
+  return Boolean(process.env.TWELVE_DATA_API_KEY && process.env.TWELVE_DATA_API_KEY.trim().length > 8);
+}
+function getApiKey() {
+  const key = process.env.TWELVE_DATA_API_KEY?.trim();
+  if (!key) {
+    throw new Error("TWELVE_DATA_API_KEY is not configured. Add it in Settings > Secrets.");
+  }
+  return key;
+}
+function isSafeSymbol(symbol) {
+  return /^[A-Z0-9^.=/-]{1,14}$/.test(symbol);
+}
+function parseQuoteObj(raw, fetchedAt) {
+  if (!raw || raw.code || raw.status === "error" || !raw.symbol) return null;
+  const num = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : 0;
+  };
+  const wk52 = raw.fifty_two_week ?? {};
+  return {
+    symbol: String(raw.symbol),
+    name: String(raw.name ?? raw.symbol),
+    exchange: String(raw.exchange ?? ""),
+    micCode: String(raw.mic_code ?? ""),
+    currency: String(raw.currency ?? "USD"),
+    datetime: String(raw.datetime ?? fetchedAt.slice(0, 10)),
+    open: Number(num(raw.open).toFixed(4)),
+    high: Number(num(raw.high).toFixed(4)),
+    low: Number(num(raw.low).toFixed(4)),
+    close: Number(num(raw.close).toFixed(4)),
+    previousClose: Number(num(raw.previous_close).toFixed(4)),
+    change: Number(num(raw.change).toFixed(4)),
+    percentChange: Number(num(raw.percent_change).toFixed(2)),
+    volume: Math.round(num(raw.volume)),
+    fiftyTwoWeekLow: Number(num(wk52.low).toFixed(4)),
+    fiftyTwoWeekHigh: Number(num(wk52.high).toFixed(4)),
+    isMarketOpen: Boolean(raw.is_market_open),
+    source: "Twelve Data",
+    fetchedAt
+  };
+}
+async function fetchTwelveDataQuote(symbol, force = false) {
+  const sym = symbol.trim().toUpperCase();
+  if (!isSafeSymbol(sym)) return null;
+  const cached = quoteCache.get(sym);
+  if (!force && cached && Date.now() - cached.fetchedAt < QUOTE_TTL_MS) {
+    return cached.data;
+  }
+  const results = await fetchTwelveDataQuotesBatch([sym], force);
+  return results[sym] ?? null;
+}
+async function fetchTwelveDataQuotesBatch(symbols, force = false) {
+  const apiKey = getApiKey();
+  const cleanSymbols = Array.from(
+    new Set(symbols.map((s) => s.trim().toUpperCase()).filter(isSafeSymbol))
+  ).slice(0, 8);
+  const out = {};
+  const toFetch = [];
+  for (const sym of cleanSymbols) {
+    const cached = quoteCache.get(sym);
+    if (!force && cached && Date.now() - cached.fetchedAt < QUOTE_TTL_MS) {
+      out[sym] = cached.data;
+    } else {
+      toFetch.push(sym);
+    }
+  }
+  if (toFetch.length === 0) return out;
+  const t0 = Date.now();
+  const url = `${TD_BASE}/quote?symbol=${encodeURIComponent(toFetch.join(","))}&apikey=${encodeURIComponent(apiKey)}`;
+  const resp = await fetch(url, { signal: AbortSignal.timeout(8e3) });
+  if (!resp.ok) {
+    throw new Error(`Twelve Data returned HTTP ${resp.status}`);
+  }
+  const json = await resp.json();
+  if (json.status === "error" && json.message) {
+    throw new Error(`Twelve Data error: ${String(json.message)}`);
+  }
+  const fetchedAt = (/* @__PURE__ */ new Date()).toISOString();
+  lastLatencyMs = Date.now() - t0;
+  lastSyncIso = fetchedAt;
+  if (toFetch.length === 1) {
+    const parsed = parseQuoteObj(json, fetchedAt);
+    if (parsed) {
+      quoteCache.set(parsed.symbol.toUpperCase(), { data: parsed, fetchedAt: Date.now() });
+      out[parsed.symbol.toUpperCase()] = parsed;
+    }
+  } else {
+    for (const sym of toFetch) {
+      const sub = json[sym];
+      if (!sub) continue;
+      const parsed = parseQuoteObj(sub, fetchedAt);
+      if (parsed) {
+        quoteCache.set(sym, { data: parsed, fetchedAt: Date.now() });
+        out[sym] = parsed;
+      }
+    }
+  }
+  totalVerifiedSymbols = quoteCache.size;
+  return out;
+}
+async function fetchTwelveDataTimeSeries(symbol, interval = "1day", outputsize = 60) {
+  const apiKey = getApiKey();
+  const sym = symbol.trim().toUpperCase();
+  if (!isSafeSymbol(sym)) return [];
+  const safeSize = Math.max(5, Math.min(250, Math.round(outputsize)));
+  const cacheKey = `${sym}_${interval}_${safeSize}`;
+  const cached = seriesCache.get(cacheKey);
+  if (cached && Date.now() - cached.fetchedAt < SERIES_TTL_MS) {
+    return cached.data;
+  }
+  const t0 = Date.now();
+  const url = `${TD_BASE}/time_series?symbol=${encodeURIComponent(sym)}&interval=${interval}&outputsize=${safeSize}&apikey=${encodeURIComponent(apiKey)}`;
+  const resp = await fetch(url, { signal: AbortSignal.timeout(8e3) });
+  if (!resp.ok) {
+    throw new Error(`Twelve Data time_series HTTP ${resp.status}`);
+  }
+  const json = await resp.json();
+  if (json.status === "error" || !Array.isArray(json.values)) {
+    throw new Error(json.message || "Twelve Data time series unavailable");
+  }
+  lastLatencyMs = Date.now() - t0;
+  lastSyncIso = (/* @__PURE__ */ new Date()).toISOString();
+  const bars = json.values.map((v) => {
+    const o = Number(v.open);
+    const h = Number(v.high);
+    const l = Number(v.low);
+    const c = Number(v.close);
+    const vol = Number(v.volume ?? 0);
+    return {
+      time: v.datetime,
+      open: Number(o.toFixed(4)),
+      high: Number(h.toFixed(4)),
+      low: Number(l.toFixed(4)),
+      close: Number(c.toFixed(4)),
+      volume: Math.max(0, Math.round(vol)),
+      vwap: Number(((h + l + c) / 3).toFixed(4))
+    };
+  }).reverse();
+  seriesCache.set(cacheKey, { data: bars, fetchedAt: Date.now() });
+  return bars;
+}
+async function fetchTwelveDataUsage(force = false) {
+  if (!force && usageCache && Date.now() - usageCache.fetchedAt < USAGE_TTL_MS) {
+    return usageCache.data;
+  }
+  const apiKey = getApiKey();
+  const t0 = Date.now();
+  const resp = await fetch(`${TD_BASE}/api_usage?apikey=${encodeURIComponent(apiKey)}`, {
+    signal: AbortSignal.timeout(7e3)
+  });
+  if (!resp.ok) {
+    throw new Error(`Twelve Data api_usage HTTP ${resp.status}`);
+  }
+  const j = await resp.json();
+  if (j.message && typeof j.plan_limit !== "number") {
+    throw new Error(j.message);
+  }
+  lastLatencyMs = Date.now() - t0;
+  lastSyncIso = (/* @__PURE__ */ new Date()).toISOString();
+  const data = {
+    timestamp: j.timestamp ?? lastSyncIso,
+    currentUsage: j.current_usage ?? 0,
+    planLimit: j.plan_limit ?? 8,
+    dailyUsage: j.daily_usage ?? 0,
+    planDailyLimit: j.plan_daily_limit ?? 800,
+    planCategory: j.plan_category ?? "basic"
+  };
+  usageCache = { data, fetchedAt: Date.now() };
+  return data;
+}
+function getTwelveDataMeta() {
+  return {
+    configured: isTwelveDataConfigured(),
+    latencyMs: lastLatencyMs,
+    lastSync: lastSyncIso,
+    cachedSymbols: totalVerifiedSymbols,
+    usage: usageCache?.data ?? null
+  };
+}
+
+// server/data/liveMarketService.ts
+var YF_HEADERS = {
+  "User-Agent": "Mozilla/5.0 (compatible; MeridianTerminal/2.0)",
+  Accept: "application/json"
+};
+var SEC_UA = process.env.SEC_EDGAR_USER_AGENT || "MeridianTerminal research@meridianterminal.local";
+var INDEX_YF_MAP = {
+  SPY: "SPY",
+  QQQ: "QQQ",
+  IWM: "IWM",
+  DIA: "DIA",
+  VIX: "^VIX",
+  TNX: "^TNX",
+  DXY: "DX-Y.NYB"
+};
+var CRYPTO_PAIRS = [
+  { symbol: "BTC", cgId: "bitcoin", cbProduct: "BTC-USD", bnSymbol: "BTCUSDT" },
+  { symbol: "ETH", cgId: "ethereum", cbProduct: "ETH-USD", bnSymbol: "ETHUSDT" },
+  { symbol: "SOL", cgId: "solana", cbProduct: "SOL-USD", bnSymbol: "SOLUSDT" },
+  { symbol: "XRP", cgId: "ripple", cbProduct: "XRP-USD", bnSymbol: "XRPUSDT" },
+  { symbol: "DOGE", cgId: "dogecoin", cbProduct: "DOGE-USD", bnSymbol: "DOGEUSDT" },
+  { symbol: "LINK", cgId: "chainlink", cbProduct: "LINK-USD", bnSymbol: "LINKUSDT" },
+  { symbol: "AVAX", cgId: "avalanche-2", cbProduct: "AVAX-USD", bnSymbol: "AVAXUSDT" }
+];
+var STATIC_CIK_MAP = {
+  NVDA: "0001045810",
+  AVGO: "0001730168",
+  MSFT: "0000789019",
+  AAPL: "0000320193",
+  META: "0001326801",
+  AMZN: "0001018724",
+  GOOGL: "0001652044",
+  AMD: "0000002488",
+  CRWD: "0001535527",
+  PANW: "0001327567",
+  PLTR: "0001321655",
+  LLY: "0000059478",
+  VRT: "0001674101",
+  VST: "0001692819",
+  CEG: "0001868275",
+  CRDO: "0001807794",
+  MRVL: "0001835632",
+  KLAC: "0000319201",
+  ASML: "0000937966",
+  TSM: "0001046179",
+  DDOG: "0001561550",
+  MDB: "0001441816",
+  ZS: "0001713683",
+  NET: "0001477333",
+  ETN: "0001551182",
+  GEV: "0001996810",
+  ISRG: "0001035267",
+  BSX: "0000885725",
+  GS: "0000886982",
+  HOOD: "0001783879",
+  LMT: "0000936468",
+  LNG: "0000003570",
+  WMT: "0000104169",
+  IONQ: "0001824920",
+  APP: "0001751008",
+  ANET: "0001596532",
+  AXON: "0001069183",
+  ALAB: "0001736297",
+  OKLO: "0001849056",
+  HIMS: "0001773751",
+  VKTX: "0001607678",
+  RKLB: "0001819994",
+  COIN: "0001679788",
+  MSTR: "0001050446"
+};
+var activeDataSource = DATA_SOURCE_LABEL;
+var lastEquitySync = null;
+var lastCryptoSync = null;
+var liveEquitiesCount = 0;
+var liveIndicesCount = 0;
+var totalEquitiesTracked = 41;
+var isSyncing = false;
+var liveSyncedTickers = /* @__PURE__ */ new Set();
+var liveTimestamp = (/* @__PURE__ */ new Date()).toISOString();
+var cryptoCache = null;
+var secCache = /* @__PURE__ */ new Map();
+var cikDirectoryCache = null;
+var providerRegistry = /* @__PURE__ */ new Map([
+  [
+    "yahoo",
+    {
+      id: "yahoo",
+      name: "Yahoo Finance",
+      coverage: "US Equities, ETFs, Indices, VIX, 10Y Yield, DXY & 1Y OHLCV",
+      status: "Syncing",
+      latencyMs: null,
+      lastSync: null,
+      recordsLoaded: 0,
+      note: "Public chart API (no key required)"
+    }
+  ],
+  [
+    "coingecko",
+    {
+      id: "coingecko",
+      name: "CoinGecko",
+      coverage: "Global Crypto Market Cap, Dominance, Top 25 Coins & History",
+      status: "Syncing",
+      latencyMs: null,
+      lastSync: null,
+      recordsLoaded: 0,
+      note: "Public REST v3 API (no key required)"
+    }
+  ],
+  [
+    "coinbase",
+    {
+      id: "coinbase",
+      name: "Coinbase Exchange",
+      coverage: "Real-Time USD Crypto Spot, Bid/Ask & Spread Verification",
+      status: "Syncing",
+      latencyMs: null,
+      lastSync: null,
+      recordsLoaded: 0,
+      note: "Public Exchange Ticker API"
+    }
+  ],
+  [
+    "binance",
+    {
+      id: "binance",
+      name: "Binance",
+      coverage: "24h Liquidity & Cross-Venue Crypto Price Cross-Check",
+      status: "Syncing",
+      latencyMs: null,
+      lastSync: null,
+      recordsLoaded: 0,
+      note: "Public REST 24hr Ticker API"
+    }
+  ],
+  [
+    "sec_edgar",
+    {
+      id: "sec_edgar",
+      name: "SEC EDGAR",
+      coverage: "Official 10-K, 10-Q, 8-K, DEF 14A & Form 4 Filings",
+      status: "Live",
+      latencyMs: null,
+      lastSync: null,
+      recordsLoaded: 0,
+      note: "Official data.sec.gov submissions API"
+    }
+  ],
+  [
+    "coincap",
+    {
+      id: "coincap",
+      name: "CoinCap",
+      coverage: "Secondary Crypto Pricing Backup",
+      status: "Unreachable",
+      latencyMs: null,
+      lastSync: null,
+      recordsLoaded: 0,
+      note: "api.coincap.io/v2 unreachable from container; covered by CoinGecko/Coinbase/Binance"
+    }
+  ],
+  [
+    "coinmarketcap",
+    {
+      id: "coinmarketcap",
+      name: "CoinMarketCap Pro",
+      coverage: "Commercial Crypto Quotes & Metadata",
+      status: process.env.COINMARKETCAP_API_KEY ? "Syncing" : "Key Required",
+      latencyMs: null,
+      lastSync: null,
+      recordsLoaded: 0,
+      note: "Set COINMARKETCAP_API_KEY in Secrets to enable live CMC verification"
+    }
+  ],
+  [
+    "finnhub",
+    {
+      id: "finnhub",
+      name: "Finnhub / Polygon / FRED",
+      coverage: "Institutional Tick, News, Options & Macro Series",
+      status: process.env.FINNHUB_API_KEY || process.env.POLYGON_API_KEY || process.env.FRED_API_KEY ? "Live" : "Key Required",
+      latencyMs: null,
+      lastSync: null,
+      recordsLoaded: 0,
+      note: "Optional: add FINNHUB_API_KEY, POLYGON_API_KEY, or FRED_API_KEY in Secrets"
+    }
+  ],
+  [
+    "twelvedata",
+    {
+      id: "twelvedata",
+      name: "Twelve Data",
+      coverage: "Real-Time Equities, ETFs, Crypto & Intraday OHLCV Cross-Check",
+      status: isTwelveDataConfigured() ? "Live" : "Key Required",
+      latencyMs: null,
+      lastSync: null,
+      recordsLoaded: 0,
+      note: isTwelveDataConfigured() ? "Server-side TWELVE_DATA_API_KEY active (cached to respect plan limits)" : "Set TWELVE_DATA_API_KEY in Secrets to enable live Twelve Data quotes"
+    }
+  ],
+  [
+    "bloomberg",
+    {
+      id: "bloomberg",
+      name: "Bloomberg Enterprise (BLPAPI)",
+      coverage: "Licensed Institutional Terminal Feed",
+      status: "Commercial License",
+      latencyMs: null,
+      lastSync: null,
+      recordsLoaded: 0,
+      note: "Requires licensed Bloomberg Terminal / B-PIPE credentials (not simulated)"
+    }
+  ]
+]);
+function updateProvider(id, patch) {
+  const curr = providerRegistry.get(id);
+  if (curr) providerRegistry.set(id, { ...curr, ...patch });
+}
+function getLiveDataSourceLabel() {
+  return activeDataSource;
+}
+function getLiveTimestamp() {
+  return liveTimestamp;
+}
+function isTickerLive(ticker) {
+  return liveSyncedTickers.has(ticker.trim().toUpperCase());
+}
+function getLiveStatusSummary() {
+  const td = getTwelveDataMeta();
+  updateProvider("twelvedata", {
+    status: td.configured ? "Live" : "Key Required",
+    latencyMs: td.latencyMs,
+    lastSync: td.lastSync,
+    recordsLoaded: td.cachedSymbols,
+    note: td.configured ? td.usage ? `Live (${td.usage.planCategory}) \xB7 ${td.usage.dailyUsage}/${td.usage.planDailyLimit} daily credits used` : "Server-side TWELVE_DATA_API_KEY active (3m quote / 5m series cache)" : "Set TWELVE_DATA_API_KEY in Secrets to enable live Twelve Data quotes"
+  });
+  const providers = Array.from(providerRegistry.values());
+  const hasLiveEquities = liveEquitiesCount > 0;
+  const hasLiveCrypto = Boolean(cryptoCache);
+  const mode = hasLiveEquities && liveEquitiesCount >= Math.floor(totalEquitiesTracked * 0.6) ? "Live" : hasLiveEquities || hasLiveCrypto || td.configured ? "Hybrid" : "Reference Fallback";
+  return {
+    mode,
+    activeDataSource: td.configured && !activeDataSource.includes("Twelve Data") ? `${activeDataSource} + Twelve Data` : activeDataSource,
+    lastEquitySync,
+    lastCryptoSync,
+    liveEquitiesCount,
+    totalEquitiesCount: totalEquitiesTracked,
+    liveIndicesCount,
+    isSyncing,
+    providers
+  };
+}
+function parseYahooBars(result) {
+  const timestamps = result.timestamp;
+  const quote = result.indicators?.quote?.[0];
+  if (!timestamps || !quote || !quote.close || timestamps.length < 2) return null;
+  const byDate = /* @__PURE__ */ new Map();
+  for (let i = 0; i < timestamps.length; i++) {
+    const o = quote.open?.[i];
+    const h = quote.high?.[i];
+    const l = quote.low?.[i];
+    const c = quote.close?.[i];
+    const v = quote.volume?.[i] ?? 0;
+    if (o == null || h == null || l == null || c == null || h <= 0 || l <= 0 || c <= 0) continue;
+    const dateStr = new Date(timestamps[i] * 1e3).toISOString().slice(0, 10);
+    const high = Math.max(h, o, c);
+    const low = Math.min(l, o, c);
+    byDate.set(dateStr, {
+      time: dateStr,
+      open: Number(o.toFixed(2)),
+      high: Number(high.toFixed(2)),
+      low: Number(low.toFixed(2)),
+      close: Number(c.toFixed(2)),
+      volume: Math.max(0, Math.round(v)),
+      vwap: Number(((high + low + c) / 3).toFixed(2))
+    });
+  }
+  const bars = Array.from(byDate.values()).sort((a, b) => a.time.localeCompare(b.time));
+  if (bars.length < 2) return null;
+  const lastBar = bars[bars.length - 1];
+  const prevBar = bars[bars.length - 2];
+  const latestPrice = result.meta?.regularMarketPrice && result.meta.regularMarketPrice > 0 ? Number(result.meta.regularMarketPrice.toFixed(2)) : lastBar.close;
+  lastBar.close = latestPrice;
+  if (latestPrice > lastBar.high) lastBar.high = latestPrice;
+  if (latestPrice < lastBar.low) lastBar.low = latestPrice;
+  const prevClose = prevBar.close;
+  const changePct = prevClose > 0 ? Number(((latestPrice - prevClose) / prevClose * 100).toFixed(2)) : 0;
+  return { bars, latestPrice, prevClose, changePct };
+}
+async function fetchYahooChart(symbol, range = "1y") {
+  const safeSymbol = symbol.trim().toUpperCase();
+  if (!/^[A-Z0-9^.=/-]{1,12}$/.test(safeSymbol)) return null;
+  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(safeSymbol)}?range=${encodeURIComponent(range)}&interval=1d`;
+  const resp = await fetch(url, { headers: YF_HEADERS, signal: AbortSignal.timeout(7e3) });
+  if (!resp.ok) return null;
+  const json = await resp.json();
+  const result = json.chart?.result?.[0];
+  if (!result) return null;
+  return parseYahooBars(result);
+}
+async function runWithConcurrency(items, limit, fn) {
+  let idx = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (idx < items.length) {
+      const current = items[idx++];
+      try {
+        await fn(current);
+      } catch {
+      }
+    }
+  });
+  await Promise.all(workers);
+}
+async function syncLiveEquitiesAndIndices(tickers, onUpdated) {
+  if (isSyncing) return { equitiesSynced: liveEquitiesCount, indicesSynced: liveIndicesCount };
+  isSyncing = true;
+  totalEquitiesTracked = tickers.length;
+  const t0 = Date.now();
+  let equitiesSynced = 0;
+  let indicesSynced = 0;
+  try {
+    const indexSymbols = Object.keys(INDEX_YF_MAP);
+    await runWithConcurrency(indexSymbols, 4, async (sym) => {
+      const yfSym = INDEX_YF_MAP[sym];
+      const parsed = await fetchYahooChart(yfSym, "1y");
+      if (!parsed) return;
+      const idxEntry = MARKET_INDICES.find((m) => m.symbol === sym);
+      if (idxEntry) {
+        idxEntry.price = parsed.latestPrice;
+        idxEntry.changePct = parsed.changePct;
+        const closes = parsed.bars.map((b) => b.close);
+        const sma50 = closes.slice(-50).reduce((a, b) => a + b, 0) / Math.min(50, closes.length);
+        idxEntry.trend = sym === "VIX" ? parsed.latestPrice < 18 ? "Bullish" : parsed.latestPrice > 24 ? "Bearish" : "Neutral" : parsed.latestPrice >= sma50 ? "Bullish" : "Bearish";
+        if (closes.length >= 21) {
+          const ret20 = (closes[closes.length - 1] - closes[closes.length - 21]) / closes[closes.length - 21] * 100;
+          idxEntry.rs20d = Number(ret20.toFixed(2));
+        }
+      }
+      if (sym === "SPY" && parsed.bars.length >= 60) {
+        SPY_BARS.splice(0, SPY_BARS.length, ...parsed.bars.slice(-210));
+      }
+      indicesSynced++;
+    });
+    const spyBarsLen = SPY_BARS.length;
+    await runWithConcurrency(SECTOR_ROTATION, 4, async (sec) => {
+      const parsed = await fetchYahooChart(sec.etf, "3mo");
+      if (!parsed || parsed.bars.length < 22) return;
+      const closes = parsed.bars.map((b) => b.close);
+      const last = closes[closes.length - 1];
+      const prev1 = closes[closes.length - 2];
+      const prev5 = closes[Math.max(0, closes.length - 6)];
+      const prev21 = closes[Math.max(0, closes.length - 22)];
+      sec.change1d = Number(((last - prev1) / prev1 * 100).toFixed(2));
+      sec.change1w = Number(((last - prev5) / prev5 * 100).toFixed(2));
+      sec.change1m = Number(((last - prev21) / prev21 * 100).toFixed(2));
+      sec.flowRegime = sec.change1m > 1.5 ? "Accumulation" : sec.change1m < -1.5 ? "Distribution" : "Neutral";
+    });
+    const ranked = [...SECTOR_ROTATION].sort((a, b) => b.change1m - a.change1m);
+    ranked.forEach((s, i) => {
+      const orig = SECTOR_ROTATION.find((x) => x.etf === s.etf);
+      if (orig) orig.rsRank = i + 1;
+    });
+    await runWithConcurrency(tickers, 6, async (ticker) => {
+      const parsed = await fetchYahooChart(ticker, "1y");
+      if (!parsed || parsed.bars.length < 30) return;
+      GENERATED_BARS_CACHE[ticker] = parsed.bars.slice(-Math.max(210, Math.min(252, spyBarsLen || 210)));
+      liveSyncedTickers.add(ticker.toUpperCase());
+      equitiesSynced++;
+    });
+    const elapsed = Date.now() - t0;
+    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    liveEquitiesCount = equitiesSynced;
+    liveIndicesCount = indicesSynced;
+    if (equitiesSynced > 0 || indicesSynced > 0) {
+      lastEquitySync = nowIso;
+      liveTimestamp = nowIso;
+      activeDataSource = `Live Yahoo Finance (${equitiesSynced}/${tickers.length} equities) + CoinGecko/Coinbase/Binance + SEC EDGAR`;
+      updateProvider("yahoo", {
+        status: equitiesSynced >= Math.floor(tickers.length * 0.6) ? "Live" : "Degraded",
+        latencyMs: Math.round(elapsed / Math.max(1, equitiesSynced + indicesSynced)),
+        lastSync: nowIso,
+        recordsLoaded: equitiesSynced + indicesSynced + SECTOR_ROTATION.length,
+        note: `${equitiesSynced}/${tickers.length} equities, ${indicesSynced} indices, ${SECTOR_ROTATION.length} sector ETFs live`
+      });
+      if (onUpdated) onUpdated();
+    } else {
+      updateProvider("yahoo", {
+        status: "Unreachable",
+        latencyMs: elapsed,
+        note: "Yahoo Finance request failed; serving reference snapshot fallback"
+      });
+    }
+  } finally {
+    isSyncing = false;
+  }
+  return { equitiesSynced, indicesSynced };
+}
+async function syncSingleSecurityLive(ticker, onUpdated) {
+  const tk = ticker.trim().toUpperCase();
+  const parsed = await fetchYahooChart(tk, "1y");
+  if (!parsed || parsed.bars.length < 30) return false;
+  GENERATED_BARS_CACHE[tk] = parsed.bars.slice(-210);
+  liveSyncedTickers.add(tk);
+  liveEquitiesCount = liveSyncedTickers.size;
+  liveTimestamp = (/* @__PURE__ */ new Date()).toISOString();
+  if (onUpdated) onUpdated();
+  return true;
+}
+async function fetchLiveCrypto(force = false) {
+  const ttlMs = 6e4;
+  if (!force && cryptoCache && Date.now() - cryptoCache.fetchedAt < ttlMs) {
+    return cryptoCache.data;
+  }
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  const sourcesActive = [];
+  let globalData = null;
+  let assets = [];
+  const cgStart = Date.now();
+  try {
+    const [gRes, mRes] = await Promise.all([
+      fetch("https://api.coingecko.com/api/v3/global", { signal: AbortSignal.timeout(7e3) }),
+      fetch(
+        "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=25&page=1&sparkline=true&price_change_percentage=24h,7d",
+        { signal: AbortSignal.timeout(8e3) }
+      )
+    ]);
+    if (gRes.ok) {
+      const gj = await gRes.json();
+      if (gj.data) {
+        globalData = {
+          totalMarketCapUsd: gj.data.total_market_cap?.usd ?? 0,
+          totalVolume24hUsd: gj.data.total_volume?.usd ?? 0,
+          btcDominancePct: Number((gj.data.market_cap_percentage?.btc ?? 0).toFixed(2)),
+          ethDominancePct: Number((gj.data.market_cap_percentage?.eth ?? 0).toFixed(2)),
+          marketCapChange24hPct: Number((gj.data.market_cap_change_percentage_24h_usd ?? 0).toFixed(2)),
+          activeCryptos: gj.data.active_cryptocurrencies ?? 0
+        };
+      }
+    }
+    if (mRes.ok) {
+      const list = await mRes.json();
+      assets = list.map((c) => ({
+        id: c.id,
+        symbol: c.symbol.toUpperCase(),
+        name: c.name,
+        image: c.image,
+        price: c.current_price ?? 0,
+        marketCap: c.market_cap ?? 0,
+        marketCapRank: c.market_cap_rank ?? 0,
+        volume24h: c.total_volume ?? 0,
+        change24hPct: Number((c.price_change_percentage_24h ?? 0).toFixed(2)),
+        change7dPct: Number((c.price_change_percentage_7d_in_currency ?? 0).toFixed(2)),
+        high24h: c.high_24h ?? 0,
+        low24h: c.low_24h ?? 0,
+        ath: c.ath ?? 0,
+        athChangePct: Number((c.ath_change_percentage ?? 0).toFixed(2)),
+        circulatingSupply: Math.round(c.circulating_supply ?? 0),
+        sparkline7d: (c.sparkline_in_7d?.price ?? []).filter((_, idx) => idx % 4 === 0),
+        source: "CoinGecko"
+      }));
+      sourcesActive.push("CoinGecko");
+      updateProvider("coingecko", {
+        status: "Live",
+        latencyMs: Date.now() - cgStart,
+        lastSync: nowIso,
+        recordsLoaded: assets.length,
+        note: `Top ${assets.length} coins & global dominance live`
+      });
+    } else {
+      updateProvider("coingecko", {
+        status: "Degraded",
+        latencyMs: Date.now() - cgStart,
+        note: `HTTP ${mRes.status} from CoinGecko (rate limited?)`
+      });
+    }
+  } catch (err) {
+    updateProvider("coingecko", {
+      status: "Unreachable",
+      note: err instanceof Error ? err.message : "CoinGecko fetch failed"
+    });
+  }
+  const cbPrices = /* @__PURE__ */ new Map();
+  const bnPrices = /* @__PURE__ */ new Map();
+  const cmcPrices = /* @__PURE__ */ new Map();
+  const cbStart = Date.now();
+  await Promise.all(
+    CRYPTO_PAIRS.map(async (pair) => {
+      try {
+        const r = await fetch(`https://api.exchange.coinbase.com/products/${pair.cbProduct}/ticker`, {
+          headers: { "User-Agent": "MeridianTerminal/2.0" },
+          signal: AbortSignal.timeout(5e3)
+        });
+        if (!r.ok) return;
+        const j = await r.json();
+        if (j.price) {
+          cbPrices.set(pair.symbol, {
+            price: Number(j.price),
+            bid: Number(j.bid ?? j.price),
+            ask: Number(j.ask ?? j.price)
+          });
+        }
+      } catch {
+      }
+    })
+  );
+  if (cbPrices.size > 0) {
+    sourcesActive.push("Coinbase");
+    updateProvider("coinbase", {
+      status: "Live",
+      latencyMs: Date.now() - cbStart,
+      lastSync: nowIso,
+      recordsLoaded: cbPrices.size,
+      note: `${cbPrices.size}/${CRYPTO_PAIRS.length} USD orderbook tickers live`
+    });
+  } else {
+    updateProvider("coinbase", { status: "Unreachable", note: "Coinbase ticker requests failed" });
+  }
+  const bnStart = Date.now();
+  await Promise.all(
+    CRYPTO_PAIRS.map(async (pair) => {
+      try {
+        const r = await fetch(`https://api.binance.com/api/v3/ticker/24hr?symbol=${pair.bnSymbol}`, {
+          signal: AbortSignal.timeout(5e3)
+        });
+        if (!r.ok) return;
+        const j = await r.json();
+        if (j.lastPrice) {
+          bnPrices.set(pair.symbol, {
+            price: Number(j.lastPrice),
+            change24h: Number(j.priceChangePercent ?? 0)
+          });
+        }
+      } catch {
+      }
+    })
+  );
+  if (bnPrices.size > 0) {
+    sourcesActive.push("Binance");
+    updateProvider("binance", {
+      status: "Live",
+      latencyMs: Date.now() - bnStart,
+      lastSync: nowIso,
+      recordsLoaded: bnPrices.size,
+      note: `${bnPrices.size}/${CRYPTO_PAIRS.length} USDT 24h liquidity feeds live`
+    });
+  } else {
+    updateProvider("binance", { status: "Unreachable", note: "Binance ticker requests failed" });
+  }
+  const cmcKey = process.env.COINMARKETCAP_API_KEY;
+  if (cmcKey) {
+    const cmcStart = Date.now();
+    try {
+      const syms = CRYPTO_PAIRS.map((p) => p.symbol).join(",");
+      const r = await fetch(`https://pro-api.coinmarketcap.com/v1/cryptocurrency/quotes/latest?symbol=${syms}&convert=USD`, {
+        headers: { "X-CMC_PRO_API_KEY": cmcKey, Accept: "application/json" },
+        signal: AbortSignal.timeout(6e3)
+      });
+      if (r.ok) {
+        const j = await r.json();
+        for (const p of CRYPTO_PAIRS) {
+          const val = j.data?.[p.symbol]?.quote?.USD?.price;
+          if (typeof val === "number") cmcPrices.set(p.symbol, val);
+        }
+        sourcesActive.push("CoinMarketCap");
+        updateProvider("coinmarketcap", {
+          status: "Live",
+          latencyMs: Date.now() - cmcStart,
+          lastSync: nowIso,
+          recordsLoaded: cmcPrices.size,
+          note: `${cmcPrices.size} quotes verified via CoinMarketCap Pro`
+        });
+      } else {
+        updateProvider("coinmarketcap", { status: "Degraded", note: `HTTP ${r.status} from CoinMarketCap Pro` });
+      }
+    } catch (err) {
+      updateProvider("coinmarketcap", { status: "Unreachable", note: err instanceof Error ? err.message : "CMC error" });
+    }
+  }
+  const crossVenue = CRYPTO_PAIRS.map((pair) => {
+    const cg = assets.find((a) => a.id === pair.cgId)?.price ?? null;
+    const cb = cbPrices.get(pair.symbol) ?? null;
+    const bn = bnPrices.get(pair.symbol) ?? null;
+    const cmc = cmcPrices.get(pair.symbol) ?? null;
+    const prices = [cg, cb?.price ?? null, bn?.price ?? null, cmc].filter((p) => typeof p === "number" && p > 0);
+    let maxSpreadBps = null;
+    if (prices.length >= 2) {
+      const minP = Math.min(...prices);
+      const maxP = Math.max(...prices);
+      maxSpreadBps = Number(((maxP - minP) / minP * 1e4).toFixed(1));
+    }
+    return {
+      symbol: pair.symbol,
+      coinGeckoPrice: cg,
+      coinbasePrice: cb?.price ?? null,
+      coinbaseBid: cb?.bid ?? null,
+      coinbaseAsk: cb?.ask ?? null,
+      binancePrice: bn?.price ?? null,
+      binanceChange24hPct: bn?.change24h ?? null,
+      coinMarketCapPrice: cmc,
+      maxSpreadBps,
+      updatedAt: nowIso
+    };
+  });
+  const payload = {
+    global: globalData,
+    assets,
+    crossVenue,
+    sourcesActive,
+    updatedAt: nowIso
+  };
+  if (assets.length > 0 || cbPrices.size > 0 || bnPrices.size > 0) {
+    lastCryptoSync = nowIso;
+    cryptoCache = { data: payload, fetchedAt: Date.now() };
+  } else if (cryptoCache) {
+    return cryptoCache.data;
+  }
+  return payload;
+}
+async function fetchCryptoChart(coinId, days = 30) {
+  const safeId = coinId.trim().toLowerCase();
+  if (!/^[a-z0-9-]{2,40}$/.test(safeId)) return [];
+  const safeDays = [7, 30, 90, 180, 365].includes(days) ? days : 30;
+  const r = await fetch(`https://api.coingecko.com/api/v3/coins/${safeId}/market_chart?vs_currency=usd&days=${safeDays}`, {
+    signal: AbortSignal.timeout(8e3)
+  });
+  if (!r.ok) return [];
+  const j = await r.json();
+  const prices = j.prices ?? [];
+  const vols = j.total_volumes ?? [];
+  const stride = Math.max(1, Math.floor(prices.length / 90));
+  const out = [];
+  for (let i = 0; i < prices.length; i += stride) {
+    const [ts, p] = prices[i];
+    out.push({
+      date: new Date(ts).toISOString().slice(0, safeDays <= 7 ? 16 : 10),
+      price: Number(p.toFixed(p >= 10 ? 2 : 4)),
+      volume: Math.round((vols[i]?.[1] ?? 0) / 1e6)
+    });
+  }
+  return out;
+}
+async function resolveCik(ticker) {
+  const tk = ticker.trim().toUpperCase();
+  if (STATIC_CIK_MAP[tk]) return STATIC_CIK_MAP[tk];
+  if (!cikDirectoryCache || Date.now() - cikDirectoryCache.fetchedAt > 864e5) {
+    try {
+      const r = await fetch("https://www.sec.gov/files/company_tickers.json", {
+        headers: { "User-Agent": SEC_UA },
+        signal: AbortSignal.timeout(8e3)
+      });
+      if (r.ok) {
+        const j = await r.json();
+        const map = {};
+        for (const entry of Object.values(j)) {
+          map[entry.ticker.toUpperCase()] = String(entry.cik_str).padStart(10, "0");
+        }
+        cikDirectoryCache = { map, fetchedAt: Date.now() };
+      }
+    } catch {
+      return null;
+    }
+  }
+  return cikDirectoryCache?.map[tk] ?? null;
+}
+async function fetchSecEdgarFilings(ticker) {
+  const tk = ticker.trim().toUpperCase();
+  const cached = secCache.get(tk);
+  if (cached && Date.now() - cached.fetchedAt < 3e5) {
+    return cached.data;
+  }
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  const cik = await resolveCik(tk);
+  if (!cik) {
+    return {
+      ticker: tk,
+      cik: null,
+      entityName: null,
+      sicDescription: null,
+      filings: [],
+      source: "SEC EDGAR (data.sec.gov)",
+      updatedAt: nowIso,
+      error: `CIK not found in SEC EDGAR directory for ${tk}`
+    };
+  }
+  const t0 = Date.now();
+  try {
+    const r = await fetch(`https://data.sec.gov/submissions/CIK${cik}.json`, {
+      headers: { "User-Agent": SEC_UA, Accept: "application/json" },
+      signal: AbortSignal.timeout(8e3)
+    });
+    if (!r.ok) {
+      throw new Error(`SEC EDGAR returned HTTP ${r.status}`);
+    }
+    const j = await r.json();
+    const rec = j.filings?.recent;
+    const forms = rec?.form ?? [];
+    const cikNum = String(Number(cik));
+    const interesting = /* @__PURE__ */ new Set(["10-K", "10-Q", "8-K", "DEF 14A", "S-3", "4", "13F-HR", "20-F", "6-K"]);
+    const filings = [];
+    for (let i = 0; i < forms.length && filings.length < 18; i++) {
+      const form = forms[i];
+      if (!interesting.has(form)) continue;
+      const acc = rec?.accessionNumber?.[i] ?? "";
+      const accNoDash = acc.replace(/-/g, "");
+      const doc = rec?.primaryDocument?.[i] ?? "";
+      const url = doc ? `https://www.sec.gov/Archives/edgar/data/${cikNum}/${accNoDash}/${doc}` : `https://www.sec.gov/edgar/browse/?CIK=${cik}`;
+      filings.push({
+        form,
+        filingDate: rec?.filingDate?.[i] ?? "",
+        reportDate: rec?.reportDate?.[i] ?? "",
+        accessionNumber: acc,
+        primaryDocument: doc,
+        description: rec?.primaryDocDescription?.[i] || `${form} filing`,
+        url,
+        isXBRL: Boolean(rec?.isXBRL?.[i])
+      });
+    }
+    const result = {
+      ticker: tk,
+      cik,
+      entityName: j.name ?? null,
+      sicDescription: j.sicDescription ?? null,
+      filings,
+      source: "SEC EDGAR (data.sec.gov)",
+      updatedAt: nowIso
+    };
+    secCache.set(tk, { data: result, fetchedAt: Date.now() });
+    updateProvider("sec_edgar", {
+      status: "Live",
+      latencyMs: Date.now() - t0,
+      lastSync: nowIso,
+      recordsLoaded: filings.length,
+      note: `Official SEC EDGAR submissions verified (${tk})`
+    });
+    return result;
+  } catch (err) {
+    updateProvider("sec_edgar", {
+      status: "Degraded",
+      note: err instanceof Error ? err.message : "SEC EDGAR request failed"
+    });
+    return {
+      ticker: tk,
+      cik,
+      entityName: null,
+      sicDescription: null,
+      filings: [],
+      source: "SEC EDGAR (data.sec.gov)",
+      updatedAt: nowIso,
+      error: err instanceof Error ? err.message : "SEC EDGAR fetch error"
+    };
+  }
+}
+
 // server/data/universeExpanded.ts
 function buildQuarters(latestRev, revYoY, accel, latestEps, epsYoY, gm, om, fcfMargin) {
   const qs = ["Q4 25", "Q1 26", "Q2 26", "Q3 26"];
@@ -3871,6 +4816,10 @@ function matchAnalogues(seed) {
 }
 var cachedUniverse = null;
 var cachedRegime = null;
+function invalidateQuantCache() {
+  cachedUniverse = null;
+  cachedRegime = null;
+}
 function getMarketRegime() {
   if (!cachedRegime) cachedRegime = computeMarketRegime();
   return cachedRegime;
@@ -3970,9 +4919,9 @@ function getSecurityUniverse() {
       beta: seed.beta,
       description: seed.description,
       competitors: seed.competitors,
-      dataSource: DATA_SOURCE_LABEL,
+      dataSource: isTickerLive(seed.ticker) ? "Yahoo Finance (Live Market Data)" : DATA_SOURCE_LABEL,
       dataQuality: "Verified",
-      lastUpdated: SNAPSHOT_TIMESTAMP,
+      lastUpdated: isTickerLive(seed.ticker) ? getLiveTimestamp() : SNAPSHOT_TIMESTAMP,
       fundamentals: seed.fundamentals,
       structure: seed.structure,
       bars,
@@ -5564,7 +6513,7 @@ function buildFilingsAndOwnership(ticker) {
       filingDate: "2026-11-14"
     };
   });
-  const insiderTransactions = [
+  const rawInsiders = [
     {
       date: "2026-12-10",
       executive: "Independent Board Director",
@@ -5605,7 +6554,11 @@ function buildFilingsAndOwnership(ticker) {
       valueUsd: 0,
       conviction: "Routine"
     }
-  ].map((tx) => ({ ...tx, valueUsd: Math.round(tx.shares * tx.price) }));
+  ];
+  const insiderTransactions = rawInsiders.map((tx) => ({
+    ...tx,
+    valueUsd: Math.round(tx.shares * tx.price)
+  }));
   const qLabels = ["Q4 24", "Q1 25", "Q2 25", "Q3 25", "Q4 25", "Q1 26", "Q2 26", "Q3 26"];
   const qDates = ["2025-01-28", "2025-04-29", "2025-07-30", "2025-10-30", "2026-01-29", "2026-04-28", "2026-07-29", "2026-11-05"];
   const latestEps = sec.fundamentals.quarters[3]?.eps ?? 1;
@@ -6302,7 +7255,7 @@ function computePortfolioStress(cash, rawPositions, journal) {
 var analyticsRouter = Router();
 var API_DOCS = [
   { method: "GET", path: "/api/market/overview", category: "Market", description: "Market regime, indices, breadth, sector rotation, top setups, catalysts, news, and alerts.", responseSummary: "Regime + dashboard command payload" },
-  { method: "GET", path: "/api/setups", category: "Quant & Discovery", description: "Full equity universe (39 names) with 7-component Setup Scores, Early Move states, fundamentals, and structure.", responseSummary: "{ items[], regime, dataSource }" },
+  { method: "GET", path: "/api/setups", category: "Quant & Discovery", description: "Full equity universe (41 names) with 7-component Setup Scores, Early Move states, fundamentals, and structure.", responseSummary: "{ items[], regime, dataSource }" },
   { method: "GET", path: "/api/setups/:ticker", category: "Quant & Discovery", description: "Detailed Setup Score breakdown, Early Move triggers, 13 quant signals, and historical analogues.", params: "ticker", responseSummary: "{ setup, earlyMove, signals, analogues }" },
   { method: "GET", path: "/api/securities/:ticker", category: "Securities", description: "Complete SecurityProfile including 210-day OHLCV bars, fundamentals, structure, news, and catalysts.", params: "ticker", responseSummary: "SecurityProfile" },
   { method: "GET", path: "/api/securities/:ticker/chart", category: "Securities", description: "OHLCV bars paired with SPY benchmark series and structural invalidation/target zones.", params: "ticker", responseSummary: "{ bars[], benchmark[], levels }" },
@@ -6331,7 +7284,17 @@ var API_DOCS = [
   { method: "POST", path: "/api/ai/deep-research", category: "AI & Research", description: "Live web-grounded research report with cited sources via Google Search grounding.", params: "query", responseSummary: "DeepWebResearchResult" },
   { method: "POST", path: "/api/ai/copilot", category: "AI & Research", description: "Function-calling Research Copilot with access to live backend quant tools.", params: "message", responseSummary: "Copilot response + tool traces" },
   { method: "POST", path: "/api/ai/daily-brief", category: "AI & Research", description: "Generate regime-aware executive market brief grounded in snapshot data.", responseSummary: "Daily brief payload" },
-  { method: "GET", path: "/api/docs", category: "Governance", description: "API contract catalog and normalized institutional relational schema blueprint.", responseSummary: "{ endpoints[], schemaTables[] }" }
+  { method: "GET", path: "/api/docs", category: "Governance", description: "API contract catalog and normalized institutional relational schema blueprint.", responseSummary: "{ endpoints[], schemaTables[] }" },
+  { method: "GET", path: "/api/live/status", category: "Live Feeds", description: "Real-time health, latency, sync timestamps, and honest licensing status for Yahoo Finance, CoinGecko, Coinbase, Binance, SEC EDGAR, CoinMarketCap, and Bloomberg.", responseSummary: "LiveStatusSummary" },
+  { method: "POST", path: "/api/live/sync", category: "Live Feeds", description: "Force refresh of live Yahoo Finance equities/indices/sector ETFs and CoinGecko/Coinbase/Binance crypto markets.", responseSummary: "{ ok, equitiesSynced, indicesSynced, status }" },
+  { method: "GET", path: "/api/live/crypto", category: "Live Feeds", description: "Live global crypto dominance, top 25 CoinGecko assets, and Coinbase vs Binance cross-venue spread table.", params: "refresh=1?", responseSummary: "LiveCryptoResponse" },
+  { method: "GET", path: "/api/live/crypto/:id/chart", category: "Live Feeds", description: "Live historical CoinGecko price and volume chart series.", params: "id, days=7|30|90|180|365", responseSummary: "{ id, days, points[] }" },
+  { method: "GET", path: "/api/live/sec/:ticker", category: "Live Feeds", description: "Official live SEC EDGAR filings (10-K, 10-Q, 8-K, DEF 14A, Form 4) with direct sec.gov links.", params: "ticker", responseSummary: "SecEdgarResponse" },
+  { method: "GET", path: "/api/live/quote/:ticker", category: "Live Feeds", description: "On-demand live Yahoo Finance quote and 1Y OHLCV refresh for a single ticker.", params: "ticker", responseSummary: "{ ticker, price, changePct, source }" },
+  { method: "GET", path: "/api/live/twelvedata/quote/:symbol", category: "Live Feeds", description: "Cross-verified live quote from Twelve Data with exchange MIC code and spread vs Yahoo Finance.", params: "symbol", responseSummary: "{ quote, yahooPrice, spreadBps }" },
+  { method: "GET", path: "/api/live/twelvedata/series/:symbol", category: "Live Feeds", description: "Live intraday or daily OHLCV bars from Twelve Data (cached to conserve plan credits).", params: "symbol, interval, outputsize", responseSummary: "{ symbol, interval, bars[] }" },
+  { method: "GET", path: "/api/live/twelvedata/usage", category: "Live Feeds", description: "Live Twelve Data API credit usage and plan limits.", responseSummary: "TwelveDataUsage" },
+  { method: "POST", path: "/api/live/twelvedata/verify", category: "Live Feeds", description: "Batch verify up to 6 core equity/ETF quotes via Twelve Data.", params: "symbols[]", responseSummary: "{ quotes, usage }" }
 ];
 var SCHEMA_TABLES = [
   { table: "users", domain: "Identity", primaryKey: "user_id", notes: "Accounts, preferences, risk profile" },
@@ -6402,6 +7365,146 @@ analyticsRouter.get("/docs", (_req, res) => {
   });
 });
 
+// server/routes/liveRoutes.ts
+import { Router as Router2 } from "express";
+var liveRouter = Router2();
+liveRouter.get("/live/status", (_req, res) => {
+  res.json(getLiveStatusSummary());
+});
+liveRouter.post("/live/sync", async (_req, res) => {
+  try {
+    const tickers = ALL_SECURITY_SEEDS.map((s) => s.ticker);
+    const [eqResult] = await Promise.all([
+      syncLiveEquitiesAndIndices(tickers, invalidateQuantCache),
+      fetchLiveCrypto(true)
+    ]);
+    res.json({
+      ok: true,
+      ...eqResult,
+      status: getLiveStatusSummary()
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Live sync failed" });
+  }
+});
+liveRouter.get("/live/crypto", async (req, res) => {
+  try {
+    const force = req.query.refresh === "1";
+    const data = await fetchLiveCrypto(force);
+    res.json(data);
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : "Failed to load live crypto feeds" });
+  }
+});
+liveRouter.get("/live/crypto/:id/chart", async (req, res) => {
+  const id = String(req.params.id || "").trim().toLowerCase();
+  if (!/^[a-z0-9-]{2,40}$/.test(id)) {
+    return res.status(400).json({ error: "Invalid coin id" });
+  }
+  const daysRaw = Number(req.query.days ?? 30);
+  const days = [7, 30, 90, 180, 365].includes(daysRaw) ? daysRaw : 30;
+  try {
+    const points = await fetchCryptoChart(id, days);
+    res.json({ id, days, source: "CoinGecko", points });
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : "Failed to load crypto chart" });
+  }
+});
+liveRouter.get("/live/sec/:ticker", async (req, res) => {
+  const tk = String(req.params.ticker || "").trim().toUpperCase();
+  if (!/^[A-Z0-9.-]{1,10}$/.test(tk)) {
+    return res.status(400).json({ error: "Invalid ticker symbol" });
+  }
+  try {
+    const data = await fetchSecEdgarFilings(tk);
+    res.json(data);
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : "Failed to load SEC EDGAR filings" });
+  }
+});
+liveRouter.get("/live/quote/:ticker", async (req, res) => {
+  const tk = String(req.params.ticker || "").trim().toUpperCase();
+  if (!/^[A-Z0-9.-]{1,10}$/.test(tk)) {
+    return res.status(400).json({ error: "Invalid ticker symbol" });
+  }
+  try {
+    const ok = await syncSingleSecurityLive(tk, invalidateQuantCache);
+    if (!ok) return res.status(502).json({ error: `Unable to fetch live Yahoo Finance quote for ${tk}` });
+    const sec = getSecurityByTicker(tk);
+    res.json({
+      ticker: tk,
+      source: "Yahoo Finance (Live Market Data)",
+      price: sec?.price ?? null,
+      changePct: sec?.changePct ?? null,
+      lastUpdated: sec?.lastUpdated ?? (/* @__PURE__ */ new Date()).toISOString()
+    });
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : "Live quote fetch error" });
+  }
+});
+liveRouter.get("/live/twelvedata/usage", async (req, res) => {
+  if (!isTwelveDataConfigured()) {
+    return res.status(503).json({ error: "TWELVE_DATA_API_KEY is not configured." });
+  }
+  try {
+    const usage = await fetchTwelveDataUsage(req.query.refresh === "1");
+    res.json(usage);
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : "Twelve Data usage error" });
+  }
+});
+liveRouter.get("/live/twelvedata/quote/:symbol", async (req, res) => {
+  if (!isTwelveDataConfigured()) {
+    return res.status(503).json({ error: "TWELVE_DATA_API_KEY is not configured." });
+  }
+  const sym = String(req.params.symbol || "").trim().toUpperCase();
+  if (!/^[A-Z0-9^.=/-]{1,14}$/.test(sym)) {
+    return res.status(400).json({ error: "Invalid ticker or pair symbol." });
+  }
+  try {
+    const quote = await fetchTwelveDataQuote(sym, req.query.refresh === "1");
+    if (!quote) return res.status(404).json({ error: `Quote not found on Twelve Data for ${sym}` });
+    const internal = getSecurityByTicker(sym);
+    const spreadBps = internal && internal.price > 0 ? Number((Math.abs(quote.close - internal.price) / internal.price * 1e4).toFixed(1)) : null;
+    res.json({ quote, yahooPrice: internal?.price ?? null, spreadBps });
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : "Twelve Data quote error" });
+  }
+});
+liveRouter.get("/live/twelvedata/series/:symbol", async (req, res) => {
+  if (!isTwelveDataConfigured()) {
+    return res.status(503).json({ error: "TWELVE_DATA_API_KEY is not configured." });
+  }
+  const sym = String(req.params.symbol || "").trim().toUpperCase();
+  if (!/^[A-Z0-9^.=/-]{1,14}$/.test(sym)) {
+    return res.status(400).json({ error: "Invalid ticker or pair symbol." });
+  }
+  const allowedIntervals = /* @__PURE__ */ new Set(["5min", "15min", "1h", "1day"]);
+  const intervalRaw = String(req.query.interval || "1day");
+  const interval = allowedIntervals.has(intervalRaw) ? intervalRaw : "1day";
+  const outputsize = Number(req.query.outputsize ?? 60);
+  try {
+    const bars = await fetchTwelveDataTimeSeries(sym, interval, Number.isFinite(outputsize) ? outputsize : 60);
+    res.json({ symbol: sym, interval, source: "Twelve Data", bars });
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : "Twelve Data time series error" });
+  }
+});
+liveRouter.post("/live/twelvedata/verify", async (req, res) => {
+  if (!isTwelveDataConfigured()) {
+    return res.status(503).json({ error: "TWELVE_DATA_API_KEY is not configured." });
+  }
+  const raw = Array.isArray(req.body?.symbols) ? req.body.symbols : ["SPY", "QQQ", "NVDA", "AVGO", "MSFT"];
+  const symbols = raw.map((x) => String(x)).slice(0, 6);
+  try {
+    const quotes = await fetchTwelveDataQuotesBatch(symbols, false);
+    const usage = await fetchTwelveDataUsage(false).catch(() => null);
+    res.json({ quotes, usage, source: "Twelve Data" });
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : "Twelve Data verify error" });
+  }
+});
+
 // server.ts
 var PORT = Number(process.env.PORT) || 3e3;
 var app = express();
@@ -6434,6 +7537,7 @@ function getErrStatusAndMessage(err) {
   return { status: 500, message: msg };
 }
 app.use("/api", analyticsRouter);
+app.use("/api", liveRouter);
 app.get("/api/market/overview", (_req, res) => {
   const universe = getSecurityUniverse();
   const regime = getMarketRegime();
@@ -6457,8 +7561,8 @@ app.get("/api/market/overview", (_req, res) => {
     whatChanged: whatChangedFeed,
     portfolioAlerts: portfolio.hiddenConcentrationAlerts,
     triggeredAlerts: state2.alerts.filter((a) => a.status === "Triggered"),
-    dataSource: DATA_SOURCE_LABEL,
-    timestamp: SNAPSHOT_TIMESTAMP
+    dataSource: getLiveDataSourceLabel(),
+    timestamp: getLiveTimestamp()
   });
 });
 function toSummary(s) {
@@ -6522,8 +7626,8 @@ app.get("/api/setups", (_req, res) => {
   res.json({
     items: universe.map(toSummary),
     regime: getMarketRegime(),
-    dataSource: DATA_SOURCE_LABEL,
-    timestamp: SNAPSHOT_TIMESTAMP
+    dataSource: getLiveDataSourceLabel(),
+    timestamp: getLiveTimestamp()
   });
 });
 app.get("/api/setups/:ticker", (req, res) => {
@@ -6876,6 +7980,15 @@ async function startServer() {
   }
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`Meridian Terminal server running at http://0.0.0.0:${PORT}`);
+    const tickers = ALL_SECURITY_SEEDS.map((s) => s.ticker);
+    void Promise.all([
+      syncLiveEquitiesAndIndices(tickers, invalidateQuantCache),
+      fetchLiveCrypto(false)
+    ]).then(([eq]) => {
+      console.log(`Live feed sync complete: ${eq.equitiesSynced}/${tickers.length} equities, ${eq.indicesSynced} indices.`);
+    }).catch((err) => {
+      console.warn("Initial live sync warning (fallback active):", err instanceof Error ? err.message : err);
+    });
   });
 }
 startServer().catch((err) => {

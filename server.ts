@@ -10,6 +10,12 @@ import {
   SNAPSHOT_TIMESTAMP,
   SPY_BARS,
 } from './server/data/marketData.ts';
+import {
+  fetchLiveCrypto,
+  getLiveDataSourceLabel,
+  getLiveTimestamp,
+  syncLiveEquitiesAndIndices,
+} from './server/data/liveMarketService.ts';
 import { runEventDrivenBacktest } from './server/engines/backtestEngine.ts';
 import {
   generateDailyMarketBrief,
@@ -22,12 +28,15 @@ import { computePortfolioAnalytics } from './server/engines/portfolioEngine.ts';
 import {
   ALL_CATALYSTS,
   ALL_NEWS,
+  ALL_SECURITY_SEEDS,
   getMarketRegime,
   getSecurityByTicker,
   getSecurityUniverse,
+  invalidateQuantCache,
   runDataQualityChecks,
 } from './server/engines/quantEngine.ts';
 import { analyticsRouter } from './server/routes/analyticsRoutes.ts';
+import { liveRouter } from './server/routes/liveRoutes.ts';
 import { loadState, placePaperOrder, saveState } from './server/store.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -65,6 +74,7 @@ function getErrStatusAndMessage(err: unknown): { status: number; message: string
 }
 
 app.use('/api', analyticsRouter);
+app.use('/api', liveRouter);
 
 // ---------- Market Overview & Regime ----------
 app.get('/api/market/overview', (_req, res) => {
@@ -95,8 +105,8 @@ app.get('/api/market/overview', (_req, res) => {
     whatChanged: whatChangedFeed,
     portfolioAlerts: portfolio.hiddenConcentrationAlerts,
     triggeredAlerts: state.alerts.filter((a) => a.status === 'Triggered'),
-    dataSource: DATA_SOURCE_LABEL,
-    timestamp: SNAPSHOT_TIMESTAMP,
+    dataSource: getLiveDataSourceLabel(),
+    timestamp: getLiveTimestamp(),
   });
 });
 
@@ -163,8 +173,8 @@ app.get('/api/setups', (_req, res) => {
   res.json({
     items: universe.map(toSummary),
     regime: getMarketRegime(),
-    dataSource: DATA_SOURCE_LABEL,
-    timestamp: SNAPSHOT_TIMESTAMP,
+    dataSource: getLiveDataSourceLabel(),
+    timestamp: getLiveTimestamp(),
   });
 });
 
@@ -556,6 +566,18 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Meridian Terminal server running at http://0.0.0.0:${PORT}`);
+    // Non-blocking boot sync against live public feeds (Yahoo Finance, CoinGecko, Coinbase, Binance)
+    const tickers = ALL_SECURITY_SEEDS.map((s) => s.ticker);
+    void Promise.all([
+      syncLiveEquitiesAndIndices(tickers, invalidateQuantCache),
+      fetchLiveCrypto(false),
+    ])
+      .then(([eq]) => {
+        console.log(`Live feed sync complete: ${eq.equitiesSynced}/${tickers.length} equities, ${eq.indicesSynced} indices.`);
+      })
+      .catch((err) => {
+        console.warn('Initial live sync warning (fallback active):', err instanceof Error ? err.message : err);
+      });
   });
 }
 

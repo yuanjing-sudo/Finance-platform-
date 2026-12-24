@@ -811,3 +811,99 @@ export interface ApiEndpointDoc {
   params?: string;
   responseSummary: string;
 }
+
+export type ProviderState = 'Live' | 'Degraded' | 'Key Required' | 'Commercial License' | 'Unreachable' | 'Syncing';
+
+export interface LiveProviderStatus {
+  id: string;
+  name: string;
+  coverage: string;
+  status: ProviderState;
+  latencyMs: number | null;
+  lastSync: string | null;
+  recordsLoaded: number;
+  note: string;
+}
+
+export interface LiveStatusSummary {
+  mode: 'Live' | 'Hybrid' | 'Reference Fallback';
+  activeDataSource: string;
+  lastEquitySync: string | null;
+  lastCryptoSync: string | null;
+  liveEquitiesCount: number;
+  totalEquitiesCount: number;
+  liveIndicesCount: number;
+  isSyncing: boolean;
+  providers: LiveProviderStatus[];
+}
+
+export interface LiveCryptoAsset {
+  id: string;
+  symbol: string;
+  name: string;
+  image: string;
+  price: number;
+  marketCap: number;
+  marketCapRank: number;
+  volume24h: number;
+  change24hPct: number;
+  change7dPct: number;
+  high24h: number;
+  low24h: number;
+  ath: number;
+  athChangePct: number;
+  circulatingSupply: number;
+  sparkline7d: number[];
+  source: 'CoinGecko';
+}
+
+export interface CrossVenueCryptoQuote {
+  symbol: string;
+  coinGeckoPrice: number | null;
+  coinbasePrice: number | null;
+  coinbaseBid: number | null;
+  coinbaseAsk: number | null;
+  binancePrice: number | null;
+  binanceChange24hPct: number | null;
+  coinMarketCapPrice: number | null;
+  maxSpreadBps: number | null;
+  updatedAt: string;
+}
+
+export interface LiveCryptoResponse {
+  global: {
+    totalMarketCapUsd: number;
+    totalVolume24hUsd: number;
+    btcDominancePct: number;
+    ethDominancePct: number;
+    marketCapChange24hPct: number;
+    activeCryptos: number;
+  } | null;
+  assets: LiveCryptoAsset[];
+  crossVenue: CrossVenueCryptoQuote[];
+  sourcesActive: string[];
+  updatedAt: string;
+}
+
+export interface SecEdgarFiling {
+  form: string;
+  filingDate: string;
+  reportDate: string;
+  accessionNumber: string;
+  primaryDocument: string;
+  description: string;
+  url: string;
+  isXBRL: boolean;
+}
+
+export interface SecEdgarResponse {
+  ticker: string;
+  cik: string | null;
+  entityName: string | null;
+  sicDescription: string | null;
+  filings: SecEdgarFiling[];
+  source: 'SEC EDGAR (data.sec.gov)';
+  updatedAt: string;
+  error?: string;
+}
+

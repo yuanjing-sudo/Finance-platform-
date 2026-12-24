@@ -6,6 +6,7 @@ import {
   Briefcase,
   Calendar,
   Code2,
+  Coins,
   Compass,
   LayoutDashboard,
   Loader2,
@@ -21,6 +22,7 @@ import type {
   BacktestResult,
   CatalystEvent,
   DataQualityCheck,
+  LiveStatusSummary,
   MarketIndex,
   MarketRegimeSnapshot,
   NewsArticle,
@@ -42,12 +44,14 @@ import WatchlistsAlertsView from './components/WatchlistsAlertsView';
 import CopilotView from './components/CopilotView';
 import DataQualityView from './components/DataQualityView';
 import ApiDocsView from './components/ApiDocsView';
+import CryptoMarketsView from './components/CryptoMarketsView';
 import GlobalSearchModal from './components/GlobalSearchModal';
 
 type ViewKey =
   | 'dashboard'
   | 'discover'
   | 'setups'
+  | 'crypto'
   | 'catalysts'
   | 'portfolio'
   | 'backtest'
@@ -61,6 +65,7 @@ const NAV_ITEMS: Array<{ id: ViewKey; label: string; icon: typeof LayoutDashboar
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'discover', label: 'Discover', icon: Compass },
   { id: 'setups', label: 'Setups & Early Move', icon: Target },
+  { id: 'crypto', label: 'Crypto Markets', icon: Coins },
   { id: 'catalysts', label: 'Catalysts', icon: Calendar },
   { id: 'portfolio', label: 'Portfolio & Paper', icon: Briefcase },
   { id: 'backtest', label: 'Backtesting', icon: BarChart3 },
@@ -112,6 +117,8 @@ export default function App() {
     timestamp: string;
   } | null>(null);
 
+  const [liveStatus, setLiveStatus] = useState<LiveStatusSummary | null>(null);
+
   const refreshPortfolioAndLists = useCallback(async () => {
     const [pRes, wRes] = await Promise.all([
       fetch('/api/portfolio').then((r) => r.json()),
@@ -121,9 +128,8 @@ export default function App() {
     setWatchlistsData({ watchlists: wRes.watchlists, savedScreens: wRes.savedScreens, alerts: wRes.alerts });
   }, []);
 
-  useEffect(() => {
-    let active = true;
-    Promise.all([
+  const loadAllTerminalData = useCallback(async () => {
+    const [ov, su, cat, pf, wl, bt, dq, ls] = await Promise.all([
       fetch('/api/market/overview').then((r) => r.json()),
       fetch('/api/setups').then((r) => r.json()),
       fetch('/api/catalysts').then((r) => r.json()),
@@ -131,17 +137,21 @@ export default function App() {
       fetch('/api/watchlists').then((r) => r.json()),
       fetch('/api/backtests').then((r) => r.json()),
       fetch('/api/data-quality').then((r) => r.json()),
-    ])
-      .then(([ov, su, cat, pf, wl, bt, dq]) => {
-        if (!active) return;
-        setOverview(ov);
-        setSetupsList(su.items || []);
-        setCatalystsList(cat.catalysts || []);
-        setPortfolioData({ analytics: pf.analytics, orders: pf.orders, journal: pf.journal });
-        setWatchlistsData({ watchlists: wl.watchlists || [], savedScreens: wl.savedScreens || [], alerts: wl.alerts || [] });
-        setBacktests(bt.backtests || []);
-        setQualityData(dq);
-      })
+      fetch('/api/live/status').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    ]);
+    setOverview(ov);
+    setSetupsList(su.items || []);
+    setCatalystsList(cat.catalysts || []);
+    setPortfolioData({ analytics: pf.analytics, orders: pf.orders, journal: pf.journal });
+    setWatchlistsData({ watchlists: wl.watchlists || [], savedScreens: wl.savedScreens || [], alerts: wl.alerts || [] });
+    setBacktests(bt.backtests || []);
+    setQualityData(dq);
+    if (ls) setLiveStatus(ls);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    loadAllTerminalData()
       .catch((err) => {
         if (!active) return;
         setError(err instanceof Error ? err.message : 'Unable to initialize Meridian Terminal.');
@@ -153,7 +163,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [loadAllTerminalData]);
 
   // Global Cmd/Ctrl+K search shortcut
   useEffect(() => {
@@ -228,8 +238,16 @@ export default function App() {
           })}
         </nav>
         <div className="border-t border-slate-800/80 p-3 text-[11px] text-slate-500">
-          <div>Paper trading active</div>
-          <div className="mt-0.5">Ref. snapshot Dec 24, 2026</div>
+          <div className={liveStatus?.mode === 'Live' ? 'text-emerald-400' : liveStatus?.mode === 'Hybrid' ? 'text-sky-300' : 'text-amber-300'}>
+            {liveStatus?.isSyncing
+              ? 'Syncing live feeds...'
+              : liveStatus?.mode === 'Live'
+              ? `Live · ${liveStatus.liveEquitiesCount}/${liveStatus.totalEquitiesCount} EQ`
+              : liveStatus?.mode === 'Hybrid'
+              ? `Hybrid · ${liveStatus.liveEquitiesCount} EQ live`
+              : 'Reference fallback'}
+          </div>
+          <div className="mt-0.5">Yahoo · CoinGecko · EDGAR</div>
         </div>
       </aside>
 
@@ -327,6 +345,7 @@ export default function App() {
                 />
               )}
               {view === 'setups' && <SetupsView items={setupsList} onSelectTicker={openSecurity} />}
+              {view === 'crypto' && <CryptoMarketsView />}
               {view === 'catalysts' && <CatalystsView catalysts={catalystsList} onSelectTicker={openSecurity} />}
               {view === 'security' && (
                 <SecurityDetailView
@@ -369,6 +388,7 @@ export default function App() {
                   checks={qualityData.checks}
                   modelRegistry={qualityData.modelRegistry}
                   timestamp={qualityData.timestamp}
+                  onSynced={loadAllTerminalData}
                 />
               )}
               {view === 'apidocs' && <ApiDocsView />}

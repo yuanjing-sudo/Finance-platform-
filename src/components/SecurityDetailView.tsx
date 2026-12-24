@@ -104,6 +104,11 @@ export default function SecurityDetailView({
   const [orderMsg, setOrderMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [orderLoading, setOrderLoading] = useState(false);
 
+  // Twelve Data cross-venue verification state
+  const [tdQuote, setTdQuote] = useState<{ price: number; exchange: string; pct: number; spreadBps: number | null } | null>(null);
+  const [tdLoading, setTdLoading] = useState(false);
+  const [tdError, setTdError] = useState<string | null>(null);
+
   useEffect(() => {
     let active = true;
     setLoading(true);
@@ -113,6 +118,8 @@ export default function SecurityDetailView({
     setAiError(null);
     setWebError(null);
     setOrderMsg(null);
+    setTdQuote(null);
+    setTdError(null);
     setTab('Overview');
 
     Promise.all([
@@ -241,6 +248,27 @@ export default function SecurityDetailView({
     }
   }
 
+  async function verifyWithTwelveData() {
+    if (!sec) return;
+    setTdLoading(true);
+    setTdError(null);
+    try {
+      const r = await fetch(`/api/live/twelvedata/quote/${encodeURIComponent(sec.ticker)}`);
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || 'Twelve Data lookup failed');
+      setTdQuote({
+        price: j.quote.close,
+        exchange: j.quote.micCode || j.quote.exchange || 'US',
+        pct: j.quote.percentChange,
+        spreadBps: j.spreadBps,
+      });
+    } catch (err) {
+      setTdError(err instanceof Error ? err.message : 'Twelve Data unavailable');
+    } finally {
+      setTdLoading(false);
+    }
+  }
+
   const analogueWins = sec.analogues.filter((a) => a.forwardReturn60d > 0).length;
   const analogueMedian60 =
     [...sec.analogues]
@@ -272,8 +300,8 @@ export default function SecurityDetailView({
               <span className="text-xs text-slate-500">
                 52W: {fmtPrice(sec.week52Low)} – {fmtPrice(sec.week52High)}
               </span>
-              <span className="text-xs text-slate-500">
-                Quality: {sec.dataQuality} · {sec.lastUpdated.slice(0, 10)}
+              <span className={`text-xs ${sec.dataSource.includes('Live') ? 'text-emerald-400' : 'text-slate-500'}`}>
+                {sec.dataSource} · {sec.lastUpdated.slice(0, 10)}
               </span>
             </div>
           </div>
@@ -298,7 +326,15 @@ export default function SecurityDetailView({
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={() => void verifyWithTwelveData()}
+                disabled={tdLoading}
+                className="flex items-center gap-1.5 border border-slate-700 bg-[#0F1522] px-3 py-1.5 text-xs font-medium text-emerald-300 transition-colors hover:border-emerald-500/50 disabled:opacity-50 whitespace-nowrap"
+              >
+                {tdLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                Verify Twelve Data
+              </button>
               <button
                 onClick={() => setReportOpen(true)}
                 className="flex items-center gap-1.5 border border-slate-700 bg-[#0F1522] px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-slate-500 whitespace-nowrap"
@@ -320,6 +356,18 @@ export default function SecurityDetailView({
                 </button>
               )}
             </div>
+            {(tdQuote || tdError) && (
+              <div className="w-full text-right font-mono text-[11px] tabular-nums">
+                {tdQuote ? (
+                  <span className="text-emerald-400">
+                    Twelve Data ({tdQuote.exchange}): {fmtPrice(tdQuote.price)} ({fmtSignedPct(tdQuote.pct, 2)})
+                    {tdQuote.spreadBps != null ? ` · Δ vs Yahoo ${tdQuote.spreadBps.toFixed(1)} bps` : ''}
+                  </span>
+                ) : (
+                  <span className="text-rose-400">{tdError}</span>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </div>

@@ -1,0 +1,172 @@
+import { Router } from 'express';
+import {
+  fetchCryptoChart,
+  fetchLiveCrypto,
+  fetchSecEdgarFilings,
+  getLiveStatusSummary,
+  syncLiveEquitiesAndIndices,
+  syncSingleSecurityLive,
+} from '../data/liveMarketService.ts';
+import {
+  ALL_SECURITY_SEEDS,
+  getSecurityByTicker,
+  invalidateQuantCache,
+} from '../engines/quantEngine.ts';
+import {
+  fetchTwelveDataQuote,
+  fetchTwelveDataQuotesBatch,
+  fetchTwelveDataTimeSeries,
+  fetchTwelveDataUsage,
+  isTwelveDataConfigured,
+} from '../data/twelveDataService.ts';
+
+export const liveRouter = Router();
+
+liveRouter.get('/live/status', (_req, res) => {
+  res.json(getLiveStatusSummary());
+});
+
+liveRouter.post('/live/sync', async (_req, res) => {
+  try {
+    const tickers = ALL_SECURITY_SEEDS.map((s) => s.ticker);
+    const [eqResult] = await Promise.all([
+      syncLiveEquitiesAndIndices(tickers, invalidateQuantCache),
+      fetchLiveCrypto(true),
+    ]);
+    res.json({
+      ok: true,
+      ...eqResult,
+      status: getLiveStatusSummary(),
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Live sync failed' });
+  }
+});
+
+liveRouter.get('/live/crypto', async (req, res) => {
+  try {
+    const force = req.query.refresh === '1';
+    const data = await fetchLiveCrypto(force);
+    res.json(data);
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Failed to load live crypto feeds' });
+  }
+});
+
+liveRouter.get('/live/crypto/:id/chart', async (req, res) => {
+  const id = String(req.params.id || '').trim().toLowerCase();
+  if (!/^[a-z0-9-]{2,40}$/.test(id)) {
+    return res.status(400).json({ error: 'Invalid coin id' });
+  }
+  const daysRaw = Number(req.query.days ?? 30);
+  const days = [7, 30, 90, 180, 365].includes(daysRaw) ? daysRaw : 30;
+  try {
+    const points = await fetchCryptoChart(id, days);
+    res.json({ id, days, source: 'CoinGecko', points });
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Failed to load crypto chart' });
+  }
+});
+
+liveRouter.get('/live/sec/:ticker', async (req, res) => {
+  const tk = String(req.params.ticker || '').trim().toUpperCase();
+  if (!/^[A-Z0-9.-]{1,10}$/.test(tk)) {
+    return res.status(400).json({ error: 'Invalid ticker symbol' });
+  }
+  try {
+    const data = await fetchSecEdgarFilings(tk);
+    res.json(data);
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Failed to load SEC EDGAR filings' });
+  }
+});
+
+liveRouter.get('/live/quote/:ticker', async (req, res) => {
+  const tk = String(req.params.ticker || '').trim().toUpperCase();
+  if (!/^[A-Z0-9.-]{1,10}$/.test(tk)) {
+    return res.status(400).json({ error: 'Invalid ticker symbol' });
+  }
+  try {
+    const ok = await syncSingleSecurityLive(tk, invalidateQuantCache);
+    if (!ok) return res.status(502).json({ error: `Unable to fetch live Yahoo Finance quote for ${tk}` });
+    const sec = getSecurityByTicker(tk);
+    res.json({
+      ticker: tk,
+      source: 'Yahoo Finance (Live Market Data)',
+      price: sec?.price ?? null,
+      changePct: sec?.changePct ?? null,
+      lastUpdated: sec?.lastUpdated ?? new Date().toISOString(),
+    });
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Live quote fetch error' });
+  }
+});
+
+// ---------- Twelve Data Live Provider Routes ----------
+liveRouter.get('/live/twelvedata/usage', async (req, res) => {
+  if (!isTwelveDataConfigured()) {
+    return res.status(503).json({ error: 'TWELVE_DATA_API_KEY is not configured.' });
+  }
+  try {
+    const usage = await fetchTwelveDataUsage(req.query.refresh === '1');
+    res.json(usage);
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Twelve Data usage error' });
+  }
+});
+
+liveRouter.get('/live/twelvedata/quote/:symbol', async (req, res) => {
+  if (!isTwelveDataConfigured()) {
+    return res.status(503).json({ error: 'TWELVE_DATA_API_KEY is not configured.' });
+  }
+  const sym = String(req.params.symbol || '').trim().toUpperCase();
+  if (!/^[A-Z0-9^.=/-]{1,14}$/.test(sym)) {
+    return res.status(400).json({ error: 'Invalid ticker or pair symbol.' });
+  }
+  try {
+    const quote = await fetchTwelveDataQuote(sym, req.query.refresh === '1');
+    if (!quote) return res.status(404).json({ error: `Quote not found on Twelve Data for ${sym}` });
+    const internal = getSecurityByTicker(sym);
+    const spreadBps = internal && internal.price > 0
+      ? Number(((Math.abs(quote.close - internal.price) / internal.price) * 10000).toFixed(1))
+      : null;
+    res.json({ quote, yahooPrice: internal?.price ?? null, spreadBps });
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Twelve Data quote error' });
+  }
+});
+
+liveRouter.get('/live/twelvedata/series/:symbol', async (req, res) => {
+  if (!isTwelveDataConfigured()) {
+    return res.status(503).json({ error: 'TWELVE_DATA_API_KEY is not configured.' });
+  }
+  const sym = String(req.params.symbol || '').trim().toUpperCase();
+  if (!/^[A-Z0-9^.=/-]{1,14}$/.test(sym)) {
+    return res.status(400).json({ error: 'Invalid ticker or pair symbol.' });
+  }
+  const allowedIntervals = new Set(['5min', '15min', '1h', '1day']);
+  const intervalRaw = String(req.query.interval || '1day');
+  const interval = (allowedIntervals.has(intervalRaw) ? intervalRaw : '1day') as '5min' | '15min' | '1h' | '1day';
+  const outputsize = Number(req.query.outputsize ?? 60);
+  try {
+    const bars = await fetchTwelveDataTimeSeries(sym, interval, Number.isFinite(outputsize) ? outputsize : 60);
+    res.json({ symbol: sym, interval, source: 'Twelve Data', bars });
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Twelve Data time series error' });
+  }
+});
+
+liveRouter.post('/live/twelvedata/verify', async (req, res) => {
+  if (!isTwelveDataConfigured()) {
+    return res.status(503).json({ error: 'TWELVE_DATA_API_KEY is not configured.' });
+  }
+  const raw = Array.isArray(req.body?.symbols) ? req.body.symbols : ['SPY', 'QQQ', 'NVDA', 'AVGO', 'MSFT'];
+  const symbols = raw.map((x: unknown) => String(x)).slice(0, 6);
+  try {
+    const quotes = await fetchTwelveDataQuotesBatch(symbols, false);
+    const usage = await fetchTwelveDataUsage(false).catch(() => null);
+    res.json({ quotes, usage, source: 'Twelve Data' });
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Twelve Data verify error' });
+  }
+});

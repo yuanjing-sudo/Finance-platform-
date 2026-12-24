@@ -41,6 +41,16 @@ const API_DOCS: ApiEndpointDoc[] = [
   { method: 'POST', path: '/api/ai/copilot', category: 'AI & Research', description: 'Function-calling Research Copilot with access to live backend quant tools.', params: 'message', responseSummary: 'Copilot response + tool traces' },
   { method: 'POST', path: '/api/ai/daily-brief', category: 'AI & Research', description: 'Generate regime-aware executive market brief grounded in snapshot data.', responseSummary: 'Daily brief payload' },
   { method: 'GET', path: '/api/docs', category: 'Governance', description: 'API contract catalog and normalized institutional relational schema blueprint.', responseSummary: '{ endpoints[], schemaTables[] }' },
+  { method: 'GET', path: '/api/live/status', category: 'Live Feeds', description: 'Real-time health, latency, sync timestamps, and honest licensing status for Yahoo Finance, CoinGecko, Coinbase, Binance, SEC EDGAR, CoinMarketCap, and Bloomberg.', responseSummary: 'LiveStatusSummary' },
+  { method: 'POST', path: '/api/live/sync', category: 'Live Feeds', description: 'Force refresh of live Yahoo Finance equities/indices/sector ETFs and CoinGecko/Coinbase/Binance crypto markets.', responseSummary: '{ ok, equitiesSynced, indicesSynced, status }' },
+  { method: 'GET', path: '/api/live/crypto', category: 'Live Feeds', description: 'Live global crypto dominance, top 25 CoinGecko assets, and Coinbase vs Binance cross-venue spread table.', params: 'refresh=1?', responseSummary: 'LiveCryptoResponse' },
+  { method: 'GET', path: '/api/live/crypto/:id/chart', category: 'Live Feeds', description: 'Live historical CoinGecko price and volume chart series.', params: 'id, days=7|30|90|180|365', responseSummary: '{ id, days, points[] }' },
+  { method: 'GET', path: '/api/live/sec/:ticker', category: 'Live Feeds', description: 'Official live SEC EDGAR filings (10-K, 10-Q, 8-K, DEF 14A, Form 4) with direct sec.gov links.', params: 'ticker', responseSummary: 'SecEdgarResponse' },
+  { method: 'GET', path: '/api/live/quote/:ticker', category: 'Live Feeds', description: 'On-demand live Yahoo Finance quote and 1Y OHLCV refresh for a single ticker.', params: 'ticker', responseSummary: '{ ticker, price, changePct, source }' },
+  { method: 'GET', path: '/api/live/twelvedata/quote/:symbol', category: 'Live Feeds', description: 'Cross-verified live quote from Twelve Data with exchange MIC code and spread vs Yahoo Finance.', params: 'symbol', responseSummary: '{ quote, yahooPrice, spreadBps }' },
+  { method: 'GET', path: '/api/live/twelvedata/series/:symbol', category: 'Live Feeds', description: 'Live intraday or daily OHLCV bars from Twelve Data (cached to conserve plan credits).', params: 'symbol, interval, outputsize', responseSummary: '{ symbol, interval, bars[] }' },
+  { method: 'GET', path: '/api/live/twelvedata/usage', category: 'Live Feeds', description: 'Live Twelve Data API credit usage and plan limits.', responseSummary: 'TwelveDataUsage' },
+  { method: 'POST', path: '/api/live/twelvedata/verify', category: 'Live Feeds', description: 'Batch verify up to 6 core equity/ETF quotes via Twelve Data.', params: 'symbols[]', responseSummary: '{ quotes, usage }' },
 ];
 
 const SCHEMA_TABLES = [
