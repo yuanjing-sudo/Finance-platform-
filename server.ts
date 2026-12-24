@@ -14,6 +14,7 @@ import {
   fetchLiveCrypto,
   getLiveDataSourceLabel,
   getLiveTimestamp,
+  getLiveStatusSummary,
   syncLiveEquitiesAndIndices,
 } from './server/data/liveMarketService.ts';
 import { runEventDrivenBacktest } from './server/engines/backtestEngine.ts';
@@ -37,6 +38,8 @@ import {
 } from './server/engines/quantEngine.ts';
 import { analyticsRouter } from './server/routes/analyticsRoutes.ts';
 import { liveRouter } from './server/routes/liveRoutes.ts';
+import { assessProviderFeedHealth, getFeedHealth } from './server/data/feedHealth.ts';
+import { getProviderResilienceSnapshot } from './server/data/providerResilience.ts';
 import { loadState, placePaperOrder, saveState } from './server/store.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -75,6 +78,36 @@ function getErrStatusAndMessage(err: unknown): { status: number; message: string
 
 app.use('/api', analyticsRouter);
 app.use('/api', liveRouter);
+// ---------- Feed integrity / provider health ----------
+app.get('/api/system/provider-resilience', (_req, res) => {
+  const providers = getProviderResilienceSnapshot();
+  res.json({ providers, checkedAt: new Date().toISOString() });
+});
+
+app.get('/api/system/feed-health', (_req, res) => {
+  const referenceSnapshot = getFeedHealth({
+    sourceLabel: DATA_SOURCE_LABEL,
+    snapshotTimestamp: SNAPSHOT_TIMESTAMP,
+    verifiedSource: false,
+  });
+  const providerFeeds = getLiveStatusSummary().providers.map((provider) =>
+    assessProviderFeedHealth({
+      providerId: provider.id,
+      providerName: provider.name,
+      providerStatus: provider.status,
+      lastSync: provider.lastSync,
+      recordsLoaded: provider.recordsLoaded,
+    })
+  );
+  res.json({
+    referenceSnapshot,
+    providerFeeds,
+    liveProviderCount: providerFeeds.filter((feed) => feed.liveSignalsEligible).length,
+    checkedAt: new Date().toISOString(),
+    policy: 'Fail closed: only provider-specific LIVE feeds with accepted records and fresh timestamps are eligible. The reference snapshot remains simulated.',
+  });
+});
+
 
 // ---------- Market Overview & Regime ----------
 app.get('/api/market/overview', (_req, res) => {
