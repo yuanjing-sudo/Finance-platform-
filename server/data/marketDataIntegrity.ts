@@ -20,6 +20,7 @@ function positiveFiniteNumber(value: unknown): number | null {
 }
 /** Reject malformed prices, symbols and crossed books instead of coercing them to zero. */
 export function normalizeQuoteCandidate(input: QuoteCandidate): NormalizedQuote | null {
+  if (typeof input.symbol !== 'string' || typeof input.source !== 'string') return null;
   const symbol = input.symbol.trim().toUpperCase();
   const source = input.source.trim();
   if (!/^[A-Z0-9.-]{1,15}$/.test(symbol) || source.length === 0) return null;
