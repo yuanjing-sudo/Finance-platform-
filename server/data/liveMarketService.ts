@@ -296,12 +296,14 @@ export function getLiveStatusSummary(): LiveStatusSummary {
   });
 
   const providers = Array.from(providerRegistry.values());
-  const hasLiveEquities = liveEquitiesCount > 0;
-  const hasLiveCrypto = Boolean(cryptoCache);
+  const freshnessWindowMs = 15 * 60 * 1000;
+  const equitySyncAge = lastEquitySync ? Date.now() - Date.parse(lastEquitySync) : Number.POSITIVE_INFINITY;
+  const hasLiveEquities = liveEquitiesCount > 0 && Number.isFinite(equitySyncAge) && equitySyncAge >= 0 && equitySyncAge <= freshnessWindowMs;
+  const hasLiveCrypto = Boolean(cryptoCache && Date.now() - cryptoCache.fetchedAt <= freshnessWindowMs);
   const mode: LiveStatusSummary['mode'] =
     hasLiveEquities && liveEquitiesCount >= Math.floor(totalEquitiesTracked * 0.6)
       ? 'Live'
-      : hasLiveEquities || hasLiveCrypto || td.configured
+      : hasLiveEquities || hasLiveCrypto
       ? 'Hybrid'
       : 'Reference Fallback';
 
@@ -709,7 +711,8 @@ export async function fetchLiveCrypto(force = false): Promise<LiveCryptoResponse
         const j = (await r.json()) as { data?: Record<string, { quote?: { USD?: { price?: number } } }> };
         for (const p of CRYPTO_PAIRS) {
           const val = j.data?.[p.symbol]?.quote?.USD?.price;
-          if (typeof val === 'number') cmcPrices.set(p.symbol, val);
+          const quote = normalizeQuoteCandidate({ symbol: p.symbol, source: 'CoinMarketCap', price: val });
+          if (quote) cmcPrices.set(p.symbol, quote.price);
         }
         sourcesActive.push('CoinMarketCap');
         updateProvider('coinmarketcap', {
