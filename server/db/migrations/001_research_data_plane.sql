@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS market_bars (
   ingested_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   source_record_id TEXT,
   revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0),
+  is_current BOOLEAN NOT NULL DEFAULT TRUE,
   payload_hash CHAR(64) NOT NULL,
   UNIQUE (provider, symbol, interval, bar_time, revision),
   CHECK (high >= GREATEST(open, close, low)),
@@ -25,7 +26,7 @@ CREATE TABLE IF NOT EXISTS market_bars (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS market_bars_current_revision_uq
   ON market_bars(provider, symbol, interval, bar_time)
-  WHERE revision = 1;
+  WHERE is_current;
 CREATE INDEX IF NOT EXISTS market_bars_symbol_time_idx
   ON market_bars(symbol, interval, bar_time DESC);
 CREATE INDEX IF NOT EXISTS market_bars_ingested_idx
@@ -43,6 +44,7 @@ CREATE TABLE IF NOT EXISTS fundamental_observations (
   value NUMERIC(30,10) NOT NULL,
   unit VARCHAR(24) NOT NULL,
   revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0),
+  is_current BOOLEAN NOT NULL DEFAULT TRUE,
   payload_hash CHAR(64) NOT NULL,
   UNIQUE (ticker, metric, period_end, source, revision)
 );
