@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import { getFeedHealth } from '../server/data/feedHealth.ts';
+const now = Date.parse('2026-12-24T15:00:00.000Z');
+const simulated = getFeedHealth({ sourceLabel: 'Reference Market Snapshot (Simulated Feed)', snapshotTimestamp: '2026-12-24T14:59:00.000Z', now });
+assert.equal(simulated.status, 'SIMULATED'); assert.equal(simulated.liveSignalsEligible, false);
+const live = getFeedHealth({ sourceLabel: 'Example Exchange WebSocket', snapshotTimestamp: '2026-12-24T14:59:00.000Z', now });
+assert.equal(live.status, 'LIVE'); assert.equal(live.liveSignalsEligible, true);
+const stale = getFeedHealth({ sourceLabel: 'Example Exchange REST', snapshotTimestamp: '2026-12-24T14:00:00.000Z', now });
+assert.equal(stale.status, 'STALE'); assert.equal(stale.liveSignalsEligible, false);
+const unknown = getFeedHealth({ sourceLabel: 'Example Provider', snapshotTimestamp: 'not-a-date', now });
+assert.equal(unknown.status, 'UNKNOWN'); assert.equal(unknown.liveSignalsEligible, false);
+console.log('✓ Feed health tests passed (simulated, live, stale and unknown states).');
