@@ -1,0 +1,63 @@
+# Meridian Terminal — Platform Architecture
+
+## Product objective
+Build one coherent institutional-style research terminal. Research, market data, quantitative models and portfolio analytics must share validated, timestamped data contracts. The current implementation is a research/demo environment; it is not a production broker or an investment recommendation service.
+
+## Non-negotiable engineering principles
+1. **Truthful data labels:** every market datum carries provider, instrument, currency, observation time, ingestion time and live/simulated status where available.
+2. **Fail closed:** stale, missing, simulated, unverified or malformed data cannot silently become a live research signal.
+3. **Point-in-time correctness:** historical research and backtests must use information available at the simulated decision time; no survivorship or look-ahead leakage.
+4. **Explainability:** scores expose components, inputs, timestamps, assumptions and reasons for penalties.
+5. **Reproducibility:** persist model version, configuration, dataset version and run identifier for every backtest or generated research report.
+6. **Separation of concerns:** provider adapters, normalized domain models, quantitative services, AI orchestration, API routes and UI remain independently testable.
+7. **Research before execution:** any future paper workflow must have explicit sizing, buying-power checks, idempotency, order-state tracking and auditable events.
+8. **Security by default:** secrets remain server-side; validate inputs, rate-limit expensive operations, redact logs and never expose provider credentials to the browser.
+
+## Current architecture
+- **Web application:** React/TypeScript terminal; server state fetched through typed API contracts.
+- **API layer:** Express routes, request validation and structured errors.
+- **Market data:** Yahoo Finance, CoinGecko, Coinbase, Binance and optional licensed/keyed providers; normalization and provider-health checks.
+- **Quant services:** factor research, technical features, setup ranking, event studies and portfolio analytics.
+- **AI research:** Gemini-backed research workflows; source-grounding and citation quality require further hardening.
+- **Persistence:** current JSON state store is a prototype and is not a transactional production database.
+
+## Data integrity contract
+- Provider configuration is not evidence of a successful feed.
+- A provider is LIVE only when it reports a successful sync, has accepted records and the sync is within the freshness threshold.
+- A future-dated, invalid, empty or stale timestamp fails closed.
+- Quote prices must be finite and positive; symbols are normalized; crossed bid/ask books are rejected.
+- Cross-venue dispersion is descriptive only and must not be represented as an executable arbitrage opportunity.
+- The static reference snapshot remains SIMULATED even when independent live providers are available.
+
+## Delivery sequence
+### Phase 1 — Integrity and foundations
+- Surface feed health and simulated/live status through the API.
+- Define normalized market-data contracts and provider interfaces.
+- Add automated tests for freshness, provenance and fail-closed behavior.
+
+### Phase 2 — Reliable data plane
+- Add durable time-series storage for accepted quotes and OHLCV.
+- Handle retries, rate limits, gaps, duplicate events and provider-specific clocks.
+- Add historical point-in-time fundamentals and source provenance.
+
+### Phase 3 — Quant research
+- Audit every feature for look-ahead leakage and survivorship bias.
+- Add walk-forward and out-of-sample evaluation, realistic costs, delisted securities and benchmark comparisons.
+- Calibrate ranking scores and report uncertainty rather than presenting scores as probabilities.
+
+### Phase 4 — Research intelligence
+- Ground AI reports in retrieved filings, transcripts and timestamped market records.
+- Store citations, source snapshots, model versions and prompt versions.
+- Separate extracted facts, model interpretations and unresolved questions.
+
+### Phase 5 — Portfolio and paper workflows
+- Move JSON state to a transactional database with migrations.
+- Implement a ledger, idempotent paper-order submission and reconciliation.
+- Add exposure limits, kill switches, audit logs and deterministic tests.
+
+### Phase 6 — Production readiness
+- Authentication/authorization, secrets management, backups, observability and incident playbooks.
+- Load/security testing, deployment automation and rollback procedures.
+
+## Known limitations
+The static market snapshot and generated historical bars are simulated reference data. Live public-provider endpoints are opportunistic integrations, not institutional-grade consolidated feeds. The current server has in-memory caches and JSON persistence; it does not yet provide durable market-data history, guaranteed uptime, exchange-grade sequencing or production execution controls.
