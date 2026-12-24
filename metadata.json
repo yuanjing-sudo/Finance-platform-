@@ -1,0 +1,6 @@
+{
+  "name": "Meridian Terminal",
+  "description": "Institutional-grade AI investing, setup-detection, quantitative research, portfolio intelligence, and paper-trading platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
