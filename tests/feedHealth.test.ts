@@ -70,6 +70,13 @@ const degraded = assessProviderFeedHealth({
 assert.equal(degraded.status, 'DEGRADED');
 assert.equal(degraded.liveSignalsEligible, false);
 
+const notIntegrated = assessProviderFeedHealth({
+  providerId: 'finnhub', providerName: 'Finnhub / Polygon / FRED', providerStatus: 'Not Integrated',
+  lastSync: fresh, recordsLoaded: 12, now,
+});
+assert.equal(notIntegrated.status, 'UNAVAILABLE');
+assert.equal(notIntegrated.liveSignalsEligible, false);
+
 const staleProvider = assessProviderFeedHealth({
   providerId: 'binance', providerName: 'Binance', providerStatus: 'Live',
   lastSync: '2026-12-24T14:00:00.000Z', recordsLoaded: 7, now,
