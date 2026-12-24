@@ -812,7 +812,7 @@ export interface ApiEndpointDoc {
   responseSummary: string;
 }
 
-export type ProviderState = 'Live' | 'Degraded' | 'Key Required' | 'Commercial License' | 'Unreachable' | 'Syncing';
+export type ProviderState = 'Live' | 'Degraded' | 'Key Required' | 'Commercial License' | 'Unreachable' | 'Syncing' | 'Not Integrated';
 
 export interface LiveProviderStatus {
   id: string;
