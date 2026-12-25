@@ -27,6 +27,7 @@ export interface PITCatalystEvent {
 }
 export interface UniverseMembership {
   symbol: string; permanentId: string; validFrom: string; validTo: string|null;
+  publishedAt: string; ingestedAt: string; supersededAt: string|null; sourceVendor: string; sourceRecordId: string;
   sector: string; exchange: string; securityType: 'COMMON_STOCK'|'ADR'|'ETF';
   delistedAt: string|null; finalSettlementPrice: number|null;
 }
@@ -112,7 +113,7 @@ export function backtestCompositeSetupSelection(input:CompositeBacktestInput){
   const bySymbol=new Map(input.securities.map(s=>[s.symbol.toUpperCase(),s]));
   if(bySymbol.size!==input.securities.length)throw new Error('Security histories must have unique symbols.');
   const memberBySymbol=new Map<string,UniverseMembership[]>();
-  for(const m of input.universe){const k=m.symbol.toUpperCase();if(!bySymbol.has(k)||!m.permanentId||!m.sector||!m.exchange||!Number.isFinite(time(m.validFrom))||(m.validTo&&time(m.validTo)<=time(m.validFrom))||(m.delistedAt&&m.finalSettlementPrice!==null&&(!finite(m.finalSettlementPrice)||m.finalSettlementPrice<=0)))throw new Error('Invalid point-in-time universe membership record.');memberBySymbol.set(k,[...(memberBySymbol.get(k)??[]),m]);}
+  for(const m of input.universe){const k=m.symbol.toUpperCase();if(!bySymbol.has(k)||!m.permanentId||!m.sector||!m.exchange||!m.sourceVendor?.trim()||!m.sourceRecordId?.trim()||![m.validFrom,m.publishedAt,m.ingestedAt].every(x=>Number.isFinite(time(x)))||(m.supersededAt&&!Number.isFinite(time(m.supersededAt)))||(m.validTo&&time(m.validTo)<=time(m.validFrom))||(m.supersededAt&&time(m.supersededAt)<=Math.max(time(m.publishedAt),time(m.ingestedAt)))||(m.delistedAt&&(!finite(m.finalSettlementPrice??NaN)||!(m.finalSettlementPrice!>0))))throw new Error('Invalid point-in-time universe membership record.');memberBySymbol.set(k,[...(memberBySymbol.get(k)??[]),m]);}
   if(input.universe.length<5)throw new Error('Universe membership archive must include at least five securities, including delisted names where applicable.');
   for(const [symbol,s] of bySymbol){
     assertChronological(s.bars,symbol+' price history');
@@ -123,9 +124,19 @@ export function backtestCompositeSetupSelection(input:CompositeBacktestInput){
     if(s.priceAdjustment!=='SPLIT_AND_DISTRIBUTION_ADJUSTED')throw new Error(symbol+' price history must be verified split-and-distribution-adjusted for total-return research.');
     if(!(memberBySymbol.get(symbol)?.length))throw new Error('Missing point-in-time universe membership for '+symbol+'.');
   }
-  for(const [symbol,records] of memberBySymbol){records.sort((a,b)=>time(a.validFrom)-time(b.validFrom));for(let i=1;i<records.length;i++)if(time(records[i].validFrom)<time(records[i-1].validTo??'9999-12-31'))throw new Error('Overlapping universe membership intervals for '+symbol+'.');}
+  const validateMembershipOverlap=(records:UniverseMembership[],label:string)=>{
+    for(let i=0;i<records.length;i++)for(let j=i+1;j<records.length;j++){
+      const a=records[i],b=records[j];
+      const effectiveStart=Math.max(time(a.validFrom),time(b.validFrom));
+      const effectiveEnd=Math.min(time(a.validTo??'9999-12-31'),time(b.validTo??'9999-12-31'));
+      const knownStart=Math.max(time(a.publishedAt),time(a.ingestedAt),time(b.publishedAt),time(b.ingestedAt));
+      const knownEnd=Math.min(time(a.supersededAt??'9999-12-31'),time(b.supersededAt??'9999-12-31'));
+      if(effectiveStart<effectiveEnd&&knownStart<knownEnd)throw new Error('Overlapping bitemporal universe membership intervals for '+label+'.');
+    }
+  };
+  for(const [symbol,records] of memberBySymbol)validateMembershipOverlap(records,symbol);
   const byPermanentId=new Map<string,UniverseMembership[]>();for(const m of input.universe)byPermanentId.set(m.permanentId,[...(byPermanentId.get(m.permanentId)??[]),m]);
-  for(const [permanentId,records] of byPermanentId){records.sort((a,b)=>time(a.validFrom)-time(b.validFrom));for(let i=1;i<records.length;i++)if(time(records[i].validFrom)<time(records[i-1].validTo??'9999-12-31'))throw new Error('Overlapping ticker membership intervals for permanent security '+permanentId+'.');}
+  for(const [permanentId,records] of byPermanentId)validateMembershipOverlap(records,'permanent security '+permanentId);
   for(const records of memberBySymbol.values())for(const m of records)if(m.delistedAt&&(!finite(m.finalSettlementPrice??NaN)||!(m.finalSettlementPrice!>0)))throw new Error('Delisted membership requires an explicit positive final settlement price.');
   const friction=(cost+slippage)/10000;
   let cash=initial;const holdings=new Map<string,Holding>();const nav:number[]=[],dailyReturns:number[]=[],rebalanceLog:any[]=[],equityCurve:Array<{time:string;nav:number;cash:number;invested:number}>=[];
@@ -134,7 +145,7 @@ export function backtestCompositeSetupSelection(input:CompositeBacktestInput){
   const coverageRows:Array<{date:string;eligible:number;active:number}> = [];
   let pending:{signalDate:string;selected:Array<{symbol:string;score:number;confidence:number;status:string;sector:string;provenance:Record<string,string>}>;eligible:number}|null=null;
   const settlementAt=(symbol:string,date:string)=>{
-    const m=(memberBySymbol.get(symbol)??[]).find(x=>x.delistedAt&&time(x.delistedAt)<=time(date)&&x.finalSettlementPrice!==null);
+    const m=(memberBySymbol.get(symbol)??[]).find(x=>x.delistedAt&&time(x.delistedAt)<=time(date)&&time(x.publishedAt)<=time(date)&&time(x.ingestedAt)<=time(date)&&(!x.supersededAt||time(x.supersededAt)>time(date))&&x.finalSettlementPrice!==null);
     return m?.finalSettlementPrice??null;
   };
   const executionPrice=(symbol:string,i:number)=>{
@@ -150,7 +161,7 @@ export function backtestCompositeSetupSelection(input:CompositeBacktestInput){
     const scored:Array<{symbol:string;score:number;confidence:number;status:string;sector:string;provenance:Record<string,string>}>=[];
     for(const [symbol,s] of bySymbol){
       const memberships=memberBySymbol.get(symbol)??[];
-      const member=memberships.find(m=>time(m.validFrom)<=time(date)&&(!m.validTo||time(date)<time(m.validTo)));
+      const member=memberships.find(m=>time(m.validFrom)<=time(date)&&(!m.validTo||time(date)<time(m.validTo))&&time(m.publishedAt)<=time(date)&&time(m.ingestedAt)<=time(date)&&(!m.supersededAt||time(m.supersededAt)>time(date)));
       if(!member||member.delistedAt&&time(member.delistedAt)<=time(date))continue;
       const f=asOfFundamentals(s,date,member.permanentId);if(!f)continue;
       const history=s.bars.slice(0,i+1),benchmarkHistory=benchmark.slice(0,i+1),sector=s.sectorBars?.slice(0,i+1);
@@ -171,7 +182,7 @@ export function backtestCompositeSetupSelection(input:CompositeBacktestInput){
         provenance:{...f.provenance,catalyst:s.catalysts.filter(x=>x.permanentId===member.permanentId&&time(x.availableAt)<=time(date)&&time(x.publishedAt)<=time(date)&&time(x.ingestedAt)<=time(date)).map(x=>x.sourceVendor+':'+x.sourceRecordId).join(',')||'none',price:s.sourceVendor+':'+s.sourceDatasetId,universe:member.permanentId}});
     }
     scored.sort((a,b)=>b.score-a.score||a.symbol.localeCompare(b.symbol));
-    const activeCount=input.universe.filter(m=>time(m.validFrom)<=time(date)&&(!m.validTo||time(date)<time(m.validTo))).length;
+    const activeCount=input.universe.filter(m=>time(m.validFrom)<=time(date)&&(!m.validTo||time(date)<time(m.validTo))&&time(m.publishedAt)<=time(date)&&time(m.ingestedAt)<=time(date)&&(!m.supersededAt||time(m.supersededAt)>time(date))).length;
     coverageRows.push({date,eligible:scored.length,active:activeCount});
     for(let r=0;r<scored.length;r++)allScoreRows.push({time:date,symbol:scored[r].symbol,score:scored[r].score,confidence:scored[r].confidence,rank:r+1,researchStatus:scored[r].status,featureProvenance:scored[r].provenance});
     const selected:Array<typeof scored[number]>=[];
@@ -250,7 +261,7 @@ export function backtestCompositeSetupSelection(input:CompositeBacktestInput){
   const correlation=strategyVol>0&&benchmarkVol>0?covariance/(strategyVol*benchmarkVol):null;
   const benchmarkTotalReturnPct=(benchmark[end].close/benchmark[start].close-1)*100;
   return {methodology:{model:'100-point composite Setup Spotting',selection:'Point-in-time cross-sectional rank; highest eligible scores selected at each rebalance.',execution:'Signal after close; existing holdings liquidated and new holdings entered at next session open.',weighting:'Equal weight subject to maximumPositionWeight; residual capital remains in cash.',costs:{transactionCostBpsPerSide:cost,slippageBpsPerSide:slippage,chargedOnBothSides:true},rebalanceEveryBars:rebalance,topN,minimumSetupScore:minScore,maximumPositionWeight:maxWeight,maximumSectorWeight:maxSectorWeight,
-      riskRewardProxy:'Upside distance to prior 60-session high (or 2 ATR when above it) divided by 1.5 ATR downside; included only as a disclosed technical proxy.',pointInTimeJoin:'Fundamental, valuation, estimate revision, guidance and catalyst records are eligible only when publishedAt, availableAt and ingestedAt are all no later than the signal timestamp.',universe:'Membership is evaluated using validFrom/validTo intervals; permanent IDs preserve identity across ticker changes; delisted securities must remain in the supplied membership archive.'},
+      riskRewardProxy:'Upside distance to prior 60-session high (or 2 ATR when above it) divided by 1.5 ATR downside; included only as a disclosed technical proxy.',pointInTimeJoin:'Fundamental, valuation, estimate revision, guidance and catalyst records are eligible only when publishedAt, availableAt and ingestedAt are all no later than the signal timestamp.',universe:'Membership is bitemporal: effective validFrom/validTo and knowledge publishedAt/ingestedAt/supersededAt intervals are both evaluated; permanent IDs preserve identity across ticker changes.'},
     data:{benchmarkObservations:benchmark.length,securities:bySymbol.size,universeMembershipRecords:input.universe.length,periodStart:benchmark[start].time,periodEnd:benchmark[end].time,
       allPriceHistoriesAligned:true,allPriceHistoriesAdjusted:true,pointInTimeFundamentalCoveragePct:mean(scoreDistribution.map(x=>x.coveragePct)),coverageNote:'Coverage is the average proportion of point-in-time active universe members with eligible fundamental and valuation records at rebalance dates.'},
     performance:{initialCapital:initial,finalNAV:finalNav,totalReturnPct:(finalNav/initial-1)*100,dailyMetrics:summarizeReturns(dailyReturns),
