@@ -23,7 +23,7 @@ const securities=Array.from({length:6},(_,k)=>{
   earningsRevisions:[{...provenance,estimateChangePct:4,horizon:'NTM' as const}],
   guidanceEvents:[{...provenance,guidance:'RAISED' as const,evidence:'Test guidance update.'}],
   catalysts:[{...provenance,eventDate:times[250],importance:'MEDIUM' as const,status:'CONFIRMED' as const,evidence:'Test dated event.'}],
-  avgDollarVolume20d:25_000_000,priceAdjustment:'SPLIT_AND_DISTRIBUTION_ADJUSTED' as const,
+  priceAdjustment:'SPLIT_AND_DISTRIBUTION_ADJUSTED' as const,
   sourceVendor:'TEST_VENDOR',sourceDatasetId:'TEST_DAILY_V1',
  };
 });
