@@ -109,7 +109,7 @@ function regimeBreakdown(trades:Trade[],iterations:number,seed:number,annualPeri
 export function validateStockSelectionMethods(input:StockSelectionValidationInput){
   validateBars(input.bars,'Security history');validateBars(input.benchmarkBars,'Benchmark history');
   if(input.bars.length!==input.benchmarkBars.length||input.bars.some((b,i)=>b.time!==input.benchmarkBars[i].time))throw new Error('Security and benchmark histories must have exactly aligned daily timestamps.');
-  const n=input.bars.length,initial=input.initialTrainingBars??252,test=input.testBars??63,step=input.stepBars??test,maxHold=input.maximumHoldingBars??20,minTrades=input.minimumTrainingTrades??8;
+  const n=input.bars.length,benchmarkCloses=input.benchmarkBars.map(b=>b.close),initial=input.initialTrainingBars??252,test=input.testBars??63,step=input.stepBars??test,maxHold=input.maximumHoldingBars??20,minTrades=input.minimumTrainingTrades??8;
   const cost=input.transactionCostBpsPerSide??5,slippage=input.slippageBpsPerSide??5,iterations=input.bootstrapIterations??1000,seed=input.seed??20261225,annual=input.annualPeriods??252;
   if(!Number.isInteger(initial)||initial<180||!Number.isInteger(test)||test<30||test>252||!Number.isInteger(step)||step<20||step>252||!Number.isInteger(maxHold)||maxHold<5||maxHold>60||!Number.isInteger(minTrades)||minTrades<3||minTrades>100||![cost,slippage].every(x=>Number.isFinite(x)&&x>=0&&x<=200)||!Number.isInteger(iterations)||iterations<100||iterations>5000||!Number.isInteger(seed)||!Number.isInteger(annual)||annual<1||annual>366)throw new Error('Invalid walk-forward configuration or cost assumptions.');
   const maxConfigured=20;if(maxHold<maxConfigured)throw new Error('maximumHoldingBars must be at least 20 because the parameter search evaluates 20-bar holds.');
@@ -120,8 +120,8 @@ export function validateStockSelectionMethods(input:StockSelectionValidationInpu
     const trainEnd=testStart-maxHold-1,testEnd=Math.min(n,testStart+test);fold++;
     for(const method of METHODS){
       try{
-        const selected=selectParameters(method,input.bars,input.benchmarkBars,60,trainEnd,minTrades,cost,slippage);
-        const testSignals=signals(method,input.bars,input.benchmarkBars,testStart,Math.max(testStart,testEnd-maxHold-1),selected.parameters.threshold);
+        const selected=selectParameters(method,input.bars,benchmarkCloses,60,trainEnd,minTrades,cost,slippage);
+        const testSignals=signals(method,input.bars,benchmarkCloses,testStart,Math.max(testStart,testEnd-maxHold-1),selected.parameters.threshold);
         const testTrades=execute(method,testSignals,input.bars,selected.parameters.holdingBars,cost,slippage,testEnd);
         allTrades[method].push(...testTrades);
         foldResults[method].push({fold,testStart:input.bars[testStart].time,testEnd:input.bars[testEnd-1].time,
