@@ -329,7 +329,7 @@ export const pitFundamentals = pgTable(
     tickerKnowledgeIdx: index('pit_fundamentals_ticker_kd_idx').on(table.ticker, table.knowledgeDate),
     permanentAvailableIdx: index('pit_fundamentals_permanent_available_idx').on(table.permanentId, table.availableAt),
     periodRevisionUq: uniqueIndex('pit_fundamentals_period_rev_uq').on(
-      table.ticker,
+      table.permanentId,
       table.fiscalPeriod,
       table.revisionNumber,
     ),
