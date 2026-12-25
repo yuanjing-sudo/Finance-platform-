@@ -805,7 +805,7 @@ export interface StructuredResearchReport {
 }
 
 export interface ApiEndpointDoc {
-  method: 'GET' | 'POST' | 'DELETE';
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE';
   path: string;
   category: string;
   description: string;
