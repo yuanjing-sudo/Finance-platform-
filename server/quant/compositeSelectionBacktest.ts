@@ -1,27 +1,27 @@
 import { analyzeStockSelection, type SelectionBar, type SelectionFundamentals } from './stockSelection.ts';
 
 export interface PITFundamentalRecord {
-  availableAt: string; publishedAt: string; ingestedAt: string; fiscalPeriod: string; revision: number;
+  permanentId: string; availableAt: string; publishedAt: string; ingestedAt: string; fiscalPeriod: string; revision: number;
   revenueGrowthYoY: number; revenueAccelerationPp: number; epsGrowthYoY: number;
   grossMarginPct: number; operatingMarginPct: number; operatingMarginChangePp: number; fcfMarginPct: number;
   dilutionRisk: 'LOW'|'MODERATE'|'HIGH'; sourceVendor: string; sourceRecordId: string;
 }
 export interface PITValuationRecord {
-  availableAt: string; publishedAt: string; ingestedAt: string;
+  permanentId: string; availableAt: string; publishedAt: string; ingestedAt: string;
   evToSales: number|null; forwardPE: number|null; peg: number|null;
   sourceVendor: string; sourceRecordId: string;
 }
 export interface PITEarningsRevision {
-  availableAt: string; publishedAt: string; ingestedAt: string;
+  permanentId: string; availableAt: string; publishedAt: string; ingestedAt: string;
   estimateChangePct: number; horizon: 'FY1'|'FY2'|'NTM'; sourceVendor: string; sourceRecordId: string;
 }
 export interface PITGuidanceEvent {
-  availableAt: string; publishedAt: string; ingestedAt: string;
+  permanentId: string; availableAt: string; publishedAt: string; ingestedAt: string;
   guidance: 'RAISED'|'MAINTAINED'|'LOWERED'|'MIXED'; evidence: string;
   sourceVendor: string; sourceRecordId: string;
 }
 export interface PITCatalystEvent {
-  availableAt: string; publishedAt: string; ingestedAt: string; eventDate: string;
+  permanentId: string; availableAt: string; publishedAt: string; ingestedAt: string; eventDate: string;
   importance: 'HIGH'|'MEDIUM'|'LOW'; status: 'SCHEDULED'|'CONFIRMED'|'CANCELLED';
   evidence: string; sourceVendor: string; sourceRecordId: string;
 }
@@ -58,22 +58,22 @@ function assertChronological(bars:SelectionBar[],name:string,min=61){
     if(i&&time(b.time)<=time(bars[i-1].time))throw new Error(name+' must be strictly chronological.');
   }
 }
-function latestAsOf<T extends {availableAt:string;publishedAt:string;ingestedAt:string;sourceVendor:string;sourceRecordId:string}>(rows:T[],asOf:string):T|undefined{
-  return rows.filter(x=>time(x.availableAt)<=time(asOf)&&time(x.publishedAt)<=time(asOf)&&time(x.ingestedAt)<=time(asOf))
+function latestAsOf<T extends {permanentId:string;availableAt:string;publishedAt:string;ingestedAt:string;sourceVendor:string;sourceRecordId:string}>(rows:T[],asOf:string,permanentId:string):T|undefined{
+  return rows.filter(x=>x.permanentId===permanentId&&time(x.availableAt)<=time(asOf)&&time(x.publishedAt)<=time(asOf)&&time(x.ingestedAt)<=time(asOf))
     .sort((a,b)=>time(b.availableAt)-time(a.availableAt)||time(b.ingestedAt)-time(a.ingestedAt))[0];
 }
-function validateArchive<T extends {availableAt:string;publishedAt:string;ingestedAt:string;sourceVendor:string;sourceRecordId:string}>(rows:T[],label:string){
+function validateArchive<T extends {permanentId:string;availableAt:string;publishedAt:string;ingestedAt:string;sourceVendor:string;sourceRecordId:string}>(rows:T[],label:string){
   if(rows.length>20000)throw new Error(label+' archive exceeds 20,000 records.');
   for(const r of rows){
-    if(![r.availableAt,r.publishedAt,r.ingestedAt].every(x=>Number.isFinite(time(x)))||time(r.availableAt)<time(r.publishedAt)||!r.sourceVendor.trim()||!r.sourceRecordId.trim())throw new Error(label+' record has invalid timestamps or missing provenance.');
+    if(!r.permanentId.trim()||![r.availableAt,r.publishedAt,r.ingestedAt].every(x=>Number.isFinite(time(x)))||time(r.availableAt)<time(r.publishedAt)||!r.sourceVendor.trim()||!r.sourceRecordId.trim())throw new Error(label+' record has invalid timestamps or missing provenance.');
   }
 }
-function asOfFundamentals(s:PITSecurityHistory,asOf:string):{fundamentals:SelectionFundamentals;provenance:Record<string,string>}|null{
-  const f=latestAsOf(s.fundamentals,asOf),v=latestAsOf(s.valuations,asOf);
+function asOfFundamentals(s:PITSecurityHistory,asOf:string,permanentId:string):{fundamentals:SelectionFundamentals;provenance:Record<string,string>}|null{
+  const f=latestAsOf(s.fundamentals,asOf,permanentId),v=latestAsOf(s.valuations,asOf,permanentId);
   if(!f||!v)return null;
-  const revisions=s.earningsRevisions.filter(x=>time(x.availableAt)<=time(asOf)&&time(x.publishedAt)<=time(asOf)&&time(x.ingestedAt)<=time(asOf)&&time(x.availableAt)>=time(asOf)-30*86400000&&x.horizon==='NTM');
+  const revisions=s.earningsRevisions.filter(x=>time(x.availableAt)<=time(asOf)&&time(x.publishedAt)<=time(asOf)&&x.permanentId===permanentId&&time(x.ingestedAt)<=time(asOf)&&time(x.availableAt)>=time(asOf)-30*86400000&&x.horizon==='NTM');
   const revision=mean(revisions.map(x=>x.estimateChangePct));
-  const g=latestAsOf(s.guidanceEvents,asOf);
+  const g=latestAsOf(s.guidanceEvents,asOf,permanentId);
   return {fundamentals:{revenueGrowthYoY:f.revenueGrowthYoY,revenueAccelerationPp:f.revenueAccelerationPp,
     epsGrowthYoY:f.epsGrowthYoY,grossMarginPct:f.grossMarginPct,operatingMarginPct:f.operatingMarginPct,
     operatingMarginChangePp:f.operatingMarginChangePp,fcfMarginPct:f.fcfMarginPct,
@@ -83,8 +83,8 @@ function asOfFundamentals(s:PITSecurityHistory,asOf:string):{fundamentals:Select
       earningsRevisions:revisions.map(x=>x.sourceVendor+':'+x.sourceRecordId).join(',')||'none',
       guidance:g?g.sourceVendor+':'+g.sourceRecordId:'none'}};
 }
-function catalystAsOf(rows:PITCatalystEvent[],asOf:string){
-  const candidates=rows.filter(x=>x.status!=='CANCELLED'&&time(x.availableAt)<=time(asOf)&&time(x.publishedAt)<=time(asOf)&&time(x.ingestedAt)<=time(asOf)&&time(x.eventDate)>=time(asOf)&&time(x.eventDate)<=time(asOf)+365*86400000)
+function catalystAsOf(rows:PITCatalystEvent[],asOf:string,permanentId:string){
+  const candidates=rows.filter(x=>x.permanentId===permanentId&&x.status!=='CANCELLED'&&time(x.availableAt)<=time(asOf)&&time(x.publishedAt)<=time(asOf)&&time(x.ingestedAt)<=time(asOf)&&time(x.eventDate)>=time(asOf)&&time(x.eventDate)<=time(asOf)+365*86400000)
     .sort((a,b)=>time(a.eventDate)-time(b.eventDate));
   const c=candidates[0];return c?{daysAway:Math.ceil((time(c.eventDate)-time(asOf))/86400000),importance:c.importance,evidence:c.evidence}:undefined;
 }
@@ -149,16 +149,16 @@ export function backtestCompositeSetupSelection(input:CompositeBacktestInput){
       const memberships=memberBySymbol.get(symbol)??[];
       const member=memberships.find(m=>time(m.validFrom)<=time(date)&&(!m.validTo||time(date)<time(m.validTo)));
       if(!member||member.delistedAt&&time(member.delistedAt)<=time(date))continue;
-      const f=asOfFundamentals(s,date);if(!f)continue;
+      const f=asOfFundamentals(s,date,member.permanentId);if(!f)continue;
       const history=s.bars.slice(0,i+1),benchmarkHistory=benchmark.slice(0,i+1),sector=s.sectorBars?.slice(0,i+1);
       if(history.length<61)continue;
-      const recentCatalyst=catalystAsOf(s.catalysts,date);
+      const recentCatalyst=catalystAsOf(s.catalysts,date,member.permanentId);
       const regimeScore=pct(benchmark[i].close,benchmark[Math.max(0,i-50)].close)>0?65:35;
       const result=analyzeStockSelection({symbol,bars:history,benchmarkBars:benchmarkHistory,sectorBars:sector,
         fundamentals:f.fundamentals,avgDollarVolume20d:s.avgDollarVolume20d,catalyst:recentCatalyst,
         marketRegimeScore:regimeScore,dataQuality:{pointInTimeFundamentals:true,corporateActionAdjustedBars:true,source:s.sourceVendor,asOf:date}});
       scored.push({symbol,score:result.setupSpotting.score,confidence:result.setupSpotting.confidence,status:result.setupSpotting.researchStatus,sector:member.sector,
-        provenance:{...f.provenance,price:s.sourceVendor+':'+s.sourceDatasetId,universe:member.permanentId}});
+        provenance:{...f.provenance,catalyst:s.catalysts.filter(x=>x.permanentId===member.permanentId&&time(x.availableAt)<=time(date)&&time(x.publishedAt)<=time(date)&&time(x.ingestedAt)<=time(date)).map(x=>x.sourceVendor+':'+x.sourceRecordId).join(',')||'none',price:s.sourceVendor+':'+s.sourceDatasetId,universe:member.permanentId}});
     }
     scored.sort((a,b)=>b.score-a.score||a.symbol.localeCompare(b.symbol));
     for(let r=0;r<scored.length;r++)allScoreRows.push({time:date,symbol:scored[r].symbol,score:scored[r].score,confidence:scored[r].confidence,rank:r+1,researchStatus:scored[r].status,featureProvenance:scored[r].provenance});
