@@ -83,3 +83,12 @@ Cloud Scheduler may be used instead of GitHub Actions if you prefer a Google Clo
 6. Confirm Cloud Scheduler is enabled and its latest execution succeeded. CI passing alone does not send email or create a Cloud Scheduler job.
 
 The default email schedule is a deployment setting, not an in-process timer: this avoids duplicate jobs when Cloud Run scales to multiple instances.
+
+
+## Point-in-time quantitative research archive
+
+After applying the weekly-email migration, apply `sql/migrations/0002_pit_research_archive.sql` using the same controlled SQL migration identity. This creates the historical universe, valuation, estimate-revision, guidance, catalyst and versioned research-price archives, and adds availability / ingestion / permanent-ID fields to point-in-time fundamentals.
+
+Existing fundamental rows are assigned `LEGACY:<ticker>` identifiers during migration. These are compatibility placeholders, not verified permanent identifiers. Reconcile them with the licensed data vendor's security master before using them in historical ticker-change or delisted-security studies. New archive ingestion must populate vendor record IDs and publication, availability and ingestion timestamps; do not default those timestamps to the current time during a historical backfill.
+
+The composite backtest API currently accepts a bounded caller-supplied archive payload. The SQL schema is ready for server-side ingestion and query integration, but this PR does not claim that vendor archives have been populated or that the API already loads a production historical universe from PostgreSQL.
