@@ -1,0 +1,271 @@
+import 'dotenv/config';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import { lt } from 'drizzle-orm';
+import { db, pool } from '../src/db/index.ts';
+import { rateLimits } from '../src/db/schema.ts';
+import {
+  cancelPaperOrderPg,
+  cleanupTestTenant,
+  createIsolatedTestTenant,
+  getTenantPortfolioState,
+  listAuditLogs,
+  placePaperOrderPg,
+} from '../src/db/repository.ts';
+import { checkDbRateLimit } from '../src/db/rateLimiter.ts';
+import {
+  choleskyDecompose,
+  computeCorrelatedMonteCarlo,
+  computeSecurityFactorHac,
+  runHacFactorRegression,
+} from '../server/engines/factorEconometricsEngine.ts';
+import {
+  ensurePitReferenceSeeded,
+  queryCorporateActions,
+  queryDelistedSecurities,
+  queryPitFundamentals,
+} from '../server/data/pitDataService.ts';
+import { getSecurityByTicker } from '../server/engines/quantEngine.ts';
+
+async function main() {
+  const runTag = crypto.randomBytes(4).toString('hex');
+  const tenantA = `ten-test-a-${runTag}`;
+  const tenantB = `ten-test-b-${runTag}`;
+  const userA = `usr-test-a-${runTag}`;
+  const userB = `usr-test-b-${runTag}`;
+
+  console.log(`\n[DB Integration Tests] Run tag: ${runTag}`);
+
+  try {
+    // 1. Verify migrated schema against real Cloud SQL PostgreSQL
+    const tableRes = await pool.query<{ table_name: string }>(
+      `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name;`,
+    );
+    const tables = new Set(tableRes.rows.map((r) => r.table_name));
+    const expected = [
+      'alerts',
+      'audit_logs',
+      'backtests',
+      'corporate_actions',
+      'delisted_securities',
+      'orders',
+      'pit_fundamentals',
+      'portfolios',
+      'positions',
+      'rate_limits',
+      'saved_screens',
+      'tenants',
+      'trade_journal',
+      'users',
+      'watchlists',
+    ];
+    for (const t of expected) {
+      assert.ok(tables.has(t), `Missing migrated table: ${t}`);
+    }
+    console.log(`✓ Migration check passed (${expected.length} tables verified on real PostgreSQL).`);
+
+    // 2. Provision two isolated tenants with known cash & shares
+    const nvda = getSecurityByTicker('NVDA');
+    assert.ok(nvda && nvda.price > 0, 'NVDA seed must exist');
+    const unitPrice = nvda.price;
+
+    // Give Tenant A enough cash for strictly 2 orders of 10 shares (cash = 2.4 * 10 * price)
+    const buyQty = 10;
+    const initialCashA = Number((buyQty * unitPrice * 2.4).toFixed(2));
+    await createIsolatedTestTenant({
+      tenantId: tenantA,
+      userId: userA,
+      email: `a-${runTag}@example.test`,
+      displayName: 'Test Desk A',
+      initialCash: initialCashA,
+      positionsOverride: [
+        { id: 'pos-nvda', ticker: 'NVDA', shares: 100, avgEntry: unitPrice * 0.9, stopLevel: unitPrice * 0.8, strategyTag: 'Test' },
+      ],
+    });
+    await createIsolatedTestTenant({
+      tenantId: tenantB,
+      userId: userB,
+      email: `b-${runTag}@example.test`,
+      displayName: 'Test Desk B',
+      initialCash: 50000,
+      positionsOverride: [
+        { id: 'pos-msft', ticker: 'MSFT', shares: 10, avgEntry: 400, stopLevel: 380, strategyTag: 'Test' },
+      ],
+    });
+
+    // 3. Concurrent BUY race condition test (5 simultaneous buys, cash only covers 2!)
+    const buyAttempts = Array.from({ length: 5 }, (_, idx) =>
+      placePaperOrderPg({
+        tenantId: tenantA,
+        userId: userA,
+        userEmail: `a-${runTag}@example.test`,
+        userRole: 'trader',
+        ticker: 'NVDA',
+        side: 'BUY',
+        orderType: 'MARKET',
+        quantity: buyQty,
+        notes: `Concurrent buy #${idx}`,
+      }),
+    );
+    const buyResults = await Promise.allSettled(buyAttempts);
+    const buyOk = buyResults.filter((r) => r.status === 'fulfilled');
+    const buyFail = buyResults.filter((r) => r.status === 'rejected');
+    assert.equal(buyOk.length, 2, `Expected strictly 2 concurrent buys to fill, got ${buyOk.length}`);
+    assert.equal(buyFail.length, 3, `Expected 3 concurrent buys to be rejected for cash, got ${buyFail.length}`);
+
+    const afterBuys = await getTenantPortfolioState(tenantA);
+    assert.ok(afterBuys.cash >= 0, `Cash must NEVER go negative (got ${afterBuys.cash})`);
+    const nvdaPosAfterBuy = afterBuys.positions.find((p) => p.ticker === 'NVDA');
+    assert.equal(nvdaPosAfterBuy?.shares, 120, 'Expected 100 + 20 = 120 NVDA shares after 2 concurrent fills');
+    console.log('✓ Concurrent BUY row-lock protection passed (2/5 filled, 3 rejected, cash >= 0).');
+
+    // 4. Concurrent SELL race condition test (5 simultaneous sells of 65 shares, only 120 available -> strictly 1 succeeds!)
+    const sellAttempts = Array.from({ length: 5 }, (_, idx) =>
+      placePaperOrderPg({
+        tenantId: tenantA,
+        userId: userA,
+        userEmail: `a-${runTag}@example.test`,
+        userRole: 'trader',
+        ticker: 'NVDA',
+        side: 'SELL',
+        orderType: 'MARKET',
+        quantity: 65,
+        notes: `Concurrent sell #${idx}`,
+      }),
+    );
+    const sellResults = await Promise.allSettled(sellAttempts);
+    const sellOk = sellResults.filter((r) => r.status === 'fulfilled');
+    assert.equal(sellOk.length, 1, `Expected strictly 1 concurrent sell of 65 out of 120 shares to fill, got ${sellOk.length}`);
+
+    const afterSells = await getTenantPortfolioState(tenantA);
+    const nvdaPosAfterSell = afterSells.positions.find((p) => p.ticker === 'NVDA');
+    assert.equal(nvdaPosAfterSell?.shares, 55, 'Expected 120 - 65 = 55 shares remaining');
+    console.log('✓ Concurrent SELL row-lock protection passed (1/5 filled, 4 rejected, shares = 55).');
+
+    // 5. Strict tenant isolation test
+    const openOrdA = await placePaperOrderPg({
+      tenantId: tenantA,
+      userId: userA,
+      userEmail: `a-${runTag}@example.test`,
+      userRole: 'trader',
+      ticker: 'NVDA',
+      side: 'BUY',
+      orderType: 'LIMIT',
+      limitPrice: 1.0, // stays OPEN
+      quantity: 1,
+    });
+    assert.equal(openOrdA.order.status, 'OPEN');
+
+    const stateB = await getTenantPortfolioState(tenantB);
+    assert.ok(!stateB.orders.some((o) => o.id === openOrdA.order.id), 'Tenant B must NOT see Tenant A orders');
+
+    let crossCancelRejected = false;
+    try {
+      await cancelPaperOrderPg({
+        tenantId: tenantB,
+        orderId: openOrdA.order.id,
+        userId: userB,
+        userEmail: `b-${runTag}@example.test`,
+        userRole: 'trader',
+      });
+    } catch {
+      crossCancelRejected = true;
+    }
+    assert.ok(crossCancelRejected, 'Tenant B must NOT be able to cancel Tenant A open order');
+    console.log('✓ Tenant isolation verified (cross-tenant read & cancel blocked).');
+
+    // 6. Audit trail verification
+    const auditA = await listAuditLogs({ tenantId: tenantA, includeAllTenants: false, limit: 20 });
+    assert.ok(auditA.length >= 4, `Expected >= 4 audit entries for Tenant A, got ${auditA.length}`);
+    assert.ok(auditA.every((a) => a.tenantId === tenantA), 'Audit query leaked another tenant');
+    console.log(`✓ Transactional audit trail verified (${auditA.length} isolated events for Tenant A).`);
+
+    // 7. Distributed PostgreSQL rate limiter concurrency burst test
+    const bucket = `test-rl-${runTag}`;
+    const rlHits = await Promise.all(
+      Array.from({ length: 8 }, () => checkDbRateLimit(bucket, 5, 60)),
+    );
+    const allowedCount = rlHits.filter((h) => h.allowed).length;
+    const blockedCount = rlHits.filter((h) => !h.allowed).length;
+    assert.equal(allowedCount, 5, `Expected strictly 5 allowed under concurrent burst, got ${allowedCount}`);
+    assert.equal(blockedCount, 3, `Expected strictly 3 blocked under concurrent burst, got ${blockedCount}`);
+    await db.delete(rateLimits).where(lt(rateLimits.expiresAt, new Date(Date.now() + 120_000)));
+    console.log('✓ Distributed PostgreSQL rate limiter passed concurrent burst (5 allowed / 3 blocked).');
+
+    // 8. Newey-West HAC econometrics check
+    const hacNvda = computeSecurityFactorHac('NVDA');
+    assert.ok(hacNvda && hacNvda.observations > 50, 'HAC regression needs > 50 observations');
+    assert.ok(hacNvda.coefficients.every((c) => Number.isFinite(c.seHac) && c.seHac > 0), 'HAC SE must be positive finite');
+
+    // Synthetic autocorrelated residual series: HAC SE should strictly exceed OLS SE
+    const n = 240;
+    const xSeries: number[] = [];
+    const eSeries: number[] = [];
+    let ePrev = 0;
+    for (let i = 0; i < n; i++) {
+      xSeries.push(Math.sin(i * 0.17) + Math.cos(i * 0.05));
+      ePrev = 0.78 * ePrev + Math.sin(i * 0.43) * 0.4;
+      eSeries.push(ePrev);
+    }
+    const synRes = runHacFactorRegression(
+      xSeries.map((x, i) => 0.01 + 1.2 * x + eSeries[i]),
+      xSeries.map((x) => [1, x]),
+      [
+        { factor: 'ALPHA', label: 'Alpha' },
+        { factor: 'X', label: 'X' },
+      ],
+      6,
+    );
+    assert.ok(
+      synRes.coefficients[1].seHac > synRes.coefficients[1].seOls,
+      `Expected HAC SE (${synRes.coefficients[1].seHac}) > OLS SE (${synRes.coefficients[1].seOls}) under positive autocorrelation`,
+    );
+    console.log(
+      `✓ Newey-West HAC verified (NVDA DW=${hacNvda.durbinWatson}, synthetic HAC/OLS SE ratio=${synRes.coefficients[1].seInflationRatio}x).`,
+    );
+
+    // 9. Cholesky decomposition & multivariate correlated Monte Carlo verification
+    const testCov = [
+      [0.04, 0.025],
+      [0.025, 0.09],
+    ];
+    const { L } = choleskyDecompose(testCov);
+    const recon01 = L[0][0] * L[1][0] + L[0][1] * L[1][1];
+    assert.ok(Math.abs(recon01 - 0.025) < 1e-8, `Cholesky L*L^T mismatch: ${recon01}`);
+
+    const mc = computeCorrelatedMonteCarlo(afterSells.cash, afterSells.positions, { horizonDays: 42, paths: 800 });
+    assert.ok(mc.fanSeries.length >= 10, 'Correlated MC must produce fan checkpoints');
+    assert.ok(mc.correlated.var95Pct >= 0 && Number.isFinite(mc.correlated.cvar95Pct), 'VaR/CVaR must be valid');
+    console.log(
+      `✓ Cholesky multivariate MC verified (Correlated VaR95=${mc.correlated.var95Pct}%, Independent VaR95=${mc.independentBaseline.var95Pct}%, tail penalty=${mc.correlationTailPenaltyPct} pts).`,
+    );
+
+    // 10. PIT fundamentals look-ahead guard, corporate actions & delisted archive
+    await ensurePitReferenceSeeded(true);
+    const preRestate = await queryPitFundamentals({ ticker: 'NVDA', asOfDate: '2025-07-01' });
+    const postRestate = await queryPitFundamentals({ ticker: 'NVDA', asOfDate: '2025-10-01' });
+    const q1Pre = preRestate.rows.find((r) => r.fiscalPeriod === 'FY2026 Q1');
+    const q1Post = postRestate.rows.find((r) => r.fiscalPeriod === 'FY2026 Q1');
+    assert.equal(q1Pre?.revisionNumber, 1, 'As-of 2025-07-01 must return initial rev 1 (no look-ahead)');
+    assert.equal(q1Post?.revisionNumber, 2, 'As-of 2025-10-01 must return restated rev 2');
+
+    const delisted = await queryDelistedSecurities();
+    assert.ok(delisted.some((d) => d.ticker === 'SIVB'), 'Delisted archive must include SIVB');
+    const actions = await queryCorporateActions('NVDA');
+    assert.ok(actions.length > 0, 'Corporate actions ledger must return NVDA split history');
+    console.log(
+      `✓ PIT look-ahead guard, corporate actions (${actions.length} NVDA rows) & delisted archive (${delisted.length} tickers) verified.`,
+    );
+
+    console.log('\nALL REAL POSTGRESQL INTEGRATION & CONCURRENCY TESTS PASSED.\n');
+  } finally {
+    await cleanupTestTenant(tenantA).catch(() => {});
+    await cleanupTestTenant(tenantB).catch(() => {});
+    await pool.end();
+  }
+}
+
+main().catch((err) => {
+  console.error('Integration test failed:', err);
+  process.exit(1);
+});

@@ -28,6 +28,8 @@ import InteractiveChart from './InteractiveChart';
 import OptionsChainPanel from './OptionsChainPanel';
 import FilingsAndOwnershipPanel from './FilingsAndOwnershipPanel';
 import VolumeProfilePanel from './VolumeProfilePanel';
+import FactorHacPanel from './FactorHacPanel';
+import { authFetch } from '../lib/firebase';
 import ResearchReportModal from './ResearchReportModal';
 import { fmtCap, fmtPrice, fmtSignedPct, fmtUsd, pctColor, scoreBarColor, scoreColor } from '../lib/format';
 
@@ -219,7 +221,7 @@ export default function SecurityDetailView({
     setOrderMsg(null);
     try {
       const qty = Number(orderQty);
-      const res = await fetch('/api/orders', {
+      const res = await authFetch('/api/orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -613,7 +615,12 @@ export default function SecurityDetailView({
       )}
 
       {/* TAB: Volume Profile */}
-      {tab === 'Volume Profile' && <VolumeProfilePanel ticker={sec.ticker} />}
+      {tab === 'Volume Profile' && (
+        <div className="space-y-6">
+          <FactorHacPanel ticker={sec.ticker} />
+          <VolumeProfilePanel ticker={sec.ticker} />
+        </div>
+      )}
 
       {/* TAB: Options */}
       {tab === 'Options' && <OptionsChainPanel ticker={sec.ticker} />}

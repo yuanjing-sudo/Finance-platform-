@@ -7,7 +7,8 @@ import type {
 import { RAW_CATALYSTS, RAW_NEWS, SECTOR_ROTATION } from '../data/marketData.ts';
 import { computePortfolioAnalytics } from './portfolioEngine.ts';
 import { getMarketRegime, getSecurityByTicker, getSecurityUniverse } from './quantEngine.ts';
-import { loadState } from '../store.ts';
+import { getPublicReferencePortfolio } from '../store.ts';
+import { getTenantPortfolioState } from '../../src/db/repository.ts';
 
 function getClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -370,7 +371,11 @@ const copilotTools = [
   },
 ];
 
-async function executeCopilotTool(name: string, args: Record<string, unknown>): Promise<unknown> {
+async function executeCopilotTool(
+  name: string,
+  args: Record<string, unknown>,
+  tenantId?: string,
+): Promise<unknown> {
   const universe = getSecurityUniverse();
   if (name === 'getTopSetups') {
     const limit = Number(args.limit) || 6;
@@ -417,7 +422,9 @@ async function executeCopilotTool(name: string, args: Record<string, unknown>): 
     };
   }
   if (name === 'getPortfolioRisk') {
-    const s = loadState();
+    const s = tenantId
+      ? await getTenantPortfolioState(tenantId).catch(() => getPublicReferencePortfolio())
+      : getPublicReferencePortfolio();
     return computePortfolioAnalytics(s.cash, s.positions, s.journal);
   }
   if (name === 'getUpcomingCatalysts') {
@@ -430,7 +437,7 @@ async function executeCopilotTool(name: string, args: Record<string, unknown>): 
   return { error: `Unknown tool: ${name}` };
 }
 
-export async function runCopilotQuery(message: string): Promise<{
+export async function runCopilotQuery(message: string, tenantId?: string): Promise<{
   answer: string;
   toolTrace: Array<{ name: string; args: Record<string, unknown>; summary: string }>;
   generatedAt: string;
@@ -464,7 +471,7 @@ Use clear markdown tables or concise bullet lists. Frame all forward views proba
   const resultSteps = await Promise.all(
     calls.map(async (call) => {
       const args = (call.arguments ?? {}) as Record<string, unknown>;
-      const output = await executeCopilotTool(call.name, args);
+      const output = await executeCopilotTool(call.name, args, tenantId);
       const summary = Array.isArray(output)
         ? `Returned ${output.length} records`
         : typeof output === 'object' && output !== null
@@ -496,7 +503,7 @@ Use clear markdown tables or concise bullet lists. Frame all forward views proba
 }
 
 // ---------- Automated Daily Market Brief ----------
-export async function generateDailyMarketBrief(): Promise<{
+export async function generateDailyMarketBrief(tenantId?: string): Promise<{
   market: string;
   why: string;
   sectors: string;
@@ -509,7 +516,9 @@ export async function generateDailyMarketBrief(): Promise<{
   const ai = getClient();
   const regime = getMarketRegime();
   const topSetups = getSecurityUniverse().slice(0, 5);
-  const s = loadState();
+  const s = tenantId
+    ? await getTenantPortfolioState(tenantId).catch(() => getPublicReferencePortfolio())
+    : getPublicReferencePortfolio();
   const port = computePortfolioAnalytics(s.cash, s.positions, s.journal);
 
   const payload = {

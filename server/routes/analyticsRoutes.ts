@@ -5,7 +5,9 @@ import { buildFilingsAndOwnership, buildOptionsChain } from '../engines/optionsA
 import { buildStructuredResearchReport } from '../engines/researchReportEngine.ts';
 import { computePortfolioStress } from '../engines/riskStressEngine.ts';
 import { buildTechnicalDeepDive } from '../engines/technicalLibrary.ts';
-import { loadState } from '../store.ts';
+import { getTenantPortfolioState } from '../../src/db/repository.ts';
+import { optionalAuth, requireAuth, type AuthRequest } from '../../src/middleware/auth.ts';
+import { getPublicReferencePortfolio } from '../store.ts';
 
 export const analyticsRouter = Router();
 
@@ -18,19 +20,27 @@ const API_DOCS: ApiEndpointDoc[] = [
   { method: 'GET', path: '/api/securities/:ticker/options', category: 'Derivatives & Filings', description: 'Black-Scholes options surface across 4 expirations with Greeks, IV smile, skew, Max Pain, and net dealer GEX.', params: 'ticker', responseSummary: 'OptionsChainResponse' },
   { method: 'GET', path: '/api/securities/:ticker/filings', category: 'Derivatives & Filings', description: 'SEC filings digest (10-Q/10-K/8-K/DEF 14A), segment mix, 13F institutional holders, Form 4 insiders, and 8Q earnings.', params: 'ticker', responseSummary: 'FilingsAndOwnershipResponse' },
   { method: 'GET', path: '/api/securities/:ticker/technicals', category: 'Quant & Discovery', description: '22-bin Volume Profile (POC/VAH/VAL), Volatility Cone, Classic/Fib pivots, ADX, CMF, OBV, Ichimoku, Keltner squeeze, and upside/downside beta.', params: 'ticker', responseSummary: 'TechnicalDeepDive' },
+  { method: 'GET', path: '/api/analytics/factors/:ticker', category: 'Econometrics & PIT', description: 'Multi-factor OLS regression with Newey-West HAC (Bartlett kernel) and White HC0 robust standard errors, Durbin-Watson, and residual diagnostics.', params: 'ticker', responseSummary: 'HacFactorRegressionResult' },
+  { method: 'GET', path: '/api/portfolio/correlated-mc', category: 'Econometrics & PIT', description: 'Authenticated multivariate correlated-asset GBM Monte Carlo (Cholesky decomposition) vs independent baseline.', params: 'horizonDays?, paths?', responseSummary: 'CorrelatedMonteCarloResult' },
+  { method: 'GET', path: '/api/pit/overview', category: 'Econometrics & PIT', description: 'Point-in-time restated fundamentals, corporate actions, delisted survivorship archive, and licensed vendor status.', params: 'asOfDate?', responseSummary: 'PitOverview' },
+  { method: 'GET', path: '/api/pit/universe', category: 'Econometrics & PIT', description: 'Equity universe toggle with optional inclusion of delisted/bankrupt/acquired securities.', params: 'includeDelisted=true|false', responseSummary: '{ total, items[] }' },
+  { method: 'GET', path: '/api/pit/corporate-actions/:ticker', category: 'Econometrics & PIT', description: 'Splits, dividends, spinoffs, mergers, and delistings with live Yahoo Finance event sync (?sync=1).', params: 'ticker, sync=1?', responseSummary: '{ actions[], source }' },
+  { method: 'GET', path: '/api/auth/me', category: 'Auth & Governance', description: 'Verified Firebase session mapped to PostgreSQL tenant ID and RBAC role.', responseSummary: '{ user }' },
+  { method: 'GET', path: '/api/audit', category: 'Auth & Governance', description: 'Append-only PostgreSQL audit trail scoped strictly to tenant (or global for admin with ?scope=all).', params: 'scope?, limit?', responseSummary: '{ logs[] }' },
+  { method: 'GET', path: '/api/admin/users', category: 'Auth & Governance', description: 'Admin-only roster of provisioned users and RBAC roles.', responseSummary: '{ users[] }' },
   { method: 'GET', path: '/api/catalysts', category: 'Catalysts & News', description: 'Chronological catalyst calendar and deduplicated multi-source news clusters across the full universe.', responseSummary: '{ catalysts[], news[] }' },
-  { method: 'GET', path: '/api/portfolio', category: 'Portfolio & Risk', description: 'Live simulated portfolio analytics, open/filled paper orders, and trade journal stats.', responseSummary: '{ analytics, orders[], journal[] }' },
+  { method: 'GET', path: '/api/portfolio', category: 'Portfolio & Risk', description: 'Authenticated tenant-isolated PostgreSQL portfolio analytics, orders, and trade journal.', responseSummary: '{ analytics, orders[], journal[] }' },
   { method: 'GET', path: '/api/portfolio/risk', category: 'Portfolio & Risk', description: 'Beta, volatility, HHI, hidden concentration alerts, correlation matrix, and catalyst window exposure.', responseSummary: 'Risk snapshot' },
   { method: 'GET', path: '/api/portfolio/stress', category: 'Portfolio & Risk', description: 'Parametric VaR/CVaR (95/99), ADV liquidity schedule, 5 macro stress tests, and 1,000-path GBM Monte Carlo fan.', responseSummary: 'PortfolioStressResponse' },
-  { method: 'POST', path: '/api/orders', category: 'Portfolio & Risk', description: 'Submit validated simulated paper MARKET, LIMIT, or STOP order.', params: 'ticker, side, orderType, quantity', responseSummary: '{ order, analytics }' },
-  { method: 'DELETE', path: '/api/orders/:id', category: 'Portfolio & Risk', description: 'Cancel an OPEN simulated paper order.', params: 'id', responseSummary: '{ order }' },
-  { method: 'GET', path: '/api/watchlists', category: 'Workflows', description: 'Retrieve watchlists, saved screens, and alert rules.', responseSummary: '{ watchlists[], savedScreens[], alerts[] }' },
+  { method: 'POST', path: '/api/orders', category: 'Portfolio & Risk', description: 'Concurrency-safe PostgreSQL row-locked paper order execution (admin/trader role required).', params: 'ticker, side, orderType, quantity', responseSummary: '{ order, analytics }' },
+  { method: 'DELETE', path: '/api/orders/:id', category: 'Portfolio & Risk', description: 'Cancel an OPEN simulated paper order (admin/trader role required).', params: 'id', responseSummary: '{ order }' },
+  { method: 'GET', path: '/api/watchlists', category: 'Workflows', description: 'Retrieve tenant watchlists, saved screens, and alert rules from PostgreSQL.', responseSummary: '{ watchlists[], savedScreens[], alerts[] }' },
   { method: 'POST', path: '/api/watchlists', category: 'Workflows', description: 'Create a custom watchlist.', params: 'name, description?', responseSummary: 'Watchlist' },
   { method: 'POST', path: '/api/watchlists/:id/toggle', category: 'Workflows', description: 'Toggle ticker membership or update thesis note inside a watchlist.', params: 'id, ticker, note?', responseSummary: 'Watchlist' },
   { method: 'POST', path: '/api/screens', category: 'Workflows', description: 'Persist a custom multi-category Discover filter preset.', params: 'name, filters', responseSummary: 'SavedScreen' },
   { method: 'POST', path: '/api/alerts', category: 'Workflows', description: 'Create a Setup, Volume, Price, Catalyst, or Risk alert rule.', params: 'ticker, type, threshold, conditionText', responseSummary: 'AlertRule' },
   { method: 'DELETE', path: '/api/alerts/:id', category: 'Workflows', description: 'Delete an alert rule.', params: 'id', responseSummary: '{ ok: true }' },
-  { method: 'GET', path: '/api/backtests', category: 'Backtesting', description: 'List stored event-driven backtest runs with in-sample / out-of-sample stats.', responseSummary: '{ backtests[] }' },
+  { method: 'GET', path: '/api/backtests', category: 'Backtesting', description: 'List stored tenant event-driven backtest runs with in-sample / out-of-sample stats.', responseSummary: '{ backtests[] }' },
   { method: 'POST', path: '/api/backtests', category: 'Backtesting', description: 'Execute look-ahead-free backtest with transaction costs, slippage, stop-before-target ordering, and overfit diagnostics.', params: 'BacktestRequest', responseSummary: 'BacktestResult' },
   { method: 'GET', path: '/api/backtests/:id', category: 'Backtesting', description: 'Retrieve single backtest run and trade ledger.', params: 'id', responseSummary: 'BacktestResult' },
   { method: 'GET', path: '/api/data-quality', category: 'Governance', description: 'Dataset integrity checks, deduplication stats, and active model registry metadata.', responseSummary: '{ checks[], modelRegistry[] }' },
@@ -54,36 +64,21 @@ const API_DOCS: ApiEndpointDoc[] = [
 ];
 
 const SCHEMA_TABLES = [
-  { table: 'users', domain: 'Identity', primaryKey: 'user_id', notes: 'Accounts, preferences, risk profile' },
-  { table: 'accounts', domain: 'Identity', primaryKey: 'account_id', notes: 'Paper & brokerage account bindings' },
-  { table: 'securities', domain: 'Reference', primaryKey: 'ticker', notes: 'Symbol master, sector, industry, cap tier, peers' },
-  { table: 'prices', domain: 'Market Data', primaryKey: '(ticker, ts)', notes: 'Real-time / snapshot quotes & spreads' },
-  { table: 'bars', domain: 'Market Data', primaryKey: '(ticker, time)', notes: 'Split-adjusted OHLCV + VWAP series (210d)' },
-  { table: 'fundamentals', domain: 'Fundamentals', primaryKey: '(ticker, period)', notes: 'Growth, margins, ROIC, valuation ratios' },
-  { table: 'financial_statements', domain: 'Fundamentals', primaryKey: '(ticker, form, period)', notes: 'Normalized income, balance sheet, cash flow' },
-  { table: 'earnings', domain: 'Fundamentals', primaryKey: '(ticker, quarter)', notes: '8Q EPS/Revenue estimates, actuals, surprises' },
-  { table: 'analyst_estimates', domain: 'Fundamentals', primaryKey: '(ticker, horizon)', notes: 'Consensus targets and B/H/S distribution' },
-  { table: 'analyst_revisions', domain: 'Fundamentals', primaryKey: 'revision_id', notes: '30d/90d EPS and revenue estimate momentum' },
-  { table: 'news', domain: 'Events', primaryKey: 'cluster_id', notes: 'Deduplicated headlines, novelty, sentiment' },
-  { table: 'news_entities', domain: 'Events', primaryKey: '(cluster_id, ticker)', notes: 'Many-to-many ticker entity links' },
-  { table: 'catalysts', domain: 'Events', primaryKey: 'catalyst_id', notes: 'Dated corporate, clinical, regulatory & macro events' },
-  { table: 'insider_transactions', domain: 'Structure', primaryKey: 'tx_id', notes: 'Form 4 buys, sales, 10b5-1, conviction tags' },
-  { table: 'institutional_holdings', domain: 'Structure', primaryKey: '(ticker, holder_id)', notes: '13F holdings, style cohort, QoQ deltas' },
-  { table: 'short_interest', domain: 'Structure', primaryKey: '(ticker, settlement_date)', notes: 'Short % float, DTC, borrow utilization' },
-  { table: 'options', domain: 'Derivatives', primaryKey: '(ticker, exp, strike, type)', notes: 'IV surface, Greeks, OI, Max Pain, dealer GEX' },
-  { table: 'technical_features', domain: 'Quant', primaryKey: '(ticker, date)', notes: 'Volume profile, volatility cone, pivots, ADX, CMF' },
-  { table: 'quant_signals', domain: 'Quant', primaryKey: '(ticker, signal_name)', notes: '13 bounded modular signals (-100 to +100)' },
-  { table: 'model_predictions', domain: 'Quant', primaryKey: '(ticker, model_ver)', notes: 'Setup Score, Early Move, confidence & penalties' },
-  { table: 'portfolios', domain: 'Execution', primaryKey: 'portfolio_id', notes: 'Cash, NAV, beta, HHI, VaR/CVaR, stress metrics' },
-  { table: 'positions', domain: 'Execution', primaryKey: 'position_id', notes: 'Open lots, stops, risk share, strategy tags' },
-  { table: 'orders', domain: 'Execution', primaryKey: 'order_id', notes: 'MARKET/LIMIT/STOP paper order state machine' },
-  { table: 'trades', domain: 'Execution', primaryKey: 'trade_id', notes: 'Closed journal entries & realized attribution' },
-  { table: 'watchlists', domain: 'Workflow', primaryKey: 'watchlist_id', notes: 'Named lists with per-ticker thesis annotations' },
-  { table: 'alerts', domain: 'Workflow', primaryKey: 'alert_id', notes: 'Rule definitions & trigger status history' },
-  { table: 'backtests', domain: 'Research', primaryKey: 'backtest_id', notes: 'IS/OOS equity curves, trades & integrity audits' },
-  { table: 'strategies', domain: 'Research', primaryKey: 'strategy_id', notes: 'Saved Discover filter presets & factor weights' },
-  { table: 'research_reports', domain: 'AI Layer', primaryKey: 'report_id', notes: '11-section memos & multi-agent JSON outputs' },
-  { table: 'ai_conversations', domain: 'AI Layer', primaryKey: 'session_id', notes: 'Copilot turns and backend tool execution traces' },
+  { table: 'tenants', domain: 'Multi-Tenant Identity', primaryKey: 'id', notes: 'Isolated workspaces / desks (live PostgreSQL)' },
+  { table: 'users', domain: 'Multi-Tenant Identity', primaryKey: 'id (Firebase UID)', notes: 'RBAC roles: admin, trader, analyst, viewer (live PostgreSQL)' },
+  { table: 'audit_logs', domain: 'Governance', primaryKey: 'id (serial)', notes: 'Immutable transactional audit trail (live PostgreSQL)' },
+  { table: 'rate_limits', domain: 'Governance', primaryKey: '(bucket_key, window_start)', notes: 'Distributed sliding/fixed-window rate limiter (live PostgreSQL)' },
+  { table: 'pit_fundamentals', domain: 'Point-in-Time Data', primaryKey: 'id', notes: 'Filing/knowledge-dated statements & restatements (live PostgreSQL)' },
+  { table: 'corporate_actions', domain: 'Point-in-Time Data', primaryKey: 'id', notes: 'Splits, dividends, spinoffs, mergers & delistings (live PostgreSQL)' },
+  { table: 'delisted_securities', domain: 'Survivorship Control', primaryKey: 'ticker', notes: 'Bankrupt, acquired & merged tickers (live PostgreSQL)' },
+  { table: 'portfolios', domain: 'Execution', primaryKey: 'id', notes: 'Cash, version lock, tenant-isolated NAV (live PostgreSQL)' },
+  { table: 'positions', domain: 'Execution', primaryKey: 'id', notes: 'Open lots, stops & strategy tags (live PostgreSQL)' },
+  { table: 'orders', domain: 'Execution', primaryKey: 'id', notes: 'Row-locked MARKET/LIMIT/STOP order state machine (live PostgreSQL)' },
+  { table: 'trade_journal', domain: 'Execution', primaryKey: 'id', notes: 'Closed trade attribution & realized P&L (live PostgreSQL)' },
+  { table: 'watchlists', domain: 'Workflow', primaryKey: 'id', notes: 'Tenant watchlists with thesis annotations (live PostgreSQL)' },
+  { table: 'saved_screens', domain: 'Workflow', primaryKey: 'id', notes: 'Persisted Discover filter presets (live PostgreSQL)' },
+  { table: 'alerts', domain: 'Workflow', primaryKey: 'id', notes: 'Rule definitions & trigger status history (live PostgreSQL)' },
+  { table: 'backtests', domain: 'Research', primaryKey: 'id', notes: 'IS/OOS equity curves & trade ledgers (live PostgreSQL)' },
 ];
 
 analyticsRouter.get('/securities/:ticker/options', (req, res) => {
@@ -104,9 +99,19 @@ analyticsRouter.get('/securities/:ticker/technicals', (req, res) => {
   res.json(data);
 });
 
-analyticsRouter.get('/portfolio/stress', (_req, res) => {
-  const s = loadState();
-  res.json(computePortfolioStress(s.cash, s.positions, s.journal));
+analyticsRouter.get('/portfolio/stress', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const s = await getTenantPortfolioState(req.auth!.tenantId);
+    res.json(computePortfolioStress(s.cash, s.positions, s.journal));
+  } catch (err) {
+    console.error('Portfolio stress error:', err instanceof Error ? err.message : 'unknown');
+    res.status(500).json({ error: 'Unable to compute portfolio stress tests.' });
+  }
+});
+
+analyticsRouter.get('/analytics/reference-stress', optionalAuth, (_req, res) => {
+  const ref = getPublicReferencePortfolio();
+  res.json(computePortfolioStress(ref.cash, ref.positions, ref.journal));
 });
 
 const reportSchema = z.object({

@@ -6,7 +6,7 @@ import { buildFilingsAndOwnership, buildOptionsChain } from '../server/engines/o
 import { buildTechnicalDeepDive } from '../server/engines/technicalLibrary.ts';
 import { computePortfolioStress } from '../server/engines/riskStressEngine.ts';
 import { buildStructuredResearchReport } from '../server/engines/researchReportEngine.ts';
-import { loadState } from '../server/store.ts';
+import { getPublicReferencePortfolio } from '../server/store.ts';
 
 function runTests() {
   console.log('Running Meridian Terminal Quant & Integrity Tests...');
@@ -60,7 +60,7 @@ function runTests() {
   assert.ok(bt.integrityChecks.some((c) => c.includes('Look-Ahead Bias')), 'Backtest must record look-ahead guard');
 
   // 6. Portfolio Hidden Concentration detector check
-  const st = loadState();
+  const st = getPublicReferencePortfolio();
   const port = computePortfolioAnalytics(st.cash, st.positions, st.journal);
   assert.ok(
     port.hiddenConcentrationAlerts.some((a) => a.theme.includes('AI')),

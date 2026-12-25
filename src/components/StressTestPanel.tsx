@@ -15,9 +15,10 @@ import {
   YAxis,
 } from 'recharts';
 import type { PortfolioStressResponse } from '../types/terminal';
+import { authFetch } from '../lib/firebase';
 import { fmtSignedPct, fmtUsd, pctColor } from '../lib/format';
 
-export default function StressTestPanel() {
+export default function StressTestPanel({ signedIn = false }: { signedIn?: boolean }) {
   const [data, setData] = useState<PortfolioStressResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -27,7 +28,8 @@ export default function StressTestPanel() {
     let active = true;
     setLoading(true);
     setError(null);
-    fetch('/api/portfolio/stress')
+    const req = signedIn ? authFetch('/api/portfolio/stress') : fetch('/api/analytics/reference-stress');
+    req
       .then(async (r) => {
         const j = await r.json();
         if (!r.ok) throw new Error(j.error || 'Failed to compute stress diagnostics');

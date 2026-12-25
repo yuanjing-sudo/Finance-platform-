@@ -1,18 +1,24 @@
+var __defProp = Object.defineProperty;
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, { get: all[name], enumerable: true });
+};
+
 // server.ts
 import "dotenv/config";
 import express from "express";
-import path2 from "path";
-import fs2 from "fs";
-import { z as z2 } from "zod";
+import path from "path";
+import fs from "fs";
+import { z as z3 } from "zod";
 
 // server/data/marketData.ts
 var DATA_SOURCE_LABEL = "Reference Market Snapshot (Simulated Feed)";
 var SNAPSHOT_TIMESTAMP = "2026-12-24T14:25:00Z";
 function createRng(seed) {
-  let state2 = seed >>> 0;
+  let state = seed >>> 0;
   return () => {
-    state2 = 1664525 * state2 + 1013904223 >>> 0;
-    return state2 / 4294967296;
+    state = 1664525 * state + 1013904223 >>> 0;
+    return state / 4294967296;
   };
 }
 function generateTradingDates(count, endDateIso) {
@@ -4746,35 +4752,35 @@ function computeEarlyMove(seed, bars, technicals, spyBars) {
   const rsVsSector20d = Number((stock20d - (sectorPerf?.change1m ?? 0)).toFixed(2));
   const recentHigh40 = Math.max(...bars.slice(-40).map((b) => b.high));
   const breakoutProximityPct = Number(((price - recentHigh40) / recentHigh40 * 100).toFixed(2));
-  let state2 = "Base Formation";
+  let state = "Base Formation";
   let score = 42;
   if (distSma50 > 24 || seed.pattern === "parabolic_extended") {
-    state2 = "Extended";
+    state = "Extended";
     score = 38;
   } else if (seed.pattern === "fresh_breakout" && technicals.relVolume >= 1.3) {
-    state2 = "Breakout Attempt";
+    state = "Breakout Attempt";
     score = 81;
   } else if (atrCompressionRatio < 0.85 && Math.abs(breakoutProximityPct) < 7) {
-    state2 = "Volatility Contraction";
+    state = "Volatility Contraction";
     score = 86;
   } else if (seed.pattern === "higher_low_accumulation" && volAccel > 1.05) {
-    state2 = "Early Accumulation";
+    state = "Early Accumulation";
     score = 79;
   } else if (seed.pattern === "pullback_support") {
-    state2 = "Base Formation";
+    state = "Base Formation";
     score = 68;
   } else {
-    state2 = "Base Formation";
+    state = "Base Formation";
     score = 52;
   }
-  if (volAccel >= 1.15 && state2 !== "Extended") score += 5;
-  if (rsVsSpy20d > 2 && state2 !== "Extended") score += 4;
-  if (seed.structure.unusualOptionsFlow === "Bullish Sweep" && state2 !== "Extended") score += 4;
+  if (volAccel >= 1.15 && state !== "Extended") score += 5;
+  if (rsVsSpy20d > 2 && state !== "Extended") score += 4;
+  if (seed.structure.unusualOptionsFlow === "Bullish Sweep" && state !== "Extended") score += 4;
   score = clamp(Math.round(score), 10, 96);
-  const deltaFromPrior = state2 === "Volatility Contraction" ? 7 : state2 === "Breakout Attempt" ? 11 : state2 === "Early Accumulation" ? 6 : state2 === "Extended" ? -9 : 2;
+  const deltaFromPrior = state === "Volatility Contraction" ? 7 : state === "Breakout Attempt" ? 11 : state === "Early Accumulation" ? 6 : state === "Extended" ? -9 : 2;
   return {
     score,
-    state: state2,
+    state,
     deltaFromPrior,
     whatChanged: seed.whatChangedToday,
     whyScoreIncreased: [
@@ -5242,15 +5248,15 @@ function pearson(a, b) {
   const mb = xb.reduce((s, v) => s + v, 0) / n;
   let num = 0;
   let da = 0;
-  let db = 0;
+  let db2 = 0;
   for (let i = 0; i < n; i++) {
     const x = xa[i] - ma;
     const y = xb[i] - mb;
     num += x * y;
     da += x * x;
-    db += y * y;
+    db2 += y * y;
   }
-  const denom = Math.sqrt(da * db);
+  const denom = Math.sqrt(da * db2);
   return denom === 0 ? 0 : Number((num / denom).toFixed(2));
 }
 function computePortfolioAnalytics(cash, rawPositions, journal) {
@@ -5444,330 +5450,1171 @@ function computePortfolioAnalytics(cash, rawPositions, journal) {
   };
 }
 
+// src/db/seedDefaults.ts
+var DEFAULT_INITIAL_CASH = 118420;
+var DEFAULT_POSITIONS = [
+  { id: "pos-1", ticker: "CRDO", shares: 420, avgEntry: 82.4, stopLevel: 81, strategyTag: "VCP Breakout" },
+  { id: "pos-2", ticker: "VRT", shares: 240, avgEntry: 132.5, stopLevel: 129, strategyTag: "Catalyst Base" },
+  { id: "pos-3", ticker: "AVGO", shares: 165, avgEntry: 204.2, stopLevel: 206, strategyTag: "RS Leader" },
+  { id: "pos-4", ticker: "NVDA", shares: 210, avgEntry: 138.8, stopLevel: 134.5, strategyTag: "Pullback Support" },
+  { id: "pos-5", ticker: "CRWD", shares: 65, avgEntry: 362, stopLevel: 354, strategyTag: "Higher-Low Base" },
+  { id: "pos-6", ticker: "LLY", shares: 30, avgEntry: 842, stopLevel: 812, strategyTag: "Defensive Growth" },
+  { id: "pos-7", ticker: "VST", shares: 145, avgEntry: 151.2, stopLevel: 148, strategyTag: "Power PPA Theme" }
+];
+var DEFAULT_ORDERS = [
+  {
+    id: "ord-101",
+    ticker: "CRDO",
+    side: "BUY",
+    orderType: "LIMIT",
+    quantity: 200,
+    limitPrice: 84.5,
+    filledPrice: 84.2,
+    status: "FILLED",
+    strategyTag: "VCP Breakout",
+    notes: "Added on inside-day volatility contraction hold above 21 EMA.",
+    createdAt: "2026-12-16T15:12:00Z",
+    filledAt: "2026-12-16T15:40:00Z"
+  },
+  {
+    id: "ord-102",
+    ticker: "ALAB",
+    side: "BUY",
+    orderType: "STOP",
+    quantity: 120,
+    stopPrice: 133.5,
+    status: "OPEN",
+    strategyTag: "Higher-Low Base",
+    notes: "Confirm breakout above 40-day pivot before entry.",
+    createdAt: "2026-12-23T19:05:00Z"
+  }
+];
+var DEFAULT_JOURNAL = [
+  {
+    id: "j-1",
+    ticker: "ANET",
+    side: "LONG",
+    entryPrice: 96.4,
+    exitPrice: 110.2,
+    quantity: 220,
+    realizedPnl: 3036,
+    realizedPnlPct: 14.3,
+    holdingDays: 24,
+    strategyTag: "VCP Breakout",
+    catalystTag: "Earnings",
+    sector: "AI Infrastructure",
+    notes: "Clean exit into post-earnings extension near 2.6R target.",
+    closedAt: "2026-12-11T20:45:00Z"
+  },
+  {
+    id: "j-2",
+    ticker: "CEG",
+    side: "LONG",
+    entryPrice: 244,
+    exitPrice: 268.5,
+    quantity: 80,
+    realizedPnl: 1960,
+    realizedPnlPct: 10,
+    holdingDays: 18,
+    strategyTag: "Power PPA Theme",
+    catalystTag: "Regulatory",
+    sector: "Utilities & Power",
+    notes: "Trimmed core winner as nuclear PPA narrative reached consensus.",
+    closedAt: "2026-12-04T19:20:00Z"
+  },
+  {
+    id: "j-3",
+    ticker: "RKLB",
+    side: "LONG",
+    entryPrice: 27.8,
+    exitPrice: 25.9,
+    quantity: 500,
+    realizedPnl: -950,
+    realizedPnlPct: -6.8,
+    holdingDays: 5,
+    strategyTag: "Momentum Chase",
+    catalystTag: "Routine",
+    sector: "Defense & Aero",
+    notes: "Lesson: Avoided respecting parabolic extension penalty; stopped cleanly.",
+    closedAt: "2026-11-28T16:15:00Z"
+  },
+  {
+    id: "j-4",
+    ticker: "META",
+    side: "LONG",
+    entryPrice: 572,
+    exitPrice: 618.4,
+    quantity: 45,
+    realizedPnl: 2088,
+    realizedPnlPct: 8.1,
+    holdingDays: 29,
+    strategyTag: "RS Leader",
+    catalystTag: "Product Launch",
+    sector: "Software",
+    notes: "Held above rising 21 EMA through entire November consolidation.",
+    closedAt: "2026-12-18T18:50:00Z"
+  },
+  {
+    id: "j-5",
+    ticker: "PANW",
+    side: "LONG",
+    entryPrice: 204.6,
+    exitPrice: 197.8,
+    quantity: 90,
+    realizedPnl: -612,
+    realizedPnlPct: -3.3,
+    holdingDays: 11,
+    strategyTag: "Higher-Low Base",
+    catalystTag: "Routine",
+    sector: "Cybersecurity",
+    notes: "Rotated out on flat RS vs CRWD leadership.",
+    closedAt: "2026-12-09T15:05:00Z"
+  }
+];
+var DEFAULT_WATCHLISTS = [
+  {
+    id: "wl-1",
+    name: "Prime VCP & Early Move",
+    description: "Tight bases coiling ahead of dated Q1 2027 catalysts.",
+    tickers: ["CRDO", "ALAB", "VRT", "VST", "ANET", "MSFT", "GE"],
+    notes: {
+      CRDO: "Watch $96.80 pivot close on >1.5x vol; Jan 8 analyst day.",
+      VRT: "Tight coil; strong book-to-bill backlog.",
+      VST: "FERC ruling late Jan creates asymmetric upside."
+    },
+    createdAt: "2026-12-01T10:00:00Z"
+  },
+  {
+    id: "wl-2",
+    name: "Event & Asymmetric Biotech",
+    description: "Higher-volatility binary setups with defined risk levels.",
+    tickers: ["VKTX", "LLY", "TSLA"],
+    notes: {
+      VKTX: "Elevated IV rank & 18.4% short interest \u2014 size strictly for binary risk."
+    },
+    createdAt: "2026-12-10T10:00:00Z"
+  }
+];
+var DEFAULT_SAVED_SCREENS = [
+  {
+    id: "scr-1",
+    name: "High-Conviction Pre-Breakout",
+    filters: { minSetup: 72, minRelVol: 1, pattern: "Volatility Contraction", maxPe: 60 },
+    createdAt: "2026-12-14T12:00:00Z"
+  },
+  {
+    id: "scr-2",
+    name: "Short Squeeze + Catalyst",
+    filters: { minShortInterest: 7, hasCatalyst30d: true },
+    createdAt: "2026-12-19T12:00:00Z"
+  }
+];
+var DEFAULT_ALERTS = [
+  {
+    id: "alt-1",
+    ticker: "CRDO",
+    type: "Setup Score",
+    threshold: 80,
+    conditionText: "Alert when Setup Score >= 80",
+    status: "Triggered",
+    triggeredAt: "2026-12-24T13:45:00Z",
+    lastMessage: "CRDO reached Setup Score 86/100 with ATR contracting 31%.",
+    createdAt: "2026-12-15T10:00:00Z"
+  },
+  {
+    id: "alt-2",
+    ticker: "ALAB",
+    type: "Relative Volume",
+    threshold: 1.8,
+    conditionText: "Alert when Relative Volume >= 1.8x",
+    status: "Active",
+    createdAt: "2026-12-18T10:00:00Z"
+  },
+  {
+    id: "alt-3",
+    ticker: "PORTFOLIO",
+    type: "Portfolio Risk",
+    threshold: 45,
+    conditionText: "Alert when single theme factor exposure exceeds 45%",
+    status: "Triggered",
+    triggeredAt: "2026-12-24T14:00:00Z",
+    lastMessage: "AI Infrastructure factor concentration detected across CRDO, VRT, AVGO, NVDA.",
+    createdAt: "2026-12-12T10:00:00Z"
+  },
+  {
+    id: "alt-4",
+    ticker: "VKTX",
+    type: "Catalyst Window",
+    threshold: 21,
+    conditionText: "Alert inside 21 days of Phase 2b/3 clinical readout",
+    status: "Triggered",
+    triggeredAt: "2026-12-24T09:00:00Z",
+    lastMessage: "Oral VK2735 readout window is now 21 days away (IV Rank: 68).",
+    createdAt: "2026-12-05T10:00:00Z"
+  }
+];
+
 // server/store.ts
-import fs from "fs";
-import path from "path";
-var DATA_DIR = path.resolve(process.cwd(), ".data");
-var STATE_FILE = path.resolve(DATA_DIR, "state.json");
-function getDefaultState() {
+function getPublicReferencePortfolio() {
   return {
-    cash: 118420,
-    positions: [
-      { id: "pos-1", ticker: "CRDO", shares: 420, avgEntry: 82.4, stopLevel: 81, strategyTag: "VCP Breakout" },
-      { id: "pos-2", ticker: "VRT", shares: 240, avgEntry: 132.5, stopLevel: 129, strategyTag: "Catalyst Base" },
-      { id: "pos-3", ticker: "AVGO", shares: 165, avgEntry: 204.2, stopLevel: 206, strategyTag: "RS Leader" },
-      { id: "pos-4", ticker: "NVDA", shares: 210, avgEntry: 138.8, stopLevel: 134.5, strategyTag: "Pullback Support" },
-      { id: "pos-5", ticker: "CRWD", shares: 65, avgEntry: 362, stopLevel: 354, strategyTag: "Higher-Low Base" },
-      { id: "pos-6", ticker: "LLY", shares: 30, avgEntry: 842, stopLevel: 812, strategyTag: "Defensive Growth" },
-      { id: "pos-7", ticker: "VST", shares: 145, avgEntry: 151.2, stopLevel: 148, strategyTag: "Power PPA Theme" }
-    ],
-    orders: [
-      {
-        id: "ord-101",
-        ticker: "CRDO",
-        side: "BUY",
-        orderType: "LIMIT",
-        quantity: 200,
-        limitPrice: 84.5,
-        filledPrice: 84.2,
-        status: "FILLED",
-        strategyTag: "VCP Breakout",
-        notes: "Added on inside-day volatility contraction hold above 21 EMA.",
-        createdAt: "2026-12-16T15:12:00Z",
-        filledAt: "2026-12-16T15:40:00Z"
-      },
-      {
-        id: "ord-102",
-        ticker: "ALAB",
-        side: "BUY",
-        orderType: "STOP",
-        quantity: 120,
-        stopPrice: 133.5,
-        status: "OPEN",
-        strategyTag: "Higher-Low Base",
-        notes: "Confirm breakout above 40-day pivot before entry.",
-        createdAt: "2026-12-23T19:05:00Z"
-      }
-    ],
-    journal: [
-      {
-        id: "j-1",
-        ticker: "ANET",
-        side: "LONG",
-        entryPrice: 96.4,
-        exitPrice: 110.2,
-        quantity: 220,
-        realizedPnl: 3036,
-        realizedPnlPct: 14.3,
-        holdingDays: 24,
-        strategyTag: "VCP Breakout",
-        catalystTag: "Earnings",
-        sector: "AI Infrastructure",
-        notes: "Clean exit into post-earnings extension near 2.6R target.",
-        closedAt: "2026-12-11T20:45:00Z"
-      },
-      {
-        id: "j-2",
-        ticker: "CEG",
-        side: "LONG",
-        entryPrice: 244,
-        exitPrice: 268.5,
-        quantity: 80,
-        realizedPnl: 1960,
-        realizedPnlPct: 10,
-        holdingDays: 18,
-        strategyTag: "Power PPA Theme",
-        catalystTag: "Regulatory",
-        sector: "Utilities & Power",
-        notes: "Trimmed core winner as nuclear PPA narrative reached consensus.",
-        closedAt: "2026-12-04T19:20:00Z"
-      },
-      {
-        id: "j-3",
-        ticker: "RKLB",
-        side: "LONG",
-        entryPrice: 27.8,
-        exitPrice: 25.9,
-        quantity: 500,
-        realizedPnl: -950,
-        realizedPnlPct: -6.8,
-        holdingDays: 5,
-        strategyTag: "Momentum Chase",
-        catalystTag: "Routine",
-        sector: "Defense & Aero",
-        notes: "Lesson: Avoided respecting parabolic extension penalty; stopped cleanly.",
-        closedAt: "2026-11-28T16:15:00Z"
-      },
-      {
-        id: "j-4",
-        ticker: "META",
-        side: "LONG",
-        entryPrice: 572,
-        exitPrice: 618.4,
-        quantity: 45,
-        realizedPnl: 2088,
-        realizedPnlPct: 8.1,
-        holdingDays: 29,
-        strategyTag: "RS Leader",
-        catalystTag: "Product Launch",
-        sector: "Software",
-        notes: "Held above rising 21 EMA through entire November consolidation.",
-        closedAt: "2026-12-18T18:50:00Z"
-      },
-      {
-        id: "j-5",
-        ticker: "PANW",
-        side: "LONG",
-        entryPrice: 204.6,
-        exitPrice: 197.8,
-        quantity: 90,
-        realizedPnl: -612,
-        realizedPnlPct: -3.3,
-        holdingDays: 11,
-        strategyTag: "Higher-Low Base",
-        catalystTag: "Routine",
-        sector: "Cybersecurity",
-        notes: "Rotated out on flat RS vs CRWD leadership.",
-        closedAt: "2026-12-09T15:05:00Z"
-      }
-    ],
-    watchlists: [
-      {
-        id: "wl-1",
-        name: "Prime VCP & Early Move",
-        description: "Tight bases coiling ahead of dated Q1 2027 catalysts.",
-        tickers: ["CRDO", "ALAB", "VRT", "VST", "ANET", "MSFT", "GE"],
-        notes: {
-          CRDO: "Watch $96.80 pivot close on >1.5x vol; Jan 8 analyst day.",
-          VRT: "Tight coil; strong book-to-bill backlog.",
-          VST: "FERC ruling late Jan creates asymmetric upside."
-        },
-        createdAt: "2026-12-01T10:00:00Z"
-      },
-      {
-        id: "wl-2",
-        name: "Event & Asymmetric Biotech",
-        description: "Higher-volatility binary setups with defined risk levels.",
-        tickers: ["VKTX", "LLY", "TSLA"],
-        notes: {
-          VKTX: "Elevated IV rank & 18.4% short interest \u2014 size strictly for binary risk."
-        },
-        createdAt: "2026-12-10T10:00:00Z"
-      }
-    ],
-    savedScreens: [
-      {
-        id: "scr-1",
-        name: "High-Conviction Pre-Breakout",
-        filters: { minSetup: 72, minRelVol: 1, pattern: "Volatility Contraction", maxPe: 60 },
-        createdAt: "2026-12-14T12:00:00Z"
-      },
-      {
-        id: "scr-2",
-        name: "Short Squeeze + Catalyst",
-        filters: { minShortInterest: 7, hasCatalyst30d: true },
-        createdAt: "2026-12-19T12:00:00Z"
-      }
-    ],
-    alerts: [
-      {
-        id: "alt-1",
-        ticker: "CRDO",
-        type: "Setup Score",
-        threshold: 80,
-        conditionText: "Alert when Setup Score >= 80",
-        status: "Triggered",
-        triggeredAt: "2026-12-24T13:45:00Z",
-        lastMessage: "CRDO reached Setup Score 86/100 with ATR contracting 31%.",
-        createdAt: "2026-12-15T10:00:00Z"
-      },
-      {
-        id: "alt-2",
-        ticker: "ALAB",
-        type: "Relative Volume",
-        threshold: 1.8,
-        conditionText: "Alert when Relative Volume >= 1.8x",
-        status: "Active",
-        createdAt: "2026-12-18T10:00:00Z"
-      },
-      {
-        id: "alt-3",
-        ticker: "PORTFOLIO",
-        type: "Portfolio Risk",
-        threshold: 45,
-        conditionText: "Alert when single theme factor exposure exceeds 45%",
-        status: "Triggered",
-        triggeredAt: "2026-12-24T14:00:00Z",
-        lastMessage: "AI Infrastructure factor concentration detected across CRDO, VRT, AVGO, NVDA.",
-        createdAt: "2026-12-12T10:00:00Z"
-      },
-      {
-        id: "alt-4",
-        ticker: "VKTX",
-        type: "Catalyst Window",
-        threshold: 21,
-        conditionText: "Alert inside 21 days of Phase 2b/3 clinical readout",
-        status: "Triggered",
-        triggeredAt: "2026-12-24T09:00:00Z",
-        lastMessage: "Oral VK2735 readout window is now 21 days away (IV Rank: 68).",
-        createdAt: "2026-12-05T10:00:00Z"
-      }
-    ],
-    backtests: []
+    cash: DEFAULT_INITIAL_CASH,
+    positions: DEFAULT_POSITIONS,
+    orders: DEFAULT_ORDERS,
+    journal: DEFAULT_JOURNAL,
+    watchlists: DEFAULT_WATCHLISTS,
+    savedScreens: DEFAULT_SAVED_SCREENS,
+    alerts: DEFAULT_ALERTS
   };
 }
-var state = null;
-function ensureDir() {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+
+// src/db/repository.ts
+import crypto from "crypto";
+import { and, desc, eq } from "drizzle-orm";
+
+// src/db/index.ts
+import { Pool } from "pg";
+import { drizzle } from "drizzle-orm/node-postgres";
+
+// src/db/schema.ts
+var schema_exports = {};
+__export(schema_exports, {
+  alerts: () => alerts,
+  auditLogs: () => auditLogs,
+  backtests: () => backtests,
+  corporateActions: () => corporateActions,
+  delistedSecurities: () => delistedSecurities,
+  orders: () => orders,
+  pitFundamentals: () => pitFundamentals,
+  portfolios: () => portfolios,
+  positions: () => positions,
+  rateLimits: () => rateLimits,
+  savedScreens: () => savedScreens,
+  tenants: () => tenants,
+  tradeJournal: () => tradeJournal,
+  users: () => users,
+  watchlists: () => watchlists
+});
+import {
+  pgTable,
+  text,
+  integer,
+  doublePrecision,
+  boolean,
+  timestamp,
+  jsonb,
+  serial,
+  uniqueIndex,
+  index
+} from "drizzle-orm/pg-core";
+var tenants = pgTable(
+  "tenants",
+  {
+    id: text("id").primaryKey(),
+    slug: text("slug").notNull(),
+    name: text("name").notNull(),
+    plan: text("plan").notNull().default("institutional"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull()
+  },
+  (table) => ({
+    slugIdx: uniqueIndex("tenants_slug_uq").on(table.slug)
+  })
+);
+var users = pgTable(
+  "users",
+  {
+    id: text("id").primaryKey(),
+    // Firebase UID
+    tenantId: text("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+    email: text("email").notNull(),
+    displayName: text("display_name").notNull(),
+    role: text("role").notNull().default("trader"),
+    // admin | trader | analyst | viewer
+    isActive: boolean("is_active").notNull().default(true),
+    lastLoginAt: timestamp("last_login_at", { withTimezone: true }).defaultNow().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull()
+  },
+  (table) => ({
+    emailIdx: uniqueIndex("users_email_uq").on(table.email),
+    tenantIdx: index("users_tenant_idx").on(table.tenantId)
+  })
+);
+var portfolios = pgTable(
+  "portfolios",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+    name: text("name").notNull().default("Primary Paper Account"),
+    cash: doublePrecision("cash").notNull().default(118420),
+    currency: text("currency").notNull().default("USD"),
+    version: integer("version").notNull().default(1),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull()
+  },
+  (table) => ({
+    tenantUq: uniqueIndex("portfolios_tenant_uq").on(table.tenantId)
+  })
+);
+var positions = pgTable(
+  "positions",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+    portfolioId: text("portfolio_id").notNull().references(() => portfolios.id, { onDelete: "cascade" }),
+    ticker: text("ticker").notNull(),
+    shares: doublePrecision("shares").notNull(),
+    avgEntry: doublePrecision("avg_entry").notNull(),
+    stopLevel: doublePrecision("stop_level").notNull(),
+    strategyTag: text("strategy_tag").notNull().default("Manual Thesis"),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull()
+  },
+  (table) => ({
+    portfolioTickerUq: uniqueIndex("positions_portfolio_ticker_uq").on(table.portfolioId, table.ticker),
+    tenantIdx: index("positions_tenant_idx").on(table.tenantId)
+  })
+);
+var orders = pgTable(
+  "orders",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+    portfolioId: text("portfolio_id").notNull().references(() => portfolios.id, { onDelete: "cascade" }),
+    submittedByUserId: text("submitted_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    ticker: text("ticker").notNull(),
+    side: text("side").notNull(),
+    // BUY | SELL
+    orderType: text("order_type").notNull(),
+    // MARKET | LIMIT | STOP
+    quantity: doublePrecision("quantity").notNull(),
+    limitPrice: doublePrecision("limit_price"),
+    stopPrice: doublePrecision("stop_price"),
+    filledPrice: doublePrecision("filled_price"),
+    status: text("status").notNull().default("OPEN"),
+    // OPEN | FILLED | CANCELLED | REJECTED
+    strategyTag: text("strategy_tag").notNull().default("Manual Thesis"),
+    notes: text("notes").notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    filledAt: timestamp("filled_at", { withTimezone: true }),
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true })
+  },
+  (table) => ({
+    tenantCreatedIdx: index("orders_tenant_created_idx").on(table.tenantId, table.createdAt),
+    statusIdx: index("orders_status_idx").on(table.status)
+  })
+);
+var tradeJournal = pgTable(
+  "trade_journal",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+    ticker: text("ticker").notNull(),
+    side: text("side").notNull().default("LONG"),
+    entryPrice: doublePrecision("entry_price").notNull(),
+    exitPrice: doublePrecision("exit_price").notNull(),
+    quantity: doublePrecision("quantity").notNull(),
+    realizedPnl: doublePrecision("realized_pnl").notNull(),
+    realizedPnlPct: doublePrecision("realized_pnl_pct").notNull(),
+    holdingDays: integer("holding_days").notNull().default(1),
+    strategyTag: text("strategy_tag").notNull(),
+    catalystTag: text("catalyst_tag").notNull(),
+    sector: text("sector").notNull(),
+    notes: text("notes").notNull().default(""),
+    closedAt: timestamp("closed_at", { withTimezone: true }).defaultNow().notNull()
+  },
+  (table) => ({
+    tenantClosedIdx: index("trade_journal_tenant_closed_idx").on(table.tenantId, table.closedAt)
+  })
+);
+var watchlists = pgTable(
+  "watchlists",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    description: text("description").notNull().default(""),
+    tickers: jsonb("tickers").$type().notNull().default([]),
+    notes: jsonb("notes").$type().notNull().default({}),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull()
+  },
+  (table) => ({
+    tenantIdx: index("watchlists_tenant_idx").on(table.tenantId)
+  })
+);
+var savedScreens = pgTable(
+  "saved_screens",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    filters: jsonb("filters").$type().notNull().default({}),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull()
+  },
+  (table) => ({
+    tenantIdx: index("saved_screens_tenant_idx").on(table.tenantId)
+  })
+);
+var alerts = pgTable(
+  "alerts",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+    ticker: text("ticker").notNull(),
+    type: text("type").notNull(),
+    threshold: doublePrecision("threshold").notNull(),
+    conditionText: text("condition_text").notNull(),
+    status: text("status").notNull().default("Active"),
+    triggeredAt: timestamp("triggered_at", { withTimezone: true }),
+    lastMessage: text("last_message"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull()
+  },
+  (table) => ({
+    tenantIdx: index("alerts_tenant_idx").on(table.tenantId)
+  })
+);
+var backtests = pgTable(
+  "backtests",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    payload: jsonb("payload").$type().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull()
+  },
+  (table) => ({
+    tenantCreatedIdx: index("backtests_tenant_created_idx").on(table.tenantId, table.createdAt)
+  })
+);
+var auditLogs = pgTable(
+  "audit_logs",
+  {
+    id: serial("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    actorUserId: text("actor_user_id"),
+    actorEmail: text("actor_email"),
+    actorRole: text("actor_role"),
+    action: text("action").notNull(),
+    // e.g., ORDER_PLACED, ORDER_CANCELLED, ROLE_CHANGED
+    resourceType: text("resource_type").notNull(),
+    resourceId: text("resource_id"),
+    ipAddress: text("ip_address"),
+    metadata: jsonb("metadata").$type().notNull().default({}),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull()
+  },
+  (table) => ({
+    tenantCreatedIdx: index("audit_logs_tenant_created_idx").on(table.tenantId, table.createdAt),
+    actionIdx: index("audit_logs_action_idx").on(table.action)
+  })
+);
+var rateLimits = pgTable(
+  "rate_limits",
+  {
+    bucketKey: text("bucket_key").notNull(),
+    windowStart: timestamp("window_start", { withTimezone: true }).notNull(),
+    requestCount: integer("request_count").notNull().default(1),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull()
+  },
+  (table) => ({
+    bucketWindowUq: uniqueIndex("rate_limits_bucket_window_uq").on(table.bucketKey, table.windowStart),
+    expiresIdx: index("rate_limits_expires_idx").on(table.expiresAt)
+  })
+);
+var pitFundamentals = pgTable(
+  "pit_fundamentals",
+  {
+    id: text("id").primaryKey(),
+    ticker: text("ticker").notNull(),
+    fiscalPeriod: text("fiscal_period").notNull(),
+    // e.g., FY2025 Q4
+    reportDate: text("report_date").notNull(),
+    // Period end YYYY-MM-DD
+    filingDate: text("filing_date").notNull(),
+    // SEC 10-Q/10-K filing date
+    knowledgeDate: text("knowledge_date").notNull(),
+    // As-known-on date for look-ahead-free PIT queries
+    revisionNumber: integer("revision_number").notNull().default(1),
+    // 1 = initial, 2+ = restatement
+    revenueM: doublePrecision("revenue_m").notNull(),
+    epsDiluted: doublePrecision("eps_diluted").notNull(),
+    grossMarginPct: doublePrecision("gross_margin_pct").notNull(),
+    operatingMarginPct: doublePrecision("operating_margin_pct").notNull(),
+    freeCashFlowM: doublePrecision("free_cash_flow_m").notNull(),
+    sharesDilutedM: doublePrecision("shares_diluted_m").notNull(),
+    sourceVendor: text("source_vendor").notNull().default("SEC EDGAR / Reference PIT"),
+    isRestated: boolean("is_restated").notNull().default(false),
+    restatementNote: text("restatement_note"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull()
+  },
+  (table) => ({
+    tickerKnowledgeIdx: index("pit_fundamentals_ticker_kd_idx").on(table.ticker, table.knowledgeDate),
+    periodRevisionUq: uniqueIndex("pit_fundamentals_period_rev_uq").on(
+      table.ticker,
+      table.fiscalPeriod,
+      table.revisionNumber
+    )
+  })
+);
+var corporateActions = pgTable(
+  "corporate_actions",
+  {
+    id: text("id").primaryKey(),
+    ticker: text("ticker").notNull(),
+    actionType: text("action_type").notNull(),
+    // SPLIT | DIVIDEND | SPINOFF | MERGER | DELISTING | TICKER_CHANGE
+    exDate: text("ex_date").notNull(),
+    // YYYY-MM-DD
+    recordDate: text("record_date"),
+    ratio: doublePrecision("ratio"),
+    // e.g., 10.0 for 10-for-1 split
+    cashAmount: doublePrecision("cash_amount"),
+    // Dividend per share or cash buyout price
+    adjustmentFactor: doublePrecision("adjustment_factor").notNull().default(1),
+    description: text("description").notNull(),
+    sourceVendor: text("source_vendor").notNull().default("Yahoo Finance Events"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull()
+  },
+  (table) => ({
+    tickerExDateIdx: index("corp_actions_ticker_ex_idx").on(table.ticker, table.exDate),
+    typeIdx: index("corp_actions_type_idx").on(table.actionType)
+  })
+);
+var delistedSecurities = pgTable(
+  "delisted_securities",
+  {
+    ticker: text("ticker").primaryKey(),
+    companyName: text("company_name").notNull(),
+    sector: text("sector").notNull(),
+    exchange: text("exchange").notNull(),
+    ipoDate: text("ipo_date").notNull(),
+    delistDate: text("delist_date").notNull(),
+    delistReason: text("delist_reason").notNull(),
+    // Acquisition | Bankruptcy | Take-Private | Regulatory | Merger
+    finalPrice: doublePrecision("final_price").notNull(),
+    peakMarketCapB: doublePrecision("peak_market_cap_b").notNull(),
+    cumulativeReturnPct: doublePrecision("cumulative_return_pct").notNull(),
+    successorTicker: text("successor_ticker"),
+    sourceVendor: text("source_vendor").notNull().default("Reference Survivorship Archive"),
+    notes: text("notes").notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull()
+  },
+  (table) => ({
+    delistDateIdx: index("delisted_date_idx").on(table.delistDate),
+    sectorIdx: index("delisted_sector_idx").on(table.sector)
+  })
+);
+
+// src/db/index.ts
+function createPool() {
+  return new Pool({
+    host: process.env.SQL_HOST,
+    port: Number(process.env.SQL_PORT) || 5432,
+    user: process.env.SQL_USER,
+    password: process.env.SQL_PASSWORD,
+    database: process.env.SQL_DB_NAME,
+    max: 16,
+    idleTimeoutMillis: 3e4,
+    connectionTimeoutMillis: 1e4,
+    ssl: false
+  });
+}
+var pool = createPool();
+pool.on("error", (err) => {
+  console.error("Unexpected PostgreSQL pool error:", err instanceof Error ? err.message : "Unknown error");
+});
+var db = drizzle(pool, { schema: schema_exports });
+
+// src/db/repository.ts
+var BOOTSTRAP_ADMIN_EMAILS = /* @__PURE__ */ new Set(["cindylovemellow@gmail.com"]);
+function makeId(prefix) {
+  return `${prefix}-${crypto.randomUUID().slice(0, 12)}`;
+}
+function sanitizeRole(raw) {
+  if (raw === "admin" || raw === "trader" || raw === "analyst" || raw === "viewer") return raw;
+  return "viewer";
+}
+function mapOrder(row) {
+  return {
+    id: row.id,
+    ticker: row.ticker,
+    side: row.side,
+    orderType: row.orderType,
+    quantity: Number(row.quantity),
+    limitPrice: row.limitPrice ?? void 0,
+    stopPrice: row.stopPrice ?? void 0,
+    filledPrice: row.filledPrice ?? void 0,
+    status: row.status,
+    strategyTag: row.strategyTag,
+    notes: row.notes,
+    createdAt: row.createdAt.toISOString(),
+    filledAt: row.filledAt ? row.filledAt.toISOString() : void 0
+  };
+}
+function mapJournal(row) {
+  return {
+    id: row.id,
+    ticker: row.ticker,
+    side: row.side,
+    entryPrice: Number(row.entryPrice),
+    exitPrice: Number(row.exitPrice),
+    quantity: Number(row.quantity),
+    realizedPnl: Number(row.realizedPnl),
+    realizedPnlPct: Number(row.realizedPnlPct),
+    holdingDays: row.holdingDays,
+    strategyTag: row.strategyTag,
+    catalystTag: row.catalystTag,
+    sector: row.sector,
+    notes: row.notes,
+    closedAt: row.closedAt.toISOString()
+  };
+}
+function mapWatchlist(row) {
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description,
+    tickers: Array.isArray(row.tickers) ? row.tickers : [],
+    notes: row.notes && typeof row.notes === "object" ? row.notes : {},
+    createdAt: row.createdAt.toISOString()
+  };
+}
+function mapAlert(row) {
+  return {
+    id: row.id,
+    ticker: row.ticker,
+    type: row.type,
+    threshold: Number(row.threshold),
+    conditionText: row.conditionText,
+    status: row.status,
+    triggeredAt: row.triggeredAt ? row.triggeredAt.toISOString() : void 0,
+    lastMessage: row.lastMessage ?? void 0,
+    createdAt: row.createdAt.toISOString()
+  };
+}
+async function seedTenantWorkspaceTx(tx, tenantId, portfolioId, initialCash = DEFAULT_INITIAL_CASH) {
+  await tx.insert(portfolios).values({
+    id: portfolioId,
+    tenantId,
+    name: "Primary Paper Account",
+    cash: initialCash,
+    currency: "USD",
+    version: 1
+  }).onConflictDoNothing();
+  for (const pos of DEFAULT_POSITIONS) {
+    await tx.insert(positions).values({
+      id: `${tenantId}-${pos.id}`,
+      tenantId,
+      portfolioId,
+      ticker: pos.ticker,
+      shares: pos.shares,
+      avgEntry: pos.avgEntry,
+      stopLevel: pos.stopLevel,
+      strategyTag: pos.strategyTag
+    }).onConflictDoNothing();
+  }
+  for (const ord of DEFAULT_ORDERS) {
+    await tx.insert(orders).values({
+      id: `${tenantId}-${ord.id}`,
+      tenantId,
+      portfolioId,
+      ticker: ord.ticker,
+      side: ord.side,
+      orderType: ord.orderType,
+      quantity: ord.quantity,
+      limitPrice: ord.limitPrice ?? null,
+      stopPrice: ord.stopPrice ?? null,
+      filledPrice: ord.filledPrice ?? null,
+      status: ord.status,
+      strategyTag: ord.strategyTag,
+      notes: ord.notes,
+      createdAt: new Date(ord.createdAt),
+      filledAt: ord.filledAt ? new Date(ord.filledAt) : null
+    }).onConflictDoNothing();
+  }
+  for (const j of DEFAULT_JOURNAL) {
+    await tx.insert(tradeJournal).values({
+      id: `${tenantId}-${j.id}`,
+      tenantId,
+      ticker: j.ticker,
+      side: j.side,
+      entryPrice: j.entryPrice,
+      exitPrice: j.exitPrice,
+      quantity: j.quantity,
+      realizedPnl: j.realizedPnl,
+      realizedPnlPct: j.realizedPnlPct,
+      holdingDays: j.holdingDays,
+      strategyTag: j.strategyTag,
+      catalystTag: j.catalystTag,
+      sector: j.sector,
+      notes: j.notes,
+      closedAt: new Date(j.closedAt)
+    }).onConflictDoNothing();
+  }
+  for (const wl of DEFAULT_WATCHLISTS) {
+    await tx.insert(watchlists).values({
+      id: `${tenantId}-${wl.id}`,
+      tenantId,
+      name: wl.name,
+      description: wl.description,
+      tickers: wl.tickers,
+      notes: wl.notes,
+      createdAt: new Date(wl.createdAt)
+    }).onConflictDoNothing();
+  }
+  for (const scr of DEFAULT_SAVED_SCREENS) {
+    await tx.insert(savedScreens).values({
+      id: `${tenantId}-${scr.id}`,
+      tenantId,
+      name: scr.name,
+      filters: scr.filters,
+      createdAt: new Date(scr.createdAt)
+    }).onConflictDoNothing();
+  }
+  for (const alt of DEFAULT_ALERTS) {
+    await tx.insert(alerts).values({
+      id: `${tenantId}-${alt.id}`,
+      tenantId,
+      ticker: alt.ticker,
+      type: alt.type,
+      threshold: alt.threshold,
+      conditionText: alt.conditionText,
+      status: alt.status,
+      triggeredAt: alt.triggeredAt ? new Date(alt.triggeredAt) : null,
+      lastMessage: alt.lastMessage ?? null,
+      createdAt: new Date(alt.createdAt)
+    }).onConflictDoNothing();
   }
 }
-function loadState() {
-  if (state) return state;
+async function syncUserAndTenant(input) {
+  const email = input.email.toLowerCase().trim();
+  const isBootstrapAdmin = BOOTSTRAP_ADMIN_EMAILS.has(email);
   try {
-    if (STATE_FILE.startsWith(DATA_DIR + path.sep) && fs.existsSync(STATE_FILE)) {
-      const raw = fs.readFileSync(STATE_FILE, "utf-8");
-      state = JSON.parse(raw);
-      return state;
-    }
-  } catch {
+    return await db.transaction(async (tx) => {
+      const existingRows = await tx.select().from(users).where(eq(users.id, input.uid)).limit(1);
+      if (existingRows.length > 0) {
+        const current = existingRows[0];
+        const nextRole = isBootstrapAdmin ? "admin" : sanitizeRole(current.role);
+        await tx.update(users).set({
+          email,
+          displayName: input.displayName,
+          role: nextRole,
+          lastLoginAt: /* @__PURE__ */ new Date()
+        }).where(eq(users.id, input.uid));
+        const [tenantRow] = await tx.select().from(tenants).where(eq(tenants.id, current.tenantId)).limit(1);
+        return {
+          userId: current.id,
+          tenantId: current.tenantId,
+          tenantName: tenantRow?.name ?? "Workspace",
+          email,
+          displayName: input.displayName,
+          role: nextRole,
+          isActive: current.isActive
+        };
+      }
+      const tenantId = `ten-${crypto.createHash("sha256").update(input.uid).digest("hex").slice(0, 12)}`;
+      const slug = tenantId;
+      const tenantName = `${input.displayName}'s Desk`;
+      const portfolioId = `pf-${tenantId}`;
+      const assignedRole = isBootstrapAdmin ? "admin" : "trader";
+      await tx.insert(tenants).values({
+        id: tenantId,
+        slug,
+        name: tenantName,
+        plan: isBootstrapAdmin ? "enterprise" : "institutional"
+      }).onConflictDoNothing();
+      await tx.insert(users).values({
+        id: input.uid,
+        tenantId,
+        email,
+        displayName: input.displayName,
+        role: assignedRole,
+        isActive: true
+      }).onConflictDoNothing();
+      await seedTenantWorkspaceTx(tx, tenantId, portfolioId);
+      await tx.insert(auditLogs).values({
+        tenantId,
+        actorUserId: input.uid,
+        actorEmail: email,
+        actorRole: assignedRole,
+        action: "WORKSPACE_PROVISIONED",
+        resourceType: "tenant",
+        resourceId: tenantId,
+        metadata: { email, initialRole: assignedRole }
+      });
+      return {
+        userId: input.uid,
+        tenantId,
+        tenantName,
+        email,
+        displayName: input.displayName,
+        role: assignedRole,
+        isActive: true
+      };
+    });
+  } catch (error) {
+    console.error("Database error during syncUserAndTenant:", error instanceof Error ? error.message : "unknown");
+    throw new Error("Failed to initialize user workspace.", { cause: error });
   }
-  state = getDefaultState();
-  saveState();
-  return state;
 }
-function saveState() {
-  if (!state) return;
+async function getTenantPortfolioState(tenantId) {
   try {
-    ensureDir();
-    if (STATE_FILE.startsWith(DATA_DIR + path.sep)) {
-      fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2), "utf-8");
+    const [pfRow] = await db.select().from(portfolios).where(eq(portfolios.tenantId, tenantId)).limit(1);
+    if (!pfRow) {
+      throw new Error("Portfolio not found for tenant.");
     }
-  } catch {
+    const [posRows, ordRows, journalRows] = await Promise.all([
+      db.select().from(positions).where(eq(positions.tenantId, tenantId)),
+      db.select().from(orders).where(eq(orders.tenantId, tenantId)).orderBy(desc(orders.createdAt)),
+      db.select().from(tradeJournal).where(eq(tradeJournal.tenantId, tenantId)).orderBy(desc(tradeJournal.closedAt))
+    ]);
+    return {
+      portfolioId: pfRow.id,
+      cash: Number(pfRow.cash),
+      positions: posRows.map((p) => ({
+        id: p.id,
+        ticker: p.ticker,
+        shares: Number(p.shares),
+        avgEntry: Number(p.avgEntry),
+        stopLevel: Number(p.stopLevel),
+        strategyTag: p.strategyTag
+      })),
+      orders: ordRows.map(mapOrder),
+      journal: journalRows.map(mapJournal)
+    };
+  } catch (error) {
+    console.error("Database error during getTenantPortfolioState:", error instanceof Error ? error.message : "unknown");
+    throw new Error("Failed to load portfolio state.", { cause: error });
   }
 }
-function placePaperOrder(input) {
-  const s = loadState();
-  const sec = getSecurityByTicker(input.ticker);
+async function placePaperOrderPg(params) {
+  const sec = getSecurityByTicker(params.ticker);
   if (!sec) {
-    throw new Error(`Unknown ticker: ${input.ticker}`);
+    throw new Error(`Unknown ticker: ${params.ticker}`);
   }
-  if (!Number.isFinite(input.quantity) || input.quantity <= 0) {
-    throw new Error("Quantity must be a positive number.");
+  const roundedQty = Math.round(params.quantity);
+  if (!Number.isFinite(roundedQty) || roundedQty <= 0) {
+    throw new Error("Quantity must be a positive integer.");
   }
   const execPrice = sec.price;
-  const now = (/* @__PURE__ */ new Date()).toISOString();
-  const shouldFill = input.orderType === "MARKET" || input.orderType === "LIMIT" && input.limitPrice !== void 0 && (input.side === "BUY" && execPrice <= input.limitPrice || input.side === "SELL" && execPrice >= input.limitPrice);
-  const order = {
-    id: `ord-${Date.now()}`,
-    ticker: sec.ticker,
-    side: input.side,
-    orderType: input.orderType,
-    quantity: Math.round(input.quantity),
-    limitPrice: input.limitPrice,
-    stopPrice: input.stopPrice,
-    filledPrice: shouldFill ? execPrice : void 0,
-    status: shouldFill ? "FILLED" : "OPEN",
-    strategyTag: input.strategyTag?.trim() || "Manual Thesis",
-    notes: input.notes?.trim() || "",
-    createdAt: now,
-    filledAt: shouldFill ? now : void 0
-  };
-  if (shouldFill) {
-    const notional = execPrice * order.quantity;
-    if (input.side === "BUY") {
-      if (s.cash < notional) {
-        throw new Error(`Insufficient paper buying power ($${s.cash.toFixed(0)} available vs $${notional.toFixed(0)} required).`);
-      }
-      s.cash = Number((s.cash - notional).toFixed(2));
-      const existing = s.positions.find((p) => p.ticker === sec.ticker);
-      if (existing) {
-        const totalShares = existing.shares + order.quantity;
-        existing.avgEntry = Number(((existing.avgEntry * existing.shares + notional) / totalShares).toFixed(2));
-        existing.shares = totalShares;
+  const now = /* @__PURE__ */ new Date();
+  const shouldFill = params.orderType === "MARKET" || params.orderType === "LIMIT" && params.limitPrice !== void 0 && (params.side === "BUY" && execPrice <= params.limitPrice || params.side === "SELL" && execPrice >= params.limitPrice);
+  const orderId = makeId("ord");
+  const insertedOrder = await db.transaction(async (tx) => {
+    const lockedRows = await tx.select().from(portfolios).where(eq(portfolios.tenantId, params.tenantId)).for("update");
+    const pf = lockedRows[0];
+    if (!pf) {
+      throw new Error("Portfolio not found for this tenant.");
+    }
+    let nextCash = Number(pf.cash);
+    if (shouldFill) {
+      const notional = Number((execPrice * roundedQty).toFixed(2));
+      if (params.side === "BUY") {
+        if (nextCash < notional) {
+          throw new Error(
+            `Insufficient paper buying power ($${nextCash.toFixed(0)} available vs $${notional.toFixed(0)} required).`
+          );
+        }
+        nextCash = Number((nextCash - notional).toFixed(2));
+        const existingRows = await tx.select().from(positions).where(and(eq(positions.portfolioId, pf.id), eq(positions.ticker, sec.ticker))).for("update");
+        if (existingRows.length > 0) {
+          const ex = existingRows[0];
+          const totalShares = Number(ex.shares) + roundedQty;
+          const nextAvg = Number(((Number(ex.avgEntry) * Number(ex.shares) + notional) / totalShares).toFixed(2));
+          await tx.update(positions).set({ shares: totalShares, avgEntry: nextAvg, updatedAt: now }).where(eq(positions.id, ex.id));
+        } else {
+          await tx.insert(positions).values({
+            id: makeId("pos"),
+            tenantId: params.tenantId,
+            portfolioId: pf.id,
+            ticker: sec.ticker,
+            shares: roundedQty,
+            avgEntry: execPrice,
+            stopLevel: sec.setup.invalidationLevel,
+            strategyTag: params.strategyTag?.trim() || "Manual Thesis",
+            updatedAt: now
+          });
+        }
       } else {
-        s.positions.push({
-          id: `pos-${Date.now()}`,
+        const existingRows = await tx.select().from(positions).where(and(eq(positions.portfolioId, pf.id), eq(positions.ticker, sec.ticker))).for("update");
+        const ex = existingRows[0];
+        if (!ex || Number(ex.shares) < roundedQty) {
+          const available = ex ? Number(ex.shares) : 0;
+          throw new Error(`Insufficient shares of ${sec.ticker} to sell (${available} available vs ${roundedQty} requested).`);
+        }
+        nextCash = Number((nextCash + notional).toFixed(2));
+        const remaining = Number(ex.shares) - roundedQty;
+        const realized = Number(((execPrice - Number(ex.avgEntry)) * roundedQty).toFixed(2));
+        const realizedPct = Number(((execPrice - Number(ex.avgEntry)) / Number(ex.avgEntry) * 100).toFixed(2));
+        if (remaining <= 0) {
+          await tx.delete(positions).where(eq(positions.id, ex.id));
+        } else {
+          await tx.update(positions).set({ shares: remaining, updatedAt: now }).where(eq(positions.id, ex.id));
+        }
+        await tx.insert(tradeJournal).values({
+          id: makeId("j"),
+          tenantId: params.tenantId,
           ticker: sec.ticker,
-          shares: order.quantity,
-          avgEntry: execPrice,
-          stopLevel: sec.setup.invalidationLevel,
-          strategyTag: order.strategyTag
+          side: "LONG",
+          entryPrice: Number(ex.avgEntry),
+          exitPrice: execPrice,
+          quantity: roundedQty,
+          realizedPnl: realized,
+          realizedPnlPct: realizedPct,
+          holdingDays: 1,
+          strategyTag: ex.strategyTag,
+          catalystTag: sec.catalysts[0]?.eventType ?? "Routine",
+          sector: sec.sector,
+          notes: params.notes?.trim() || "Closed via paper trading ticket.",
+          closedAt: now
         });
       }
-    } else {
-      const existing = s.positions.find((p) => p.ticker === sec.ticker);
-      if (!existing || existing.shares < order.quantity) {
-        throw new Error(`Insufficient shares of ${sec.ticker} to sell.`);
-      }
-      s.cash = Number((s.cash + notional).toFixed(2));
-      const realized = Number(((execPrice - existing.avgEntry) * order.quantity).toFixed(2));
-      const realizedPct = Number(((execPrice - existing.avgEntry) / existing.avgEntry * 100).toFixed(2));
-      existing.shares -= order.quantity;
-      if (existing.shares <= 0) {
-        s.positions = s.positions.filter((p) => p.id !== existing.id);
-      }
-      s.journal.unshift({
-        id: `j-${Date.now()}`,
-        ticker: sec.ticker,
-        side: "LONG",
-        entryPrice: existing.avgEntry,
-        exitPrice: execPrice,
-        quantity: order.quantity,
-        realizedPnl: realized,
-        realizedPnlPct: realizedPct,
-        holdingDays: 1,
-        strategyTag: existing.strategyTag,
-        catalystTag: sec.catalysts[0]?.eventType ?? "Routine",
-        sector: sec.sector,
-        notes: order.notes || "Closed via paper trading ticket.",
-        closedAt: now
-      });
+      await tx.update(portfolios).set({ cash: nextCash, version: pf.version + 1, updatedAt: now }).where(eq(portfolios.id, pf.id));
     }
-  }
-  s.orders.unshift(order);
-  saveState();
-  return { order, state: s };
+    const [createdOrder] = await tx.insert(orders).values({
+      id: orderId,
+      tenantId: params.tenantId,
+      portfolioId: pf.id,
+      submittedByUserId: params.userId,
+      ticker: sec.ticker,
+      side: params.side,
+      orderType: params.orderType,
+      quantity: roundedQty,
+      limitPrice: params.limitPrice ?? null,
+      stopPrice: params.stopPrice ?? null,
+      filledPrice: shouldFill ? execPrice : null,
+      status: shouldFill ? "FILLED" : "OPEN",
+      strategyTag: params.strategyTag?.trim() || "Manual Thesis",
+      notes: params.notes?.trim() || "",
+      createdAt: now,
+      filledAt: shouldFill ? now : null
+    }).returning();
+    await tx.insert(auditLogs).values({
+      tenantId: params.tenantId,
+      actorUserId: params.userId,
+      actorEmail: params.userEmail,
+      actorRole: params.userRole,
+      action: shouldFill ? "ORDER_FILLED" : "ORDER_OPENED",
+      resourceType: "order",
+      resourceId: orderId,
+      ipAddress: params.ipAddress ?? null,
+      metadata: {
+        ticker: sec.ticker,
+        side: params.side,
+        orderType: params.orderType,
+        quantity: roundedQty,
+        execPrice: shouldFill ? execPrice : null,
+        cashAfter: shouldFill ? nextCash : Number(pf.cash)
+      }
+    });
+    return mapOrder(createdOrder);
+  });
+  const state = await getTenantPortfolioState(params.tenantId);
+  return { order: insertedOrder, state };
+}
+async function cancelPaperOrderPg(params) {
+  return db.transaction(async (tx) => {
+    const [existing] = await tx.select().from(orders).where(and(eq(orders.id, params.orderId), eq(orders.tenantId, params.tenantId))).for("update");
+    if (!existing) {
+      const notFound = new Error("Order not found");
+      notFound.statusCode = 404;
+      throw notFound;
+    }
+    if (existing.status !== "OPEN") {
+      throw new Error("Only open orders can be cancelled.");
+    }
+    const [updated] = await tx.update(orders).set({ status: "CANCELLED", cancelledAt: /* @__PURE__ */ new Date() }).where(and(eq(orders.id, params.orderId), eq(orders.tenantId, params.tenantId))).returning();
+    await tx.insert(auditLogs).values({
+      tenantId: params.tenantId,
+      actorUserId: params.userId,
+      actorEmail: params.userEmail,
+      actorRole: params.userRole,
+      action: "ORDER_CANCELLED",
+      resourceType: "order",
+      resourceId: params.orderId,
+      ipAddress: params.ipAddress ?? null,
+      metadata: { ticker: existing.ticker, side: existing.side, quantity: existing.quantity }
+    });
+    return mapOrder(updated);
+  });
+}
+async function getTenantWorkflows(tenantId) {
+  const [wlRows, scrRows, altRows] = await Promise.all([
+    db.select().from(watchlists).where(eq(watchlists.tenantId, tenantId)).orderBy(desc(watchlists.createdAt)),
+    db.select().from(savedScreens).where(eq(savedScreens.tenantId, tenantId)).orderBy(desc(savedScreens.createdAt)),
+    db.select().from(alerts).where(eq(alerts.tenantId, tenantId)).orderBy(desc(alerts.createdAt))
+  ]);
+  return {
+    watchlists: wlRows.map(mapWatchlist),
+    savedScreens: scrRows.map((s) => ({
+      id: s.id,
+      name: s.name,
+      filters: s.filters,
+      createdAt: s.createdAt.toISOString()
+    })),
+    alerts: altRows.map(mapAlert)
+  };
+}
+async function createWatchlistPg(params) {
+  const id = makeId("wl");
+  const [created] = await db.insert(watchlists).values({
+    id,
+    tenantId: params.tenantId,
+    name: params.name,
+    description: params.description ?? "",
+    tickers: [],
+    notes: {}
+  }).returning();
+  await appendAuditLog({
+    tenantId: params.tenantId,
+    actorUserId: params.userId,
+    actorEmail: params.userEmail,
+    actorRole: params.userRole,
+    action: "WATCHLIST_CREATED",
+    resourceType: "watchlist",
+    resourceId: id,
+    metadata: { name: params.name }
+  });
+  return mapWatchlist(created);
+}
+async function toggleWatchlistTickerPg(params) {
+  return db.transaction(async (tx) => {
+    const [existing] = await tx.select().from(watchlists).where(and(eq(watchlists.id, params.watchlistId), eq(watchlists.tenantId, params.tenantId))).for("update");
+    if (!existing) return null;
+    const tk = params.ticker.toUpperCase();
+    const nextTickers = [...Array.isArray(existing.tickers) ? existing.tickers : []];
+    const nextNotes = { ...existing.notes && typeof existing.notes === "object" ? existing.notes : {} };
+    if (params.note !== void 0) {
+      nextNotes[tk] = params.note;
+    } else if (nextTickers.includes(tk)) {
+      const idx = nextTickers.indexOf(tk);
+      if (idx >= 0) nextTickers.splice(idx, 1);
+    } else {
+      nextTickers.push(tk);
+    }
+    const [updated] = await tx.update(watchlists).set({ tickers: nextTickers, notes: nextNotes }).where(and(eq(watchlists.id, params.watchlistId), eq(watchlists.tenantId, params.tenantId))).returning();
+    return mapWatchlist(updated);
+  });
+}
+async function createSavedScreenPg(params) {
+  const [created] = await db.insert(savedScreens).values({
+    id: makeId("scr"),
+    tenantId: params.tenantId,
+    name: params.name,
+    filters: params.filters
+  }).returning();
+  return {
+    id: created.id,
+    name: created.name,
+    filters: created.filters,
+    createdAt: created.createdAt.toISOString()
+  };
+}
+async function createAlertPg(params) {
+  const id = makeId("alt");
+  const [created] = await db.insert(alerts).values({
+    id,
+    tenantId: params.tenantId,
+    ticker: params.ticker.toUpperCase(),
+    type: params.type,
+    threshold: params.threshold,
+    conditionText: params.conditionText,
+    status: "Active"
+  }).returning();
+  await appendAuditLog({
+    tenantId: params.tenantId,
+    actorUserId: params.userId,
+    actorEmail: params.userEmail,
+    actorRole: params.userRole,
+    action: "ALERT_CREATED",
+    resourceType: "alert",
+    resourceId: id,
+    metadata: { ticker: params.ticker.toUpperCase(), type: params.type, threshold: params.threshold }
+  });
+  return mapAlert(created);
+}
+async function deleteAlertPg(tenantId, alertId) {
+  const deleted = await db.delete(alerts).where(and(eq(alerts.id, alertId), eq(alerts.tenantId, tenantId))).returning({ id: alerts.id });
+  return deleted.length > 0;
+}
+async function saveBacktestPg(tenantId, result) {
+  await db.insert(backtests).values({
+    id: result.id,
+    tenantId,
+    name: result.name,
+    payload: result
+  }).onConflictDoNothing();
+  return result;
+}
+async function listBacktestsPg(tenantId) {
+  const rows = await db.select().from(backtests).where(eq(backtests.tenantId, tenantId)).orderBy(desc(backtests.createdAt)).limit(20);
+  return rows.map((r) => r.payload);
+}
+async function getBacktestByIdPg(tenantId, id) {
+  const [row] = await db.select().from(backtests).where(and(eq(backtests.id, id), eq(backtests.tenantId, tenantId))).limit(1);
+  return row ? row.payload : null;
+}
+async function appendAuditLog(entry) {
+  await db.insert(auditLogs).values({
+    tenantId: entry.tenantId,
+    actorUserId: entry.actorUserId ?? null,
+    actorEmail: entry.actorEmail ?? null,
+    actorRole: entry.actorRole ?? null,
+    action: entry.action,
+    resourceType: entry.resourceType,
+    resourceId: entry.resourceId ?? null,
+    ipAddress: entry.ipAddress ?? null,
+    metadata: entry.metadata ?? {}
+  });
+}
+async function listAuditLogs(params) {
+  const cap = Math.min(Math.max(params.limit ?? 50, 1), 200);
+  const rows = params.includeAllTenants ? await db.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).limit(cap) : await db.select().from(auditLogs).where(eq(auditLogs.tenantId, params.tenantId)).orderBy(desc(auditLogs.createdAt)).limit(cap);
+  return rows.map((r) => ({
+    id: r.id,
+    tenantId: r.tenantId,
+    actorUserId: r.actorUserId,
+    actorEmail: r.actorEmail,
+    actorRole: r.actorRole,
+    action: r.action,
+    resourceType: r.resourceType,
+    resourceId: r.resourceId,
+    ipAddress: r.ipAddress,
+    metadata: r.metadata,
+    createdAt: r.createdAt.toISOString()
+  }));
+}
+async function listUsersForAdmin() {
+  const rows = await db.select().from(users).orderBy(desc(users.lastLoginAt)).limit(100);
+  return rows.map((u) => ({
+    id: u.id,
+    tenantId: u.tenantId,
+    email: u.email,
+    displayName: u.displayName,
+    role: sanitizeRole(u.role),
+    isActive: u.isActive,
+    lastLoginAt: u.lastLoginAt.toISOString(),
+    createdAt: u.createdAt.toISOString()
+  }));
+}
+async function updateUserRoleAdmin(params) {
+  return db.transaction(async (tx) => {
+    const [existing] = await tx.select().from(users).where(eq(users.id, params.targetUserId)).limit(1);
+    if (!existing) return null;
+    const [updated] = await tx.update(users).set({ role: params.newRole }).where(eq(users.id, params.targetUserId)).returning();
+    await tx.insert(auditLogs).values({
+      tenantId: existing.tenantId,
+      actorUserId: params.actor.userId,
+      actorEmail: params.actor.email,
+      actorRole: params.actor.role,
+      action: "ROLE_UPDATED",
+      resourceType: "user",
+      resourceId: existing.id,
+      ipAddress: params.ipAddress ?? null,
+      metadata: { targetEmail: existing.email, previousRole: existing.role, newRole: params.newRole }
+    });
+    return {
+      id: updated.id,
+      email: updated.email,
+      role: sanitizeRole(updated.role)
+    };
+  });
 }
 
 // server/engines/geminiService.ts
@@ -5837,7 +6684,7 @@ async function semanticSearchSecurities(query, limit = 8) {
   const trimmed = query.trim();
   if (!trimmed) return [];
   const ai = getClient();
-  const index = await ensureEmbeddingsIndex(ai);
+  const index2 = await ensureEmbeddingsIndex(ai);
   const similarMatch = trimmed.match(/similar\s+to\s+([A-Z]{1,5})/i);
   let embedQuery = trimmed;
   let excludeTicker = null;
@@ -5857,7 +6704,7 @@ async function semanticSearchSecurities(query, limit = 8) {
     throw new Error("Failed to compute query embedding.");
   }
   const universe = getSecurityUniverse();
-  const ranked = index.filter((item) => item.ticker !== excludeTicker).map((item) => {
+  const ranked = index2.filter((item) => item.ticker !== excludeTicker).map((item) => {
     const sim = cosineSimilarity(qVec, item.vector);
     const sec = universe.find((s) => s.ticker === item.ticker);
     const nextCat = sec.catalysts[0];
@@ -6012,8 +6859,8 @@ Never fabricate figures or guarantee returns. Explicitly cite uncertainties when
   const sourcesMap = /* @__PURE__ */ new Map();
   for (const step of interaction.steps ?? []) {
     if (step.type === "thought") {
-      const text = (step.summary ?? []).filter((c) => c.type === "text").map((c) => c.text).join(" ").trim();
-      if (text) thoughts.push(text);
+      const text2 = (step.summary ?? []).filter((c) => c.type === "text").map((c) => c.text).join(" ").trim();
+      if (text2) thoughts.push(text2);
     } else if (step.type === "model_output") {
       for (const block of step.content ?? []) {
         if (block.type === "text") {
@@ -6098,7 +6945,7 @@ var copilotTools = [
     }
   }
 ];
-async function executeCopilotTool(name, args) {
+async function executeCopilotTool(name, args, tenantId) {
   const universe = getSecurityUniverse();
   if (name === "getTopSetups") {
     const limit = Number(args.limit) || 6;
@@ -6142,7 +6989,7 @@ async function executeCopilotTool(name, args) {
     };
   }
   if (name === "getPortfolioRisk") {
-    const s = loadState();
+    const s = tenantId ? await getTenantPortfolioState(tenantId).catch(() => getPublicReferencePortfolio()) : getPublicReferencePortfolio();
     return computePortfolioAnalytics(s.cash, s.positions, s.journal);
   }
   if (name === "getUpcomingCatalysts") {
@@ -6154,7 +7001,7 @@ async function executeCopilotTool(name, args) {
   }
   return { error: `Unknown tool: ${name}` };
 }
-async function runCopilotQuery(message) {
+async function runCopilotQuery(message, tenantId) {
   const ai = getClient();
   const sys = `You are Meridian Copilot, an institutional investing research assistant.
 ALWAYS call structured backend tools to fetch data before answering. NEVER fabricate prices, earnings, ratings, catalysts, or portfolio metrics. If data is unavailable, say "Data unavailable."
@@ -6179,7 +7026,7 @@ Use clear markdown tables or concise bullet lists. Frame all forward views proba
   const resultSteps = await Promise.all(
     calls.map(async (call) => {
       const args = call.arguments ?? {};
-      const output = await executeCopilotTool(call.name, args);
+      const output = await executeCopilotTool(call.name, args, tenantId);
       const summary = Array.isArray(output) ? `Returned ${output.length} records` : typeof output === "object" && output !== null ? `Loaded ${Object.keys(output).length} structured fields` : "Executed";
       toolTrace.push({ name: call.name, args, summary });
       return {
@@ -6203,11 +7050,11 @@ Use clear markdown tables or concise bullet lists. Frame all forward views proba
     generatedAt: (/* @__PURE__ */ new Date()).toISOString()
   };
 }
-async function generateDailyMarketBrief() {
+async function generateDailyMarketBrief(tenantId) {
   const ai = getClient();
   const regime = getMarketRegime();
   const topSetups = getSecurityUniverse().slice(0, 5);
-  const s = loadState();
+  const s = tenantId ? await getTenantPortfolioState(tenantId).catch(() => getPublicReferencePortfolio()) : getPublicReferencePortfolio();
   const port = computePortfolioAnalytics(s.cash, s.positions, s.journal);
   const payload = {
     regime,
@@ -7190,14 +8037,14 @@ function computePortfolioStress(cash, rawPositions, journal) {
   const paths = Array.from({ length: horizonDays + 1 }, () => []);
   let positiveCount = 0;
   let dd10Count = 0;
-  for (let path3 = 0; path3 < pathsCount; path3++) {
+  for (let path2 = 0; path2 < pathsCount; path2++) {
     let val = totalValue;
     let peak = val;
     let hitDd10 = false;
     paths[0].push(val);
     for (let d = 1; d <= horizonDays; d++) {
-      const z3 = sampleNormal(rng);
-      const stepRet = driftDaily - 0.5 * effDailyVol * effDailyVol + effDailyVol * z3;
+      const z4 = sampleNormal(rng);
+      const stepRet = driftDaily - 0.5 * effDailyVol * effDailyVol + effDailyVol * z4;
       val = val * Math.exp(stepRet);
       if (val > peak) peak = val;
       if ((val - peak) / peak <= -0.1) hitDd10 = true;
@@ -7251,6 +8098,100 @@ function computePortfolioStress(cash, rawPositions, journal) {
   };
 }
 
+// src/lib/firebase-admin.ts
+import { initializeApp, getApps, getApp } from "firebase-admin/app";
+import { getAuth } from "firebase-admin/auth";
+
+// firebase-applet-config.json
+var firebase_applet_config_default = {
+  projectId: "lively-being-9h7sp",
+  appId: "1:567950573771:web:260f223ef3a8cb6065db4e",
+  apiKey: "AIzaSyAx7sb5sCKSN30SB7iCeZhkLZIfwqM0OCw",
+  authDomain: "lively-being-9h7sp.firebaseapp.com",
+  storageBucket: "lively-being-9h7sp.firebasestorage.app",
+  messagingSenderId: "567950573771",
+  measurementId: "",
+  oAuthClientId: "567950573771-kjmd1009am7tpqauc0ifdsr801oph8ab.apps.googleusercontent.com",
+  recaptchaSiteKey: ""
+};
+
+// src/lib/firebase-admin.ts
+var adminApp = getApps().length > 0 ? getApp() : initializeApp({
+  projectId: firebase_applet_config_default.projectId
+});
+var adminAuth = getAuth(adminApp);
+async function verifyBearerToken(idToken) {
+  return adminAuth.verifyIdToken(idToken);
+}
+
+// src/middleware/auth.ts
+function extractBearerToken(req) {
+  const header = req.headers.authorization;
+  if (!header || !header.startsWith("Bearer ")) return null;
+  const token = header.slice("Bearer ".length).trim();
+  return token.length > 0 ? token : null;
+}
+async function requireAuth(req, res, next) {
+  const token = extractBearerToken(req);
+  if (!token) {
+    res.status(401).json({ error: "Authentication required. Please sign in to access this workspace." });
+    return;
+  }
+  try {
+    const decoded = await verifyBearerToken(token);
+    const email = (decoded.email ?? "").toLowerCase();
+    if (!email) {
+      res.status(401).json({ error: "Verified account email is required." });
+      return;
+    }
+    const displayName = decoded.name ?? email.split("@")[0];
+    req.auth = await syncUserAndTenant({
+      uid: decoded.uid,
+      email,
+      displayName
+    });
+    next();
+  } catch (err) {
+    console.warn("Auth verification failed:", err instanceof Error ? err.message : "Invalid token");
+    res.status(401).json({ error: "Invalid or expired authentication session. Please sign in again." });
+  }
+}
+async function optionalAuth(req, _res, next) {
+  const token = extractBearerToken(req);
+  if (!token) {
+    next();
+    return;
+  }
+  try {
+    const decoded = await verifyBearerToken(token);
+    const email = (decoded.email ?? "").toLowerCase();
+    if (email) {
+      req.auth = await syncUserAndTenant({
+        uid: decoded.uid,
+        email,
+        displayName: decoded.name ?? email.split("@")[0]
+      });
+    }
+  } catch {
+  }
+  next();
+}
+function requireRole(allowedRoles) {
+  return (req, res, next) => {
+    if (!req.auth) {
+      res.status(401).json({ error: "Authentication required." });
+      return;
+    }
+    if (!allowedRoles.includes(req.auth.role)) {
+      res.status(403).json({
+        error: `Access denied. Required role: ${allowedRoles.join(" or ")}. Your role: ${req.auth.role}.`
+      });
+      return;
+    }
+    next();
+  };
+}
+
 // server/routes/analyticsRoutes.ts
 var analyticsRouter = Router();
 var API_DOCS = [
@@ -7262,19 +8203,27 @@ var API_DOCS = [
   { method: "GET", path: "/api/securities/:ticker/options", category: "Derivatives & Filings", description: "Black-Scholes options surface across 4 expirations with Greeks, IV smile, skew, Max Pain, and net dealer GEX.", params: "ticker", responseSummary: "OptionsChainResponse" },
   { method: "GET", path: "/api/securities/:ticker/filings", category: "Derivatives & Filings", description: "SEC filings digest (10-Q/10-K/8-K/DEF 14A), segment mix, 13F institutional holders, Form 4 insiders, and 8Q earnings.", params: "ticker", responseSummary: "FilingsAndOwnershipResponse" },
   { method: "GET", path: "/api/securities/:ticker/technicals", category: "Quant & Discovery", description: "22-bin Volume Profile (POC/VAH/VAL), Volatility Cone, Classic/Fib pivots, ADX, CMF, OBV, Ichimoku, Keltner squeeze, and upside/downside beta.", params: "ticker", responseSummary: "TechnicalDeepDive" },
+  { method: "GET", path: "/api/analytics/factors/:ticker", category: "Econometrics & PIT", description: "Multi-factor OLS regression with Newey-West HAC (Bartlett kernel) and White HC0 robust standard errors, Durbin-Watson, and residual diagnostics.", params: "ticker", responseSummary: "HacFactorRegressionResult" },
+  { method: "GET", path: "/api/portfolio/correlated-mc", category: "Econometrics & PIT", description: "Authenticated multivariate correlated-asset GBM Monte Carlo (Cholesky decomposition) vs independent baseline.", params: "horizonDays?, paths?", responseSummary: "CorrelatedMonteCarloResult" },
+  { method: "GET", path: "/api/pit/overview", category: "Econometrics & PIT", description: "Point-in-time restated fundamentals, corporate actions, delisted survivorship archive, and licensed vendor status.", params: "asOfDate?", responseSummary: "PitOverview" },
+  { method: "GET", path: "/api/pit/universe", category: "Econometrics & PIT", description: "Equity universe toggle with optional inclusion of delisted/bankrupt/acquired securities.", params: "includeDelisted=true|false", responseSummary: "{ total, items[] }" },
+  { method: "GET", path: "/api/pit/corporate-actions/:ticker", category: "Econometrics & PIT", description: "Splits, dividends, spinoffs, mergers, and delistings with live Yahoo Finance event sync (?sync=1).", params: "ticker, sync=1?", responseSummary: "{ actions[], source }" },
+  { method: "GET", path: "/api/auth/me", category: "Auth & Governance", description: "Verified Firebase session mapped to PostgreSQL tenant ID and RBAC role.", responseSummary: "{ user }" },
+  { method: "GET", path: "/api/audit", category: "Auth & Governance", description: "Append-only PostgreSQL audit trail scoped strictly to tenant (or global for admin with ?scope=all).", params: "scope?, limit?", responseSummary: "{ logs[] }" },
+  { method: "GET", path: "/api/admin/users", category: "Auth & Governance", description: "Admin-only roster of provisioned users and RBAC roles.", responseSummary: "{ users[] }" },
   { method: "GET", path: "/api/catalysts", category: "Catalysts & News", description: "Chronological catalyst calendar and deduplicated multi-source news clusters across the full universe.", responseSummary: "{ catalysts[], news[] }" },
-  { method: "GET", path: "/api/portfolio", category: "Portfolio & Risk", description: "Live simulated portfolio analytics, open/filled paper orders, and trade journal stats.", responseSummary: "{ analytics, orders[], journal[] }" },
+  { method: "GET", path: "/api/portfolio", category: "Portfolio & Risk", description: "Authenticated tenant-isolated PostgreSQL portfolio analytics, orders, and trade journal.", responseSummary: "{ analytics, orders[], journal[] }" },
   { method: "GET", path: "/api/portfolio/risk", category: "Portfolio & Risk", description: "Beta, volatility, HHI, hidden concentration alerts, correlation matrix, and catalyst window exposure.", responseSummary: "Risk snapshot" },
   { method: "GET", path: "/api/portfolio/stress", category: "Portfolio & Risk", description: "Parametric VaR/CVaR (95/99), ADV liquidity schedule, 5 macro stress tests, and 1,000-path GBM Monte Carlo fan.", responseSummary: "PortfolioStressResponse" },
-  { method: "POST", path: "/api/orders", category: "Portfolio & Risk", description: "Submit validated simulated paper MARKET, LIMIT, or STOP order.", params: "ticker, side, orderType, quantity", responseSummary: "{ order, analytics }" },
-  { method: "DELETE", path: "/api/orders/:id", category: "Portfolio & Risk", description: "Cancel an OPEN simulated paper order.", params: "id", responseSummary: "{ order }" },
-  { method: "GET", path: "/api/watchlists", category: "Workflows", description: "Retrieve watchlists, saved screens, and alert rules.", responseSummary: "{ watchlists[], savedScreens[], alerts[] }" },
+  { method: "POST", path: "/api/orders", category: "Portfolio & Risk", description: "Concurrency-safe PostgreSQL row-locked paper order execution (admin/trader role required).", params: "ticker, side, orderType, quantity", responseSummary: "{ order, analytics }" },
+  { method: "DELETE", path: "/api/orders/:id", category: "Portfolio & Risk", description: "Cancel an OPEN simulated paper order (admin/trader role required).", params: "id", responseSummary: "{ order }" },
+  { method: "GET", path: "/api/watchlists", category: "Workflows", description: "Retrieve tenant watchlists, saved screens, and alert rules from PostgreSQL.", responseSummary: "{ watchlists[], savedScreens[], alerts[] }" },
   { method: "POST", path: "/api/watchlists", category: "Workflows", description: "Create a custom watchlist.", params: "name, description?", responseSummary: "Watchlist" },
   { method: "POST", path: "/api/watchlists/:id/toggle", category: "Workflows", description: "Toggle ticker membership or update thesis note inside a watchlist.", params: "id, ticker, note?", responseSummary: "Watchlist" },
   { method: "POST", path: "/api/screens", category: "Workflows", description: "Persist a custom multi-category Discover filter preset.", params: "name, filters", responseSummary: "SavedScreen" },
   { method: "POST", path: "/api/alerts", category: "Workflows", description: "Create a Setup, Volume, Price, Catalyst, or Risk alert rule.", params: "ticker, type, threshold, conditionText", responseSummary: "AlertRule" },
   { method: "DELETE", path: "/api/alerts/:id", category: "Workflows", description: "Delete an alert rule.", params: "id", responseSummary: "{ ok: true }" },
-  { method: "GET", path: "/api/backtests", category: "Backtesting", description: "List stored event-driven backtest runs with in-sample / out-of-sample stats.", responseSummary: "{ backtests[] }" },
+  { method: "GET", path: "/api/backtests", category: "Backtesting", description: "List stored tenant event-driven backtest runs with in-sample / out-of-sample stats.", responseSummary: "{ backtests[] }" },
   { method: "POST", path: "/api/backtests", category: "Backtesting", description: "Execute look-ahead-free backtest with transaction costs, slippage, stop-before-target ordering, and overfit diagnostics.", params: "BacktestRequest", responseSummary: "BacktestResult" },
   { method: "GET", path: "/api/backtests/:id", category: "Backtesting", description: "Retrieve single backtest run and trade ledger.", params: "id", responseSummary: "BacktestResult" },
   { method: "GET", path: "/api/data-quality", category: "Governance", description: "Dataset integrity checks, deduplication stats, and active model registry metadata.", responseSummary: "{ checks[], modelRegistry[] }" },
@@ -7297,36 +8246,21 @@ var API_DOCS = [
   { method: "POST", path: "/api/live/twelvedata/verify", category: "Live Feeds", description: "Batch verify up to 6 core equity/ETF quotes via Twelve Data.", params: "symbols[]", responseSummary: "{ quotes, usage }" }
 ];
 var SCHEMA_TABLES = [
-  { table: "users", domain: "Identity", primaryKey: "user_id", notes: "Accounts, preferences, risk profile" },
-  { table: "accounts", domain: "Identity", primaryKey: "account_id", notes: "Paper & brokerage account bindings" },
-  { table: "securities", domain: "Reference", primaryKey: "ticker", notes: "Symbol master, sector, industry, cap tier, peers" },
-  { table: "prices", domain: "Market Data", primaryKey: "(ticker, ts)", notes: "Real-time / snapshot quotes & spreads" },
-  { table: "bars", domain: "Market Data", primaryKey: "(ticker, time)", notes: "Split-adjusted OHLCV + VWAP series (210d)" },
-  { table: "fundamentals", domain: "Fundamentals", primaryKey: "(ticker, period)", notes: "Growth, margins, ROIC, valuation ratios" },
-  { table: "financial_statements", domain: "Fundamentals", primaryKey: "(ticker, form, period)", notes: "Normalized income, balance sheet, cash flow" },
-  { table: "earnings", domain: "Fundamentals", primaryKey: "(ticker, quarter)", notes: "8Q EPS/Revenue estimates, actuals, surprises" },
-  { table: "analyst_estimates", domain: "Fundamentals", primaryKey: "(ticker, horizon)", notes: "Consensus targets and B/H/S distribution" },
-  { table: "analyst_revisions", domain: "Fundamentals", primaryKey: "revision_id", notes: "30d/90d EPS and revenue estimate momentum" },
-  { table: "news", domain: "Events", primaryKey: "cluster_id", notes: "Deduplicated headlines, novelty, sentiment" },
-  { table: "news_entities", domain: "Events", primaryKey: "(cluster_id, ticker)", notes: "Many-to-many ticker entity links" },
-  { table: "catalysts", domain: "Events", primaryKey: "catalyst_id", notes: "Dated corporate, clinical, regulatory & macro events" },
-  { table: "insider_transactions", domain: "Structure", primaryKey: "tx_id", notes: "Form 4 buys, sales, 10b5-1, conviction tags" },
-  { table: "institutional_holdings", domain: "Structure", primaryKey: "(ticker, holder_id)", notes: "13F holdings, style cohort, QoQ deltas" },
-  { table: "short_interest", domain: "Structure", primaryKey: "(ticker, settlement_date)", notes: "Short % float, DTC, borrow utilization" },
-  { table: "options", domain: "Derivatives", primaryKey: "(ticker, exp, strike, type)", notes: "IV surface, Greeks, OI, Max Pain, dealer GEX" },
-  { table: "technical_features", domain: "Quant", primaryKey: "(ticker, date)", notes: "Volume profile, volatility cone, pivots, ADX, CMF" },
-  { table: "quant_signals", domain: "Quant", primaryKey: "(ticker, signal_name)", notes: "13 bounded modular signals (-100 to +100)" },
-  { table: "model_predictions", domain: "Quant", primaryKey: "(ticker, model_ver)", notes: "Setup Score, Early Move, confidence & penalties" },
-  { table: "portfolios", domain: "Execution", primaryKey: "portfolio_id", notes: "Cash, NAV, beta, HHI, VaR/CVaR, stress metrics" },
-  { table: "positions", domain: "Execution", primaryKey: "position_id", notes: "Open lots, stops, risk share, strategy tags" },
-  { table: "orders", domain: "Execution", primaryKey: "order_id", notes: "MARKET/LIMIT/STOP paper order state machine" },
-  { table: "trades", domain: "Execution", primaryKey: "trade_id", notes: "Closed journal entries & realized attribution" },
-  { table: "watchlists", domain: "Workflow", primaryKey: "watchlist_id", notes: "Named lists with per-ticker thesis annotations" },
-  { table: "alerts", domain: "Workflow", primaryKey: "alert_id", notes: "Rule definitions & trigger status history" },
-  { table: "backtests", domain: "Research", primaryKey: "backtest_id", notes: "IS/OOS equity curves, trades & integrity audits" },
-  { table: "strategies", domain: "Research", primaryKey: "strategy_id", notes: "Saved Discover filter presets & factor weights" },
-  { table: "research_reports", domain: "AI Layer", primaryKey: "report_id", notes: "11-section memos & multi-agent JSON outputs" },
-  { table: "ai_conversations", domain: "AI Layer", primaryKey: "session_id", notes: "Copilot turns and backend tool execution traces" }
+  { table: "tenants", domain: "Multi-Tenant Identity", primaryKey: "id", notes: "Isolated workspaces / desks (live PostgreSQL)" },
+  { table: "users", domain: "Multi-Tenant Identity", primaryKey: "id (Firebase UID)", notes: "RBAC roles: admin, trader, analyst, viewer (live PostgreSQL)" },
+  { table: "audit_logs", domain: "Governance", primaryKey: "id (serial)", notes: "Immutable transactional audit trail (live PostgreSQL)" },
+  { table: "rate_limits", domain: "Governance", primaryKey: "(bucket_key, window_start)", notes: "Distributed sliding/fixed-window rate limiter (live PostgreSQL)" },
+  { table: "pit_fundamentals", domain: "Point-in-Time Data", primaryKey: "id", notes: "Filing/knowledge-dated statements & restatements (live PostgreSQL)" },
+  { table: "corporate_actions", domain: "Point-in-Time Data", primaryKey: "id", notes: "Splits, dividends, spinoffs, mergers & delistings (live PostgreSQL)" },
+  { table: "delisted_securities", domain: "Survivorship Control", primaryKey: "ticker", notes: "Bankrupt, acquired & merged tickers (live PostgreSQL)" },
+  { table: "portfolios", domain: "Execution", primaryKey: "id", notes: "Cash, version lock, tenant-isolated NAV (live PostgreSQL)" },
+  { table: "positions", domain: "Execution", primaryKey: "id", notes: "Open lots, stops & strategy tags (live PostgreSQL)" },
+  { table: "orders", domain: "Execution", primaryKey: "id", notes: "Row-locked MARKET/LIMIT/STOP order state machine (live PostgreSQL)" },
+  { table: "trade_journal", domain: "Execution", primaryKey: "id", notes: "Closed trade attribution & realized P&L (live PostgreSQL)" },
+  { table: "watchlists", domain: "Workflow", primaryKey: "id", notes: "Tenant watchlists with thesis annotations (live PostgreSQL)" },
+  { table: "saved_screens", domain: "Workflow", primaryKey: "id", notes: "Persisted Discover filter presets (live PostgreSQL)" },
+  { table: "alerts", domain: "Workflow", primaryKey: "id", notes: "Rule definitions & trigger status history (live PostgreSQL)" },
+  { table: "backtests", domain: "Research", primaryKey: "id", notes: "IS/OOS equity curves & trade ledgers (live PostgreSQL)" }
 ];
 analyticsRouter.get("/securities/:ticker/options", (req, res) => {
   const data = buildOptionsChain(req.params.ticker);
@@ -7343,9 +8277,18 @@ analyticsRouter.get("/securities/:ticker/technicals", (req, res) => {
   if (!data) return res.status(404).json({ error: "Security not found" });
   res.json(data);
 });
-analyticsRouter.get("/portfolio/stress", (_req, res) => {
-  const s = loadState();
-  res.json(computePortfolioStress(s.cash, s.positions, s.journal));
+analyticsRouter.get("/portfolio/stress", requireAuth, async (req, res) => {
+  try {
+    const s = await getTenantPortfolioState(req.auth.tenantId);
+    res.json(computePortfolioStress(s.cash, s.positions, s.journal));
+  } catch (err) {
+    console.error("Portfolio stress error:", err instanceof Error ? err.message : "unknown");
+    res.status(500).json({ error: "Unable to compute portfolio stress tests." });
+  }
+});
+analyticsRouter.get("/analytics/reference-stress", optionalAuth, (_req, res) => {
+  const ref = getPublicReferencePortfolio();
+  res.json(computePortfolioStress(ref.cash, ref.positions, ref.journal));
 });
 var reportSchema = z.object({
   ticker: z.string().min(1).max(10)
@@ -7365,9 +8308,1376 @@ analyticsRouter.get("/docs", (_req, res) => {
   });
 });
 
-// server/routes/liveRoutes.ts
+// server/routes/enterpriseRoutes.ts
 import { Router as Router2 } from "express";
-var liveRouter = Router2();
+import { z as z2 } from "zod";
+
+// src/db/rateLimiter.ts
+import { sql, lt } from "drizzle-orm";
+async function checkDbRateLimit(bucketKey, limit, windowSeconds) {
+  const nowMs = Date.now();
+  const windowMs = windowSeconds * 1e3;
+  const windowStartMs = Math.floor(nowMs / windowMs) * windowMs;
+  const windowStart = new Date(windowStartMs);
+  const expiresAt = new Date(windowStartMs + windowMs);
+  const [row] = await db.insert(rateLimits).values({
+    bucketKey,
+    windowStart,
+    requestCount: 1,
+    expiresAt
+  }).onConflictDoUpdate({
+    target: [rateLimits.bucketKey, rateLimits.windowStart],
+    set: {
+      requestCount: sql`${rateLimits.requestCount} + 1`
+    }
+  }).returning({
+    requestCount: rateLimits.requestCount,
+    expiresAt: rateLimits.expiresAt
+  });
+  const currentCount = row?.requestCount ?? 1;
+  const allowed = currentCount <= limit;
+  const remaining = Math.max(0, limit - currentCount);
+  if (Math.random() < 0.02) {
+    void db.delete(rateLimits).where(lt(rateLimits.expiresAt, new Date(nowMs - 6e4))).catch(() => {
+    });
+  }
+  return {
+    allowed,
+    limit,
+    remaining,
+    resetAt: row?.expiresAt ?? expiresAt,
+    currentCount
+  };
+}
+function createDistributedRateLimit(options) {
+  return async (req, res, next) => {
+    const authReq = req;
+    const subject = authReq.auth?.userId ?? authReq.auth?.tenantId ?? req.ip ?? "anon";
+    const bucketKey = `${options.namespace}:${subject}`;
+    try {
+      const result = await checkDbRateLimit(bucketKey, options.limit, options.windowSeconds);
+      res.setHeader("X-RateLimit-Limit", String(result.limit));
+      res.setHeader("X-RateLimit-Remaining", String(result.remaining));
+      res.setHeader("X-RateLimit-Reset", String(Math.floor(result.resetAt.getTime() / 1e3)));
+      if (!result.allowed) {
+        const retryAfterSec = Math.max(1, Math.ceil((result.resetAt.getTime() - Date.now()) / 1e3));
+        res.setHeader("Retry-After", String(retryAfterSec));
+        res.status(429).json({
+          error: options.message ?? `Rate limit exceeded for ${options.namespace}. Retry in ${retryAfterSec}s.`,
+          retryAfterSec
+        });
+        return;
+      }
+      next();
+    } catch (err) {
+      console.warn("Distributed rate limiter fallback:", err instanceof Error ? err.message : "Unknown error");
+      next();
+    }
+  };
+}
+
+// server/engines/factorEconometricsEngine.ts
+function invertMatrix(matrix) {
+  const n = matrix.length;
+  const aug = matrix.map((row, i) => [
+    ...row,
+    ...Array.from({ length: n }, (_, j) => i === j ? 1 : 0)
+  ]);
+  for (let col = 0; col < n; col++) {
+    let pivotRow = col;
+    let maxVal = Math.abs(aug[col][col]);
+    for (let r = col + 1; r < n; r++) {
+      const val = Math.abs(aug[r][col]);
+      if (val > maxVal) {
+        maxVal = val;
+        pivotRow = r;
+      }
+    }
+    if (maxVal < 1e-12) {
+      aug[col][col] += 1e-8;
+    } else if (pivotRow !== col) {
+      const tmp = aug[col];
+      aug[col] = aug[pivotRow];
+      aug[pivotRow] = tmp;
+    }
+    const pivot = aug[col][col];
+    for (let j = 0; j < 2 * n; j++) aug[col][j] /= pivot;
+    for (let r = 0; r < n; r++) {
+      if (r === col) continue;
+      const factor = aug[r][col];
+      for (let j = 0; j < 2 * n; j++) {
+        aug[r][j] -= factor * aug[col][j];
+      }
+    }
+  }
+  return aug.map((row) => row.slice(n));
+}
+function matMul(A, B) {
+  const rows = A.length;
+  const inner = B.length;
+  const cols = B[0].length;
+  const out = Array.from({ length: rows }, () => new Array(cols).fill(0));
+  for (let i = 0; i < rows; i++) {
+    for (let k = 0; k < inner; k++) {
+      const a = A[i][k];
+      for (let j = 0; j < cols; j++) {
+        out[i][j] += a * B[k][j];
+      }
+    }
+  }
+  return out;
+}
+function choleskyDecompose(matrix) {
+  const n = matrix.length;
+  let ridge = 0;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const L2 = Array.from({ length: n }, () => new Array(n).fill(0));
+    let ok = true;
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j <= i; j++) {
+        let sum = matrix[i][j] + (i === j ? ridge : 0);
+        for (let k = 0; k < j; k++) {
+          sum -= L2[i][k] * L2[j][k];
+        }
+        if (i === j) {
+          if (sum <= 1e-14) {
+            ok = false;
+            break;
+          }
+          L2[i][j] = Math.sqrt(sum);
+        } else {
+          L2[i][j] = sum / L2[j][j];
+        }
+      }
+      if (!ok) break;
+    }
+    if (ok) return { L: L2, ridgeAdded: ridge };
+    ridge = ridge === 0 ? 1e-8 : ridge * 10;
+  }
+  const L = Array.from(
+    { length: n },
+    (_, i) => Array.from({ length: n }, (_2, j) => i === j ? Math.sqrt(Math.max(matrix[i][i], 1e-8)) : 0)
+  );
+  return { L, ridgeAdded: ridge };
+}
+function normalCdf(x) {
+  const t = 1 / (1 + 0.2316419 * Math.abs(x));
+  const d = 0.3989423 * Math.exp(-x * x / 2);
+  const p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274))));
+  return x > 0 ? 1 - p : p;
+}
+function twoSidedPValue(tStat) {
+  if (!Number.isFinite(tStat)) return 1;
+  return Math.max(1e-4, Math.min(1, 2 * (1 - normalCdf(Math.abs(tStat)))));
+}
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function() {
+    a |= 0;
+    a = a + 1831565813 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+function gaussianPair(rand) {
+  const u1 = Math.max(1e-12, rand());
+  const u2 = rand();
+  const mag = Math.sqrt(-2 * Math.log(u1));
+  return [mag * Math.cos(2 * Math.PI * u2), mag * Math.sin(2 * Math.PI * u2)];
+}
+function computeLogReturnsByDate(bars) {
+  const sorted = [...bars].sort((a, b) => a.time.localeCompare(b.time));
+  const out = /* @__PURE__ */ new Map();
+  for (let i = 1; i < sorted.length; i++) {
+    const prev = sorted[i - 1].close;
+    const curr = sorted[i].close;
+    if (prev > 0 && curr > 0) {
+      out.set(sorted[i].time, Math.log(curr / prev));
+    }
+  }
+  return out;
+}
+function averageFactorReturn(date, maps) {
+  let sum = 0;
+  let count = 0;
+  for (const m of maps) {
+    const v = m.get(date);
+    if (v !== void 0 && Number.isFinite(v)) {
+      sum += v;
+      count++;
+    }
+  }
+  return count > 0 ? sum / count : null;
+}
+function runHacFactorRegression(y, X, factorNames, explicitBandwidth) {
+  const n = y.length;
+  const k = X[0].length;
+  if (n <= k + 4) {
+    throw new Error(`Insufficient observations (${n}) for ${k}-parameter HAC regression.`);
+  }
+  const XtX = Array.from({ length: k }, () => new Array(k).fill(0));
+  const Xty = new Array(k).fill(0);
+  for (let t = 0; t < n; t++) {
+    for (let i = 0; i < k; i++) {
+      Xty[i] += X[t][i] * y[t];
+      for (let j = 0; j < k; j++) {
+        XtX[i][j] += X[t][i] * X[t][j];
+      }
+    }
+  }
+  const XtXInv = invertMatrix(XtX);
+  const beta = new Array(k).fill(0);
+  for (let i = 0; i < k; i++) {
+    for (let j = 0; j < k; j++) beta[i] += XtXInv[i][j] * Xty[j];
+  }
+  const resid = new Array(n).fill(0);
+  let rss = 0;
+  let meanY = 0;
+  for (let t = 0; t < n; t++) meanY += y[t];
+  meanY /= n;
+  let tss = 0;
+  for (let t = 0; t < n; t++) {
+    let fitted = 0;
+    for (let j = 0; j < k; j++) fitted += X[t][j] * beta[j];
+    const e = y[t] - fitted;
+    resid[t] = e;
+    rss += e * e;
+    tss += (y[t] - meanY) * (y[t] - meanY);
+  }
+  const s2 = rss / (n - k);
+  const rSquared = tss > 0 ? Math.max(0, 1 - rss / tss) : 0;
+  const adjRSquared = 1 - (1 - rSquared) * (n - 1) / (n - k);
+  let diffSqSum = 0;
+  let covLag1 = 0;
+  for (let t = 1; t < n; t++) {
+    const d = resid[t] - resid[t - 1];
+    diffSqSum += d * d;
+    covLag1 += resid[t] * resid[t - 1];
+  }
+  const durbinWatson = rss > 0 ? diffSqSum / rss : 2;
+  const lag1Autocorr = rss > 0 ? covLag1 / rss : 0;
+  const S0 = Array.from({ length: k }, () => new Array(k).fill(0));
+  for (let t = 0; t < n; t++) {
+    const e2 = resid[t] * resid[t];
+    for (let i = 0; i < k; i++) {
+      for (let j = 0; j < k; j++) {
+        S0[i][j] += e2 * X[t][i] * X[t][j];
+      }
+    }
+  }
+  const dofScale = n / Math.max(1, n - k);
+  const vHc0 = matMul(matMul(XtXInv, S0), XtXInv);
+  const L = explicitBandwidth !== void 0 ? Math.max(0, Math.min(Math.floor(n / 4), explicitBandwidth)) : Math.max(1, Math.floor(4 * Math.pow(n / 100, 2 / 9)));
+  const omega = S0.map((row) => [...row]);
+  for (let lag = 1; lag <= L; lag++) {
+    const weight = 1 - lag / (L + 1);
+    for (let t = lag; t < n; t++) {
+      const ee = resid[t] * resid[t - lag];
+      for (let i = 0; i < k; i++) {
+        for (let j = 0; j < k; j++) {
+          omega[i][j] += weight * ee * (X[t][i] * X[t - lag][j] + X[t - lag][i] * X[t][j]);
+        }
+      }
+    }
+  }
+  const vHac = matMul(matMul(XtXInv, omega), XtXInv);
+  const coefficients = factorNames.map((fn, j) => {
+    const seOls = Math.sqrt(Math.max(1e-18, s2 * XtXInv[j][j]));
+    const seHc0 = Math.sqrt(Math.max(1e-18, vHc0[j][j] * dofScale));
+    const seHac = Math.sqrt(Math.max(1e-18, vHac[j][j] * dofScale));
+    const b = beta[j];
+    const tOls = b / seOls;
+    const tHac = b / seHac;
+    const pHac = twoSidedPValue(tHac);
+    return {
+      factor: fn.factor,
+      label: fn.label,
+      beta: Number(b.toFixed(4)),
+      seOls: Number(seOls.toFixed(5)),
+      seHc0: Number(seHc0.toFixed(5)),
+      seHac: Number(seHac.toFixed(5)),
+      seInflationRatio: Number((seHac / Math.max(seOls, 1e-12)).toFixed(2)),
+      tStatOls: Number(tOls.toFixed(2)),
+      tStatHac: Number(tHac.toFixed(2)),
+      pValueOls: Number(twoSidedPValue(tOls).toFixed(4)),
+      pValueHac: Number(pHac.toFixed(4)),
+      significantHac5Pct: pHac < 0.05
+    };
+  });
+  return {
+    rSquared: Number(rSquared.toFixed(4)),
+    adjRSquared: Number(adjRSquared.toFixed(4)),
+    durbinWatson: Number(durbinWatson.toFixed(3)),
+    lag1Autocorr: Number(lag1Autocorr.toFixed(3)),
+    residualStd: Math.sqrt(s2),
+    bandwidthLags: L,
+    coefficients
+  };
+}
+function computeSecurityFactorHac(ticker) {
+  const sec = getSecurityByTicker(ticker);
+  if (!sec) return null;
+  const universe = getSecurityUniverse();
+  const returnMap = computeLogReturnsByDate(sec.bars);
+  const spyMap = computeLogReturnsByDate(SPY_BARS);
+  const pickMaps = (tickers) => tickers.filter((t) => t !== sec.ticker).map((t) => universe.find((u) => u.ticker === t)).filter((u) => Boolean(u)).map((u) => computeLogReturnsByDate(u.bars));
+  const growthMaps = pickMaps(["NVDA", "MSFT", "META", "AVGO", "CRWD"]);
+  const defensiveMaps = pickMaps(["LLY", "JNJ", "COST", "PG", "UNH"]);
+  const powerMaps = pickMaps(["VST", "CEG", "GE", "ETN", "VRT"]);
+  const y = [];
+  const X = [];
+  for (const [date, rStock] of returnMap.entries()) {
+    const rSpy = spyMap.get(date);
+    const rGrowth = averageFactorReturn(date, growthMaps);
+    const rDef = averageFactorReturn(date, defensiveMaps);
+    const rPwr = averageFactorReturn(date, powerMaps);
+    if (rSpy === void 0 || rGrowth === null || rDef === null || rPwr === null) continue;
+    y.push(rStock);
+    X.push([1, rSpy, rGrowth - rSpy, rDef - rSpy, rPwr - rSpy]);
+  }
+  const res = runHacFactorRegression(y, X, [
+    { factor: "ALPHA", label: "Daily Intercept (Alpha)" },
+    { factor: "MKT", label: "Market Beta (SPY)" },
+    { factor: "GROWTH", label: "Mega-Cap Tech/AI Spread" },
+    { factor: "DEFENSIVE", label: "Quality / Defensive Spread" },
+    { factor: "INFRA", label: "Power & Industrial Infra Spread" }
+  ]);
+  const alphaRow = res.coefficients[0];
+  const annualizedAlphaPct = Number(((Math.exp(alphaRow.beta * 252) - 1) * 100).toFixed(2));
+  const annualizedResidualVolPct = Number((res.residualStd * Math.sqrt(252) * 100).toFixed(2));
+  return {
+    ticker: sec.ticker,
+    observations: y.length,
+    bandwidthLags: res.bandwidthLags,
+    kernel: "Bartlett (Newey-West HAC)",
+    rSquared: res.rSquared,
+    adjRSquared: res.adjRSquared,
+    annualizedAlphaPct,
+    annualizedResidualVolPct,
+    durbinWatson: res.durbinWatson,
+    lag1Autocorr: res.lag1Autocorr,
+    autocorrWarning: res.durbinWatson < 1.55 || res.durbinWatson > 2.45,
+    coefficients: res.coefficients,
+    methodologyNote: "Multi-factor OLS regression using heteroskedasticity- and autocorrelation-consistent (Newey-West Bartlett kernel) covariance with finite-sample DoF scaling, compared directly against classical OLS and White HC0 standard errors."
+  };
+}
+function percentile2(sorted, p) {
+  if (sorted.length === 0) return 0;
+  const idx = (sorted.length - 1) * p;
+  const lo = Math.floor(idx);
+  const hi = Math.ceil(idx);
+  if (lo === hi) return sorted[lo];
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (idx - lo);
+}
+function computeCorrelatedMonteCarlo(cash, positions2, options = {}) {
+  const horizonDays = Math.min(252, Math.max(10, Math.round(options.horizonDays ?? 63)));
+  const paths = Math.min(2500, Math.max(250, Math.round(options.paths ?? 1e3)));
+  const seed = options.seed ?? 20261224;
+  const active = positions2.map((p) => {
+    const sec = getSecurityByTicker(p.ticker);
+    if (!sec || p.shares <= 0) return null;
+    return {
+      ticker: sec.ticker,
+      marketValue: sec.price * p.shares,
+      retMap: computeLogReturnsByDate(sec.bars)
+    };
+  }).filter((x) => Boolean(x));
+  const invested = active.reduce((acc, a) => acc + a.marketValue, 0);
+  const startNav = Math.max(1, cash + invested);
+  if (active.length === 0) {
+    return {
+      horizonDays,
+      paths,
+      startNav,
+      choleskyDimension: 0,
+      ridgeStabilization: 0,
+      tickers: [],
+      weightsPct: [],
+      correlationMatrix: [],
+      correlated: {
+        var95Dollar: 0,
+        var95Pct: 0,
+        var99Dollar: 0,
+        var99Pct: 0,
+        cvar95Dollar: 0,
+        cvar95Pct: 0,
+        expectedReturnPct: 0,
+        annualizedVolPct: 0,
+        medianTerminalNav: startNav,
+        p5TerminalNav: startNav,
+        p95TerminalNav: startNav
+      },
+      independentBaseline: { var95Pct: 0, cvar95Pct: 0, annualizedVolPct: 0 },
+      correlationTailPenaltyPct: 0,
+      realizedSimulatedCorrSample: [],
+      fanSeries: [],
+      methodologyNote: "No active equity positions to simulate."
+    };
+  }
+  const firstDates = [...active[0].retMap.keys()].sort();
+  const commonDates = firstDates.filter((d) => active.every((a) => a.retMap.has(d)));
+  const nObs = Math.max(2, commonDates.length);
+  const m = active.length;
+  const means = new Array(m).fill(0);
+  const series = active.map((a, i) => {
+    const arr = commonDates.map((d) => a.retMap.get(d) ?? 0);
+    means[i] = arr.reduce((s, v) => s + v, 0) / nObs;
+    return arr;
+  });
+  const dailyPrior = Math.log(1.08) / 252;
+  const mu = means.map((x) => 0.6 * x + 0.4 * dailyPrior);
+  const cov = Array.from({ length: m }, () => new Array(m).fill(0));
+  for (let i = 0; i < m; i++) {
+    for (let j = i; j < m; j++) {
+      let s = 0;
+      for (let t = 0; t < nObs; t++) {
+        s += (series[i][t] - means[i]) * (series[j][t] - means[j]);
+      }
+      const v = s / Math.max(1, nObs - 1);
+      cov[i][j] = v;
+      cov[j][i] = v;
+    }
+  }
+  const stds = cov.map((row, i) => Math.sqrt(Math.max(row[i], 1e-10)));
+  const corrMatrix = cov.map(
+    (row, i) => row.map((val, j) => Number(Math.max(-1, Math.min(1, val / (stds[i] * stds[j]))).toFixed(3)))
+  );
+  const { L, ridgeAdded } = choleskyDecompose(cov);
+  const weights = active.map((a) => a.marketValue / startNav);
+  const cashFrac = Math.max(0, cash / startNav);
+  const driftAdj = mu.map((mVal, i) => mVal - 0.5 * cov[i][i]);
+  const rand = mulberry32(seed);
+  const checkpoints = Array.from(
+    { length: 10 },
+    (_, idx) => Math.max(1, Math.round((idx + 1) / 10 * horizonDays))
+  );
+  const uniqueCheckpoints = [...new Set(checkpoints)];
+  const corrBuckets = /* @__PURE__ */ new Map();
+  const indBuckets = /* @__PURE__ */ new Map();
+  for (const cp of uniqueCheckpoints) {
+    corrBuckets.set(cp, []);
+    indBuckets.set(cp, []);
+  }
+  const terminalCorrReturns = [];
+  const terminalIndReturns = [];
+  const terminalAssetLogRets = Array.from({ length: m }, () => []);
+  for (let p = 0; p < paths; p++) {
+    const corrPrices = active.map((a) => a.marketValue);
+    const indPrices = active.map((a) => a.marketValue);
+    const cumLogRet = new Array(m).fill(0);
+    for (let d = 1; d <= horizonDays; d++) {
+      const z4 = [];
+      while (z4.length < m) {
+        const [g1, g2] = gaussianPair(rand);
+        z4.push(g1);
+        if (z4.length < m) z4.push(g2);
+      }
+      for (let i = 0; i < m; i++) {
+        let eps = 0;
+        for (let k = 0; k <= i; k++) eps += L[i][k] * z4[k];
+        const stepCorr = driftAdj[i] + eps;
+        const stepInd = driftAdj[i] + stds[i] * z4[i];
+        corrPrices[i] *= Math.exp(stepCorr);
+        indPrices[i] *= Math.exp(stepInd);
+        cumLogRet[i] += stepCorr;
+      }
+      if (corrBuckets.has(d)) {
+        const navCorr = cash + corrPrices.reduce((s, v) => s + v, 0);
+        const navInd = cash + indPrices.reduce((s, v) => s + v, 0);
+        corrBuckets.get(d).push(navCorr);
+        indBuckets.get(d).push(navInd);
+      }
+    }
+    const finalCorr = cash + corrPrices.reduce((s, v) => s + v, 0);
+    const finalInd = cash + indPrices.reduce((s, v) => s + v, 0);
+    terminalCorrReturns.push((finalCorr - startNav) / startNav);
+    terminalIndReturns.push((finalInd - startNav) / startNav);
+    for (let i = 0; i < m; i++) terminalAssetLogRets[i].push(cumLogRet[i]);
+  }
+  terminalCorrReturns.sort((a, b) => a - b);
+  terminalIndReturns.sort((a, b) => a - b);
+  const p5Corr = percentile2(terminalCorrReturns, 0.05);
+  const p1Corr = percentile2(terminalCorrReturns, 0.01);
+  const tailSliceCorr = terminalCorrReturns.slice(0, Math.max(1, Math.floor(paths * 0.05)));
+  const cvarCorr = tailSliceCorr.reduce((s, v) => s + v, 0) / tailSliceCorr.length;
+  const p5Ind = percentile2(terminalIndReturns, 0.05);
+  const tailSliceInd = terminalIndReturns.slice(0, Math.max(1, Math.floor(paths * 0.05)));
+  const cvarInd = tailSliceInd.reduce((s, v) => s + v, 0) / tailSliceInd.length;
+  let portVarCorr = 0;
+  let portVarInd = 0;
+  for (let i = 0; i < m; i++) {
+    portVarInd += weights[i] * weights[i] * cov[i][i];
+    for (let j = 0; j < m; j++) {
+      portVarCorr += weights[i] * weights[j] * cov[i][j];
+    }
+  }
+  const fanSeries = [
+    {
+      day: 0,
+      p5: Math.round(startNav),
+      p25: Math.round(startNav),
+      p50: Math.round(startNav),
+      p75: Math.round(startNav),
+      p95: Math.round(startNav),
+      independentP5: Math.round(startNav)
+    },
+    ...uniqueCheckpoints.map((cp) => {
+      const sCorr = [...corrBuckets.get(cp) ?? []].sort((a, b) => a - b);
+      const sInd = [...indBuckets.get(cp) ?? []].sort((a, b) => a - b);
+      return {
+        day: cp,
+        p5: Math.round(percentile2(sCorr, 0.05)),
+        p25: Math.round(percentile2(sCorr, 0.25)),
+        p50: Math.round(percentile2(sCorr, 0.5)),
+        p75: Math.round(percentile2(sCorr, 0.75)),
+        p95: Math.round(percentile2(sCorr, 0.95)),
+        independentP5: Math.round(percentile2(sInd, 0.05))
+      };
+    })
+  ];
+  const realizedSamples = [];
+  for (let i = 0; i < Math.min(m, 3); i++) {
+    for (let j = i + 1; j < Math.min(m, 4); j++) {
+      if (realizedSamples.length >= 3) break;
+      const a = terminalAssetLogRets[i];
+      const b = terminalAssetLogRets[j];
+      const ma = a.reduce((s, v) => s + v, 0) / a.length;
+      const mb = b.reduce((s, v) => s + v, 0) / b.length;
+      let covAB = 0;
+      let va = 0;
+      let vb = 0;
+      for (let t = 0; t < a.length; t++) {
+        const da = a[t] - ma;
+        const db2 = b[t] - mb;
+        covAB += da * db2;
+        va += da * da;
+        vb += db2 * db2;
+      }
+      const simCorr = va > 0 && vb > 0 ? covAB / Math.sqrt(va * vb) : 0;
+      realizedSamples.push({
+        pair: `${active[i].ticker}/${active[j].ticker}`,
+        target: corrMatrix[i][j],
+        simulated: Number(simCorr.toFixed(3))
+      });
+    }
+  }
+  const var95Pct = Number((Math.max(0, -p5Corr) * 100).toFixed(2));
+  const indVar95Pct = Number((Math.max(0, -p5Ind) * 100).toFixed(2));
+  const meanTerminal = terminalCorrReturns.reduce((s, v) => s + v, 0) / terminalCorrReturns.length;
+  return {
+    horizonDays,
+    paths,
+    startNav: Math.round(startNav),
+    choleskyDimension: m,
+    ridgeStabilization: ridgeAdded,
+    tickers: active.map((a) => a.ticker),
+    weightsPct: active.map((a) => Number((a.marketValue / startNav * 100).toFixed(1))),
+    correlationMatrix: corrMatrix,
+    correlated: {
+      var95Dollar: Math.round(Math.max(0, -p5Corr) * startNav),
+      var95Pct,
+      var99Dollar: Math.round(Math.max(0, -p1Corr) * startNav),
+      var99Pct: Number((Math.max(0, -p1Corr) * 100).toFixed(2)),
+      cvar95Dollar: Math.round(Math.max(0, -cvarCorr) * startNav),
+      cvar95Pct: Number((Math.max(0, -cvarCorr) * 100).toFixed(2)),
+      expectedReturnPct: Number((meanTerminal * 100).toFixed(2)),
+      annualizedVolPct: Number((Math.sqrt(Math.max(0, portVarCorr) * 252) * 100).toFixed(2)),
+      medianTerminalNav: Math.round(startNav * (1 + percentile2(terminalCorrReturns, 0.5))),
+      p5TerminalNav: Math.round(startNav * (1 + p5Corr)),
+      p95TerminalNav: Math.round(startNav * (1 + percentile2(terminalCorrReturns, 0.95)))
+    },
+    independentBaseline: {
+      var95Pct: indVar95Pct,
+      cvar95Pct: Number((Math.max(0, -cvarInd) * 100).toFixed(2)),
+      annualizedVolPct: Number((Math.sqrt(Math.max(0, portVarInd) * 252) * 100).toFixed(2))
+    },
+    correlationTailPenaltyPct: Number((var95Pct - indVar95Pct).toFixed(2)),
+    realizedSimulatedCorrSample: realizedSamples,
+    fanSeries,
+    methodologyNote: `Correlated ${m}-asset GBM simulation (${paths.toLocaleString()} paths, ${horizonDays} trading days, ${(cashFrac * 100).toFixed(1)}% cash buffer) via Cholesky factor L of the empirical ${nObs}-day log-return covariance matrix vs. diagonal independent baseline.`
+  };
+}
+
+// server/data/pitDataService.ts
+import { and as and2, desc as desc2, eq as eq2, lte } from "drizzle-orm";
+var REFERENCE_DELISTED_SECURITIES = [
+  {
+    ticker: "SIVB",
+    companyName: "SVB Financial Group",
+    sector: "Financials",
+    exchange: "NASDAQ",
+    ipoDate: "1987-10-25",
+    delistDate: "2023-03-28",
+    delistReason: "Bankruptcy",
+    finalPrice: 0.42,
+    peakMarketCapB: 44.6,
+    cumulativeReturnPct: -99.9,
+    successorTicker: null,
+    sourceVendor: "Reference Survivorship Archive",
+    notes: "Included for survivorship-bias-free banking stress tests; receivership & Chapter 11 restructuring."
+  },
+  {
+    ticker: "FRCB",
+    companyName: "First Republic Bank",
+    sector: "Financials",
+    exchange: "NYSE",
+    ipoDate: "2010-12-09",
+    delistDate: "2023-05-02",
+    delistReason: "Regulatory",
+    finalPrice: 0.25,
+    peakMarketCapB: 39.8,
+    cumulativeReturnPct: -99.8,
+    successorTicker: "JPM",
+    sourceVendor: "Reference Survivorship Archive",
+    notes: "Seized by FDIC and acquired in assisted transaction by JPMorgan Chase."
+  },
+  {
+    ticker: "TWTR",
+    companyName: "Twitter Inc.",
+    sector: "Communication Services",
+    exchange: "NYSE",
+    ipoDate: "2013-11-07",
+    delistDate: "2022-10-28",
+    delistReason: "Take-Private",
+    finalPrice: 54.2,
+    peakMarketCapB: 62.1,
+    cumulativeReturnPct: 20.7,
+    successorTicker: null,
+    sourceVendor: "Reference Survivorship Archive",
+    notes: "Acquired at $54.20/share cash; removed from S&P 500 prior to delisting."
+  },
+  {
+    ticker: "ATVI",
+    companyName: "Activision Blizzard Inc.",
+    sector: "Communication Services",
+    exchange: "NASDAQ",
+    ipoDate: "1993-10-22",
+    delistDate: "2023-10-13",
+    delistReason: "Acquisition",
+    finalPrice: 95,
+    peakMarketCapB: 80.5,
+    cumulativeReturnPct: 1840,
+    successorTicker: "MSFT",
+    sourceVendor: "Reference Survivorship Archive",
+    notes: "All-cash acquisition by Microsoft at $95.00/share following CMA/FTC clearance."
+  },
+  {
+    ticker: "VMW",
+    companyName: "VMware Inc.",
+    sector: "Technology",
+    exchange: "NYSE",
+    ipoDate: "2007-08-14",
+    delistDate: "2023-11-22",
+    delistReason: "Merger",
+    finalPrice: 142.5,
+    peakMarketCapB: 78.2,
+    cumulativeReturnPct: 455.2,
+    successorTicker: "AVGO",
+    sourceVendor: "Reference Survivorship Archive",
+    notes: "Cash-and-stock merger into Broadcom (AVGO); 0.2520 AVGO shares or $142.50 cash election."
+  },
+  {
+    ticker: "SPLK",
+    companyName: "Splunk Inc.",
+    sector: "Cybersecurity",
+    exchange: "NASDAQ",
+    ipoDate: "2012-04-19",
+    delistDate: "2024-03-18",
+    delistReason: "Acquisition",
+    finalPrice: 157,
+    peakMarketCapB: 36.1,
+    cumulativeReturnPct: 342.8,
+    successorTicker: "CSCO",
+    sourceVendor: "Reference Survivorship Archive",
+    notes: "Acquired by Cisco Systems at $157.00/share cash."
+  },
+  {
+    ticker: "PXD",
+    companyName: "Pioneer Natural Resources",
+    sector: "Energy",
+    exchange: "NYSE",
+    ipoDate: "1997-08-08",
+    delistDate: "2024-05-03",
+    delistReason: "Merger",
+    finalPrice: 266.2,
+    peakMarketCapB: 66.4,
+    cumulativeReturnPct: 682.1,
+    successorTicker: "XOM",
+    sourceVendor: "Reference Survivorship Archive",
+    notes: "All-stock acquisition by ExxonMobil (2.3234 XOM shares per PXD share)."
+  },
+  {
+    ticker: "BBBY",
+    companyName: "Bed Bath & Beyond Inc.",
+    sector: "Consumer Discretionary",
+    exchange: "NASDAQ",
+    ipoDate: "1992-06-05",
+    delistDate: "2023-05-03",
+    delistReason: "Bankruptcy",
+    finalPrice: 0.08,
+    peakMarketCapB: 17.1,
+    cumulativeReturnPct: -99.8,
+    successorTicker: null,
+    sourceVendor: "Reference Survivorship Archive",
+    notes: "Chapter 11 liquidation; critical negative control against survivorship bias in retail screens."
+  }
+];
+var REFERENCE_CORPORATE_ACTIONS = [
+  {
+    id: "ca-nvda-split-2024",
+    ticker: "NVDA",
+    actionType: "SPLIT",
+    exDate: "2024-06-10",
+    recordDate: "2024-06-06",
+    ratio: 10,
+    cashAmount: null,
+    adjustmentFactor: 0.1,
+    description: "10-for-1 forward stock split",
+    sourceVendor: "Reference / Public Exchange Notice"
+  },
+  {
+    id: "ca-avgo-split-2024",
+    ticker: "AVGO",
+    actionType: "SPLIT",
+    exDate: "2024-07-15",
+    recordDate: "2024-07-11",
+    ratio: 10,
+    cashAmount: null,
+    adjustmentFactor: 0.1,
+    description: "10-for-1 forward stock split",
+    sourceVendor: "Reference / Public Exchange Notice"
+  },
+  {
+    id: "ca-cmg-split-2024",
+    ticker: "CMG",
+    actionType: "SPLIT",
+    exDate: "2024-06-26",
+    recordDate: "2024-06-18",
+    ratio: 50,
+    cashAmount: null,
+    adjustmentFactor: 0.02,
+    description: "50-for-1 forward stock split",
+    sourceVendor: "Reference / Public Exchange Notice"
+  },
+  {
+    id: "ca-ge-spinoff-2024",
+    ticker: "GE",
+    actionType: "SPINOFF",
+    exDate: "2024-04-02",
+    recordDate: "2024-03-19",
+    ratio: 0.25,
+    cashAmount: null,
+    adjustmentFactor: 0.81,
+    description: "Spin-off of GE Vernova (GEV) \u2014 1 GEV share per 4 GE shares",
+    sourceVendor: "Reference / SEC Form 10"
+  },
+  {
+    id: "ca-avgo-merger-vmw",
+    ticker: "VMW",
+    actionType: "MERGER",
+    exDate: "2023-11-22",
+    recordDate: "2023-11-21",
+    ratio: 0.252,
+    cashAmount: 142.5,
+    adjustmentFactor: 1,
+    description: "Broadcom acquisition of VMware ($142.50 cash or 0.2520 AVGO shares)",
+    sourceVendor: "Reference / SEC 8-K"
+  },
+  {
+    id: "ca-sivb-delist-2023",
+    ticker: "SIVB",
+    actionType: "DELISTING",
+    exDate: "2023-03-28",
+    recordDate: null,
+    ratio: null,
+    cashAmount: 0.42,
+    adjustmentFactor: 0,
+    description: "NASDAQ delisting following FDIC receivership and Chapter 11 filing",
+    sourceVendor: "Reference Survivorship Archive"
+  },
+  {
+    id: "ca-msft-div-2026",
+    ticker: "MSFT",
+    actionType: "DIVIDEND",
+    exDate: "2026-11-19",
+    recordDate: "2026-11-19",
+    ratio: null,
+    cashAmount: 0.91,
+    adjustmentFactor: 0.9979,
+    description: "Quarterly cash dividend ($0.91 per share)",
+    sourceVendor: "Reference / Public Exchange Notice"
+  },
+  {
+    id: "ca-lly-div-2026",
+    ticker: "LLY",
+    actionType: "DIVIDEND",
+    exDate: "2026-11-14",
+    recordDate: "2026-11-14",
+    ratio: null,
+    cashAmount: 1.5,
+    adjustmentFactor: 0.9982,
+    description: "Quarterly cash dividend ($1.50 per share)",
+    sourceVendor: "Reference / Public Exchange Notice"
+  }
+];
+var REFERENCE_PIT_FUNDAMENTALS = [
+  {
+    id: "pit-nvda-2025q4-r1",
+    ticker: "NVDA",
+    fiscalPeriod: "FY2026 Q1",
+    reportDate: "2025-04-27",
+    filingDate: "2025-05-28",
+    knowledgeDate: "2025-05-28",
+    revisionNumber: 1,
+    revenueM: 44062,
+    epsDiluted: 0.81,
+    grossMarginPct: 60.5,
+    operatingMarginPct: 49.1,
+    freeCashFlowM: 26100,
+    sharesDilutedM: 24560,
+    sourceVendor: "Reference PIT Filing Ledger",
+    isRestated: false,
+    restatementNote: null
+  },
+  {
+    id: "pit-nvda-2025q4-r2",
+    ticker: "NVDA",
+    fiscalPeriod: "FY2026 Q1",
+    reportDate: "2025-04-27",
+    filingDate: "2025-08-27",
+    knowledgeDate: "2025-08-27",
+    revisionNumber: 2,
+    revenueM: 44062,
+    epsDiluted: 0.82,
+    grossMarginPct: 60.8,
+    operatingMarginPct: 49.4,
+    freeCashFlowM: 26240,
+    sharesDilutedM: 24520,
+    sourceVendor: "Reference PIT Filing Ledger",
+    isRestated: true,
+    restatementNote: "Illustrative H20 export reserve reclassification & updated diluted share count."
+  },
+  {
+    id: "pit-nvda-2026q2-r1",
+    ticker: "NVDA",
+    fiscalPeriod: "FY2026 Q2",
+    reportDate: "2025-07-27",
+    filingDate: "2025-08-28",
+    knowledgeDate: "2025-08-28",
+    revisionNumber: 1,
+    revenueM: 46743,
+    epsDiluted: 1.05,
+    grossMarginPct: 72.4,
+    operatingMarginPct: 60.8,
+    freeCashFlowM: 28400,
+    sharesDilutedM: 24480,
+    sourceVendor: "Reference PIT Filing Ledger",
+    isRestated: false,
+    restatementNote: null
+  },
+  {
+    id: "pit-crdo-2025q4-r1",
+    ticker: "CRDO",
+    fiscalPeriod: "FY2026 Q1",
+    reportDate: "2025-08-02",
+    filingDate: "2025-09-05",
+    knowledgeDate: "2025-09-05",
+    revisionNumber: 1,
+    revenueM: 223.1,
+    epsDiluted: 0.52,
+    grossMarginPct: 67.2,
+    operatingMarginPct: 24.1,
+    freeCashFlowM: 58.4,
+    sharesDilutedM: 184.2,
+    sourceVendor: "Reference PIT Filing Ledger",
+    isRestated: false,
+    restatementNote: null
+  },
+  {
+    id: "pit-crdo-2026q2-r1",
+    ticker: "CRDO",
+    fiscalPeriod: "FY2026 Q2",
+    reportDate: "2025-11-01",
+    filingDate: "2025-12-04",
+    knowledgeDate: "2025-12-04",
+    revisionNumber: 1,
+    revenueM: 268,
+    epsDiluted: 0.67,
+    grossMarginPct: 68.1,
+    operatingMarginPct: 27.6,
+    freeCashFlowM: 76.2,
+    sharesDilutedM: 185,
+    sourceVendor: "Reference PIT Filing Ledger",
+    isRestated: false,
+    restatementNote: null
+  },
+  {
+    id: "pit-avgo-2025q3-r1",
+    ticker: "AVGO",
+    fiscalPeriod: "FY2025 Q3",
+    reportDate: "2025-08-03",
+    filingDate: "2025-09-09",
+    knowledgeDate: "2025-09-09",
+    revisionNumber: 1,
+    revenueM: 15952,
+    epsDiluted: 1.69,
+    grossMarginPct: 78.4,
+    operatingMarginPct: 55.2,
+    freeCashFlowM: 7020,
+    sharesDilutedM: 4820,
+    sourceVendor: "Reference PIT Filing Ledger",
+    isRestated: false,
+    restatementNote: null
+  },
+  {
+    id: "pit-vrt-2025q3-r1",
+    ticker: "VRT",
+    fiscalPeriod: "FY2025 Q3",
+    reportDate: "2025-09-30",
+    filingDate: "2025-10-28",
+    knowledgeDate: "2025-10-28",
+    revisionNumber: 1,
+    revenueM: 2675,
+    epsDiluted: 1.24,
+    grossMarginPct: 37.8,
+    operatingMarginPct: 21.1,
+    freeCashFlowM: 448,
+    sharesDilutedM: 386,
+    sourceVendor: "Reference PIT Filing Ledger",
+    isRestated: false,
+    restatementNote: null
+  },
+  {
+    id: "pit-msft-2025q4-r1",
+    ticker: "MSFT",
+    fiscalPeriod: "FY2026 Q1",
+    reportDate: "2025-09-30",
+    filingDate: "2025-10-29",
+    knowledgeDate: "2025-10-29",
+    revisionNumber: 1,
+    revenueM: 77673,
+    epsDiluted: 3.72,
+    grossMarginPct: 69.1,
+    operatingMarginPct: 46.8,
+    freeCashFlowM: 25680,
+    sharesDilutedM: 7468,
+    sourceVendor: "Reference PIT Filing Ledger",
+    isRestated: false,
+    restatementNote: null
+  },
+  {
+    id: "pit-lly-2025q3-r1",
+    ticker: "LLY",
+    fiscalPeriod: "FY2025 Q3",
+    reportDate: "2025-09-30",
+    filingDate: "2025-10-30",
+    knowledgeDate: "2025-10-30",
+    revisionNumber: 1,
+    revenueM: 17601,
+    epsDiluted: 7.02,
+    grossMarginPct: 82.9,
+    operatingMarginPct: 44.3,
+    freeCashFlowM: 3840,
+    sharesDilutedM: 904,
+    sourceVendor: "Reference PIT Filing Ledger",
+    isRestated: false,
+    restatementNote: null
+  }
+];
+var seededOnce = false;
+async function ensurePitReferenceSeeded(force = false) {
+  if (!seededOnce || force) {
+    for (const row of REFERENCE_DELISTED_SECURITIES) {
+      await db.insert(delistedSecurities).values(row).onConflictDoNothing();
+    }
+    for (const row of REFERENCE_CORPORATE_ACTIONS) {
+      await db.insert(corporateActions).values(row).onConflictDoNothing();
+    }
+    for (const row of REFERENCE_PIT_FUNDAMENTALS) {
+      await db.insert(pitFundamentals).values(row).onConflictDoNothing();
+    }
+    seededOnce = true;
+  }
+  const [p, c, d] = await Promise.all([
+    db.select().from(pitFundamentals),
+    db.select().from(corporateActions),
+    db.select().from(delistedSecurities)
+  ]);
+  return { pitRows: p.length, corpActionRows: c.length, delistedRows: d.length };
+}
+function getPitVendorLicensingStatus() {
+  const hasSharadar = Boolean(process.env.SHARADAR_API_KEY);
+  const hasPolygon = Boolean(process.env.POLYGON_API_KEY);
+  const hasCrsp = Boolean(process.env.CRSP_API_KEY);
+  const hasCompustat = Boolean(process.env.COMPUSTAT_API_KEY);
+  const hasTwelveData = Boolean(process.env.TWELVE_DATA_API_KEY);
+  return [
+    {
+      vendor: "Yahoo Finance Corporate Events",
+      dataset: "Live Splits & Cash Dividends (5Y)",
+      envVar: "None required",
+      configured: true,
+      status: "Public Free",
+      notes: "Synced live on demand via Yahoo Finance events=div,splits and persisted into corporate_actions."
+    },
+    {
+      vendor: "SEC EDGAR Submissions",
+      dataset: "Official 10-K / 10-Q / 8-K Filing Dates",
+      envVar: "SEC_EDGAR_USER_AGENT",
+      configured: true,
+      status: "Public Free",
+      notes: "Official SEC filing acceptance timestamps eliminate look-ahead bias on filing dates."
+    },
+    {
+      vendor: "Twelve Data",
+      dataset: "Cross-Verified Quotes & Time Series",
+      envVar: "TWELVE_DATA_API_KEY",
+      configured: hasTwelveData,
+      status: hasTwelveData ? "Active" : "License Required",
+      notes: hasTwelveData ? "API key detected in server environment." : "Add TWELVE_DATA_API_KEY in Settings > Secrets."
+    },
+    {
+      vendor: "Nasdaq Data Link (Sharadar SF1/SEP)",
+      dataset: "Point-in-Time Fundamentals & Delisted Equities",
+      envVar: "SHARADAR_API_KEY",
+      configured: hasSharadar,
+      status: hasSharadar ? "Active" : "License Required",
+      notes: "Commercial license required for full historical Sharadar SF1 restated filings and delisted prices."
+    },
+    {
+      vendor: "Polygon.io Reference",
+      dataset: "Ticker History, Splits, Dividends & Delisted Roster",
+      envVar: "POLYGON_API_KEY",
+      configured: hasPolygon,
+      status: hasPolygon ? "Active" : "License Required",
+      notes: "Requires paid Polygon Stocks Starter/Developer tier for historical delisted reference tickers."
+    },
+    {
+      vendor: "CRSP / Compustat (WRDS)",
+      dataset: "Institutional Survivorship-Bias-Free Equity Master",
+      envVar: "CRSP_API_KEY / COMPUSTAT_API_KEY",
+      configured: hasCrsp || hasCompustat,
+      status: hasCrsp || hasCompustat ? "Active" : "License Required",
+      notes: "Institutional academic/fund subscription required; schema is pre-aligned for direct ingestion."
+    }
+  ];
+}
+async function queryPitFundamentals(params) {
+  await ensurePitReferenceSeeded();
+  const asOf = params.asOfDate || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+  const conditions = [lte(pitFundamentals.knowledgeDate, asOf)];
+  if (params.ticker) {
+    conditions.push(eq2(pitFundamentals.ticker, params.ticker.toUpperCase()));
+  }
+  const rows = await db.select().from(pitFundamentals).where(and2(...conditions)).orderBy(desc2(pitFundamentals.reportDate), desc2(pitFundamentals.revisionNumber));
+  if (params.includeAllRevisions) {
+    return { asOfDate: asOf, rows };
+  }
+  const latestMap = /* @__PURE__ */ new Map();
+  for (const r of rows) {
+    const key = `${r.ticker}|${r.fiscalPeriod}`;
+    if (!latestMap.has(key)) latestMap.set(key, r);
+  }
+  return { asOfDate: asOf, rows: [...latestMap.values()] };
+}
+async function queryCorporateActions(ticker) {
+  await ensurePitReferenceSeeded();
+  const rows = ticker ? await db.select().from(corporateActions).where(eq2(corporateActions.ticker, ticker.toUpperCase())).orderBy(desc2(corporateActions.exDate)) : await db.select().from(corporateActions).orderBy(desc2(corporateActions.exDate));
+  return rows;
+}
+async function syncYahooCorporateActions(ticker) {
+  const sym = ticker.toUpperCase().replace(/[^A-Z0-9.-]/g, "");
+  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?range=5y&interval=1d&events=div,splits`;
+  let synced = 0;
+  try {
+    const res = await fetch(url, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 MeridianTerminal/2.0",
+        Accept: "application/json"
+      },
+      signal: AbortSignal.timeout(8e3)
+    });
+    if (res.ok) {
+      const json = await res.json();
+      const events = json.chart?.result?.[0]?.events;
+      if (events?.splits) {
+        for (const sp of Object.values(events.splits)) {
+          if (!sp.date || !sp.numerator || !sp.denominator) continue;
+          const exDate = new Date(sp.date * 1e3).toISOString().slice(0, 10);
+          const ratio = sp.numerator / sp.denominator;
+          await db.insert(corporateActions).values({
+            id: `yf-split-${sym}-${exDate}`,
+            ticker: sym,
+            actionType: "SPLIT",
+            exDate,
+            recordDate: null,
+            ratio: Number(ratio.toFixed(4)),
+            cashAmount: null,
+            adjustmentFactor: Number((1 / Math.max(ratio, 1e-6)).toFixed(6)),
+            description: `${sp.splitRatio || `${sp.numerator}:${sp.denominator}`} stock split`,
+            sourceVendor: "Yahoo Finance Live Events"
+          }).onConflictDoNothing();
+          synced++;
+        }
+      }
+      if (events?.dividends) {
+        const divEntries = Object.values(events.dividends).sort((a, b) => b.date - a.date).slice(0, 12);
+        for (const dv of divEntries) {
+          if (!dv.date || !Number.isFinite(dv.amount)) continue;
+          const exDate = new Date(dv.date * 1e3).toISOString().slice(0, 10);
+          await db.insert(corporateActions).values({
+            id: `yf-div-${sym}-${exDate}`,
+            ticker: sym,
+            actionType: "DIVIDEND",
+            exDate,
+            recordDate: null,
+            ratio: null,
+            cashAmount: Number(dv.amount.toFixed(4)),
+            adjustmentFactor: 1,
+            description: `Cash dividend ($${dv.amount.toFixed(4)} / share)`,
+            sourceVendor: "Yahoo Finance Live Events"
+          }).onConflictDoNothing();
+          synced++;
+        }
+      }
+    }
+  } catch (err) {
+    console.warn(`Yahoo corporate actions sync skipped for ${sym}:`, err instanceof Error ? err.message : "unknown");
+  }
+  const actions = await queryCorporateActions(sym);
+  return {
+    ticker: sym,
+    synced,
+    source: synced > 0 ? "Yahoo Finance Live Events + PostgreSQL" : "PostgreSQL Cached Ledger",
+    actions
+  };
+}
+async function queryDelistedSecurities(sector) {
+  await ensurePitReferenceSeeded();
+  const rows = sector ? await db.select().from(delistedSecurities).where(eq2(delistedSecurities.sector, sector)).orderBy(desc2(delistedSecurities.delistDate)) : await db.select().from(delistedSecurities).orderBy(desc2(delistedSecurities.delistDate));
+  return rows;
+}
+
+// server/routes/enterpriseRoutes.ts
+var enterpriseRouter = Router2();
+var standardRateLimit = createDistributedRateLimit({
+  namespace: "enterprise-api",
+  limit: 120,
+  windowSeconds: 60
+});
+enterpriseRouter.get("/auth/me", requireAuth, (req, res) => {
+  res.json({
+    user: req.auth
+  });
+});
+enterpriseRouter.get("/audit", requireAuth, standardRateLimit, async (req, res) => {
+  try {
+    const auth = req.auth;
+    const includeAll = auth.role === "admin" && req.query.scope === "all";
+    const limit = Number(req.query.limit) || 50;
+    const logs = await listAuditLogs({
+      tenantId: auth.tenantId,
+      includeAllTenants: includeAll,
+      limit
+    });
+    res.json({
+      tenantId: auth.tenantId,
+      scope: includeAll ? "all" : "tenant",
+      logs
+    });
+  } catch (err) {
+    console.error("Audit list error:", err instanceof Error ? err.message : "unknown");
+    res.status(500).json({ error: "Unable to load audit trail." });
+  }
+});
+enterpriseRouter.get("/admin/users", requireAuth, requireRole(["admin"]), standardRateLimit, async (_req, res) => {
+  try {
+    const users2 = await listUsersForAdmin();
+    res.json({ users: users2 });
+  } catch (err) {
+    console.error("Admin user list error:", err instanceof Error ? err.message : "unknown");
+    res.status(500).json({ error: "Unable to list workspace users." });
+  }
+});
+var roleUpdateSchema = z2.object({
+  role: z2.enum(["admin", "trader", "analyst", "viewer"])
+});
+enterpriseRouter.patch(
+  "/admin/users/:id/role",
+  requireAuth,
+  requireRole(["admin"]),
+  standardRateLimit,
+  async (req, res) => {
+    const parsed = roleUpdateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: "Invalid role value." });
+      return;
+    }
+    try {
+      const updated = await updateUserRoleAdmin({
+        targetUserId: req.params.id,
+        newRole: parsed.data.role,
+        actor: req.auth,
+        ipAddress: req.ip
+      });
+      if (!updated) {
+        res.status(404).json({ error: "User not found." });
+        return;
+      }
+      res.json({ user: updated });
+    } catch (err) {
+      console.error("Role update error:", err instanceof Error ? err.message : "unknown");
+      res.status(500).json({ error: "Unable to update user role." });
+    }
+  }
+);
+enterpriseRouter.get("/analytics/factors/:ticker", standardRateLimit, (req, res) => {
+  try {
+    const result = computeSecurityFactorHac(req.params.ticker);
+    if (!result) {
+      res.status(404).json({ error: "Security not found." });
+      return;
+    }
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : "Factor regression failed." });
+  }
+});
+enterpriseRouter.get("/portfolio/correlated-mc", requireAuth, standardRateLimit, async (req, res) => {
+  try {
+    const state = await getTenantPortfolioState(req.auth.tenantId);
+    const horizonDays = Number(req.query.horizonDays) || 63;
+    const paths = Number(req.query.paths) || 1e3;
+    const mc = computeCorrelatedMonteCarlo(state.cash, state.positions, { horizonDays, paths });
+    res.json(mc);
+  } catch (err) {
+    console.error("Correlated MC error:", err instanceof Error ? err.message : "unknown");
+    res.status(500).json({ error: "Failed to run correlated Monte Carlo simulation." });
+  }
+});
+enterpriseRouter.get("/analytics/reference-correlated-mc", standardRateLimit, (req, res) => {
+  try {
+    const ref = getPublicReferencePortfolio();
+    const horizonDays = Number(req.query.horizonDays) || 63;
+    const paths = Number(req.query.paths) || 800;
+    const mc = computeCorrelatedMonteCarlo(ref.cash, ref.positions, { horizonDays, paths });
+    res.json(mc);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Simulation failed." });
+  }
+});
+enterpriseRouter.get("/pit/overview", standardRateLimit, async (req, res) => {
+  try {
+    const counts = await ensurePitReferenceSeeded();
+    const asOfDate = typeof req.query.asOfDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(req.query.asOfDate) ? req.query.asOfDate : (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+    const [pit, actions, delisted] = await Promise.all([
+      queryPitFundamentals({ asOfDate }),
+      queryCorporateActions(),
+      queryDelistedSecurities()
+    ]);
+    res.json({
+      asOfDate: pit.asOfDate,
+      counts,
+      vendors: getPitVendorLicensingStatus(),
+      fundamentalsSample: pit.rows,
+      corporateActions: actions,
+      delistedSecurities: delisted,
+      survivorshipWarning: "Backtests excluding delisted tickers overstate annualized equity returns by 1.2%\u20132.8%. Toggle includeDelisted=true to include failed/acquired securities."
+    });
+  } catch (err) {
+    console.error("PIT overview error:", err instanceof Error ? err.message : "unknown");
+    res.status(500).json({ error: "Unable to load point-in-time dataset." });
+  }
+});
+enterpriseRouter.get("/pit/universe", standardRateLimit, async (req, res) => {
+  try {
+    const includeDelisted = req.query.includeDelisted === "true";
+    const active = getSecurityUniverse().map((s) => ({
+      ticker: s.ticker,
+      company: s.company,
+      sector: s.sector,
+      status: "ACTIVE",
+      price: s.price,
+      marketCapB: s.marketCapB,
+      delistDate: null,
+      delistReason: null
+    }));
+    if (!includeDelisted) {
+      res.json({ includeDelisted: false, total: active.length, items: active });
+      return;
+    }
+    const delisted = (await queryDelistedSecurities()).map((d) => ({
+      ticker: d.ticker,
+      company: d.companyName,
+      sector: d.sector,
+      status: "DELISTED",
+      price: d.finalPrice,
+      marketCapB: d.peakMarketCapB,
+      delistDate: d.delistDate,
+      delistReason: d.delistReason
+    }));
+    res.json({
+      includeDelisted: true,
+      activeCount: active.length,
+      delistedCount: delisted.length,
+      total: active.length + delisted.length,
+      items: [...active, ...delisted]
+    });
+  } catch (err) {
+    console.error("PIT universe error:", err instanceof Error ? err.message : "unknown");
+    res.status(500).json({ error: "Unable to load universe." });
+  }
+});
+enterpriseRouter.get("/pit/filings/:ticker", standardRateLimit, async (req, res) => {
+  try {
+    const asOfDate = typeof req.query.asOfDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(req.query.asOfDate) ? req.query.asOfDate : void 0;
+    const includeAllRevisions = req.query.allRevisions === "true";
+    const result = await queryPitFundamentals({
+      ticker: req.params.ticker,
+      asOfDate,
+      includeAllRevisions
+    });
+    res.json(result);
+  } catch (err) {
+    console.error("PIT filings error:", err instanceof Error ? err.message : "unknown");
+    res.status(500).json({ error: "Unable to load point-in-time filings." });
+  }
+});
+enterpriseRouter.get("/pit/corporate-actions/:ticker", standardRateLimit, async (req, res) => {
+  try {
+    const shouldSync = req.query.sync === "1";
+    if (shouldSync) {
+      const synced = await syncYahooCorporateActions(req.params.ticker);
+      res.json(synced);
+      return;
+    }
+    const actions = await queryCorporateActions(req.params.ticker);
+    res.json({
+      ticker: req.params.ticker.toUpperCase(),
+      synced: 0,
+      source: "PostgreSQL Corporate Actions Ledger",
+      actions
+    });
+  } catch (err) {
+    console.error("Corporate actions error:", err instanceof Error ? err.message : "unknown");
+    res.status(500).json({ error: "Unable to load corporate actions." });
+  }
+});
+enterpriseRouter.get("/pit/delisted", standardRateLimit, async (req, res) => {
+  try {
+    const sector = typeof req.query.sector === "string" && req.query.sector ? req.query.sector : void 0;
+    const items = await queryDelistedSecurities(sector);
+    res.json({ count: items.length, items });
+  } catch (err) {
+    console.error("Delisted archive error:", err instanceof Error ? err.message : "unknown");
+    res.status(500).json({ error: "Unable to load delisted securities archive." });
+  }
+});
+
+// server/routes/liveRoutes.ts
+import { Router as Router3 } from "express";
+var liveRouter = Router3();
 liveRouter.get("/live/status", (_req, res) => {
   res.json(getLiveStatusSummary());
 });
@@ -7509,22 +9819,20 @@ liveRouter.post("/live/twelvedata/verify", async (req, res) => {
 var PORT = Number(process.env.PORT) || 3e3;
 var app = express();
 app.disable("x-powered-by");
+app.set("trust proxy", 1);
 app.use(express.json({ limit: "1mb" }));
-var aiRateMap = /* @__PURE__ */ new Map();
-function aiRateLimit(req, res, next) {
-  const key = req.ip || "global";
-  const now = Date.now();
-  const bucket = aiRateMap.get(key);
-  if (!bucket || now > bucket.resetAt) {
-    aiRateMap.set(key, { count: 1, resetAt: now + 6e4 });
-    return next();
-  }
-  if (bucket.count >= 25) {
-    return res.status(429).json({ error: "Rate limit exceeded for AI research endpoints. Please retry shortly." });
-  }
-  bucket.count += 1;
-  next();
-}
+var aiRateLimit = createDistributedRateLimit({
+  namespace: "ai-research",
+  limit: 25,
+  windowSeconds: 60,
+  message: "Rate limit exceeded for AI research endpoints. Please retry shortly."
+});
+var orderRateLimit = createDistributedRateLimit({
+  namespace: "orders",
+  limit: 30,
+  windowSeconds: 60,
+  message: "Order submission rate limit reached. Please retry shortly."
+});
 function getErrStatusAndMessage(err) {
   const msg = err instanceof Error ? err.message : "Unexpected server error";
   if (msg.includes("GEMINI_API_KEY")) return { status: 503, message: msg };
@@ -7537,12 +9845,27 @@ function getErrStatusAndMessage(err) {
   return { status: 500, message: msg };
 }
 app.use("/api", analyticsRouter);
+app.use("/api", enterpriseRouter);
 app.use("/api", liveRouter);
-app.get("/api/market/overview", (_req, res) => {
+app.get("/api/market/overview", optionalAuth, async (req, res) => {
   const universe = getSecurityUniverse();
   const regime = getMarketRegime();
-  const state2 = loadState();
-  const portfolio = computePortfolioAnalytics(state2.cash, state2.positions, state2.journal);
+  let portfolioSource = getPublicReferencePortfolio();
+  if (req.auth) {
+    try {
+      const [pf, wf] = await Promise.all([
+        getTenantPortfolioState(req.auth.tenantId),
+        getTenantWorkflows(req.auth.tenantId)
+      ]);
+      portfolioSource = { ...pf, ...wf };
+    } catch {
+    }
+  }
+  const portfolio = computePortfolioAnalytics(
+    portfolioSource.cash,
+    portfolioSource.positions,
+    portfolioSource.journal
+  );
   const whatChangedFeed = universe.filter((s) => s.whatChangedToday.length > 0).slice(0, 8).map((s) => ({
     ticker: s.ticker,
     company: s.company,
@@ -7560,7 +9883,7 @@ app.get("/api/market/overview", (_req, res) => {
     breakingNews: ALL_NEWS.slice(0, 6),
     whatChanged: whatChangedFeed,
     portfolioAlerts: portfolio.hiddenConcentrationAlerts,
-    triggeredAlerts: state2.alerts.filter((a) => a.status === "Triggered"),
+    triggeredAlerts: portfolioSource.alerts.filter((a) => a.status === "Triggered"),
     dataSource: getLiveDataSourceLabel(),
     timestamp: getLiveTimestamp()
   });
@@ -7720,190 +10043,285 @@ app.get("/api/data-quality", (_req, res) => {
     timestamp: SNAPSHOT_TIMESTAMP
   });
 });
-app.get("/api/portfolio", (_req, res) => {
-  const s = loadState();
-  res.json({
-    analytics: computePortfolioAnalytics(s.cash, s.positions, s.journal),
-    orders: s.orders,
-    journal: s.journal,
-    timestamp: SNAPSHOT_TIMESTAMP
-  });
-});
-app.get("/api/portfolio/risk", (_req, res) => {
-  const s = loadState();
-  const a = computePortfolioAnalytics(s.cash, s.positions, s.journal);
-  res.json({
-    portfolioBeta: a.portfolioBeta,
-    annualizedVolPct: a.annualizedVolPct,
-    concentrationHHI: a.concentrationHHI,
-    hiddenConcentrationAlerts: a.hiddenConcentrationAlerts,
-    correlationMatrix: a.correlationMatrix,
-    catalystConcentration: a.catalystConcentration,
-    factorExposure: a.factorExposure
-  });
-});
-var orderSchema = z2.object({
-  ticker: z2.string().min(1).max(10),
-  side: z2.enum(["BUY", "SELL"]),
-  orderType: z2.enum(["MARKET", "LIMIT", "STOP"]),
-  quantity: z2.number().positive().max(1e5),
-  limitPrice: z2.number().positive().optional(),
-  stopPrice: z2.number().positive().optional(),
-  strategyTag: z2.string().max(60).optional(),
-  notes: z2.string().max(400).optional()
-});
-app.get("/api/orders", (_req, res) => {
-  res.json({ orders: loadState().orders });
-});
-app.post("/api/orders", (req, res) => {
-  const parsed = orderSchema.safeParse(req.body);
-  if (!parsed.success) {
-    return res.status(400).json({ error: "Invalid order parameters", details: parsed.error.flatten() });
-  }
+app.get("/api/portfolio", requireAuth, async (req, res) => {
   try {
-    const result = placePaperOrder(parsed.data);
-    res.status(201).json({
-      order: result.order,
-      analytics: computePortfolioAnalytics(result.state.cash, result.state.positions, result.state.journal)
+    const s = await getTenantPortfolioState(req.auth.tenantId);
+    res.json({
+      analytics: computePortfolioAnalytics(s.cash, s.positions, s.journal),
+      orders: s.orders,
+      journal: s.journal,
+      timestamp: (/* @__PURE__ */ new Date()).toISOString()
     });
   } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : "Order rejected" });
+    console.error("Portfolio fetch error:", err instanceof Error ? err.message : "unknown");
+    res.status(500).json({ error: "Unable to load tenant portfolio." });
   }
 });
-app.delete("/api/orders/:id", (req, res) => {
-  const s = loadState();
-  const ord = s.orders.find((o) => o.id === req.params.id);
-  if (!ord) return res.status(404).json({ error: "Order not found" });
-  if (ord.status !== "OPEN") return res.status(400).json({ error: "Only open orders can be cancelled." });
-  ord.status = "CANCELLED";
-  saveState();
-  res.json({ order: ord });
-});
-app.get("/api/watchlists", (_req, res) => {
-  const s = loadState();
-  const universe = getSecurityUniverse();
-  res.json({
-    watchlists: s.watchlists,
-    savedScreens: s.savedScreens,
-    alerts: s.alerts,
-    securities: universe.map(toSummary)
-  });
-});
-app.post("/api/watchlists", (req, res) => {
-  const schema = z2.object({ name: z2.string().min(1).max(60), description: z2.string().max(200).optional() });
-  const parsed = schema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: "Invalid watchlist payload" });
-  const s = loadState();
-  const wl = {
-    id: `wl-${Date.now()}`,
-    name: parsed.data.name,
-    description: parsed.data.description || "",
-    tickers: [],
-    notes: {},
-    createdAt: (/* @__PURE__ */ new Date()).toISOString()
-  };
-  s.watchlists.push(wl);
-  saveState();
-  res.status(201).json(wl);
-});
-app.post("/api/watchlists/:id/toggle", (req, res) => {
-  const schema = z2.object({ ticker: z2.string().min(1).max(10), note: z2.string().max(300).optional() });
-  const parsed = schema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: "Invalid payload" });
-  const s = loadState();
-  const wl = s.watchlists.find((w) => w.id === req.params.id);
-  if (!wl) return res.status(404).json({ error: "Watchlist not found" });
-  const tk = parsed.data.ticker.toUpperCase();
-  if (parsed.data.note !== void 0) {
-    wl.notes[tk] = parsed.data.note;
-  } else if (wl.tickers.includes(tk)) {
-    wl.tickers = wl.tickers.filter((t) => t !== tk);
-  } else {
-    wl.tickers.push(tk);
+app.get("/api/portfolio/risk", requireAuth, async (req, res) => {
+  try {
+    const s = await getTenantPortfolioState(req.auth.tenantId);
+    const a = computePortfolioAnalytics(s.cash, s.positions, s.journal);
+    res.json({
+      portfolioBeta: a.portfolioBeta,
+      annualizedVolPct: a.annualizedVolPct,
+      concentrationHHI: a.concentrationHHI,
+      hiddenConcentrationAlerts: a.hiddenConcentrationAlerts,
+      correlationMatrix: a.correlationMatrix,
+      catalystConcentration: a.catalystConcentration,
+      factorExposure: a.factorExposure
+    });
+  } catch (err) {
+    console.error("Portfolio risk error:", err instanceof Error ? err.message : "unknown");
+    res.status(500).json({ error: "Unable to compute portfolio risk." });
   }
-  saveState();
-  res.json(wl);
 });
-app.post("/api/screens", (req, res) => {
-  const schema = z2.object({ name: z2.string().min(1).max(60), filters: z2.record(z2.string(), z2.unknown()) });
+var orderSchema = z3.object({
+  ticker: z3.string().min(1).max(10),
+  side: z3.enum(["BUY", "SELL"]),
+  orderType: z3.enum(["MARKET", "LIMIT", "STOP"]),
+  quantity: z3.number().positive().max(1e5),
+  limitPrice: z3.number().positive().optional(),
+  stopPrice: z3.number().positive().optional(),
+  strategyTag: z3.string().max(60).optional(),
+  notes: z3.string().max(400).optional()
+});
+app.get("/api/orders", requireAuth, async (req, res) => {
+  try {
+    const s = await getTenantPortfolioState(req.auth.tenantId);
+    res.json({ orders: s.orders });
+  } catch (err) {
+    console.error("Orders list error:", err instanceof Error ? err.message : "unknown");
+    res.status(500).json({ error: "Unable to load orders." });
+  }
+});
+app.post(
+  "/api/orders",
+  requireAuth,
+  requireRole(["admin", "trader"]),
+  orderRateLimit,
+  async (req, res) => {
+    const parsed = orderSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: "Invalid order parameters", details: parsed.error.flatten() });
+      return;
+    }
+    try {
+      const result = await placePaperOrderPg({
+        tenantId: req.auth.tenantId,
+        userId: req.auth.userId,
+        userEmail: req.auth.email,
+        userRole: req.auth.role,
+        ipAddress: req.ip,
+        ...parsed.data
+      });
+      res.status(201).json({
+        order: result.order,
+        analytics: computePortfolioAnalytics(result.state.cash, result.state.positions, result.state.journal)
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : "Order rejected" });
+    }
+  }
+);
+app.delete(
+  "/api/orders/:id",
+  requireAuth,
+  requireRole(["admin", "trader"]),
+  orderRateLimit,
+  async (req, res) => {
+    try {
+      const ord = await cancelPaperOrderPg({
+        tenantId: req.auth.tenantId,
+        orderId: req.params.id,
+        userId: req.auth.userId,
+        userEmail: req.auth.email,
+        userRole: req.auth.role,
+        ipAddress: req.ip
+      });
+      res.json({ order: ord });
+    } catch (err) {
+      const status = err.statusCode ?? 400;
+      res.status(status).json({ error: err instanceof Error ? err.message : "Cancellation failed" });
+    }
+  }
+);
+app.get("/api/watchlists", requireAuth, async (req, res) => {
+  try {
+    const wf = await getTenantWorkflows(req.auth.tenantId);
+    const universe = getSecurityUniverse();
+    res.json({
+      watchlists: wf.watchlists,
+      savedScreens: wf.savedScreens,
+      alerts: wf.alerts,
+      securities: universe.map(toSummary)
+    });
+  } catch (err) {
+    console.error("Watchlists fetch error:", err instanceof Error ? err.message : "unknown");
+    res.status(500).json({ error: "Unable to load watchlists." });
+  }
+});
+app.post("/api/watchlists", requireAuth, async (req, res) => {
+  const schema = z3.object({ name: z3.string().min(1).max(60), description: z3.string().max(200).optional() });
   const parsed = schema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: "Invalid screen payload" });
-  const s = loadState();
-  const scr = {
-    id: `scr-${Date.now()}`,
-    name: parsed.data.name,
-    filters: parsed.data.filters,
-    createdAt: (/* @__PURE__ */ new Date()).toISOString()
-  };
-  s.savedScreens.unshift(scr);
-  saveState();
-  res.status(201).json(scr);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid watchlist payload" });
+    return;
+  }
+  try {
+    const wl = await createWatchlistPg({
+      tenantId: req.auth.tenantId,
+      userId: req.auth.userId,
+      userEmail: req.auth.email,
+      userRole: req.auth.role,
+      name: parsed.data.name,
+      description: parsed.data.description
+    });
+    res.status(201).json(wl);
+  } catch (err) {
+    console.error("Watchlist create error:", err instanceof Error ? err.message : "unknown");
+    res.status(500).json({ error: "Unable to create watchlist." });
+  }
 });
-app.post("/api/alerts", (req, res) => {
-  const schema = z2.object({
-    ticker: z2.string().min(1).max(12),
-    type: z2.enum(["Setup Score", "Relative Volume", "Price Above", "Price Below", "Early Move", "Catalyst Window", "Thesis Change", "Portfolio Risk"]),
-    threshold: z2.number(),
-    conditionText: z2.string().min(1).max(200)
+app.post("/api/watchlists/:id/toggle", requireAuth, async (req, res) => {
+  const schema = z3.object({ ticker: z3.string().min(1).max(10), note: z3.string().max(300).optional() });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid payload" });
+    return;
+  }
+  try {
+    const wl = await toggleWatchlistTickerPg({
+      tenantId: req.auth.tenantId,
+      watchlistId: req.params.id,
+      ticker: parsed.data.ticker,
+      note: parsed.data.note
+    });
+    if (!wl) {
+      res.status(404).json({ error: "Watchlist not found" });
+      return;
+    }
+    res.json(wl);
+  } catch (err) {
+    console.error("Watchlist toggle error:", err instanceof Error ? err.message : "unknown");
+    res.status(500).json({ error: "Unable to update watchlist." });
+  }
+});
+app.post("/api/screens", requireAuth, async (req, res) => {
+  const schema = z3.object({ name: z3.string().min(1).max(60), filters: z3.record(z3.string(), z3.unknown()) });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid screen payload" });
+    return;
+  }
+  try {
+    const scr = await createSavedScreenPg({
+      tenantId: req.auth.tenantId,
+      name: parsed.data.name,
+      filters: parsed.data.filters
+    });
+    res.status(201).json(scr);
+  } catch (err) {
+    console.error("Screen save error:", err instanceof Error ? err.message : "unknown");
+    res.status(500).json({ error: "Unable to save screen." });
+  }
+});
+app.post("/api/alerts", requireAuth, async (req, res) => {
+  const schema = z3.object({
+    ticker: z3.string().min(1).max(12),
+    type: z3.enum([
+      "Setup Score",
+      "Relative Volume",
+      "Price Above",
+      "Price Below",
+      "Early Move",
+      "Catalyst Window",
+      "Thesis Change",
+      "Portfolio Risk"
+    ]),
+    threshold: z3.number(),
+    conditionText: z3.string().min(1).max(200)
   });
   const parsed = schema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: "Invalid alert parameters" });
-  const s = loadState();
-  const alert = {
-    id: `alt-${Date.now()}`,
-    ticker: parsed.data.ticker.toUpperCase(),
-    type: parsed.data.type,
-    threshold: parsed.data.threshold,
-    conditionText: parsed.data.conditionText,
-    status: "Active",
-    createdAt: (/* @__PURE__ */ new Date()).toISOString()
-  };
-  s.alerts.unshift(alert);
-  saveState();
-  res.status(201).json(alert);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid alert parameters" });
+    return;
+  }
+  try {
+    const alert = await createAlertPg({
+      tenantId: req.auth.tenantId,
+      userId: req.auth.userId,
+      userEmail: req.auth.email,
+      userRole: req.auth.role,
+      ...parsed.data
+    });
+    res.status(201).json(alert);
+  } catch (err) {
+    console.error("Alert create error:", err instanceof Error ? err.message : "unknown");
+    res.status(500).json({ error: "Unable to create alert." });
+  }
 });
-app.delete("/api/alerts/:id", (req, res) => {
-  const s = loadState();
-  s.alerts = s.alerts.filter((a) => a.id !== req.params.id);
-  saveState();
-  res.json({ ok: true });
+app.delete("/api/alerts/:id", requireAuth, async (req, res) => {
+  try {
+    await deleteAlertPg(req.auth.tenantId, req.params.id);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error("Alert delete error:", err instanceof Error ? err.message : "unknown");
+    res.status(500).json({ error: "Unable to delete alert." });
+  }
 });
-var backtestSchema = z2.object({
-  name: z2.string().min(1).max(80).default("Custom Setup Strategy"),
-  minSetupScore: z2.number().min(0).max(100).default(62),
-  minRelVolume: z2.number().min(0).max(5).default(1),
-  minRs3m: z2.number().min(-50).max(50).default(0),
-  requireBullishTrend: z2.boolean().default(true),
-  holdingPeriodDays: z2.number().int().min(3).max(90).default(20),
-  stopLossPct: z2.number().min(1).max(35).default(8),
-  takeProfitPct: z2.number().min(2).max(100).default(18),
-  transactionCostBps: z2.number().min(0).max(50).default(5),
-  slippageBps: z2.number().min(0).max(100).default(8),
-  trainSplitPct: z2.number().min(40).max(85).default(65),
-  maxPositions: z2.number().int().min(1).max(10).default(5)
+var backtestSchema = z3.object({
+  name: z3.string().min(1).max(80).default("Custom Setup Strategy"),
+  minSetupScore: z3.number().min(0).max(100).default(62),
+  minRelVolume: z3.number().min(0).max(5).default(1),
+  minRs3m: z3.number().min(-50).max(50).default(0),
+  requireBullishTrend: z3.boolean().default(true),
+  holdingPeriodDays: z3.number().int().min(3).max(90).default(20),
+  stopLossPct: z3.number().min(1).max(35).default(8),
+  takeProfitPct: z3.number().min(2).max(100).default(18),
+  transactionCostBps: z3.number().min(0).max(50).default(5),
+  slippageBps: z3.number().min(0).max(100).default(8),
+  trainSplitPct: z3.number().min(40).max(85).default(65),
+  maxPositions: z3.number().int().min(1).max(10).default(5)
 });
-app.get("/api/backtests", (_req, res) => {
-  res.json({ backtests: loadState().backtests });
+app.get("/api/backtests", requireAuth, async (req, res) => {
+  try {
+    const items = await listBacktestsPg(req.auth.tenantId);
+    res.json({ backtests: items });
+  } catch (err) {
+    console.error("Backtests list error:", err instanceof Error ? err.message : "unknown");
+    res.status(500).json({ error: "Unable to load backtests." });
+  }
 });
-app.post("/api/backtests", (req, res) => {
+app.post("/api/backtests", requireAuth, async (req, res) => {
   const parsed = backtestSchema.safeParse(req.body);
   if (!parsed.success) {
-    return res.status(400).json({ error: "Invalid backtest parameters", details: parsed.error.flatten() });
+    res.status(400).json({ error: "Invalid backtest parameters", details: parsed.error.flatten() });
+    return;
   }
-  const result = runEventDrivenBacktest(parsed.data);
-  const s = loadState();
-  s.backtests.unshift(result);
-  if (s.backtests.length > 10) s.backtests = s.backtests.slice(0, 10);
-  saveState();
-  res.status(201).json(result);
+  try {
+    const result = runEventDrivenBacktest(parsed.data);
+    await saveBacktestPg(req.auth.tenantId, result);
+    res.status(201).json(result);
+  } catch (err) {
+    console.error("Backtest save error:", err instanceof Error ? err.message : "unknown");
+    res.status(500).json({ error: "Unable to save backtest." });
+  }
 });
-app.get("/api/backtests/:id", (req, res) => {
-  const found = loadState().backtests.find((b) => b.id === req.params.id);
-  if (!found) return res.status(404).json({ error: "Backtest not found" });
-  res.json(found);
+app.get("/api/backtests/:id", requireAuth, async (req, res) => {
+  try {
+    const found = await getBacktestByIdPg(req.auth.tenantId, req.params.id);
+    if (!found) {
+      res.status(404).json({ error: "Backtest not found" });
+      return;
+    }
+    res.json(found);
+  } catch (err) {
+    console.error("Backtest lookup error:", err instanceof Error ? err.message : "unknown");
+    res.status(500).json({ error: "Unable to load backtest." });
+  }
 });
 app.post("/api/search/semantic", aiRateLimit, async (req, res) => {
-  const schema = z2.object({ query: z2.string().min(2).max(300), limit: z2.number().int().min(1).max(20).optional() });
+  const schema = z3.object({ query: z3.string().min(2).max(300), limit: z3.number().int().min(1).max(20).optional() });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Query must be between 2 and 300 characters." });
   try {
@@ -7915,7 +10333,7 @@ app.post("/api/search/semantic", aiRateLimit, async (req, res) => {
   }
 });
 app.post("/api/ai/research", aiRateLimit, async (req, res) => {
-  const schema = z2.object({ ticker: z2.string().min(1).max(10), question: z2.string().max(400).optional() });
+  const schema = z3.object({ ticker: z3.string().min(1).max(10), question: z3.string().max(400).optional() });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid research request." });
   try {
@@ -7927,7 +10345,7 @@ app.post("/api/ai/research", aiRateLimit, async (req, res) => {
   }
 });
 app.post("/api/ai/deep-research", aiRateLimit, async (req, res) => {
-  const schema = z2.object({ query: z2.string().min(4).max(500) });
+  const schema = z3.object({ query: z3.string().min(4).max(500) });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Research query must be at least 4 characters." });
   try {
@@ -7938,21 +10356,21 @@ app.post("/api/ai/deep-research", aiRateLimit, async (req, res) => {
     res.status(status).json({ error: message });
   }
 });
-app.post("/api/ai/copilot", aiRateLimit, async (req, res) => {
-  const schema = z2.object({ message: z2.string().min(2).max(600) });
+app.post("/api/ai/copilot", optionalAuth, aiRateLimit, async (req, res) => {
+  const schema = z3.object({ message: z3.string().min(2).max(600) });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Message must be between 2 and 600 characters." });
   try {
-    const result = await runCopilotQuery(parsed.data.message);
+    const result = await runCopilotQuery(parsed.data.message, req.auth?.tenantId);
     res.json(result);
   } catch (err) {
     const { status, message } = getErrStatusAndMessage(err);
     res.status(status).json({ error: message });
   }
 });
-app.post("/api/ai/daily-brief", aiRateLimit, async (_req, res) => {
+app.post("/api/ai/daily-brief", optionalAuth, aiRateLimit, async (req, res) => {
   try {
-    const brief = await generateDailyMarketBrief();
+    const brief = await generateDailyMarketBrief(req.auth?.tenantId);
     res.json(brief);
   } catch (err) {
     const { status, message } = getErrStatusAndMessage(err);
@@ -7964,18 +10382,18 @@ app.use("/api/*", (_req, res) => {
 });
 async function startServer() {
   const isProd = process.env.NODE_ENV === "production";
-  const distDir = path2.resolve(process.cwd(), "dist");
-  if (!isProd && fs2.existsSync(path2.resolve(process.cwd(), "vite.config.ts"))) {
+  const distDir = path.resolve(process.cwd(), "dist");
+  if (!isProd && fs.existsSync(path.resolve(process.cwd(), "vite.config.ts"))) {
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa"
     });
     app.use(vite.middlewares);
-  } else if (fs2.existsSync(distDir)) {
+  } else if (fs.existsSync(distDir)) {
     app.use(express.static(distDir));
     app.get("*", (_req, res) => {
-      res.sendFile(path2.resolve(distDir, "index.html"));
+      res.sendFile(path.resolve(distDir, "index.html"));
     });
   }
   app.listen(PORT, "0.0.0.0", () => {
@@ -7984,8 +10402,8 @@ async function startServer() {
     void Promise.all([
       syncLiveEquitiesAndIndices(tickers, invalidateQuantCache),
       fetchLiveCrypto(false)
-    ]).then(([eq]) => {
-      console.log(`Live feed sync complete: ${eq.equitiesSynced}/${tickers.length} equities, ${eq.indicesSynced} indices.`);
+    ]).then(([eq3]) => {
+      console.log(`Live feed sync complete: ${eq3.equitiesSynced}/${tickers.length} equities, ${eq3.indicesSynced} indices.`);
     }).catch((err) => {
       console.warn("Initial live sync warning (fallback active):", err instanceof Error ? err.message : err);
     });

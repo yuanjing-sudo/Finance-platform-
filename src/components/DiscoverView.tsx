@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { BookmarkPlus, Loader2, Search, Sparkles, SlidersHorizontal } from 'lucide-react';
 import type { CatalystEvent, SavedScreen, SemanticSearchResult } from '../types/terminal';
+import { authFetch } from '../lib/firebase';
 import { fmtCap, fmtPrice, fmtSignedPct, pctColor, scoreBarColor, scoreColor } from '../lib/format';
 
 export interface DiscoverSecurityItem {
@@ -121,7 +122,7 @@ export default function DiscoverView({ items, savedScreens, onScreenSaved, onSel
 
   async function saveCurrentScreen() {
     if (!screenName.trim()) return;
-    const res = await fetch('/api/screens', {
+    const res = await authFetch('/api/screens', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({

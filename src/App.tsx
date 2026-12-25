@@ -8,8 +8,12 @@ import {
   Code2,
   Coins,
   Compass,
+  Database,
   LayoutDashboard,
   Loader2,
+  Lock,
+  LogIn,
+  LogOut,
   Menu,
   MessageSquare,
   Search,
@@ -45,7 +49,19 @@ import CopilotView from './components/CopilotView';
 import DataQualityView from './components/DataQualityView';
 import ApiDocsView from './components/ApiDocsView';
 import CryptoMarketsView from './components/CryptoMarketsView';
+import AuditView from './components/AuditView';
+import PitDataView from './components/PitDataView';
 import GlobalSearchModal from './components/GlobalSearchModal';
+import { authFetch, logOut, signInWithGoogle, subscribeAuth } from './lib/firebase';
+
+interface AuthProfile {
+  userId: string;
+  tenantId: string;
+  tenantName: string;
+  email: string;
+  displayName: string;
+  role: 'admin' | 'trader' | 'analyst' | 'viewer';
+}
 
 type ViewKey =
   | 'dashboard'
@@ -53,10 +69,12 @@ type ViewKey =
   | 'setups'
   | 'crypto'
   | 'catalysts'
+  | 'pit'
   | 'portfolio'
   | 'backtest'
   | 'watchlists'
   | 'copilot'
+  | 'audit'
   | 'quality'
   | 'apidocs'
   | 'security';
@@ -67,10 +85,12 @@ const NAV_ITEMS: Array<{ id: ViewKey; label: string; icon: typeof LayoutDashboar
   { id: 'setups', label: 'Setups & Early Move', icon: Target },
   { id: 'crypto', label: 'Crypto Markets', icon: Coins },
   { id: 'catalysts', label: 'Catalysts', icon: Calendar },
+  { id: 'pit', label: 'PIT & Delisted', icon: Database },
   { id: 'portfolio', label: 'Portfolio & Paper', icon: Briefcase },
   { id: 'backtest', label: 'Backtesting', icon: BarChart3 },
   { id: 'watchlists', label: 'Watchlists & Alerts', icon: Bell },
   { id: 'copilot', label: 'Research Copilot', icon: MessageSquare },
+  { id: 'audit', label: 'Audit & RBAC', icon: Lock },
   { id: 'quality', label: 'Data Quality', icon: ShieldCheck },
   { id: 'apidocs', label: 'API Docs & Schema', icon: Code2 },
 ];
@@ -118,36 +138,76 @@ export default function App() {
   } | null>(null);
 
   const [liveStatus, setLiveStatus] = useState<LiveStatusSummary | null>(null);
+  const [authProfile, setAuthProfile] = useState<AuthProfile | null>(null);
+  const [authBusy, setAuthBusy] = useState(false);
 
-  const refreshPortfolioAndLists = useCallback(async () => {
-    const [pRes, wRes] = await Promise.all([
-      fetch('/api/portfolio').then((r) => r.json()),
-      fetch('/api/watchlists').then((r) => r.json()),
-    ]);
-    setPortfolioData({ analytics: pRes.analytics, orders: pRes.orders, journal: pRes.journal });
-    setWatchlistsData({ watchlists: wRes.watchlists, savedScreens: wRes.savedScreens, alerts: wRes.alerts });
+  const loadProtectedData = useCallback(async () => {
+    try {
+      const [meRes, pfRes, wlRes, btRes] = await Promise.all([
+        authFetch('/api/auth/me'),
+        authFetch('/api/portfolio'),
+        authFetch('/api/watchlists'),
+        authFetch('/api/backtests'),
+      ]);
+      if (meRes.ok) {
+        const meJson = await meRes.json();
+        setAuthProfile(meJson.user ?? null);
+      }
+      if (pfRes.ok) {
+        const pf = await pfRes.json();
+        setPortfolioData({ analytics: pf.analytics, orders: pf.orders, journal: pf.journal });
+      }
+      if (wlRes.ok) {
+        const wl = await wlRes.json();
+        setWatchlistsData({ watchlists: wl.watchlists || [], savedScreens: wl.savedScreens || [], alerts: wl.alerts || [] });
+      }
+      if (btRes.ok) {
+        const bt = await btRes.json();
+        setBacktests(bt.backtests || []);
+      }
+    } catch {
+      // Transient session error handled softly
+    }
   }, []);
 
+  const refreshPortfolioAndLists = useCallback(async () => {
+    if (!authProfile) return;
+    const [pRes, wRes] = await Promise.all([
+      authFetch('/api/portfolio').then((r) => (r.ok ? r.json() : null)),
+      authFetch('/api/watchlists').then((r) => (r.ok ? r.json() : null)),
+    ]);
+    if (pRes) setPortfolioData({ analytics: pRes.analytics, orders: pRes.orders, journal: pRes.journal });
+    if (wRes) setWatchlistsData({ watchlists: wRes.watchlists, savedScreens: wRes.savedScreens, alerts: wRes.alerts });
+  }, [authProfile]);
+
   const loadAllTerminalData = useCallback(async () => {
-    const [ov, su, cat, pf, wl, bt, dq, ls] = await Promise.all([
-      fetch('/api/market/overview').then((r) => r.json()),
+    const [ov, su, cat, dq, ls] = await Promise.all([
+      authFetch('/api/market/overview').then((r) => r.json()),
       fetch('/api/setups').then((r) => r.json()),
       fetch('/api/catalysts').then((r) => r.json()),
-      fetch('/api/portfolio').then((r) => r.json()),
-      fetch('/api/watchlists').then((r) => r.json()),
-      fetch('/api/backtests').then((r) => r.json()),
       fetch('/api/data-quality').then((r) => r.json()),
       fetch('/api/live/status').then((r) => (r.ok ? r.json() : null)).catch(() => null),
     ]);
     setOverview(ov);
     setSetupsList(su.items || []);
     setCatalystsList(cat.catalysts || []);
-    setPortfolioData({ analytics: pf.analytics, orders: pf.orders, journal: pf.journal });
-    setWatchlistsData({ watchlists: wl.watchlists || [], savedScreens: wl.savedScreens || [], alerts: wl.alerts || [] });
-    setBacktests(bt.backtests || []);
     setQualityData(dq);
     if (ls) setLiveStatus(ls);
   }, []);
+
+  useEffect(() => {
+    const unsub = subscribeAuth((user) => {
+      if (user) {
+        void loadProtectedData();
+      } else {
+        setAuthProfile(null);
+        setPortfolioData(null);
+        setWatchlistsData({ watchlists: [], savedScreens: [], alerts: [] });
+        setBacktests([]);
+      }
+    });
+    return () => unsub();
+  }, [loadProtectedData]);
 
   useEffect(() => {
     let active = true;
@@ -177,6 +237,27 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  async function handleSignIn() {
+    setAuthBusy(true);
+    try {
+      await signInWithGoogle();
+      await loadProtectedData();
+    } catch {
+      // User dismissed popup or blocked popups
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  async function handleSignOut() {
+    setAuthBusy(true);
+    try {
+      await logOut();
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
   function openSecurity(ticker: string) {
     if (view !== 'security') setPrevView(view);
     setSelectedTicker(ticker.toUpperCase());
@@ -190,7 +271,8 @@ export default function App() {
   }
 
   async function toggleWatchlistTicker(wlId: string, ticker: string) {
-    await fetch(`/api/watchlists/${encodeURIComponent(wlId)}/toggle`, {
+    if (!authProfile) return;
+    await authFetch(`/api/watchlists/${encodeURIComponent(wlId)}/toggle`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ticker }),
@@ -313,6 +395,29 @@ export default function App() {
             >
               <Search className="h-4 w-4" />
             </button>
+            {authProfile ? (
+              <div className="flex items-center gap-2 border border-slate-800 bg-[#090D16] px-2.5 py-1 text-[11px]">
+                <span className="hidden max-w-[140px] truncate text-slate-300 md:inline">{authProfile.email}</span>
+                <span className="font-mono uppercase text-sky-300">{authProfile.role}</span>
+                <button
+                  onClick={() => void handleSignOut()}
+                  disabled={authBusy}
+                  className="text-slate-400 hover:text-white"
+                  title="Sign Out"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={() => void handleSignIn()}
+                disabled={authBusy}
+                className="flex items-center gap-1.5 border border-slate-700 bg-[#0D1320] px-2.5 py-1.5 text-xs font-medium text-slate-100 transition-colors hover:border-sky-500 hover:text-white whitespace-nowrap shrink-0"
+              >
+                <LogIn className="h-3.5 w-3.5" />
+                Sign In
+              </button>
+            )}
             <button
               onClick={() => navigateTo('copilot')}
               className="flex items-center gap-1.5 bg-sky-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-sky-500 whitespace-nowrap shrink-0"
@@ -347,6 +452,7 @@ export default function App() {
               {view === 'setups' && <SetupsView items={setupsList} onSelectTicker={openSecurity} />}
               {view === 'crypto' && <CryptoMarketsView />}
               {view === 'catalysts' && <CatalystsView catalysts={catalystsList} onSelectTicker={openSecurity} />}
+              {view === 'pit' && <PitDataView />}
               {view === 'security' && (
                 <SecurityDetailView
                   ticker={selectedTicker}
@@ -357,32 +463,71 @@ export default function App() {
                   onSelectTicker={openSecurity}
                 />
               )}
-              {view === 'portfolio' && portfolioData && (
-                <PortfolioView
-                  analytics={portfolioData.analytics}
-                  orders={portfolioData.orders}
-                  journal={portfolioData.journal}
-                  tickers={setupsList.map((s) => s.ticker)}
-                  onRefresh={refreshPortfolioAndLists}
-                  onSelectTicker={openSecurity}
-                />
-              )}
+              {view === 'portfolio' &&
+                (authProfile && portfolioData ? (
+                  <PortfolioView
+                    analytics={portfolioData.analytics}
+                    orders={portfolioData.orders}
+                    journal={portfolioData.journal}
+                    tickers={setupsList.map((s) => s.ticker)}
+                    signedIn
+                    onRefresh={refreshPortfolioAndLists}
+                    onSelectTicker={openSecurity}
+                  />
+                ) : (
+                  <div className="mx-auto max-w-lg border border-slate-800 bg-[#0D1320] p-8 text-center">
+                    <Lock className="mx-auto h-6 w-6 text-sky-400" />
+                    <h2 className="mt-3 text-base font-semibold text-white">Sign In for Your Isolated Portfolio Desk</h2>
+                    <p className="mt-2 text-xs text-slate-400">
+                      Paper portfolios, positions, row-locked orders, and trade journals are isolated per tenant account.
+                      Sign in with Google to access or trade your desk.
+                    </p>
+                    <button
+                      onClick={() => void handleSignIn()}
+                      className="mt-5 bg-sky-600 px-4 py-2 text-xs font-medium text-white hover:bg-sky-500"
+                    >
+                      Sign In with Google
+                    </button>
+                  </div>
+                ))}
               {view === 'backtest' && (
                 <BacktestView
                   history={backtests}
                   onResultAdded={(res) => setBacktests((prev) => [res, ...prev])}
                 />
               )}
-              {view === 'watchlists' && (
-                <WatchlistsAlertsView
-                  watchlists={watchlistsData.watchlists}
-                  alerts={watchlistsData.alerts}
-                  securities={setupsList}
-                  onRefresh={refreshPortfolioAndLists}
-                  onSelectTicker={openSecurity}
+              {view === 'watchlists' &&
+                (authProfile ? (
+                  <WatchlistsAlertsView
+                    watchlists={watchlistsData.watchlists}
+                    alerts={watchlistsData.alerts}
+                    securities={setupsList}
+                    onRefresh={refreshPortfolioAndLists}
+                    onSelectTicker={openSecurity}
+                  />
+                ) : (
+                  <div className="mx-auto max-w-lg border border-slate-800 bg-[#0D1320] p-8 text-center">
+                    <Lock className="mx-auto h-6 w-6 text-sky-400" />
+                    <h2 className="mt-3 text-base font-semibold text-white">Sign In for Watchlists & Alerts</h2>
+                    <p className="mt-2 text-xs text-slate-400">
+                      Saved watchlists, thesis annotations, and alert rules are stored per authenticated workspace.
+                    </p>
+                    <button
+                      onClick={() => void handleSignIn()}
+                      className="mt-5 bg-sky-600 px-4 py-2 text-xs font-medium text-white hover:bg-sky-500"
+                    >
+                      Sign In with Google
+                    </button>
+                  </div>
+                ))}
+              {view === 'copilot' && <CopilotView />}
+              {view === 'audit' && (
+                <AuditView
+                  signedIn={Boolean(authProfile)}
+                  userRole={authProfile?.role}
+                  userEmail={authProfile?.email}
                 />
               )}
-              {view === 'copilot' && <CopilotView />}
               {view === 'quality' && qualityData && (
                 <DataQualityView
                   checks={qualityData.checks}

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Bell, Plus, Trash2 } from 'lucide-react';
 import type { AlertRule, Watchlist } from '../types/terminal';
+import { authFetch } from '../lib/firebase';
 import { fmtPrice, fmtSignedPct, pctColor, scoreColor } from '../lib/format';
 
 interface WatchlistSecurity {
@@ -41,7 +42,7 @@ export default function WatchlistsAlertsView({ watchlists, alerts, securities, o
   async function createWatchlist(e: React.FormEvent) {
     e.preventDefault();
     if (!newWlName.trim()) return;
-    const res = await fetch('/api/watchlists', {
+    const res = await authFetch('/api/watchlists', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: newWlName.trim() }),
@@ -55,7 +56,7 @@ export default function WatchlistsAlertsView({ watchlists, alerts, securities, o
   }
 
   async function toggleTicker(wlId: string, ticker: string) {
-    await fetch(`/api/watchlists/${encodeURIComponent(wlId)}/toggle`, {
+    await authFetch(`/api/watchlists/${encodeURIComponent(wlId)}/toggle`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ticker }),
@@ -66,7 +67,7 @@ export default function WatchlistsAlertsView({ watchlists, alerts, securities, o
   async function createAlert(e: React.FormEvent) {
     e.preventDefault();
     const thr = Number(alertThreshold);
-    const res = await fetch('/api/alerts', {
+    const res = await authFetch('/api/alerts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -80,7 +81,7 @@ export default function WatchlistsAlertsView({ watchlists, alerts, securities, o
   }
 
   async function deleteAlert(id: string) {
-    await fetch(`/api/alerts/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    await authFetch(`/api/alerts/${encodeURIComponent(id)}`, { method: 'DELETE' });
     await onRefresh();
   }
 

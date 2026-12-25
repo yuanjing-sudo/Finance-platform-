@@ -3,6 +3,8 @@ import { AlertTriangle, X } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import type { PaperOrder, PortfolioAnalytics, TradeJournalEntry } from '../types/terminal';
 import StressTestPanel from './StressTestPanel';
+import CorrelatedMcPanel from './CorrelatedMcPanel';
+import { authFetch } from '../lib/firebase';
 import { fmtPrice, fmtSignedPct, fmtUsd, pctColor } from '../lib/format';
 
 interface PortfolioViewProps {
@@ -10,11 +12,12 @@ interface PortfolioViewProps {
   orders: PaperOrder[];
   journal: TradeJournalEntry[];
   tickers: string[];
+  signedIn?: boolean;
   onRefresh: () => Promise<void>;
   onSelectTicker: (ticker: string) => void;
 }
 
-export default function PortfolioView({ analytics, orders, journal, tickers, onRefresh, onSelectTicker }: PortfolioViewProps) {
+export default function PortfolioView({ analytics, orders, journal, tickers, signedIn = false, onRefresh, onSelectTicker }: PortfolioViewProps) {
   const [subTab, setSubTab] = useState<'positions' | 'risk' | 'stress' | 'paper' | 'journal'>('positions');
   const [ticker, setTicker] = useState(tickers[0] || 'CRDO');
   const [side, setSide] = useState<'BUY' | 'SELL'>('BUY');
@@ -28,7 +31,7 @@ export default function PortfolioView({ analytics, orders, journal, tickers, onR
   async function submitOrder(e: React.FormEvent) {
     e.preventDefault();
     setMsg(null);
-    const res = await fetch('/api/orders', {
+    const res = await authFetch('/api/orders', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -53,7 +56,7 @@ export default function PortfolioView({ analytics, orders, journal, tickers, onR
   }
 
   async function cancelOrder(id: string) {
-    const res = await fetch(`/api/orders/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    const res = await authFetch(`/api/orders/${encodeURIComponent(id)}`, { method: 'DELETE' });
     if (res.ok) await onRefresh();
   }
 
@@ -249,7 +252,12 @@ export default function PortfolioView({ analytics, orders, journal, tickers, onR
       )}
 
       {/* SUBTAB: Stress & VaR */}
-      {subTab === 'stress' && <StressTestPanel />}
+      {subTab === 'stress' && (
+        <div className="space-y-6">
+          <CorrelatedMcPanel signedIn={signedIn} />
+          <StressTestPanel signedIn={signedIn} />
+        </div>
+      )}
 
       {/* SUBTAB: Order Ticket & Book */}
       {subTab === 'paper' && (

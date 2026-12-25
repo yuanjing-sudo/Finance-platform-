@@ -1,0 +1,28 @@
+import { Pool } from 'pg';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import * as schema from './schema.ts';
+
+function createPool(): Pool {
+  return new Pool({
+    host: process.env.SQL_HOST,
+    port: Number(process.env.SQL_PORT) || 5432,
+    user: process.env.SQL_USER,
+    password: process.env.SQL_PASSWORD,
+    database: process.env.SQL_DB_NAME,
+    max: 16,
+    idleTimeoutMillis: 30_000,
+    connectionTimeoutMillis: 10_000,
+    ssl: false,
+  });
+}
+
+// Single shared connection pool created lazily with zero eager startup probes.
+export const pool = createPool();
+
+pool.on('error', (err) => {
+  console.error('Unexpected PostgreSQL pool error:', err instanceof Error ? err.message : 'Unknown error');
+});
+
+export const db = drizzle(pool, { schema });
+
+export type Database = typeof db;

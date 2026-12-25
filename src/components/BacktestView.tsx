@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Loader2, Play, ShieldCheck } from 'lucide-react';
 import { Area, AreaChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import type { BacktestRequest, BacktestResult } from '../types/terminal';
+import { authFetch } from '../lib/firebase';
 import { fmtPrice, fmtSignedPct, pctColor } from '../lib/format';
 
 interface BacktestViewProps {
@@ -32,7 +33,7 @@ export default function BacktestView({ history, onResultAdded }: BacktestViewPro
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/backtests', {
+      const res = await authFetch('/api/backtests', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(params),
