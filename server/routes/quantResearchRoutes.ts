@@ -1,0 +1,162 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { requireAuth } from '../../src/middleware/auth.ts';
+import { createDistributedRateLimit } from '../../src/db/rateLimiter.ts';
+import { calculatePerformanceAnalytics } from '../quant/performanceAnalytics.ts';
+import { calculatePortfolioRisk } from '../quant/portfolioRisk.ts';
+import { runFactorModel } from '../quant/factorResearch.ts';
+import { runBlockBootstrapMonteCarlo } from '../quant/monteCarlo.ts';
+import { adjustMultipleTests, bootstrapMeanCI, evaluateRegimeStability } from '../quant/researchValidation.ts';
+import { runRollingWalkForward } from '../quant/rollingWalkForward.ts';
+import { runWalkForwardEvaluation } from '../quant/walkForwardEvaluation.ts';
+import { estimateKalmanTimeVaryingBeta, testEngleGrangerCointegration } from '../quant/timeSeriesResearch.ts';
+
+export const quantResearchRouter = Router();
+const researchLimit = createDistributedRateLimit({ namespace: 'quant-research', limit: 30, windowSeconds: 60 });
+quantResearchRouter.use(requireAuth, researchLimit);
+
+const timestamp = z.string().datetime({ offset: true });
+const periodicReturn = z.object({ time: timestamp, return: z.number().finite().gt(-1) });
+const factorObservation = z.object({
+  time: timestamp, portfolioReturn: z.number().finite().gt(-1),
+  benchmarkReturn: z.number().finite().gt(-1).optional(),
+  factors: z.record(z.string(), z.number().finite()),
+});
+const researchObservation = z.object({
+  id: z.string().min(1).max(160), symbol: z.string().min(1).max(20),
+  featureAvailableAt: timestamp, labelAvailableAt: timestamp,
+  score: z.number().finite().min(0).max(100), forwardReturnPct: z.number().finite().gt(-100),
+});
+const pairObservation = z.object({ time: timestamp, x: z.number().positive().finite(), y: z.number().positive().finite() });
+
+quantResearchRouter.post('/performance', (req, res) => {
+  const schema = z.object({
+    observations: z.array(periodicReturn).min(1).max(10000),
+    periodsPerYear: z.number().int().min(1).max(366),
+    annualRiskFreeRate: z.number().finite().gt(-1).optional(),
+    varConfidence: z.number().gt(0.5).lt(1).optional(),
+    minimumObservations: z.number().int().min(2).max(10000).optional(),
+    hacLag: z.number().int().min(0).max(50).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid performance request.', details: parsed.error.flatten() });
+  try { return res.json({ result: calculatePerformanceAnalytics(parsed.data.observations, parsed.data) }); }
+  catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Performance analytics failed.' }); }
+});
+
+quantResearchRouter.post('/portfolio-risk', (req, res) => {
+  const schema = z.object({
+    assets: z.array(z.object({
+      symbol: z.string().min(1).max(20), weight: z.number().finite().min(-5).max(5),
+      returns: z.array(z.number().finite().gt(-1)).min(30).max(5000),
+    })).min(1).max(50),
+    periodsPerYear: z.number().int().min(1).max(366),
+    covarianceShrinkage: z.number().min(0).max(1).optional(),
+    ewmaLambda: z.number().gt(0).lt(1).optional(),
+    varConfidence: z.number().gt(0.5).lt(1).optional(),
+    stressScenarios: z.array(z.object({ name: z.string().min(1).max(80), assetShocks: z.record(z.string(), z.number().finite().gt(-1).lt(10)) })).max(20).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid portfolio risk request.', details: parsed.error.flatten() });
+  try { return res.json({ result: calculatePortfolioRisk(parsed.data.assets, parsed.data) }); }
+  catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Portfolio risk analysis failed.' }); }
+});
+
+quantResearchRouter.post('/factor-model', (req, res) => {
+  const schema = z.object({
+    observations: z.array(factorObservation).min(30).max(5000),
+    factors: z.array(z.string().min(1).max(60)).min(1).max(12),
+    periodsPerYear: z.number().int().min(1).max(366),
+    rollingWindow: z.number().int().min(30).max(5000).optional(),
+    bootstrapSamples: z.number().int().min(100).max(5000).optional(),
+    seed: z.number().int().min(0).max(2147483647).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid factor model request.', details: parsed.error.flatten() });
+  try { return res.json({ result: runFactorModel(parsed.data.observations, parsed.data) }); }
+  catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Factor model failed.' }); }
+});
+
+quantResearchRouter.post('/walk-forward', (req, res) => {
+  const schema = z.object({
+    observations: z.array(researchObservation).min(4).max(20000),
+    trainSplitPct: z.number().min(40).max(85),
+    scoreThreshold: z.number().min(0).max(100),
+    transactionCostBps: z.number().min(0).max(500),
+    slippageBps: z.number().min(0).max(500),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid walk-forward request.', details: parsed.error.flatten() });
+  try { return res.json({ result: runWalkForwardEvaluation(parsed.data.observations, parsed.data) }); }
+  catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Walk-forward evaluation failed.' }); }
+});
+
+quantResearchRouter.post('/rolling-walk-forward', (req, res) => {
+  const schema = z.object({
+    observations: z.array(researchObservation).min(12).max(20000),
+    minimumTrainingObservations: z.number().int().min(10).max(15000),
+    testWindowObservations: z.number().int().min(2).max(5000),
+    stepObservations: z.number().int().min(2).max(5000).optional(),
+    scoreThreshold: z.number().min(0).max(100),
+    transactionCostBps: z.number().min(0).max(500),
+    slippageBps: z.number().min(0).max(500),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid rolling walk-forward request.', details: parsed.error.flatten() });
+  try { return res.json({ result: runRollingWalkForward(parsed.data.observations, parsed.data) }); }
+  catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Rolling walk-forward failed.' }); }
+});
+
+quantResearchRouter.post('/monte-carlo', (req, res) => {
+  const schema = z.object({
+    returns: z.array(z.number().finite().gt(-1)).min(30).max(5000),
+    horizonObservations: z.number().int().min(1).max(1000),
+    paths: z.number().int().min(100).max(20000),
+    blockLength: z.number().int().min(1).max(60),
+    seed: z.number().int().min(0).max(2147483647),
+    drawdownThresholdPct: z.number().gt(0).lt(100).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid Monte Carlo request.', details: parsed.error.flatten() });
+  try { return res.json({ result: runBlockBootstrapMonteCarlo(parsed.data.returns, parsed.data) }); }
+  catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Monte Carlo failed.' }); }
+});
+
+quantResearchRouter.post('/validation', (req, res) => {
+  const schema = z.object({
+    returns: z.array(z.number().finite()).min(10).max(10000),
+    observations: z.array(z.object({ time: timestamp, strategyReturn: z.number().finite().gt(-1), regime: z.string().min(1).max(80) })).min(1).max(10000),
+    tests: z.array(z.object({ id: z.string().min(1).max(120), pValue: z.number().min(0).max(1) })).max(1000),
+    bootstrapSamples: z.number().int().min(500).max(10000).optional(),
+    seed: z.number().int().min(0).max(2147483647).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid validation request.', details: parsed.error.flatten() });
+  try { return res.json({
+    bootstrapMean: bootstrapMeanCI(parsed.data.returns, parsed.data.bootstrapSamples, parsed.data.seed),
+    regimeStability: evaluateRegimeStability(parsed.data.observations),
+    multipleTesting: adjustMultipleTests(parsed.data.tests),
+    caveats: ['IID bootstrap intervals may understate uncertainty with serial dependence.', 'Regime labels are descriptive inputs, not independently inferred states.', 'Adjusted p-values do not correct unsubmitted research trials or data snooping.'],
+  }); } catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Validation failed.' }); }
+});
+
+quantResearchRouter.post('/cointegration', (req, res) => {
+  const schema = z.object({ observations: z.array(pairObservation).min(40).max(5000), maxLag: z.number().int().min(0).max(12).optional() });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid cointegration request.', details: parsed.error.flatten() });
+  try { return res.json({ result: testEngleGrangerCointegration(parsed.data.observations, parsed.data.maxLag) }); }
+  catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Cointegration test failed.' }); }
+});
+
+quantResearchRouter.post('/kalman-beta', (req, res) => {
+  const schema = z.object({
+    observations: z.array(pairObservation).min(40).max(5000),
+    observationVariance: z.number().positive().max(1).optional(),
+    alphaProcessVariance: z.number().positive().max(0.1).optional(),
+    betaProcessVariance: z.number().positive().max(0.1).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid Kalman beta request.', details: parsed.error.flatten() });
+  try { return res.json({ result: estimateKalmanTimeVaryingBeta(parsed.data.observations, parsed.data) }); }
+  catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Kalman filter failed.' }); }
+});
