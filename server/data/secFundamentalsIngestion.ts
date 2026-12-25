@@ -36,11 +36,6 @@ function matchDuration(rows:FactRow[],base:Fact):number|null{
     .sort((a,b)=>a.tag.localeCompare(b.tag));
   return matches.length?matches[0].fact.val:null;
 }
-function matchShares(rows:FactRow[],base:Fact):number|null{
-  const matches=rows.filter(x=>x.fact.accn===base.accn&&x.fact.end===base.end&&x.fact.form===base.form&&x.fact.filed===base.filed)
-    .sort((a,b)=>Number(Boolean(a.fact.start))-Number(Boolean(b.fact.start)));
-  return matches.length?matches[0].fact.val:null;
-}
 function fiscalPeriod(f:Fact){
   const year=Number(f.end.slice(0,4));
   if(f.form.startsWith('10-K'))return 'FY'+year;
@@ -76,7 +71,7 @@ async function ingestTicker(ticker:string,force:boolean):Promise<{inserted:numbe
   for(const row of revenue){const key=[row.fact.accn,row.fact.start,row.fact.end].join('|');if(!unique.has(key))unique.set(key,row);}
   for(const {tag,fact} of [...unique.values()].sort((a,b)=>a.fact.filed.localeCompare(b.fact.filed)||a.fact.end.localeCompare(b.fact.end))){
     const epsValue=matchDuration(eps,fact),grossValue=matchDuration(gross,fact),operatingValue=matchDuration(operating,fact);
-    const cfoValue=matchDuration(cfo,fact),capexValue=matchDuration(capex,fact),sharesValue=matchShares(shares,fact);
+    const cfoValue=matchDuration(cfo,fact),capexValue=matchDuration(capex,fact),sharesValue=matchDuration(shares,fact);
     if(!(fact.val>0)||epsValue===null||grossValue===null||operatingValue===null||cfoValue===null||capexValue===null||sharesValue===null||sharesValue<=0){skipped++;continue;}
     const period=fiscalPeriod(fact);
     const sourceRecordId=[fact.accn,fact.start,fact.end,tag].join('|');
