@@ -1,0 +1,89 @@
+import { ALL_SECURITY_SEEDS, invalidateQuantCache } from '../engines/quantEngine.ts';
+import { GENERATED_BARS_CACHE, SPY_BARS } from './marketData.ts';
+import { getLiveDataSourceLabel, getLiveTimestamp, isTickerLive, resolveSecurityPermanentId, syncLiveEquitiesAndIndices, getLiveStatusSummary } from './liveMarketService.ts';
+import { persistLiveResearchArchive } from './researchArchiveService.ts';
+import { scoreLiveSetup, type LiveSetup, type ScanBar } from '../quant/liveSetupScanner.ts';
+
+const CACHE_TTL_MS=4*60_000;
+let cached:LiveSetupScan|null=null;
+let cachedAt=0;
+let inFlight:Promise<LiveSetupScan>|null=null;
+const priorScores=new Map<string,number>();
+
+export interface LiveSetupScan {
+  generatedAt:string;marketAsOf:string;source:string;marketRegime:'BULL'|'BEAR'|'SIDEWAYS'|'UNAVAILABLE';
+  coverage:{universe:number;live:number;fresh:number;qualified:number;provisionalIdentity:number};
+  archive:{available:boolean;priceRowsUpserted:number;signalRowsUpserted:number;reason?:string};
+  setups:LiveSetup[];
+  warnings:string[];
+}
+function asScanBars(bars:typeof SPY_BARS):ScanBar[]{return bars.map(b=>({time:b.time,open:b.open,high:b.high,low:b.low,close:b.close,volume:b.volume}));}
+function regimeFromBenchmark(bars:ScanBar[]):LiveSetupScan['marketRegime']{
+  if(bars.length<200)return 'UNAVAILABLE';
+  const closes=bars.map(b=>b.close),last=closes.at(-1)!;
+  const avg=(x:number[])=>x.reduce((a,b)=>a+b,0)/x.length;
+  const s50=avg(closes.slice(-50)),s200=avg(closes.slice(-200));
+  return last>s50&&s50>s200?'BULL':last<s50&&s50<s200?'BEAR':'SIDEWAYS';
+}
+export async function getLiveSetupScan(force=false):Promise<LiveSetupScan>{
+  if(!force&&cached&&Date.now()-cachedAt<CACHE_TTL_MS)return cached;
+  if(inFlight)return inFlight;
+  inFlight=(async()=>{
+    const tickers=ALL_SECURITY_SEEDS.map(s=>s.ticker);
+    await syncLiveEquitiesAndIndices(tickers,invalidateQuantCache);
+    const fetchedAt=getLiveTimestamp();
+    const benchmark=asScanBars(SPY_BARS);
+    const candidates:LiveSetup[]=[];
+    const barsBySymbol:Record<string,ScanBar[]>={};
+    if(benchmark.length>=61)barsBySymbol.SPY=benchmark;
+    for(const seed of ALL_SECURITY_SEEDS){
+      if(!isTickerLive(seed.ticker))continue;
+      const raw=GENERATED_BARS_CACHE[seed.ticker]??[];
+      if(raw.length<61)continue;
+      const bars=asScanBars(raw);
+      const identity=await resolveSecurityPermanentId(seed.ticker);
+      try{
+        const result=scoreLiveSetup({
+          symbol:seed.ticker,company:seed.company,sector:seed.sector,bars,benchmarkBars:benchmark,
+          source:'Yahoo Finance adjusted daily OHLCV',fetchedAt,identity:identity.identity,
+        });
+        const previous=priorScores.get(seed.ticker);
+        result.scoreDelta=previous===undefined?null:result.score-previous;
+        candidates.push(result);
+        barsBySymbol[seed.ticker]=bars;
+      }catch{
+        // Exclude symbols whose history is incomplete, stale, or not aligned to the benchmark session.
+      }
+    }
+    const archive=await persistLiveResearchArchive({barsBySymbol,setups:candidates,fetchedAt});
+    for(const setup of candidates){
+      const previous=archive.previousScores[setup.symbol]??priorScores.get(setup.symbol);
+      if(previous!==undefined)setup.scoreDelta=setup.score-previous;
+      priorScores.set(setup.symbol,setup.score);
+    }
+    const setups=candidates.sort((a,b)=>{
+      const rank=(s:LiveSetup)=>s.status==='HIGH_PRIORITY_RESEARCH'?0:s.status==='WATCH_FOR_CONFIRMATION'?1:2;
+      return rank(a)-rank(b)||b.score-a.score||b.metrics.relativeStrength20Pct-a.metrics.relativeStrength20Pct;
+    });
+    const status=getLiveStatusSummary();
+    const fresh=setups.filter(s=>s.dataQuality.status==='LIVE').length;
+    const qualified=setups.filter(s=>s.status!=='NOT_QUALIFIED').length;
+    const scan:LiveSetupScan={
+      generatedAt:new Date().toISOString(),marketAsOf:benchmark.at(-1)?.time??'',
+      source:getLiveDataSourceLabel(),marketRegime:regimeFromBenchmark(benchmark),
+      coverage:{universe:tickers.length,live:status.liveEquitiesCount,fresh,qualified,provisionalIdentity:setups.filter(s=>s.dataQuality.identity==='PROVISIONAL_TICKER').length},
+      archive:{available:archive.available,priceRowsUpserted:archive.priceRowsUpserted,signalRowsUpserted:archive.signalRowsUpserted,...(archive.reason?{reason:archive.reason}:{})},
+      setups,
+      warnings:[
+        'This is a live technical research screen, not a personalized buy/sell recommendation or an order instruction.',
+        'Fundamentals, analyst revisions and catalysts are excluded until verified point-in-time archive coverage is available; no synthetic seed fundamentals are used.',
+        'Only securities with a live, session-aligned price history are scored. Reference/simulated bars are excluded.',
+        'The universe is the platform current coverage list, not a complete survivorship-free historical universe.',
+        ...(status.liveEquitiesCount<tickers.length?['Live market coverage is partial; unrefreshed tickers are omitted.']:[]),
+        ...(!archive.available?['SQL archive persistence is unavailable: '+(archive.reason??'unknown reason')]:[]),
+      ],
+    };
+    cached=scan;cachedAt=Date.now();return scan;
+  })();
+  try{return await inFlight;}finally{inFlight=null;}
+}
