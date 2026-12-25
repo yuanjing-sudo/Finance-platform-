@@ -38,7 +38,7 @@ The app provides opt-in weekly market emails through Resend. The subscription is
 
 ### Required secrets
 
-Configure these only in the Cloud Run service's Secret Manager bindings; never expose them to Vite or commit real values:
+Configure these as server-side Cloud Run environment variables. Store credentials and signing keys in Secret Manager; `EMAIL_FROM` and `APP_URL` are non-secret configuration values. Never expose any of these through Vite-prefixed variables or commit real credentials:
 
 - `RESEND_API_KEY`: Resend API key with permission to send from the verified domain.
 - `EMAIL_FROM`: a sender identity on a domain verified in Resend, e.g. `Meridian Research <market-updates@your-domain.com>`.
