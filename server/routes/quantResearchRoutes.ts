@@ -13,6 +13,7 @@ import { estimateKalmanTimeVaryingBeta, testEngleGrangerCointegration, analyzePa
 import { runBayesianLinearRegression } from '../quant/bayesianRegression.ts';
 import { computeStrategyDiagnostics, rankCrossSectionalResearch } from '../quant/strategyResearch.ts';
 import { analyzeStockSelection, rankStockSelectionUniverse } from '../quant/stockSelection.ts';
+import { validateStockSelectionMethods } from '../quant/stockSelectionValidation.ts';
 
 export const quantResearchRouter = Router();
 const researchLimit = createDistributedRateLimit({ namespace: 'quant-research', limit: 30, windowSeconds: 60 });
@@ -264,4 +265,31 @@ quantResearchRouter.post('/stock-selection/rank', (req,res) => {
   if(!parsed.success)return res.status(400).json({error:'Invalid stock-selection ranking request.',details:parsed.error.flatten()});
   try{return res.json({result:rankStockSelectionUniverse(parsed.data.items)});}
   catch(error){return res.status(400).json({error:error instanceof Error?error.message:'Stock-selection ranking failed.'});}
+});
+
+
+quantResearchRouter.post('/stock-selection/validate', (req,res) => {
+  const validationBar=z.object({
+    time:timestamp,open:z.number().positive(),high:z.number().positive(),
+    low:z.number().positive(),close:z.number().positive(),volume:z.number().finite().min(0),
+  });
+  const schema=z.object({
+    symbol:z.string().min(1).max(20),
+    bars:z.array(validationBar).min(350).max(5000),
+    benchmarkBars:z.array(validationBar).min(350).max(5000),
+    initialTrainingBars:z.number().int().min(180).max(3000).optional(),
+    testBars:z.number().int().min(30).max(252).optional(),
+    stepBars:z.number().int().min(20).max(252).optional(),
+    maximumHoldingBars:z.number().int().min(20).max(60).optional(),
+    minimumTrainingTrades:z.number().int().min(3).max(100).optional(),
+    transactionCostBpsPerSide:z.number().finite().min(0).max(200).optional(),
+    slippageBpsPerSide:z.number().finite().min(0).max(200).optional(),
+    annualPeriods:z.number().int().min(1).max(366).optional(),
+    bootstrapIterations:z.number().int().min(100).max(5000).optional(),
+    seed:z.number().int().optional(),
+  });
+  const parsed=schema.safeParse(req.body);
+  if(!parsed.success)return res.status(400).json({error:'Invalid stock-selection validation request.',details:parsed.error.flatten()});
+  try{return res.json({result:validateStockSelectionMethods(parsed.data)});}
+  catch(error){return res.status(400).json({error:error instanceof Error?error.message:'Stock-selection validation failed.'});}
 });
