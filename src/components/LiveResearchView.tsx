@@ -88,7 +88,7 @@ export default function LiveResearchView({onSelectTicker}:{onSelectTicker:(ticke
         <section className="space-y-3 xl:col-span-5">
           {active?<div className="space-y-4 border border-slate-800 bg-[#0F1522] p-4">
             <div className="flex items-start justify-between gap-3"><div><div className="text-lg font-semibold text-white">{active.symbol}</div><div className="text-[11px] text-slate-400">{active.company} · {active.sector}</div></div><span className={'border px-2 py-1 text-[9px] '+statusClass(active.status)}>{statusLabel(active.status)}</span></div>
-            <div className="flex items-end gap-3"><div className="text-3xl font-semibold text-white">{active.score}<span className="ml-1 text-xs font-normal text-slate-500">/100</span></div><div className="pb-1 text-[10px] text-slate-500">Confidence {active.confidence}% · {stateLabel(active.state)}</div></div>
+            <div className="flex items-end gap-3"><div className="text-3xl font-semibold text-white">{active.score}<span className="ml-1 text-xs font-normal text-slate-500">/100</span></div><div className="pb-1 text-[10px] text-slate-500">Data confidence {active.confidence}/100 · {stateLabel(active.state)}</div></div>
             <div className="h-1.5 overflow-hidden bg-slate-800"><div className="h-full bg-sky-500" style={{width:active.score+'%'}}/></div>
             <div className="grid grid-cols-2 gap-2 text-[11px]">
               <div className="bg-[#090D16] p-2"><div className="text-slate-500">Setup type</div><div className="mt-1 text-slate-200">{active.setup.type}</div></div>
