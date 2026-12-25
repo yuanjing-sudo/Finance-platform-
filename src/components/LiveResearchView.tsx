@@ -47,7 +47,7 @@ export default function LiveResearchView({onSelectTicker}:{onSelectTicker:(ticke
   return <div className="space-y-5">
     <div className="flex flex-col gap-3 border-b border-slate-800/80 pb-4 sm:flex-row sm:items-end sm:justify-between">
       <div><div className="flex items-center gap-2"><Activity className="h-5 w-5 text-sky-400"/><h1 className="text-xl font-semibold text-white">Live Research Setups</h1></div>
-        <p className="mt-1 max-w-3xl text-xs text-slate-400">A changing, live-market technical research screen. It ranks fresh price structures, relative strength, volume participation, volatility contraction and liquidity—without using simulated fundamentals.</p>
+        <p className="mt-1 max-w-3xl text-xs text-slate-400">A changing, live-market technical research screen. It ranks fresh price structures, relative strength, completed-session volume participation, volatility contraction and liquidity—without using simulated fundamentals. Scheduled feed refresh is every 15 minutes; this page checks for updates every five minutes.</p>
       </div>
       <button onClick={()=>void load(true)} disabled={busy} className="inline-flex items-center justify-center gap-2 border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-xs font-medium text-sky-200 hover:bg-sky-500/20 disabled:opacity-50"><RefreshCw className={'h-3.5 w-3.5 '+(busy?'animate-spin':'')}/>{busy?'Refreshing feeds…':'Refresh live universe'}</button>
     </div>
