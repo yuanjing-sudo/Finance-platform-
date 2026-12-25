@@ -35,6 +35,7 @@ export function runEventDrivenBacktest(params: BacktestRequest): BacktestResult 
 
   let openPositions: OpenPos[] = [];
   let equity = 100000;
+  let cashBalance = equity;
   let peakEquity = equity;
   let maxDd = 0;
   const dailyReturns: number[] = [];
@@ -100,7 +101,6 @@ export function runEventDrivenBacktest(params: BacktestRequest): BacktestResult 
       }
 
       if (exitPrice !== null && exitReason !== null) {
-        const grossPct = ((exitPrice - pos.entryPrice) / pos.entryPrice) * 100;
         const proceeds = pos.capitalNotional * (exitPrice / pos.entryPrice) * (1 - frictionPerSide);
         cashBalance += proceeds;
         const netPct = ((proceeds / (pos.capitalNotional * (1 + frictionPerSide))) - 1) * 100;
