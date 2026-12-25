@@ -1,4 +1,5 @@
-import { ALL_SECURITY_SEEDS, invalidateQuantCache } from '../engines/quantEngine.ts';
+import { invalidateQuantCache } from '../engines/quantEngine.ts';
+import { LIVE_RESEARCH_UNIVERSE } from './liveResearchUniverse.ts';
 import { GENERATED_BARS_CACHE, SPY_BARS } from './marketData.ts';
 import { getLiveDataSourceLabel, getLiveTimestamp, isTickerLive, isBenchmarkLive, resolveSecurityPermanentId, syncLiveEquitiesAndIndices, getLiveStatusSummary } from './liveMarketService.ts';
 import { persistLiveResearchArchive } from './researchArchiveService.ts';
@@ -32,7 +33,7 @@ export async function getLiveSetupScan(force=false,refreshFeeds=true):Promise<Li
   if(!force&&cached&&Date.now()-cachedAt<CACHE_TTL_MS)return cached;
   if(inFlight)return inFlight;
   inFlight=(async()=>{
-    const tickers=ALL_SECURITY_SEEDS.map(s=>s.ticker);
+    const tickers=LIVE_RESEARCH_UNIVERSE.map(s=>s.ticker);
     if(refreshFeeds&&Date.now()-lastFeedRefreshAt>=FEED_REFRESH_COOLDOWN_MS){
       await syncLiveEquitiesAndIndices(tickers,invalidateQuantCache);
       lastFeedRefreshAt=Date.now();
@@ -43,7 +44,7 @@ export async function getLiveSetupScan(force=false,refreshFeeds=true):Promise<Li
     const candidates:LiveSetup[]=[];
     const barsBySymbol:Record<string,ScanBar[]>={};
     if(benchmarkLive)barsBySymbol.SPY=benchmark;
-    for(const seed of ALL_SECURITY_SEEDS){
+    for(const seed of LIVE_RESEARCH_UNIVERSE){
       if(!benchmarkLive||!isTickerLive(seed.ticker))continue;
       const raw=GENERATED_BARS_CACHE[seed.ticker]??[];
       if(raw.length<61)continue;
