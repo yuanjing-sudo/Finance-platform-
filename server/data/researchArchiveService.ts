@@ -29,7 +29,8 @@ export async function persistLiveResearchArchive(input: {
   const previousScores: Record<string,number> = {};
   let priceRowsUpserted = 0, signalRowsUpserted = 0;
   try {
-    const adjustmentAsOf = new Date(input.fetchedAt);
+    // One immutable adjustment vintage per UTC ingestion day prevents 15-minute scans from multiplying 210 bars per ticker.
+    const adjustmentAsOf = new Date(input.fetchedAt.slice(0,10)+'T00:00:00.000Z');
     for (const [symbol,bars] of Object.entries(input.barsBySymbol)) {
       if (!bars.length) continue;
       const identity = await resolveSecurityPermanentId(symbol);
@@ -89,12 +90,10 @@ export async function queryResearchPriceArchive(params: {
   const limit=Math.max(61,Math.min(1000,Math.floor(params.limit??252)));
   const asOf=params.asOf?new Date(params.asOf):new Date();
   if(!Number.isFinite(asOf.getTime()))throw new Error('Invalid archive as-of timestamp.');
-  const rows=await db.select().from(researchPriceBars)
-    .where(and(eq(researchPriceBars.permanentId,identity.permanentId),lte(researchPriceBars.barTime,asOf),lte(researchPriceBars.adjustmentAsOf,asOf)))
-    .orderBy(desc(researchPriceBars.barTime),desc(researchPriceBars.adjustmentAsOf)).limit(limit*4);
-  const latestByBar=new Map<string,typeof rows[number]>();
-  for(const row of rows){const key=row.barTime.toISOString().slice(0,10);if(!latestByBar.has(key))latestByBar.set(key,row);}
-  const selected=[...latestByBar.values()].sort((a,b)=>a.barTime.getTime()-b.barTime.getTime()).slice(-limit);
+  const selected=await db.selectDistinctOn([researchPriceBars.barTime]).from(researchPriceBars)
+    .where(and(eq(researchPriceBars.permanentId,identity.permanentId),lte(researchPriceBars.barTime,asOf),lte(researchPriceBars.adjustmentAsOf,asOf),lte(researchPriceBars.ingestedAt,asOf)))
+    .orderBy(desc(researchPriceBars.barTime),desc(researchPriceBars.adjustmentAsOf)).limit(limit);
+  selected.sort((a,b)=>a.barTime.getTime()-b.barTime.getTime());
   return {ticker:symbol,permanentId:identity.permanentId,source:SOURCE_VENDOR,
     adjustmentBasis:'SPLIT_AND_DISTRIBUTION_ADJUSTED',asOf:asOf.toISOString(),
     bars:selected.map(row=>({time:row.barTime.toISOString().slice(0,10),open:row.open,high:row.high,low:row.low,close:row.close,volume:row.volume}))};
