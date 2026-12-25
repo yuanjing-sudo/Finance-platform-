@@ -84,7 +84,7 @@ export function apiErrorHandler(err: unknown, _req: Request, res: Response, _nex
       ? (err as { status: number }).status : 500;
   const message = status < 500 ? 'Invalid request payload.' : 'Internal server error.';
   if (status >= 500) {
-    process.stderr.write(JSON.stringify({ level: 'error', event: 'unhandled_api_error', requestId, at: new Date().toISOString() }) + '\n');
+    process.stderr.write(JSON.stringify({ level: 'error', event: 'unhandled_api_error', requestId, errorType: err instanceof Error ? err.name : 'UnknownError', at: new Date().toISOString() }) + '\n');
   }
   res.status(status).json({ error: message, requestId });
 }
