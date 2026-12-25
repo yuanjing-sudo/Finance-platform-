@@ -64,7 +64,7 @@ export function buildWeeklyMarketDigest(input: WeeklyMarketDigestInput, unsubscr
     ${section('Data quality & coverage', `<p style="font-size:12px;color:#cbd5e1">Source status: <strong>${escapeHtml(input.dataSource)}</strong></p>${warningHtml}`)}
     <div style="border-top:1px solid #334155;margin-top:28px;padding-top:16px;font-size:11px;line-height:1.6;color:#94a3b8">
       <p>This briefing is informational research, not investment advice or a recommendation to buy or sell any security. Market data can be delayed, incomplete, simulated or unavailable; verify source and timestamp before relying on it.</p>
-      <p><a href="${escapeHtml(unsubscribeUrl)}" style="color:#7dd3fc">Unsubscribe from weekly market updates</a> · <a href="${escapeHtml(unsubscribeUrl)}" style="color:#7dd3fc">Manage email preferences</a></p>
+      <p><a href="${escapeHtml(unsubscribeUrl)}" style="color:#7dd3fc">Unsubscribe from weekly market updates</a></p>
       <p>© Meridian Research Platform</p>
     </div>
   </div></body></html>`;
