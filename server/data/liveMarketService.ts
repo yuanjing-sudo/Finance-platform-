@@ -110,6 +110,7 @@ interface YahooChartResult {
       low?: Array<number | null>;
       close?: Array<number | null>;
       volume?: Array<number | null>;
+      adjclose?: Array<number | null>;
     }>;
   };
 }
@@ -280,6 +281,14 @@ export function isTickerLive(ticker: string): boolean {
   return liveSyncedTickers.has(ticker.trim().toUpperCase());
 }
 
+export async function resolveSecurityPermanentId(ticker: string): Promise<{ permanentId: string; identity: 'SEC_CIK' | 'PROVISIONAL_TICKER' }> {
+  const symbol = ticker.trim().toUpperCase();
+  const cik = await resolveCik(symbol);
+  return cik
+    ? { permanentId: `CIK:${cik}`, identity: 'SEC_CIK' }
+    : { permanentId: `TICKER:${symbol}`, identity: 'PROVISIONAL_TICKER' };
+}
+
 export function getLiveStatusSummary(): LiveStatusSummary {
   const td = getTwelveDataMeta();
   updateProvider('twelvedata', {
@@ -332,15 +341,18 @@ function parseYahooBars(result: YahooChartResult): { bars: OHLCVBar[]; latestPri
     const c = quote.close?.[i];
     const v = quote.volume?.[i] ?? 0;
     if (o == null || h == null || l == null || c == null || h <= 0 || l <= 0 || c <= 0) continue;
+    const adjustedClose = result.indicators?.adjclose?.[0]?.adjclose?.[i];
+    const adjustmentFactor = adjustedClose != null && Number.isFinite(adjustedClose) && adjustedClose > 0 ? adjustedClose / c : 1;
+    const adjOpen = o * adjustmentFactor, adjHigh = h * adjustmentFactor, adjLow = l * adjustmentFactor, adjClose = c * adjustmentFactor;
     const dateStr = new Date(timestamps[i] * 1000).toISOString().slice(0, 10);
     const high = Math.max(h, o, c);
     const low = Math.min(l, o, c);
     byDate.set(dateStr, {
       time: dateStr,
-      open: Number(o.toFixed(2)),
-      high: Number(high.toFixed(2)),
-      low: Number(low.toFixed(2)),
-      close: Number(c.toFixed(2)),
+      open: Number(adjOpen.toFixed(4)),
+      high: Number(Math.max(adjHigh, adjOpen, adjClose).toFixed(4)),
+      low: Number(Math.min(adjLow, adjOpen, adjClose).toFixed(4)),
+      close: Number(adjClose.toFixed(4)),
       volume: Math.max(0, Math.round(v)),
       vwap: Number(((high + low + c) / 3).toFixed(2)),
     });
@@ -351,8 +363,11 @@ function parseYahooBars(result: YahooChartResult): { bars: OHLCVBar[]; latestPri
 
   const lastBar = bars[bars.length - 1];
   const prevBar = bars[bars.length - 2];
+  const lastRawClose = quote.close?.[timestamps.length - 1] ?? lastBar.close;
+  const lastAdjustedClose = result.indicators?.adjclose?.[0]?.adjclose?.[timestamps.length - 1];
+  const latestAdjustmentFactor = lastAdjustedClose != null && Number.isFinite(lastAdjustedClose) && lastRawClose > 0 ? lastAdjustedClose / lastRawClose : 1;
   const latestPrice = result.meta?.regularMarketPrice && result.meta.regularMarketPrice > 0
-    ? Number(result.meta.regularMarketPrice.toFixed(2))
+    ? Number((result.meta.regularMarketPrice * latestAdjustmentFactor).toFixed(4))
     : lastBar.close;
 
   // Keep final bar aligned with live regular market price
