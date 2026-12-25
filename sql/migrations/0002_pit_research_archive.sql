@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS security_universe_membership (
   source_record_id TEXT NOT NULL,
   ingested_at TIMESTAMPTZ NOT NULL,
   CHECK (valid_to IS NULL OR valid_to > valid_from),
-  CHECK (delisted_at IS NULL OR final_settlement_price IS NOT NULL OR valid_to IS NOT NULL)
+  CHECK (delisted_at IS NULL OR final_settlement_price IS NOT NULL)
 );
 CREATE INDEX IF NOT EXISTS security_universe_asof_idx
   ON security_universe_membership (ticker, valid_from, valid_to);
