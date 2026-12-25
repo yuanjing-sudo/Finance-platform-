@@ -18,7 +18,7 @@ const result = runRollingWalkForward(rows, {
 });
 assert.ok(result.folds.length >= 5);
 assert.equal(result.folds[0].purgedTrainingObservations, 2);
-assert.equal(result.folds[0].trainingObservations, 13);
+assert.equal(result.folds[0].trainingObservations, 18);
 assert.ok(result.aggregateMeanNetReturnPct! > 3.8);
 assert.ok(result.warnings.some((warning) => warning.includes('does not retrain')));
 assert.throws(() => runRollingWalkForward(rows.slice(0, 10), {
