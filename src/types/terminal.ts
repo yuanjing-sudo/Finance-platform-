@@ -389,6 +389,7 @@ export interface PortfolioAnalytics {
   annualizedVolPct: number;
   maxDrawdownPct: number;
   sharpeEstimate: number;
+  analyticsWarnings?: string[];
   concentrationHHI: number;
   hiddenConcentrationAlerts: Array<{
     theme: string;
