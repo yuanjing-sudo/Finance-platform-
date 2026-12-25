@@ -701,7 +701,7 @@ async function startServer() {
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Meridian Terminal server running at http://0.0.0.0:${PORT}`);
     // Non-blocking boot sync against live public feeds (Yahoo Finance, CoinGecko, Coinbase, Binance)
-    const tickers = ALL_SECURITY_SEEDS.map((s) => s.ticker);
+    const tickers = LIVE_RESEARCH_UNIVERSE.map((s) => s.ticker);
     void Promise.all([
       syncLiveEquitiesAndIndices(tickers, invalidateQuantCache),
       fetchLiveCrypto(false),
