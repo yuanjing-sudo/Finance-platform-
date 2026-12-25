@@ -86,7 +86,7 @@ export function scoreLiveSetup(c:LiveScanInput):LiveSetup {
   const atrPct=a/last.close*100;
   let state:LiveSetupState='BASE_FORMATION';
   if(dist20>12||fiveDay>18)state='EXTENDED';
-  else if(!partialSession&&last.close>priorHigh&&relativeVolume>=1.35)state='CONFIRMED_EXPANSION';
+  else if(!partialSession&&last.close>priorHigh+0.15*a&&relativeVolume>=1.35)state='CONFIRMED_EXPANSION';
   else if(last.close>priorHigh||(breakoutProximity>=-2.5&&relativeVolume>=1.0))state='BREAKOUT_ATTEMPT';
   else if(compression<0.72&&last.close>s20)state='VOLATILITY_CONTRACTION';
   else if(last.close>s20&&s20>s50&&dist20<5)state='EARLY_ACCUMULATION';
