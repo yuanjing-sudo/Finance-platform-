@@ -12,6 +12,7 @@ import { runWalkForwardEvaluation } from '../quant/walkForwardEvaluation.ts';
 import { estimateKalmanTimeVaryingBeta, testEngleGrangerCointegration, analyzePairSpread } from '../quant/timeSeriesResearch.ts';
 import { runBayesianLinearRegression } from '../quant/bayesianRegression.ts';
 import { computeStrategyDiagnostics, rankCrossSectionalResearch } from '../quant/strategyResearch.ts';
+import { analyzeStockSelection, rankStockSelectionUniverse } from '../quant/stockSelection.ts';
 
 export const quantResearchRouter = Router();
 const researchLimit = createDistributedRateLimit({ namespace: 'quant-research', limit: 30, windowSeconds: 60 });
@@ -214,4 +215,53 @@ quantResearchRouter.post('/kalman-beta', (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: 'Invalid Kalman beta request.', details: parsed.error.flatten() });
   try { return res.json({ result: estimateKalmanTimeVaryingBeta(parsed.data.observations, parsed.data) }); }
   catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Kalman filter failed.' }); }
+});
+
+
+const selectionBar = z.object({
+  time: timestamp, open: z.number().positive(), high: z.number().positive(),
+  low: z.number().positive(), close: z.number().positive(), volume: z.number().finite().min(0),
+});
+const selectionFundamentals = z.object({
+  revenueGrowthYoY: z.number().finite(), revenueAccelerationPp: z.number().finite(),
+  epsGrowthYoY: z.number().finite(), grossMarginPct: z.number().finite(),
+  operatingMarginPct: z.number().finite(), operatingMarginChangePp: z.number().finite(),
+  fcfMarginPct: z.number().finite(), earningsRevision30dPct: z.number().finite(),
+  guidance: z.enum(['RAISED','MAINTAINED','LOWERED','MIXED']),
+  dilutionRisk: z.enum(['LOW','MODERATE','HIGH']),
+  evToSales: z.number().finite().nonnegative().nullable(),
+  forwardPE: z.number().finite().nonnegative().nullable(),
+  peg: z.number().finite().nonnegative().nullable(),
+});
+const selectionCandidate = z.object({
+  symbol: z.string().min(1).max(20),
+  bars: z.array(selectionBar).min(61).max(5000),
+  benchmarkBars: z.array(selectionBar).min(61).max(5000),
+  sectorBars: z.array(selectionBar).min(61).max(5000).optional(),
+  fundamentals: selectionFundamentals,
+  avgDollarVolume20d: z.number().finite().nonnegative(),
+  catalyst: z.object({
+    daysAway: z.number().int().min(-30).max(365),
+    importance: z.enum(['HIGH','MEDIUM','LOW']),
+    evidence: z.string().min(1).max(500),
+  }).optional(),
+  marketRegimeScore: z.number().min(0).max(100),
+  riskReward: z.object({upsidePct:z.number().positive(),downsidePct:z.number().positive()}).optional(),
+  dataQuality: z.object({
+    pointInTimeFundamentals:z.boolean(),corporateActionAdjustedBars:z.boolean(),
+    source:z.string().min(1).max(200),asOf:timestamp,
+  }),
+  priorEarlyMoveScore:z.number().min(0).max(100).optional(),
+});
+quantResearchRouter.post('/stock-selection/analyze', (req,res) => {
+  const parsed=selectionCandidate.safeParse(req.body);
+  if(!parsed.success)return res.status(400).json({error:'Invalid stock-selection candidate.',details:parsed.error.flatten()});
+  try{return res.json({result:analyzeStockSelection(parsed.data)});}
+  catch(error){return res.status(400).json({error:error instanceof Error?error.message:'Stock-selection analysis failed.'});}
+});
+quantResearchRouter.post('/stock-selection/rank', (req,res) => {
+  const parsed=z.object({items:z.array(z.any()).min(5).max(1000)}).safeParse(req.body);
+  if(!parsed.success)return res.status(400).json({error:'Invalid stock-selection ranking request.',details:parsed.error.flatten()});
+  try{return res.json({result:rankStockSelectionUniverse(parsed.data.items)});}
+  catch(error){return res.status(400).json({error:error instanceof Error?error.message:'Stock-selection ranking failed.'});}
 });
