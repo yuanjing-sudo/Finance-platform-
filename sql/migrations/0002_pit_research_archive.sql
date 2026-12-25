@@ -20,8 +20,8 @@ ALTER TABLE pit_fundamentals
   ALTER COLUMN ingested_at SET NOT NULL,
   ALTER COLUMN source_record_id SET NOT NULL;
 
-CREATE INDEX IF NOT EXISTS pit_fundamentals_available_idx
-  ON pit_fundamentals (permanent_id, available_at DESC, ingested_at DESC);
+CREATE INDEX IF NOT EXISTS pit_fundamentals_permanent_available_idx
+  ON pit_fundamentals (permanent_id, available_at DESC);
 
 CREATE TABLE IF NOT EXISTS security_universe_membership (
   id TEXT PRIMARY KEY,
