@@ -41,28 +41,20 @@ import { liveRouter } from './server/routes/liveRoutes.ts';
 import { assessProviderFeedHealth, getFeedHealth } from './server/data/feedHealth.ts';
 import { getProviderResilienceSnapshot } from './server/data/providerResilience.ts';
 import { loadState, placePaperOrder, saveState } from './server/store.ts';
+import { requestContext, createRateLimiter, apiErrorHandler } from './server/middleware/httpHardening.ts';
+import { calculatePerformanceAnalytics } from './server/quant/performanceAnalytics.ts';
+import { runRollingWalkForward } from './server/quant/rollingWalkForward.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const app = express();
 app.disable('x-powered-by');
-app.use(express.json({ limit: '1mb' }));
+app.use(requestContext);
+app.use(express.json({ limit: '1mb', strict: true }));
 
-// Simple per-IP lightweight rate limiter for AI endpoints
-const aiRateMap = new Map<string, { count: number; resetAt: number }>();
-function aiRateLimit(req: Request, res: Response, next: NextFunction) {
-  const key = req.ip || 'global';
-  const now = Date.now();
-  const bucket = aiRateMap.get(key);
-  if (!bucket || now > bucket.resetAt) {
-    aiRateMap.set(key, { count: 1, resetAt: now + 60_000 });
-    return next();
-  }
-  if (bucket.count >= 25) {
-    return res.status(429).json({ error: 'Rate limit exceeded for AI research endpoints. Please retry shortly.' });
-  }
-  bucket.count += 1;
-  next();
-}
+// Bounded in-process limiter for single-instance deployments. Put a shared
+// gateway/Redis limiter in front of horizontally scaled production instances.
+const aiRateLimit = createRateLimiter({ keyPrefix: 'ai', windowMs: 60_000, maxRequests: 25 });
+const quantRateLimit = createRateLimiter({ keyPrefix: 'quant', windowMs: 60_000, maxRequests: 12 });
 
 function getErrStatusAndMessage(err: unknown): { status: number; message: string } {
   const msg = err instanceof Error ? err.message : 'Unexpected server error';
@@ -78,6 +70,90 @@ function getErrStatusAndMessage(err: unknown): { status: number; message: string
 
 app.use('/api', analyticsRouter);
 app.use('/api', liveRouter);
+// ---------- Operational health and quantitative research APIs ----------
+app.get('/api/system/health', (_req, res) => {
+  res.json({ status: 'ok', service: 'meridian-api', timestamp: new Date().toISOString() });
+});
+
+app.get('/api/system/readiness', (_req, res) => {
+  const databaseConfigured = Boolean(process.env.DATABASE_URL);
+  const redisConfigured = Boolean(process.env.REDIS_URL);
+  const checks = {
+    api: 'ready',
+    persistence: databaseConfigured ? 'configured_not_verified' : 'prototype_json_store',
+    distributedRateLimit: redisConfigured ? 'configured_not_verified' : 'single_process_only',
+  };
+  const ready = databaseConfigured;
+  res.status(ready ? 200 : 503).json({
+    status: ready ? 'ready' : 'degraded',
+    checks,
+    note: 'Configuration presence is not a successful connection check. Database migrations, connectivity, backups and restore tests must be verified separately.',
+    timestamp: new Date().toISOString(),
+  });
+});
+
+const periodicReturnSchema = z.object({
+  time: z.string().datetime({ offset: true }),
+  return: z.number().finite().gt(-1).lt(10),
+});
+app.post('/api/research/performance', quantRateLimit, (req, res) => {
+  const schema = z.object({
+    returns: z.array(periodicReturnSchema).min(1).max(5000),
+    periodsPerYear: z.number().int().min(1).max(366),
+    annualRiskFreeRate: z.number().gt(-1).optional(),
+    varConfidence: z.number().gt(0.5).lt(1).optional(),
+    minimumObservations: z.number().int().min(2).max(5000).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid periodic return series.', details: parsed.error.flatten() });
+  try {
+    const analytics = calculatePerformanceAnalytics(parsed.data.returns, {
+      periodsPerYear: parsed.data.periodsPerYear,
+      annualRiskFreeRate: parsed.data.annualRiskFreeRate,
+      varConfidence: parsed.data.varConfidence,
+      minimumObservations: parsed.data.minimumObservations,
+    });
+    res.json({ analytics, methodology: 'Portfolio-level periodic return analytics; Sharpe/Sortino are suppressed below the configured minimum sample.', requestId: res.getHeader('x-request-id') });
+  } catch {
+    res.status(400).json({ error: 'Unable to calculate performance analytics from the supplied series.' });
+  }
+});
+
+app.post('/api/research/walk-forward', quantRateLimit, (req, res) => {
+  const observation = z.object({
+    id: z.string().min(1).max(120),
+    symbol: z.string().min(1).max(20),
+    featureAvailableAt: z.string().datetime({ offset: true }),
+    labelAvailableAt: z.string().datetime({ offset: true }),
+    score: z.number().min(0).max(100),
+    forwardReturnPct: z.number().finite().gt(-100),
+  });
+  const schema = z.object({
+    observations: z.array(observation).min(20).max(10000),
+    minimumTrainingObservations: z.number().int().min(10).max(8000),
+    testWindowObservations: z.number().int().min(2).max(2000),
+    stepObservations: z.number().int().min(1).max(2000).optional(),
+    scoreThreshold: z.number().min(0).max(100),
+    transactionCostBps: z.number().min(0).max(500),
+    slippageBps: z.number().min(0).max(500),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid walk-forward evaluation request.', details: parsed.error.flatten() });
+  try {
+    const result = runRollingWalkForward(parsed.data.observations, {
+      minimumTrainingObservations: parsed.data.minimumTrainingObservations,
+      testWindowObservations: parsed.data.testWindowObservations,
+      stepObservations: parsed.data.stepObservations,
+      scoreThreshold: parsed.data.scoreThreshold,
+      transactionCostBps: parsed.data.transactionCostBps,
+      slippageBps: parsed.data.slippageBps,
+    });
+    res.json({ result, requestId: res.getHeader('x-request-id') });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Walk-forward evaluation failed.' });
+  }
+});
+
 // ---------- Feed integrity / provider health ----------
 app.get('/api/system/provider-resilience', (_req, res) => {
   const providers = getProviderResilienceSnapshot();
@@ -578,6 +654,9 @@ app.post('/api/ai/daily-brief', aiRateLimit, async (_req, res) => {
 app.use('/api/*', (_req, res) => {
   res.status(404).json({ error: 'API endpoint not found' });
 });
+
+// Central final error boundary. Detailed exception messages are not returned to clients.
+app.use(apiErrorHandler);
 
 async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
