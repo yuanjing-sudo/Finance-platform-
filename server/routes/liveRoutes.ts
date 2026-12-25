@@ -44,7 +44,8 @@ liveRouter.post('/jobs/sec-fundamentals-sync',async(req,res)=>{
   if(!validCronSecret(req))return res.status(401).json({error:'Unauthorized scheduler request.'});
   try{
     const result=await syncSecCompanyFacts(true);
-    res.status(result.available?200:503).json(result);
+    const healthy=result.available&&result.symbolsWithFacts>0&&result.errors.length===0;
+    res.status(healthy?200:503).json(result);
   }catch(error){res.status(502).json({error:error instanceof Error?error.message:'Scheduled SEC fundamentals sync failed.'});}
 });
 
