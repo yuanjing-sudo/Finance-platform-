@@ -103,6 +103,7 @@ app.post('/api/research/performance', quantRateLimit, (req, res) => {
     annualRiskFreeRate: z.number().gt(-1).optional(),
     varConfidence: z.number().gt(0.5).lt(1).optional(),
     minimumObservations: z.number().int().min(2).max(5000).optional(),
+    hacLag: z.number().int().min(0).max(50).optional(),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid periodic return series.', details: parsed.error.flatten() });
@@ -112,6 +113,7 @@ app.post('/api/research/performance', quantRateLimit, (req, res) => {
       annualRiskFreeRate: parsed.data.annualRiskFreeRate,
       varConfidence: parsed.data.varConfidence,
       minimumObservations: parsed.data.minimumObservations,
+      hacLag: parsed.data.hacLag,
     });
     res.json({ analytics, methodology: 'Portfolio-level periodic return analytics; Sharpe/Sortino are suppressed below the configured minimum sample.', requestId: res.getHeader('x-request-id') });
   } catch {
