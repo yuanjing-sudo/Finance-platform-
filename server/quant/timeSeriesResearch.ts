@@ -46,12 +46,15 @@ export function testEngleGrangerCointegration(input:PairObservation[],maxLag=5):
   const target=dy.slice(lag);const lagged=[residuals.slice(0,residuals.length-1).slice(lag)];
   const cols=[lagged[0]];
   for(let j=1;j<=lag;j++)cols.push(dy.slice(lag-j,dy.length-j));
-  const regression=ols(target,cols);const n=target.length,k=cols.length;
-  const sigma2=regression.sse/n;const aic=n*Math.log(Math.max(sigma2,1e-20))+2*k;
-  const se=Math.sqrt((regression.sse/Math.max(1,n-k))*inverseDiagonalForFirst(cols)/1);
-  const stat=regression.beta[0]/Math.max(se,1e-12);
-  if(!best||aic<best.aic)best={lag,stat,rmse:Math.sqrt(sigma2),aic};
+  try {
+   const regression=ols(target,cols);const n=target.length,k=cols.length;
+   const sigma2=regression.sse/n;const aic=n*Math.log(Math.max(sigma2,1e-20))+2*k;
+   const se=Math.sqrt((regression.sse/Math.max(1,n-k))*inverseDiagonalForFirst(cols));
+   const stat=regression.beta[0]/Math.max(se,1e-12);
+   if(Number.isFinite(aic)&&Number.isFinite(stat)&&(!best||aic<best.aic))best={lag,stat,rmse:Math.sqrt(sigma2),aic};
+  } catch { /* Singular lag specifications are excluded from AIC selection. */ }
  }
+ if(!best)throw new Error('No nonsingular ADF lag specification could be estimated; reduce maxLag or supply a less collinear pair.');
  const last=residuals[residuals.length-1],sd=Math.sqrt(variance(residuals));
  // Approximate residual-based EG critical values; no fabricated p-value is reported.
  const criticalValues={onePct:-3.90,fivePct:-3.34,tenPct:-3.04};
