@@ -334,7 +334,8 @@ export function getLiveStatusSummary(): LiveStatusSummary {
 function parseYahooBars(result: YahooChartResult): { bars: OHLCVBar[]; latestPrice: number; prevClose: number; changePct: number } | null {
   const timestamps = result.timestamp;
   const quote = result.indicators?.quote?.[0];
-  if (!timestamps || !quote || !quote.close || timestamps.length < 2) return null;
+  const adjustedSeries = result.indicators?.adjclose?.[0]?.adjclose;
+  if (!timestamps || !quote || !quote.close || timestamps.length < 2 || !adjustedSeries || !adjustedSeries.some((v) => v !== null && Number.isFinite(v) && v > 0)) return null;
 
   const byDate = new Map<string, OHLCVBar>();
   for (let i = 0; i < timestamps.length; i++) {
@@ -344,7 +345,7 @@ function parseYahooBars(result: YahooChartResult): { bars: OHLCVBar[]; latestPri
     const c = quote.close?.[i];
     const v = quote.volume?.[i] ?? 0;
     if (o == null || h == null || l == null || c == null || h <= 0 || l <= 0 || c <= 0) continue;
-    const adjustedClose = result.indicators?.adjclose?.[0]?.adjclose?.[i];
+    const adjustedClose = adjustedSeries[i];
     const adjustmentFactor = adjustedClose != null && Number.isFinite(adjustedClose) && adjustedClose > 0 ? adjustedClose / c : 1;
     const adjOpen = o * adjustmentFactor, adjHigh = h * adjustmentFactor, adjLow = l * adjustmentFactor, adjClose = c * adjustmentFactor;
     const dateStr = new Date(timestamps[i] * 1000).toISOString().slice(0, 10);
@@ -357,7 +358,7 @@ function parseYahooBars(result: YahooChartResult): { bars: OHLCVBar[]; latestPri
       low: Number(Math.min(adjLow, adjOpen, adjClose).toFixed(4)),
       close: Number(adjClose.toFixed(4)),
       volume: Math.max(0, Math.round(v)),
-      vwap: Number(((high + low + c) / 3).toFixed(2)),
+      vwap: Number(((Math.max(adjHigh, adjOpen, adjClose) + Math.min(adjLow, adjOpen, adjClose) + adjClose) / 3).toFixed(4)),
     });
   }
 
