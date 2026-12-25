@@ -27,8 +27,8 @@ function validate(bars:ScanBar[],name:string){
   }
 }
 function sma(x:number[],n:number){return mean(x.slice(-n));}
-function isUsRegularSessionOpen(barDate:string):boolean{
-  const parts= new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date());
+export function isUsRegularSessionOpen(barDate:string,now=new Date()):boolean{
+  const parts= new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(now);
   const p=Object.fromEntries(parts.map(x=>[x.type,x.value]));
   const today=p.year+'-'+p.month+'-'+p.day;
   const minutes=Number(p.hour)*60+Number(p.minute);
