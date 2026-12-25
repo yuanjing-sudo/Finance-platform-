@@ -419,6 +419,7 @@ export async function syncLiveEquitiesAndIndices(
 ): Promise<{ equitiesSynced: number; indicesSynced: number }> {
   if (isSyncing) return { equitiesSynced: liveEquitiesCount, indicesSynced: liveIndicesCount };
   isSyncing = true;
+  liveSyncedTickers.clear();
   liveIndexSymbols.clear();
   totalEquitiesTracked = tickers.length;
   const t0 = Date.now();
