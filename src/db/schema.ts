@@ -35,6 +35,7 @@ export const users = pgTable(
       .notNull()
       .references(() => tenants.id, { onDelete: 'cascade' }),
     email: text('email').notNull(),
+    emailVerified: boolean('email_verified').notNull().default(false),
     displayName: text('display_name').notNull(),
     role: text('role').notNull().default('trader'), // admin | trader | analyst | viewer
     isActive: boolean('is_active').notNull().default(true),
