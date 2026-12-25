@@ -29,7 +29,7 @@ export async function persistLiveResearchArchive(input: {
   const previousScores: Record<string,number> = {};
   let priceRowsUpserted = 0, signalRowsUpserted = 0;
   try {
-    // One immutable adjustment vintage per UTC ingestion day prevents 15-minute scans from multiplying 210 bars per ticker.
+    // One adjustment vintage per UTC ingestion day prevents 15-minute scans from multiplying 210 bars per ticker; same-day corrections update that day's row.
     const adjustmentAsOf = new Date(input.fetchedAt.slice(0,10)+'T00:00:00.000Z');
     for (const [symbol,bars] of Object.entries(input.barsBySymbol)) {
       if (!bars.length) continue;
