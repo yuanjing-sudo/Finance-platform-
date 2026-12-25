@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx tests/engine.test.ts && tsx tests/feedHealth.test.ts && tsx tests/marketDataIntegrity.test.ts && tsx tests/providerResilience.test.ts && tsx tests/normalizedOhlcv.test.ts && tsx tests/pointInTimeFundamentals.test.ts && tsx tests/walkForwardEvaluation.test.ts && tsx tests/performanceAnalytics.test.ts && tsx tests/rollingWalkForward.test.ts"
+    "test": "tsx tests/engine.test.ts && tsx tests/feedHealth.test.ts && tsx tests/marketDataIntegrity.test.ts && tsx tests/providerResilience.test.ts && tsx tests/normalizedOhlcv.test.ts && tsx tests/pointInTimeFundamentals.test.ts && tsx tests/walkForwardEvaluation.test.ts && tsx tests/performanceAnalytics.test.ts && tsx tests/rollingWalkForward.test.ts && tsx tests/factorResearch.test.ts",
+    "db:migrate": "tsx scripts/migrate.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
@@ -24,7 +25,8 @@
     "react-dom": "^19.0.1",
     "recharts": "^3.11.3",
     "vite": "^8.3.0",
-    "zod": "^4.6.7"
+    "zod": "^4.6.7",
+    "pg": "^8.16.3"
   },
   "devDependencies": {
     "@types/node": "^22.14.0",
