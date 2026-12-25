@@ -3,19 +3,22 @@
 
 ALTER TABLE pit_fundamentals
   ADD COLUMN IF NOT EXISTS permanent_id TEXT,
+  ADD COLUMN IF NOT EXISTS published_at TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS available_at TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS ingested_at TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS source_record_id TEXT;
 
 UPDATE pit_fundamentals
 SET permanent_id = COALESCE(permanent_id, 'LEGACY:' || ticker),
+    published_at = COALESCE(published_at, filing_date::timestamptz),
     available_at = COALESCE(available_at, knowledge_date::timestamptz),
     ingested_at = COALESCE(ingested_at, created_at),
     source_record_id = COALESCE(source_record_id, id)
-WHERE permanent_id IS NULL OR available_at IS NULL OR ingested_at IS NULL OR source_record_id IS NULL;
+WHERE permanent_id IS NULL OR published_at IS NULL OR available_at IS NULL OR ingested_at IS NULL OR source_record_id IS NULL;
 
 ALTER TABLE pit_fundamentals
   ALTER COLUMN permanent_id SET NOT NULL,
+  ALTER COLUMN published_at SET NOT NULL,
   ALTER COLUMN available_at SET NOT NULL,
   ALTER COLUMN ingested_at SET NOT NULL,
   ALTER COLUMN source_record_id SET NOT NULL;
