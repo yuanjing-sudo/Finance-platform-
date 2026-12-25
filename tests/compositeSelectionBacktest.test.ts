@@ -34,7 +34,7 @@ const universe=securities.map((s,k)=>({
 }));
 const result=backtestCompositeSetupSelection({
  benchmarkBars,securities,universe,initialCapital:100000,topN:3,rebalanceEveryBars:20,
- transactionCostBpsPerSide:5,slippageBpsPerSide:5,maximumPositionWeight:.4,minimumSetupScore:40,
+ transactionCostBpsPerSide:5,slippageBpsPerSide:5,maximumPositionWeight:.4,maximumSectorWeight:.4,minimumSetupScore:40,
  startIndex:180,endIndex:300,
 });
 assert.equal(result.methodology.model,'100-point composite Setup Spotting');
@@ -45,6 +45,8 @@ assert.ok(result.diagnostics.rebalanceCount>=5);
 assert.ok(result.equityCurve.length===121);
 assert.ok(result.diagnostics.rebalanceLog.every((x:any)=>Date.parse(x.executionDate)>Date.parse(x.signalDate)));
 assert.ok(result.diagnostics.rebalanceLog.every((x:any)=>x.selected.length<=3));
+assert.ok(result.diagnostics.rebalanceLog.every((x:any)=>Object.values(x.sectorTargetWeights).every((v:any)=>v<=40.0001)));
+assert.ok(result.diagnostics.rebalanceLog.filter((x:any)=>x.signalDate>=times[250]).every((x:any)=>!x.selected.some((s:any)=>s.symbol==='Q1')));
 assert.ok(result.scoreHistory.every((x:any)=>x.time<=times[300]));
 assert.ok(result.diagnostics.warnings.some(x=>x.includes('survivorship-free')));
 assert.throws(()=>backtestCompositeSetupSelection({...{benchmarkBars,securities,universe},securities:securities.map((s,k)=>k===0?{...s,priceAdjustment:'UNADJUSTED' as const}:s),startIndex:180,endIndex:300}));
