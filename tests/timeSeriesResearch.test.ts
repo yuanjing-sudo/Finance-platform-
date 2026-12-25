@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import { estimateKalmanTimeVaryingBeta, testEngleGrangerCointegration } from '../server/quant/timeSeriesResearch.ts';
+let x=100,y=25;
+const rows=Array.from({length:160},(_,i)=>{x*=Math.exp(Math.sin(i*.13)*.006+.0002);y*=Math.exp(Math.sin(i*.13)*.006*.85+Math.cos(i*.17)*.0005+.00015);return{time:new Date(Date.UTC(2025,0,1+i)).toISOString(),x,y};});
+const eg=testEngleGrangerCointegration(rows,4);
+assert.equal(eg.observations,160);assert.ok(Number.isFinite(eg.adfStatistic));assert.ok(Number.isFinite(eg.hedgeRatio));assert.ok(eg.warnings.length>=3);
+const k=estimateKalmanTimeVaryingBeta(rows);
+assert.equal(k.betaPath.length,160);assert.ok(Number.isFinite(k.finalBeta));assert.ok(k.betaStdError>0);
+assert.throws(()=>testEngleGrangerCointegration(rows.slice(0,20)));
+assert.throws(()=>estimateKalmanTimeVaryingBeta(rows,{betaProcessVariance:-1}));
+console.log('✓ Engle–Granger and time-varying Kalman beta tests passed.');
