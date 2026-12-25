@@ -509,5 +509,32 @@ export const researchPriceBars = pgTable(
   (table) => ({
     permanentTimeIdx: index('research_price_bars_asof_idx').on(table.permanentId, table.barTime, table.adjustmentAsOf),
     tickerTimeIdx: index('research_price_bars_ticker_idx').on(table.ticker, table.barTime),
+    permanentTimeSourceUq: uniqueIndex('research_price_bars_permanent_time_source_uq').on(table.permanentId, table.barTime, table.sourceVendor, table.adjustmentAsOf),
+  }),
+);
+
+export const researchSignalSnapshots = pgTable(
+  'research_signal_snapshots',
+  {
+    id: text('id').primaryKey(),
+    symbol: text('symbol').notNull(),
+    permanentId: text('permanent_id').notNull(),
+    modelVersion: text('model_version').notNull(),
+    barTime: timestamp('bar_time', { withTimezone: true }).notNull(),
+    score: integer('score').notNull(),
+    status: text('status').notNull(),
+    state: text('state').notNull(),
+    price: doublePrecision('price').notNull(),
+    triggerPrice: doublePrecision('trigger_price').notNull(),
+    invalidationReference: doublePrecision('invalidation_reference').notNull(),
+    target2R: doublePrecision('target_2r').notNull(),
+    target3R: doublePrecision('target_3r').notNull(),
+    payload: jsonb('payload').notNull(),
+    sourceVendor: text('source_vendor').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => ({
+    symbolAsOfIdx: index('research_signal_symbol_asof_idx').on(table.symbol, table.barTime),
+    symbolModelBarUq: uniqueIndex('research_signal_symbol_model_bar_uq').on(table.symbol, table.modelVersion, table.barTime),
   }),
 );
