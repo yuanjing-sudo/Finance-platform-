@@ -51,6 +51,7 @@ async function ingestTicker(ticker:string,force:boolean):Promise<{inserted:numbe
   const response=await fetch('https://data.sec.gov/api/xbrl/companyfacts/CIK'+cik+'.json',{
     headers:{'User-Agent':SEC_UA,Accept:'application/json'},signal:AbortSignal.timeout(12_000),
   });
+  if(response.status===404)return {inserted:0,skipped:0,hasFacts:false};
   if(!response.ok)throw new Error('SEC CompanyFacts HTTP '+response.status);
   const data=await response.json() as CompanyFacts;
   const revenue=factsFor(data,REVENUE_TAGS,['USD']).filter(({fact})=>{
