@@ -2,7 +2,7 @@ import { ALL_SECURITY_SEEDS, invalidateQuantCache } from '../engines/quantEngine
 import { GENERATED_BARS_CACHE, SPY_BARS } from './marketData.ts';
 import { getLiveDataSourceLabel, getLiveTimestamp, isTickerLive, isBenchmarkLive, resolveSecurityPermanentId, syncLiveEquitiesAndIndices, getLiveStatusSummary } from './liveMarketService.ts';
 import { persistLiveResearchArchive } from './researchArchiveService.ts';
-import { querySecFundamentalContext } from './secFundamentalsIngestion.ts';
+import { querySecFundamentalContexts } from './secFundamentalsIngestion.ts';
 import { scoreLiveSetup, type LiveSetup, type ScanBar } from '../quant/liveSetupScanner.ts';
 
 const CACHE_TTL_MS=4*60_000;
@@ -57,7 +57,8 @@ export async function getLiveSetupScan(force=false,refreshFeeds=true):Promise<Li
         // Exclude symbols whose history is incomplete, stale, or not aligned to the benchmark session.
       }
     }
-    await Promise.all(candidates.map(async setup=>{setup.fundamentals=await querySecFundamentalContext(setup.symbol,new Date());}));
+    const fundamentalContexts=await querySecFundamentalContexts(candidates.map(setup=>setup.symbol),new Date());
+    for(const setup of candidates)setup.fundamentals=fundamentalContexts[setup.symbol];
     const archive=await persistLiveResearchArchive({barsBySymbol,setups:candidates,fetchedAt});
     for(const setup of candidates){
       const previous=archive.previousScores[setup.symbol]??priorScores.get(setup.symbol);
