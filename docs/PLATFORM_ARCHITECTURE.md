@@ -76,7 +76,7 @@ The research-data-plane branch adds independently testable foundations:
 
 ### Persistence rollout boundary
 
-The migration is a schema artifact only. This branch does not provision PostgreSQL, add a database driver, run migrations, or switch the current JSON state store. Before production use, configure a managed PostgreSQL instance, secrets, connection pooling, migration runner, backups and restore drills. The next integration step is a repository interface with transactional upserts and immutable revision history, then route provider ingestion through that interface.
+The branch now includes the PostgreSQL `pg` driver, a one-shot migration runner (`bun run db:migrate`) and a transactional research-run registry. `POST /api/research/runs` stores model/strategy versions, config, dataset manifest, code commit, random seed and immutable input hashes; `GET /api/research/runs/:runId` retrieves it. The API fails closed with 503 when DATABASE_URL is absent. This does not yet replace the JSON portfolio/order store or route market-data ingestion through PostgreSQL. Provision a managed database, run migrations explicitly, configure least-privilege roles, backups and restore drills before production use.
 
 ### Backtest interpretation
 
@@ -98,3 +98,15 @@ The Express API adds request IDs, structured latency/status logs without request
 ### Important production gaps
 
 The rate limiter is process-local and must be replaced by a shared gateway/Redis control for multi-instance deployments. Authentication, tenant authorization, durable transactional storage, database connection verification, secrets rotation, external observability, audit-event persistence, corporate-action adjusted/delisted universes, licensed point-in-time datasets, and independent model validation remain prerequisites for institutional production use. The supplied demo snapshot remains simulated.
+
+
+## Quantitative attribution, validation and reproducibility — current branch
+
+- `POST /api/research/factor-model` performs multivariate OLS attribution, reports factor betas, bootstrap percentile intervals, R-squared, annualized residual volatility, tracking error, information ratio and rolling factor exposures. It validates sample size and singular designs. IID bootstrap intervals are explicitly caveated; block bootstrap is needed where serial dependence matters.
+- `POST /api/research/validation` reports bootstrap confidence intervals for mean returns, regime-sliced performance stability, Holm family-wise error adjustments and Benjamini–Hochberg q-values for the submitted test family.
+- `server/db/migrations/002_research_governance.sql` adds model-validation events and artifact-hash records. The research-run API writes its run and input lineage atomically.
+- Monte Carlo stress testing remains a separate existing module. It uses a simplified seeded GBM reference model, not calibrated multivariate fat-tail dynamics; its results must not be presented as forecasts.
+
+### Remaining institutional controls
+
+The PostgreSQL adapter currently persists research-run manifests only. Durable OHLCV/fundamental repositories, append-only audit trails, authentication and tenant isolation, a shared distributed rate limiter, database readiness probes, block-bootstrap inference, robust/HAC factor standard errors, explicit model-comparison registries and independent validation are still outstanding. No real market-data license or point-in-time delisted-security universe is bundled. CI must pass before treating this branch as merge-ready.
