@@ -28,8 +28,8 @@ const securities=Array.from({length:6},(_,k)=>{
  };
 });
 const universe=securities.map((s,k)=>({
- symbol:s.symbol,permanentId:'PERM-'+s.symbol,validFrom:times[0],
- validTo:k===0?times[250]:null,sector:k%2?'Technology':'Industrials',exchange:'NASDAQ',
+ symbol:s.symbol,permanentId:'PERM-'+s.symbol,validFrom:times[0],publishedAt:times[0],ingestedAt:times[0],supersededAt:null,
+ sourceVendor:'TEST_VENDOR',sourceRecordId:'UNIVERSE-'+s.symbol,validTo:k===0?times[250]:null,sector:k%2?'Technology':'Industrials',exchange:'NASDAQ',
  securityType:'COMMON_STOCK' as const,delistedAt:k===0?times[250]:null,finalSettlementPrice:k===0?145:null,
 }));
 const result=backtestCompositeSetupSelection({
