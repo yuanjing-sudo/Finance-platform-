@@ -66,7 +66,7 @@ function latestAsOf<T extends {permanentId:string;availableAt:string;publishedAt
 function validateArchive<T extends {permanentId:string;availableAt:string;publishedAt:string;ingestedAt:string;sourceVendor:string;sourceRecordId:string}>(rows:T[],label:string){
   if(rows.length>20000)throw new Error(label+' archive exceeds 20,000 records.');
   for(const r of rows){
-    if(!r.permanentId.trim()||![r.availableAt,r.publishedAt,r.ingestedAt].every(x=>Number.isFinite(time(x)))||time(r.availableAt)<time(r.publishedAt)||!r.sourceVendor.trim()||!r.sourceRecordId.trim())throw new Error(label+' record has invalid timestamps or missing provenance.');
+    if(!r.permanentId.trim()||![r.availableAt,r.publishedAt,r.ingestedAt].every(x=>Number.isFinite(time(x)))||time(r.availableAt)<time(r.publishedAt)||time(r.ingestedAt)<time(r.publishedAt)||!r.sourceVendor.trim()||!r.sourceRecordId.trim())throw new Error(label+' record has invalid timestamps or missing provenance.');
   }
 }
 function asOfFundamentals(s:PITSecurityHistory,asOf:string,permanentId:string):{fundamentals:SelectionFundamentals;provenance:Record<string,string>}|null{
@@ -113,7 +113,7 @@ export function backtestCompositeSetupSelection(input:CompositeBacktestInput){
   const bySymbol=new Map(input.securities.map(s=>[s.symbol.toUpperCase(),s]));
   if(bySymbol.size!==input.securities.length)throw new Error('Security histories must have unique symbols.');
   const memberBySymbol=new Map<string,UniverseMembership[]>();
-  for(const m of input.universe){const k=m.symbol.toUpperCase();if(!bySymbol.has(k)||!m.permanentId||!m.sector||!m.exchange||!m.sourceVendor?.trim()||!m.sourceRecordId?.trim()||![m.validFrom,m.publishedAt,m.ingestedAt].every(x=>Number.isFinite(time(x)))||(m.supersededAt&&!Number.isFinite(time(m.supersededAt)))||(m.validTo&&time(m.validTo)<=time(m.validFrom))||(m.supersededAt&&time(m.supersededAt)<=Math.max(time(m.publishedAt),time(m.ingestedAt)))||(m.delistedAt&&(!finite(m.finalSettlementPrice??NaN)||!(m.finalSettlementPrice!>0))))throw new Error('Invalid point-in-time universe membership record.');memberBySymbol.set(k,[...(memberBySymbol.get(k)??[]),m]);}
+  for(const m of input.universe){const k=m.symbol.toUpperCase();if(!bySymbol.has(k)||!m.permanentId||!m.sector||!m.exchange||!m.sourceVendor?.trim()||!m.sourceRecordId?.trim()||![m.validFrom,m.publishedAt,m.ingestedAt].every(x=>Number.isFinite(time(x)))||(m.validTo!==null&&!Number.isFinite(time(m.validTo)))||(m.delistedAt!==null&&!Number.isFinite(time(m.delistedAt)))||(m.finalSettlementPrice!==null&&(!finite(m.finalSettlementPrice)||m.finalSettlementPrice<=0))||(m.supersededAt&&!Number.isFinite(time(m.supersededAt)))||(m.validTo&&time(m.validTo)<=time(m.validFrom))||(m.supersededAt&&time(m.supersededAt)<=Math.max(time(m.publishedAt),time(m.ingestedAt)))||(m.delistedAt&&(!finite(m.finalSettlementPrice??NaN)||!(m.finalSettlementPrice!>0))))throw new Error('Invalid point-in-time universe membership record.');memberBySymbol.set(k,[...(memberBySymbol.get(k)??[]),m]);}
   if(input.universe.length<5)throw new Error('Universe membership archive must include at least five securities, including delisted names where applicable.');
   for(const [symbol,s] of bySymbol){
     assertChronological(s.bars,symbol+' price history');
