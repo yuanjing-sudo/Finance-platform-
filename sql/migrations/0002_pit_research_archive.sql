@@ -23,6 +23,10 @@ ALTER TABLE pit_fundamentals
   ALTER COLUMN ingested_at SET NOT NULL,
   ALTER COLUMN source_record_id SET NOT NULL;
 
+DROP INDEX IF EXISTS pit_fundamentals_period_rev_uq;
+CREATE UNIQUE INDEX IF NOT EXISTS pit_fundamentals_period_rev_uq
+  ON pit_fundamentals (permanent_id, fiscal_period, revision_number);
+
 CREATE INDEX IF NOT EXISTS pit_fundamentals_permanent_available_idx
   ON pit_fundamentals (permanent_id, available_at DESC);
 
