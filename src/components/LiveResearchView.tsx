@@ -75,7 +75,7 @@ export default function LiveResearchView({onSelectTicker}:{onSelectTicker:(ticke
             <select value={filter} onChange={e=>setFilter(e.target.value as typeof filter)} className="border border-slate-800 bg-[#0F1522] px-3 py-2 text-xs text-slate-300"><option value="ALL">All candidates</option><option value="HIGH_PRIORITY_RESEARCH">Priority research</option><option value="WATCH_FOR_CONFIRMATION">Watch for confirmation</option></select>
           </div>
           <div className="overflow-hidden border border-slate-800 bg-[#0F1522]">
-            <div className="grid grid-cols-[1.2fr_.65fr_.7fr_.7fr] gap-2 border-b border-slate-800 px-3 py-2 text-[9px] uppercase tracking-wide text-slate-500"><span>Security / setup</span><span>Score</span><span>Price</span><span>Relative strength</span></div>
+            <div className="grid grid-cols-[1.2fr_.65fr_.7fr_.7fr] gap-2 border-b border-slate-800 px-3 py-2 text-[9px] uppercase tracking-wide text-slate-500"><span>Security / setup</span><span>Tech score</span><span>Price</span><span>Relative strength</span></div>
             {visible.length===0&&<div className="p-6 text-center text-xs text-slate-500">No candidates match the current filter. The scanner deliberately omits stale and reference-only histories.</div>}
             {visible.map(s=><button key={s.symbol} onClick={()=>setSelected(s.symbol)} className={'grid w-full grid-cols-[1.2fr_.65fr_.7fr_.7fr] items-center gap-2 border-b border-slate-800/70 px-3 py-3 text-left hover:bg-slate-800/40 '+(active?.symbol===s.symbol?'bg-sky-500/5':'')}>
               <span className="min-w-0"><span className="block truncate text-xs font-semibold text-white">{s.symbol}</span><span className="block truncate text-[10px] text-slate-500">{s.company}</span><span className="mt-1 block truncate text-[9px] text-slate-400">{stateLabel(s.state)}</span></span>
@@ -88,7 +88,7 @@ export default function LiveResearchView({onSelectTicker}:{onSelectTicker:(ticke
         <section className="space-y-3 xl:col-span-5">
           {active?<div className="space-y-4 border border-slate-800 bg-[#0F1522] p-4">
             <div className="flex items-start justify-between gap-3"><div><div className="text-lg font-semibold text-white">{active.symbol}</div><div className="text-[11px] text-slate-400">{active.company} · {active.sector}</div></div><span className={'border px-2 py-1 text-[9px] '+statusClass(active.status)}>{statusLabel(active.status)}</span></div>
-            <div className="flex items-end gap-3"><div className="text-3xl font-semibold text-white">{active.score}<span className="ml-1 text-xs font-normal text-slate-500">/100</span></div><div className="pb-1 text-[10px] text-slate-500">Data confidence {active.confidence}/100 · {stateLabel(active.state)}</div></div>
+            <div className="flex items-end gap-3"><div><div className="text-[9px] uppercase tracking-wide text-slate-500">Technical score</div><div className="text-3xl font-semibold text-white">{active.score}<span className="ml-1 text-xs font-normal text-slate-500">/100</span></div></div><div className="pb-1 text-[10px] text-slate-500">Data confidence {active.confidence}/100 · {stateLabel(active.state)}</div></div>
             <div className="h-1.5 overflow-hidden bg-slate-800"><div className="h-full bg-sky-500" style={{width:active.score+'%'}}/></div>
             <div className="grid grid-cols-2 gap-2 text-[11px]">
               <div className="bg-[#090D16] p-2"><div className="text-slate-500">Setup type</div><div className="mt-1 text-slate-200">{active.setup.type}</div></div>
