@@ -390,6 +390,8 @@ export const securityUniverseMembership = pgTable(
     ticker: text('ticker').notNull(),
     validFrom: timestamp('valid_from', { withTimezone: true }).notNull(),
     validTo: timestamp('valid_to', { withTimezone: true }),
+    publishedAt: timestamp('published_at', { withTimezone: true }).notNull(),
+    supersededAt: timestamp('superseded_at', { withTimezone: true }),
     sector: text('sector').notNull(),
     exchange: text('exchange').notNull(),
     securityType: text('security_type').notNull(),
@@ -400,7 +402,7 @@ export const securityUniverseMembership = pgTable(
     ingestedAt: timestamp('ingested_at', { withTimezone: true }).notNull(),
   },
   (table) => ({
-    tickerAsOfIdx: index('security_universe_asof_idx').on(table.ticker, table.validFrom, table.validTo),
+    tickerAsOfIdx: index('security_universe_asof_idx').on(table.ticker, table.validFrom, table.validTo, table.publishedAt, table.ingestedAt, table.supersededAt),
     permanentIdx: index('security_universe_permanent_idx').on(table.permanentId, table.validFrom),
   }),
 );
