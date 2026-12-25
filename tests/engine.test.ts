@@ -38,7 +38,10 @@ function runTests() {
 
   // 4. Data Quality & Syndication Dedup check
   const checks = runDataQualityChecks();
-  assert.ok(checks.every((c) => c.checks.every((x) => x.passed)), 'All data quality checks should pass');
+  assert.ok(checks.length >= 4, 'Expected all major data domains in the quality report');
+  assert.ok(checks.every((c) => c.checks.every((x) => x.passed) || c.status === 'Warning'), 'Any failed provenance / coverage check must be surfaced as a Warning');
+  assert.ok(checks.some((c) => c.dataset === 'Fundamentals & Quarterly Filings' && c.status === 'Warning'), 'Simulated seed fundamentals must never be labeled Verified');
+  assert.ok(checks.some((c) => c.dataset === 'Catalyst & Event Calendar' && c.status === 'Warning'), 'Reference catalysts must never be labeled Verified live data');
 
   // 5. Backtest integrity & OOS split check
   const bt = runEventDrivenBacktest({
