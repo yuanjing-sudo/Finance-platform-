@@ -91,3 +91,28 @@ export function estimateKalmanTimeVaryingBeta(input:PairObservation[],config:{ob
   innovationRmse:Math.sqrt(sumSq/rows.length),betaPath:path,
   warnings:["Random-walk state evolution is a modelling assumption; process-noise choices materially affect smoothness.","Observation variance is estimated from an initial static regression unless explicitly supplied.","The filter is descriptive, not a forecast or a trading signal; validate stability out of sample."]};
 }
+
+export interface PairSpreadResult {
+  observations: number; hedgeRatio: number; intercept: number; currentSpreadZScore: number;
+  rollingZScores: Array<{ time: string; zScore: number }>;
+  ar1Coefficient: number; halfLifeObservations: number | null;
+  warnings: string[];
+}
+/** Descriptive log-price pair spread and AR(1) half-life diagnostics; it does not generate entry/exit instructions. */
+export function analyzePairSpread(input:PairObservation[],rollingWindow=60):PairSpreadResult{
+ const rows=validatePair(input);
+ if(!Number.isInteger(rollingWindow)||rollingWindow<20||rollingWindow>rows.length)throw new Error("rollingWindow must be between 20 and the observation count.");
+ const x=rows.map(r=>Math.log(r.x)),y=rows.map(r=>Math.log(r.y));
+ const fit=ols(y,[Array(y.length).fill(1),x]),spread=fit.residuals;
+ const rollingZScores:Array<{time:string;zScore:number}>=[];
+ for(let end=rollingWindow;end<=spread.length;end++){
+  const sample=spread.slice(end-rollingWindow,end),sd=Math.sqrt(variance(sample));
+  rollingZScores.push({time:rows[end-1].time,zScore:sd>0?(spread[end-1]-mean(sample))/sd:0});
+ }
+ const ar=ols(spread.slice(1),[Array(spread.length-1).fill(1),spread.slice(0,-1)]);
+ const phi=ar.beta[1],halfLife=phi>0&&phi<1?-Math.log(2)/Math.log(phi):null;
+ return{observations:rows.length,hedgeRatio:fit.beta[1],intercept:fit.beta[0],
+  currentSpreadZScore:rollingZScores[rollingZScores.length-1]?.zScore??0,rollingZScores,
+  ar1Coefficient:phi,halfLifeObservations:halfLife,
+  warnings:["Spread is estimated from log prices with a static OLS hedge ratio; structural breaks can invalidate the relationship.","AR(1) half-life is descriptive and is meaningful only when the estimated coefficient lies strictly between zero and one.","A stationary spread is not guaranteed by this diagnostic; use the Engle–Granger test and out-of-sample stability checks.","No entry, exit, or position-sizing instruction is produced."]};
+}
