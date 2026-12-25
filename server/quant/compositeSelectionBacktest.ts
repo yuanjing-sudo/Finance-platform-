@@ -124,57 +124,75 @@ export function backtestCompositeSetupSelection(input:CompositeBacktestInput){
     if(!(memberBySymbol.get(symbol)?.length))throw new Error('Missing point-in-time universe membership for '+symbol+'.');
   }
   for(const [symbol,records] of memberBySymbol){records.sort((a,b)=>time(a.validFrom)-time(b.validFrom));for(let i=1;i<records.length;i++)if(time(records[i].validFrom)<time(records[i-1].validTo??'9999-12-31'))throw new Error('Overlapping universe membership intervals for '+symbol+'.');}
+  for(const records of memberBySymbol.values())for(const m of records)if(m.delistedAt&&(!finite(m.finalSettlementPrice??NaN)||!(m.finalSettlementPrice!>0)))throw new Error('Delisted membership requires an explicit positive final settlement price.');
   const friction=(cost+slippage)/10000;
   let cash=initial;const holdings=new Map<string,Holding>();const nav:number[]=[],dailyReturns:number[]=[],rebalanceLog:any[]=[],equityCurve:Array<{time:string;nav:number;cash:number;invested:number}>=[];
-  const allScoreRows:Array<{time:string;symbol:string;score:number;confidence:number;rank:number;researchStatus:string}>=[];
-  const markPrice=(symbol:string,i:number)=>{
-    const s=bySymbol.get(symbol)!;const bar=s.bars[i];if(bar)return bar.close;
-    const m=(memberBySymbol.get(symbol)??[]).find(x=>x.delistedAt&&time(x.delistedAt)<=time(benchmark[i].time)&&x.finalSettlementPrice!==null);
-    return m?.finalSettlementPrice??holdings.get(symbol)?.lastMark??0;
-  };
+  const allScoreRows:Array<{time:string;symbol:string;score:number;confidence:number;rank:number;researchStatus:string;featureProvenance:Record<string,string>}>=[];
   let previousNav=initial;
+  let pending:{signalDate:string;selected:Array<{symbol:string;score:number;confidence:number;status:string;sector:string;provenance:Record<string,string>}>;eligible:number}|null=null;
+  const settlementAt=(symbol:string,date:string)=>{
+    const m=(memberBySymbol.get(symbol)??[]).find(x=>x.delistedAt&&time(x.delistedAt)<=time(date)&&x.finalSettlementPrice!==null);
+    return m?.finalSettlementPrice??null;
+  };
+  const executionPrice=(symbol:string,i:number)=>{
+    const settlement=settlementAt(symbol,benchmark[i].time);if(settlement!==null)return settlement;
+    const bar=bySymbol.get(symbol)!.bars[i];return bar?.open??holdings.get(symbol)?.lastMark??0;
+  };
+  const markPrice=(symbol:string,i:number)=>{
+    const settlement=settlementAt(symbol,benchmark[i].time);if(settlement!==null)return settlement;
+    const bar=bySymbol.get(symbol)!.bars[i];return bar?.close??holdings.get(symbol)?.lastMark??0;
+  };
+  const scoreAtClose=(i:number)=>{
+    const date=benchmark[i].time;
+    const scored:Array<{symbol:string;score:number;confidence:number;status:string;sector:string;provenance:Record<string,string>}>=[];
+    for(const [symbol,s] of bySymbol){
+      const memberships=memberBySymbol.get(symbol)??[];
+      const member=memberships.find(m=>time(m.validFrom)<=time(date)&&(!m.validTo||time(date)<time(m.validTo)));
+      if(!member||member.delistedAt&&time(member.delistedAt)<=time(date))continue;
+      const f=asOfFundamentals(s,date);if(!f)continue;
+      const history=s.bars.slice(0,i+1),benchmarkHistory=benchmark.slice(0,i+1),sector=s.sectorBars?.slice(0,i+1);
+      if(history.length<61)continue;
+      const recentCatalyst=catalystAsOf(s.catalysts,date);
+      const regimeScore=pct(benchmark[i].close,benchmark[Math.max(0,i-50)].close)>0?65:35;
+      const result=analyzeStockSelection({symbol,bars:history,benchmarkBars:benchmarkHistory,sectorBars:sector,
+        fundamentals:f.fundamentals,avgDollarVolume20d:s.avgDollarVolume20d,catalyst:recentCatalyst,
+        marketRegimeScore:regimeScore,dataQuality:{pointInTimeFundamentals:true,corporateActionAdjustedBars:true,source:s.sourceVendor,asOf:date}});
+      scored.push({symbol,score:result.setupSpotting.score,confidence:result.setupSpotting.confidence,status:result.setupSpotting.researchStatus,sector:member.sector,
+        provenance:{...f.provenance,price:s.sourceVendor+':'+s.sourceDatasetId,universe:member.permanentId}});
+    }
+    scored.sort((a,b)=>b.score-a.score||a.symbol.localeCompare(b.symbol));
+    for(let r=0;r<scored.length;r++)allScoreRows.push({time:date,symbol:scored[r].symbol,score:scored[r].score,confidence:scored[r].confidence,rank:r+1,researchStatus:scored[r].status,featureProvenance:scored[r].provenance});
+    return {eligible:scored.length,selected:scored.filter(x=>x.score>=minScore).slice(0,topN)};
+  };
   for(let i=start;i<=end;i++){
     const date=benchmark[i].time;
-    if(i===start||(i-start)%rebalance===0){
-      const scored:Array<{symbol:string;score:number;confidence:number;status:string;price:number;sector:string}>=[];
-      for(const [symbol,s] of bySymbol){
-        const memberships=memberBySymbol.get(symbol)??[];
-        const member=memberships.find(m=>time(m.validFrom)<=time(date)&&(!m.validTo||time(date)<time(m.validTo)));
-        if(!member||member.delistedAt&&time(member.delistedAt)<=time(date))continue;
-        const f=asOfFundamentals(s,date);if(!f)continue;
-        const history=s.bars.slice(0,i+1),benchmarkHistory=benchmark.slice(0,i+1),sector=s.sectorBars?.slice(0,i+1);
-        if(history.length<61)continue;
-        const recentCatalyst=catalystAsOf(s.catalysts,date);
-        const regimeScore=pct(benchmark[i].close,benchmark[Math.max(0,i-50)].close)>0?65:35;
-        const result=analyzeStockSelection({symbol,bars:history,benchmarkBars:benchmarkHistory,sectorBars:sector,
-          fundamentals:f.fundamentals,avgDollarVolume20d:s.avgDollarVolume20d,catalyst:recentCatalyst,
-          marketRegimeScore:regimeScore,dataQuality:{pointInTimeFundamentals:true,corporateActionAdjustedBars:true,source:s.sourceVendor,asOf:date}});
-        scored.push({symbol,score:result.setupSpotting.score,confidence:result.setupSpotting.confidence,status:result.setupSpotting.researchStatus,price:s.bars[i+1]?.open??s.bars[i].close,sector:member.sector});
-      }
-      scored.sort((a,b)=>b.score-a.score||a.symbol.localeCompare(b.symbol));
-      const selected=scored.filter(x=>x.score>=minScore).slice(0,topN);
-      const executionIndex=Math.min(i+1,end),executionDate=benchmark[executionIndex].time;
-      const navAtExecution=cash+[...holdings.values()].reduce((sum,h)=>sum+h.shares*(bySymbol.get(h.symbol)!.bars[executionIndex]?.open??h.lastMark),0);
-      for(const [symbol,h] of holdings){
-        const s=bySymbol.get(symbol)!;const px=s.bars[executionIndex]?.open??(memberBySymbol.get(symbol)??[]).find(m=>m.delistedAt&&time(m.delistedAt)<=time(executionDate))?.finalSettlementPrice??h.lastMark;
-        cash+=h.shares*px*(1-friction);holdings.delete(symbol);
-      }
-      const deployable=navAtExecution*(1-friction);
-      const weight=Math.min(maxWeight,1/Math.max(1,selected.length));
-      const targets=selected.length?Math.min(1,weight*selected.length):0;
-      const budget=deployable*targets;
-      for(const candidate of selected){
-        const s=bySymbol.get(candidate.symbol)!,px=s.bars[executionIndex]?.open;
-        if(!px||!finite(px)||px<=0)continue;
-        const allocation=budget/selected.length,shares=allocation/(px*(1+friction)),spent=shares*px*(1+friction);
+    // Execute yesterday's close signal at today's open before marking today's NAV.
+    if(pending){
+      const navAtOpen=cash+[...holdings.values()].reduce((sum,h)=>sum+h.shares*executionPrice(h.symbol,i),0);
+      for(const [symbol,h] of holdings){const px=executionPrice(symbol,i);if(px>0)cash+=h.shares*px*(1-friction);holdings.delete(symbol);}
+      const targetGross=Math.min(1,maxWeight*pending.selected.length);
+      const budget=Math.min(cash,navAtOpen*targetGross*(1-friction));
+      for(const candidate of pending.selected){
+        const px=bySymbol.get(candidate.symbol)!.bars[i]?.open;
+        if(!px||!finite(px)||px<=0||settlementAt(candidate.symbol,date)!==null)continue;
+        const allocation=pending.selected.length?budget/pending.selected.length:0;
+        const shares=allocation/(px*(1+friction)),spent=shares*px*(1+friction);
         if(spent>cash)continue;cash-=spent;holdings.set(candidate.symbol,{symbol:candidate.symbol,shares,lastMark:px});
       }
-      rebalanceLog.push({signalDate:date,executionDate,eligibleSecurities:scored.length,selected:selected.map(x=>({symbol:x.symbol,score:x.score,confidence:x.confidence,sector:x.sector})),grossExposureTargetPct:targets*100,navBeforeExecution:navAtExecution});
-      for(let r=0;r<scored.length;r++)allScoreRows.push({time:date,symbol:scored[r].symbol,score:scored[r].score,confidence:scored[r].confidence,rank:r+1,researchStatus:scored[r].status});
+      rebalanceLog.push({signalDate:pending.signalDate,executionDate:date,eligibleSecurities:pending.eligible,
+        selected:pending.selected.map(x=>({symbol:x.symbol,score:x.score,confidence:x.confidence,sector:x.sector,featureProvenance:x.provenance})),
+        grossExposureTargetPct:targetGross*100,navBeforeExecution:navAtOpen});
+      pending=null;
     }
-    let invested=0;for(const [symbol,h] of holdings){const px=markPrice(symbol,i);if(px>0){h.lastMark=px;invested+=h.shares*px;}}
+    let invested=0;
+    for(const [symbol,h] of holdings){const px=markPrice(symbol,i);if(px>0){h.lastMark=px;invested+=h.shares*px;}}
     const currentNav=cash+invested;nav.push(currentNav);if(nav.length>1)dailyReturns.push(currentNav/previousNav-1);previousNav=currentNav;
     equityCurve.push({time:date,nav:currentNav,cash,invested});
+    // Generate a new signal only after today's close; it cannot fill before the next session.
+    if((i-start)%rebalance===0&&i<end){
+      const scored=scoreAtClose(i);
+      pending={signalDate:date,selected:scored.selected,eligible:scored.eligible};
+    }
   }
   const sectorCounts:Record<string,number>={};for(const r of rebalanceLog)for(const p of r.selected)sectorCounts[p.sector]=(sectorCounts[p.sector]??0)+1;
   const scoresByDate=new Map<string,number[]>();for(const row of allScoreRows){const arr=scoresByDate.get(row.time)??[];arr.push(row.score);scoresByDate.set(row.time,arr);}
