@@ -307,7 +307,10 @@ export const pitFundamentals = pgTable(
     fiscalPeriod: text('fiscal_period').notNull(), // e.g., FY2025 Q4
     reportDate: text('report_date').notNull(), // Period end YYYY-MM-DD
     filingDate: text('filing_date').notNull(), // SEC 10-Q/10-K filing date
-    knowledgeDate: text('knowledge_date').notNull(), // As-known-on date for look-ahead-free PIT queries
+    knowledgeDate: text('knowledge_date').notNull(), // Legacy as-known-on date
+    availableAt: timestamp('available_at', { withTimezone: true }).notNull().defaultNow(),
+    ingestedAt: timestamp('ingested_at', { withTimezone: true }).notNull().defaultNow(),
+    sourceRecordId: text('source_record_id').notNull().default('legacy'),
     revisionNumber: integer('revision_number').notNull().default(1), // 1 = initial, 2+ = restatement
     revenueM: doublePrecision('revenue_m').notNull(),
     epsDiluted: doublePrecision('eps_diluted').notNull(),
@@ -372,5 +375,134 @@ export const delistedSecurities = pgTable(
   (table) => ({
     delistDateIdx: index('delisted_date_idx').on(table.delistDate),
     sectorIdx: index('delisted_sector_idx').on(table.sector),
+  }),
+);
+
+// ---------- Versioned Point-in-Time Research Archive ----------
+
+export const securityUniverseMembership = pgTable(
+  'security_universe_membership',
+  {
+    id: text('id').primaryKey(),
+    permanentId: text('permanent_id').notNull(),
+    ticker: text('ticker').notNull(),
+    validFrom: timestamp('valid_from', { withTimezone: true }).notNull(),
+    validTo: timestamp('valid_to', { withTimezone: true }),
+    sector: text('sector').notNull(),
+    exchange: text('exchange').notNull(),
+    securityType: text('security_type').notNull(),
+    delistedAt: timestamp('delisted_at', { withTimezone: true }),
+    finalSettlementPrice: doublePrecision('final_settlement_price'),
+    sourceVendor: text('source_vendor').notNull(),
+    sourceRecordId: text('source_record_id').notNull(),
+    ingestedAt: timestamp('ingested_at', { withTimezone: true }).notNull(),
+  },
+  (table) => ({
+    tickerAsOfIdx: index('security_universe_asof_idx').on(table.ticker, table.validFrom, table.validTo),
+    permanentIdx: index('security_universe_permanent_idx').on(table.permanentId, table.validFrom),
+  }),
+);
+
+export const pitValuationSnapshots = pgTable(
+  'pit_valuation_snapshots',
+  {
+    id: text('id').primaryKey(),
+    permanentId: text('permanent_id').notNull(),
+    ticker: text('ticker').notNull(),
+    availableAt: timestamp('available_at', { withTimezone: true }).notNull(),
+    publishedAt: timestamp('published_at', { withTimezone: true }).notNull(),
+    ingestedAt: timestamp('ingested_at', { withTimezone: true }).notNull(),
+    evToSales: doublePrecision('ev_to_sales'),
+    forwardPe: doublePrecision('forward_pe'),
+    peg: doublePrecision('peg'),
+    sourceVendor: text('source_vendor').notNull(),
+    sourceRecordId: text('source_record_id').notNull(),
+  },
+  (table) => ({
+    tickerAsOfIdx: index('pit_valuation_asof_idx').on(table.ticker, table.availableAt, table.ingestedAt),
+  }),
+);
+
+export const pitEstimateRevisions = pgTable(
+  'pit_estimate_revisions',
+  {
+    id: text('id').primaryKey(),
+    permanentId: text('permanent_id').notNull(),
+    ticker: text('ticker').notNull(),
+    availableAt: timestamp('available_at', { withTimezone: true }).notNull(),
+    publishedAt: timestamp('published_at', { withTimezone: true }).notNull(),
+    ingestedAt: timestamp('ingested_at', { withTimezone: true }).notNull(),
+    estimateChangePct: doublePrecision('estimate_change_pct').notNull(),
+    horizon: text('horizon').notNull(),
+    sourceVendor: text('source_vendor').notNull(),
+    sourceRecordId: text('source_record_id').notNull(),
+  },
+  (table) => ({
+    tickerHorizonAsOfIdx: index('pit_estimate_revision_asof_idx').on(table.ticker, table.horizon, table.availableAt),
+  }),
+);
+
+export const pitGuidanceEvents = pgTable(
+  'pit_guidance_events',
+  {
+    id: text('id').primaryKey(),
+    permanentId: text('permanent_id').notNull(),
+    ticker: text('ticker').notNull(),
+    availableAt: timestamp('available_at', { withTimezone: true }).notNull(),
+    publishedAt: timestamp('published_at', { withTimezone: true }).notNull(),
+    ingestedAt: timestamp('ingested_at', { withTimezone: true }).notNull(),
+    guidance: text('guidance').notNull(),
+    evidence: text('evidence').notNull(),
+    sourceVendor: text('source_vendor').notNull(),
+    sourceRecordId: text('source_record_id').notNull(),
+  },
+  (table) => ({
+    tickerAsOfIdx: index('pit_guidance_asof_idx').on(table.ticker, table.availableAt),
+  }),
+);
+
+export const pitCatalystEvents = pgTable(
+  'pit_catalyst_events',
+  {
+    id: text('id').primaryKey(),
+    permanentId: text('permanent_id').notNull(),
+    ticker: text('ticker').notNull(),
+    availableAt: timestamp('available_at', { withTimezone: true }).notNull(),
+    publishedAt: timestamp('published_at', { withTimezone: true }).notNull(),
+    ingestedAt: timestamp('ingested_at', { withTimezone: true }).notNull(),
+    eventDate: timestamp('event_date', { withTimezone: true }).notNull(),
+    importance: text('importance').notNull(),
+    status: text('status').notNull(),
+    evidence: text('evidence').notNull(),
+    sourceVendor: text('source_vendor').notNull(),
+    sourceRecordId: text('source_record_id').notNull(),
+  },
+  (table) => ({
+    tickerAsOfIdx: index('pit_catalyst_asof_idx').on(table.ticker, table.availableAt, table.eventDate),
+  }),
+);
+
+export const researchPriceBars = pgTable(
+  'research_price_bars',
+  {
+    id: text('id').primaryKey(),
+    permanentId: text('permanent_id').notNull(),
+    ticker: text('ticker').notNull(),
+    barTime: timestamp('bar_time', { withTimezone: true }).notNull(),
+    open: doublePrecision('open').notNull(),
+    high: doublePrecision('high').notNull(),
+    low: doublePrecision('low').notNull(),
+    close: doublePrecision('close').notNull(),
+    volume: doublePrecision('volume').notNull(),
+    adjustmentBasis: text('adjustment_basis').notNull(),
+    adjustmentAsOf: timestamp('adjustment_as_of', { withTimezone: true }).notNull(),
+    sourceVendor: text('source_vendor').notNull(),
+    sourceDatasetId: text('source_dataset_id').notNull(),
+    sourceRecordId: text('source_record_id').notNull(),
+    ingestedAt: timestamp('ingested_at', { withTimezone: true }).notNull(),
+  },
+  (table) => ({
+    permanentTimeIdx: index('research_price_bars_asof_idx').on(table.permanentId, table.barTime, table.adjustmentAsOf),
+    tickerTimeIdx: index('research_price_bars_ticker_idx').on(table.ticker, table.barTime),
   }),
 );
