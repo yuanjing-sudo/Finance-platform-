@@ -11,6 +11,7 @@ export interface LiveSetup {
   state:LiveSetupState; scoreDelta:number|null; asOf:string; fetchedAt:string; source:string;
   metrics:{momentum20Pct:number;momentum60Pct:number;relativeStrength20Pct:number;relativeStrength60Pct:number;sectorRelativeStrength20Pct:number|null;relativeVolume:number;averageDollarVolume20d:number;atrPct:number;volatilityCompression:number;distanceSma20Pct:number;distanceSma50Pct:number;breakoutProximityPct:number;drawdownFromHigh20Pct:number};
   setup:{type:'BREAKOUT'|'PULLBACK'|'BASE';triggerPrice:number;entryZoneLow:number;entryZoneHigh:number;invalidationReference:number;illustrativeTarget2R:number;illustrativeTarget3R:number;conditions:string[]};
+  fundamentals?:{status:'VERIFIED_SEC'|'NOT_AVAILABLE';fiscalPeriod?:string;reportDate?:string;filingDate?:string;availableAt?:string;revenueGrowthYoYPct:number|null;epsGrowthYoYPct:number|null;grossMarginPct:number|null;operatingMarginPct:number|null;freeCashFlowMarginPct:number|null;source:'SEC CompanyFacts'|'Unavailable';sourceRecordId?:string;reason?:string};
   evidence:string[];risks:string[];dataQuality:{status:'LIVE'|'STALE'|'PROVISIONAL_IDENTITY';identity:string;bars:number;asOf:string;fetchedAt:string;fundamentals:'NOT_INCLUDED';catalysts:'NOT_INCLUDED'};
 }
 const mean=(x:number[])=>x.reduce((a,b)=>a+b,0)/Math.max(1,x.length);
