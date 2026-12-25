@@ -415,7 +415,13 @@ export async function syncLiveEquitiesAndIndices(
   tickers: string[],
   onUpdated?: () => void
 ): Promise<{ equitiesSynced: number; indicesSynced: number }> {
-  if (isSyncing) return { equitiesSynced: liveEquitiesCount, indicesSynced: liveIndicesCount };
+  if (isSyncing) {
+    await new Promise<void>((resolve) => {
+      const waitForSync = () => isSyncing ? setTimeout(waitForSync, 50) : resolve();
+      waitForSync();
+    });
+    return { equitiesSynced: liveEquitiesCount, indicesSynced: liveIndicesCount };
+  }
   isSyncing = true;
   liveSyncedTickers.clear();
   liveIndexSymbols.clear();
