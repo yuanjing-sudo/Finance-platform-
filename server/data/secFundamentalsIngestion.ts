@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, desc, eq, lte } from 'drizzle-orm';
 import { db } from '../../src/db/index.ts';
 import { pitFundamentals } from '../../src/db/schema.ts';
 import { resolveSecurityPermanentId } from './liveMarketService.ts';
@@ -97,7 +97,7 @@ async function ingestTicker(ticker:string,force:boolean):Promise<{inserted:numbe
       publishedAt,knowledgeDate:availableAt.toISOString().slice(0,10),availableAt,ingestedAt:new Date(),
       sourceRecordId,revenueM,epsDiluted:epsValue,grossMarginPct,operatingMarginPct,freeCashFlowM,
       sharesDilutedM:sharesValue/1e6,sourceVendor:'SEC CompanyFacts',revisionNumber,
-      isRestated:priorRows.length>0,restatementNote:priorRows.length?'Later SEC filing contains revised comparative value.':null,
+      isRestated:priorRows.length>0||processedPeriod.length>0,restatementNote:priorRows.length||processedPeriod.length?'Later SEC filing contains revised comparative value.':null,
     }).onConflictDoNothing();
     processedRows.push({period,revenueM,epsDiluted:epsValue,grossMarginPct,operatingMarginPct,revisionNumber});
     inserted++;
@@ -125,4 +125,40 @@ export async function syncSecCompanyFacts(force=false):Promise<SecFundamentalSyn
     return {available:true,symbolsVisited:symbols.length,symbolsWithFacts,rowsInserted,skippedIncomplete,errors};
   })();
   try{return await activeSync;}finally{activeSync=null;}
+}
+
+export interface SecFundamentalContext {
+  status:'VERIFIED_SEC'|'NOT_AVAILABLE';
+  fiscalPeriod?:string;reportDate?:string;filingDate?:string;availableAt?:string;
+  revenueGrowthYoYPct:number|null;epsGrowthYoYPct:number|null;
+  grossMarginPct:number|null;operatingMarginPct:number|null;freeCashFlowMarginPct:number|null;
+  source:'SEC CompanyFacts'|'Unavailable';sourceRecordId?:string;reason?:string;
+}
+export async function querySecFundamentalContext(ticker:string,asOf=new Date()):Promise<SecFundamentalContext>{
+  const unavailable=(reason:string):SecFundamentalContext=>({status:'NOT_AVAILABLE',revenueGrowthYoYPct:null,epsGrowthYoYPct:null,grossMarginPct:null,operatingMarginPct:null,freeCashFlowMarginPct:null,source:'Unavailable',reason});
+  if(!dbConfigured())return unavailable('PostgreSQL archive is not configured.');
+  const identity=await resolveSecurityPermanentId(ticker);
+  if(identity.identity!=='SEC_CIK')return unavailable('No SEC permanent identity is available for this ticker.');
+  try{
+    const rows=await db.select().from(pitFundamentals).where(and(
+      eq(pitFundamentals.permanentId,identity.permanentId),
+      eq(pitFundamentals.sourceVendor,'SEC CompanyFacts'),
+      lte(pitFundamentals.publishedAt,asOf),lte(pitFundamentals.availableAt,asOf),lte(pitFundamentals.ingestedAt,asOf),
+    )).orderBy(desc(pitFundamentals.availableAt),desc(pitFundamentals.revisionNumber)).limit(32);
+    const latest=rows[0];
+    if(!latest)return unavailable('No complete SEC CompanyFacts period has been archived yet.');
+    let priorPeriod:string;
+    if(latest.fiscalPeriod.startsWith('FY'))priorPeriod='FY'+(Number(latest.fiscalPeriod.slice(2))-1);
+    else {const m=latest.fiscalPeriod.match(/^(\\d{4})(Q[1-4])$/);priorPeriod=m?(Number(m[1])-1)+m[2]:'';}
+    const prior=rows.find(row=>row.fiscalPeriod===priorPeriod);
+    return {
+      status:'VERIFIED_SEC',fiscalPeriod:latest.fiscalPeriod,reportDate:latest.reportDate,filingDate:latest.filingDate,
+      availableAt:latest.availableAt.toISOString(),
+      revenueGrowthYoYPct:prior&&prior.revenueM>0?(latest.revenueM/prior.revenueM-1)*100:null,
+      epsGrowthYoYPct:prior&&prior.epsDiluted!==0?(latest.epsDiluted/prior.epsDiluted-1)*100:null,
+      grossMarginPct:latest.grossMarginPct,operatingMarginPct:latest.operatingMarginPct,
+      freeCashFlowMarginPct:latest.revenueM>0?latest.freeCashFlowM/latest.revenueM*100:null,
+      source:'SEC CompanyFacts',sourceRecordId:latest.sourceRecordId,
+    };
+  }catch(error){return unavailable(error instanceof Error?error.message:'SEC archive query failed.');}
 }
