@@ -36,6 +36,7 @@ import {
   runDataQualityChecks,
 } from './server/engines/quantEngine.ts';
 import { analyticsRouter } from './server/routes/analyticsRoutes.ts';
+import { emailRouter } from './server/routes/emailRoutes.ts';
 import { enterpriseRouter } from './server/routes/enterpriseRoutes.ts';
 import { liveRouter } from './server/routes/liveRoutes.ts';
 import { quantResearchRouter } from './server/routes/quantResearchRoutes.ts';
@@ -91,6 +92,7 @@ function getErrStatusAndMessage(err: unknown): { status: number; message: string
 }
 
 app.use('/api', analyticsRouter);
+app.use('/api', emailRouter);
 app.use('/api', enterpriseRouter);
 app.use('/api', liveRouter);
 app.use('/api/research', quantResearchRouter);
