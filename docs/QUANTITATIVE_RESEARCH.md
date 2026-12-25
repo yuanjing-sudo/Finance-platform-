@@ -60,7 +60,7 @@ The next validation stage is implemented in `server/quant/compositeSelectionBack
 For each security and signal timestamp, the engine independently selects the latest eligible fundamental and valuation records. A record is eligible only if **publishedAt, availableAt and ingestedAt are all no later than the signal timestamp**. Estimate revisions are restricted to the trailing 30 calendar days and the NTM horizon. The latest available guidance event is used, and only catalysts already disclosed by the signal time can contribute; future event dates are retained as catalyst timing, not as information available before disclosure. Late-arriving corrections and restatements cannot leak into earlier decisions.
 
 Every archive observation carries a permanent security identifier plus vendor and source-record identifiers. Feature joins are keyed by permanent ID rather than ticker alone, preventing ticker reuse or a symbol change from silently attaching another issuer's fundamentals. The database migration adds:
-- Permanent-ID based historical universe membership with valid-from / valid-to intervals, exchange, sector, delisting date and explicit final settlement value.
+- Permanent-ID based bitemporal historical universe membership with effective and knowledge-time intervals, source provenance, exchange, sector, delisting date and explicit final settlement value.
 - Versioned valuation snapshots, estimate revisions, guidance events and dated catalyst events.
 - Research price-bar vintages with adjustment basis, adjustment as-of timestamp, vendor, dataset and source-record provenance.
 - Availability, ingestion and source-record metadata on the existing point-in-time fundamentals table.
