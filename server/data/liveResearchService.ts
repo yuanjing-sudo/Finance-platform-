@@ -25,12 +25,12 @@ function regimeFromBenchmark(bars:ScanBar[]):LiveSetupScan['marketRegime']{
   const s50=avg(closes.slice(-50)),s200=avg(closes.slice(-200));
   return last>s50&&s50>s200?'BULL':last<s50&&s50<s200?'BEAR':'SIDEWAYS';
 }
-export async function getLiveSetupScan(force=false):Promise<LiveSetupScan>{
+export async function getLiveSetupScan(force=false,refreshFeeds=true):Promise<LiveSetupScan>{
   if(!force&&cached&&Date.now()-cachedAt<CACHE_TTL_MS)return cached;
   if(inFlight)return inFlight;
   inFlight=(async()=>{
     const tickers=ALL_SECURITY_SEEDS.map(s=>s.ticker);
-    await syncLiveEquitiesAndIndices(tickers,invalidateQuantCache);
+    if(refreshFeeds)await syncLiveEquitiesAndIndices(tickers,invalidateQuantCache);
     const fetchedAt=getLiveTimestamp();
     const benchmark=asScanBars(SPY_BARS);
     const benchmarkLive=isBenchmarkLive()&&benchmark.length>=61;
