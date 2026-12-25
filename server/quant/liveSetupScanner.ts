@@ -78,7 +78,7 @@ export function scoreLiveSetup(c:LiveScanInput):LiveSetup {
   else if(last.close>s20&&s20>s50&&dist20<5)state='EARLY_ACCUMULATION';
   const setupType:LiveSetup['setup']['type']=state==='BREAKOUT_ATTEMPT'||state==='CONFIRMED_EXPANSION'?'BREAKOUT':state==='EARLY_ACCUMULATION'?'PULLBACK':'BASE';
   const trigger=setupType==='BREAKOUT'?priorHigh+0.15*a:setupType==='PULLBACK'?s20:Math.max(priorHigh, s20+0.25*a);
-  const invalidation=Math.min(priorLow-0.25*a,trigger-1.5*a);
+  const invalidation=Math.max(trigger*0.01,Math.min(priorLow-0.25*a,trigger-1.5*a));
   const risk=Math.max(trigger-invalidation,0.5*a);
   const ageDays=(Date.now()-Date.parse(last.time+'T23:59:59Z'))/86_400_000;
   const fresh=ageDays<=5&&ageDays>=-1;
