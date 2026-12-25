@@ -42,7 +42,7 @@ export interface CompositeBacktestInput {
   benchmarkBars: SelectionBar[]; securities: PITSecurityHistory[]; universe: UniverseMembership[];
   initialCapital?: number; topN?: number; rebalanceEveryBars?: number;
   transactionCostBpsPerSide?: number; slippageBpsPerSide?: number;
-  maximumPositionWeight?: number; minimumSetupScore?: number;
+  maximumPositionWeight?: number; maximumSectorWeight?: number; minimumSetupScore?: number;
   startIndex?: number; endIndex?: number;
 }
 type Holding = { symbol:string; shares:number; lastMark:number };
@@ -103,10 +103,10 @@ function summarizeReturns(returns:number[]){
 export function backtestCompositeSetupSelection(input:CompositeBacktestInput){
   const benchmark=input.benchmarkBars;assertChronological(benchmark,'Benchmark');
   const initial=input.initialCapital??100000,topN=input.topN??10,rebalance=input.rebalanceEveryBars??20;
-  const cost=input.transactionCostBpsPerSide??5,slippage=input.slippageBpsPerSide??5,maxWeight=input.maximumPositionWeight??0.15,minScore=input.minimumSetupScore??55;
+  const cost=input.transactionCostBpsPerSide??5,slippage=input.slippageBpsPerSide??5,maxWeight=input.maximumPositionWeight??0.15,maxSectorWeight=input.maximumSectorWeight??0.35,minScore=input.minimumSetupScore??55;
   const start=input.startIndex??180,end=input.endIndex??benchmark.length-1;
   if(!finite(initial)||initial<=0||!Number.isInteger(topN)||topN<1||topN>50||!Number.isInteger(rebalance)||rebalance<5||rebalance>126||
-    ![cost,slippage].every(x=>finite(x)&&x>=0&&x<=200)||!finite(maxWeight)||maxWeight<=0||maxWeight>1||!finite(minScore)||minScore<0||minScore>100||
+    ![cost,slippage].every(x=>finite(x)&&x>=0&&x<=200)||!finite(maxWeight)||maxWeight<=0||maxWeight>1||!finite(maxSectorWeight)||maxSectorWeight<=0||maxSectorWeight>1||!finite(minScore)||minScore<0||minScore>100||
     !Number.isInteger(start)||!Number.isInteger(end)||start<60||end>=benchmark.length||end-start<60)throw new Error('Invalid composite backtest configuration.');
   if(input.securities.length<5||input.securities.length>1000)throw new Error('Provide 5–1,000 security histories.');
   const bySymbol=new Map(input.securities.map(s=>[s.symbol.toUpperCase(),s]));
@@ -156,8 +156,14 @@ export function backtestCompositeSetupSelection(input:CompositeBacktestInput){
       const recentCatalyst=catalystAsOf(s.catalysts,date,member.permanentId);
       const regimeScore=pct(benchmark[i].close,benchmark[Math.max(0,i-50)].close)>0?65:35;
       const avgDollarVolume20d=mean(history.slice(-20).map(b=>b.close*b.volume));
+      const recent=history.slice(-61,-1),last=history.at(-1)!;
+      const priorHigh=Math.max(...recent.map(b=>b.high));
+      const trueRanges=history.slice(-14).map((b,j)=>{const prev=history[history.length-14+j-1]??b;return Math.max(b.high-b.low,Math.abs(b.high-prev.close),Math.abs(b.low-prev.close));});
+      const atrPct=mean(trueRanges)/last.close*100;
+      const upsidePct=Math.max(1,(Math.max(priorHigh,last.close+2*atrPct/100*last.close)/last.close-1)*100);
+      const downsidePct=Math.max(1,1.5*atrPct);
       const result=analyzeStockSelection({symbol,bars:history,benchmarkBars:benchmarkHistory,sectorBars:sector,
-        fundamentals:f.fundamentals,avgDollarVolume20d,catalyst:recentCatalyst,
+        fundamentals:f.fundamentals,avgDollarVolume20d,catalyst:recentCatalyst,riskReward:{upsidePct,downsidePct},
         marketRegimeScore:regimeScore,dataQuality:{pointInTimeFundamentals:true,corporateActionAdjustedBars:true,source:s.sourceVendor,asOf:date}});
       scored.push({symbol,score:result.setupSpotting.score,confidence:result.setupSpotting.confidence,status:result.setupSpotting.researchStatus,sector:member.sector,
         provenance:{...f.provenance,catalyst:s.catalysts.filter(x=>x.permanentId===member.permanentId&&time(x.availableAt)<=time(date)&&time(x.publishedAt)<=time(date)&&time(x.ingestedAt)<=time(date)).map(x=>x.sourceVendor+':'+x.sourceRecordId).join(',')||'none',price:s.sourceVendor+':'+s.sourceDatasetId,universe:member.permanentId}});
@@ -166,7 +172,13 @@ export function backtestCompositeSetupSelection(input:CompositeBacktestInput){
     const activeCount=input.universe.filter(m=>time(m.validFrom)<=time(date)&&(!m.validTo||time(date)<time(m.validTo))).length;
     coverageRows.push({date,eligible:scored.length,active:activeCount});
     for(let r=0;r<scored.length;r++)allScoreRows.push({time:date,symbol:scored[r].symbol,score:scored[r].score,confidence:scored[r].confidence,rank:r+1,researchStatus:scored[r].status,featureProvenance:scored[r].provenance});
-    return {eligible:scored.length,selected:scored.filter(x=>x.score>=minScore).slice(0,topN)};
+    const selected:Array<typeof scored[number]>=[];
+    for(const candidate of scored){if(candidate.score<minScore||selected.length>=topN)continue;
+      const tentativeCount=selected.length+1,weight=Math.min(maxWeight,1/tentativeCount);
+      const sameSector=selected.filter(x=>x.sector===candidate.sector).length+1;
+      if(sameSector*weight<=maxSectorWeight+1e-9)selected.push(candidate);
+    }
+    return {eligible:scored.length,selected};
   };
   for(let i=start;i<=end;i++){
     const date=benchmark[i].time;
@@ -206,7 +218,8 @@ export function backtestCompositeSetupSelection(input:CompositeBacktestInput){
       }
       rebalanceLog.push({signalDate:pending.signalDate,executionDate:date,eligibleSecurities:pending.eligible,
         selected:pending.selected.map(x=>({symbol:x.symbol,score:x.score,confidence:x.confidence,sector:x.sector,featureProvenance:x.provenance})),
-        grossExposureTargetPct:targetGross*100,navBeforeExecution:navAtOpen,tradedNotional,turnoverPct:navAtOpen>0?tradedNotional/navAtOpen*100:0});
+        grossExposureTargetPct:targetGross*100,navBeforeExecution:navAtOpen,tradedNotional,turnoverPct:navAtOpen>0?tradedNotional/navAtOpen*100:0,
+        sectorTargetWeights:Object.fromEntries([...new Set(pending.selected.map(x=>x.sector))].map(sector=>[sector,pending!.selected.filter(x=>x.sector===sector).length*targetWeight*100]))});
       pending=null;
     }
     let invested=0;
@@ -223,7 +236,8 @@ export function backtestCompositeSetupSelection(input:CompositeBacktestInput){
   const scoresByDate=new Map<string,number[]>();for(const row of allScoreRows){const arr=scoresByDate.get(row.time)??[];arr.push(row.score);scoresByDate.set(row.time,arr);}
   const scoreDistribution=coverageRows.map(({date,eligible,active})=>{const scores=scoresByDate.get(date)??[];return{date,eligible,activeUniverse:active,coveragePct:active?eligible/active*100:0,meanScore:mean(scores),p90Score:quantile(scores,.9)};});
   const finalNav=nav.at(-1)??initial;
-  return {methodology:{model:'100-point composite Setup Spotting',selection:'Point-in-time cross-sectional rank; highest eligible scores selected at each rebalance.',execution:'Signal after close; existing holdings liquidated and new holdings entered at next session open.',weighting:'Equal weight subject to maximumPositionWeight; residual capital remains in cash.',costs:{transactionCostBpsPerSide:cost,slippageBpsPerSide:slippage,chargedOnBothSides:true},rebalanceEveryBars:rebalance,topN,minimumSetupScore:minScore,maximumPositionWeight:maxWeight,pointInTimeJoin:'Fundamental, valuation, estimate revision, guidance and catalyst records are eligible only when publishedAt, availableAt and ingestedAt are all no later than the signal timestamp.',universe:'Membership is evaluated using validFrom/validTo intervals; permanent IDs preserve identity across ticker changes; delisted securities must remain in the supplied membership archive.'},
+  return {methodology:{model:'100-point composite Setup Spotting',selection:'Point-in-time cross-sectional rank; highest eligible scores selected at each rebalance.',execution:'Signal after close; existing holdings liquidated and new holdings entered at next session open.',weighting:'Equal weight subject to maximumPositionWeight; residual capital remains in cash.',costs:{transactionCostBpsPerSide:cost,slippageBpsPerSide:slippage,chargedOnBothSides:true},rebalanceEveryBars:rebalance,topN,minimumSetupScore:minScore,maximumPositionWeight:maxWeight,maximumSectorWeight:maxSectorWeight,
+      riskRewardProxy:'Upside distance to prior 60-session high (or 2 ATR when above it) divided by 1.5 ATR downside; included only as a disclosed technical proxy.',pointInTimeJoin:'Fundamental, valuation, estimate revision, guidance and catalyst records are eligible only when publishedAt, availableAt and ingestedAt are all no later than the signal timestamp.',universe:'Membership is evaluated using validFrom/validTo intervals; permanent IDs preserve identity across ticker changes; delisted securities must remain in the supplied membership archive.'},
     data:{benchmarkObservations:benchmark.length,securities:bySymbol.size,universeMembershipRecords:input.universe.length,periodStart:benchmark[start].time,periodEnd:benchmark[end].time,
       allPriceHistoriesAligned:true,allPriceHistoriesAdjusted:true,pointInTimeFundamentalCoveragePct:mean(scoreDistribution.map(x=>x.coveragePct)),coverageNote:'Coverage is the average proportion of point-in-time active universe members with eligible fundamental and valuation records at rebalance dates.'},
     performance:{initialCapital:initial,finalNAV:finalNav,totalReturnPct:(finalNav/initial-1)*100,dailyMetrics:summarizeReturns(dailyReturns),exposurePct:nav.length?mean(equityCurve.map(x=>x.invested/x.nav*100)):0,averageCashPct:mean(equityCurve.map(x=>x.cash/x.nav*100)),sectorSelectionCounts:sectorCounts},
