@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { scoreLiveSetup, type ScanBar } from '../server/quant/liveSetupScanner.ts';
+import { isUsRegularSessionOpen, scoreLiveSetup, type ScanBar } from '../server/quant/liveSetupScanner.ts';
 
 function fixture(count=220,stale=false):{bars:ScanBar[];benchmarkBars:ScanBar[]}{
   const bars:ScanBar[]=[],benchmarkBars:ScanBar[]=[];
@@ -15,6 +15,9 @@ function fixture(count=220,stale=false):{bars:ScanBar[];benchmarkBars:ScanBar[]}
   }
   return {bars,benchmarkBars};
 }
+assert.equal(isUsRegularSessionOpen('2026-12-24',new Date('2026-12-24T15:00:00.000Z')),true,'US regular session should be detected in Eastern time.');
+assert.equal(isUsRegularSessionOpen('2026-12-24',new Date('2026-12-24T22:00:00.000Z')),false,'US after-hours should not be treated as an incomplete daily candle.');
+assert.equal(isUsRegularSessionOpen('2026-12-26',new Date('2026-12-26T15:00:00.000Z')),false,'Weekends must not be treated as regular sessions.');
 const {bars,benchmarkBars}=fixture();
 const result=scoreLiveSetup({symbol:'TEST',company:'Test Company',sector:'Technology',bars,benchmarkBars,source:'Unit-test fixture',fetchedAt:new Date().toISOString(),identity:'SEC_CIK'});
 assert.ok(result.score>=0&&result.score<=100);
