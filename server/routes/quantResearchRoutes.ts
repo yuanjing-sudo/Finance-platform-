@@ -172,7 +172,7 @@ quantResearchRouter.post('/cross-sectional-rank', (req, res) => {
     bollingerZScore: z.number().finite(), drawdownFromHigh60Pct: z.number().finite(),
     trendScore: z.number().finite(), meanReversionScore: z.number().finite(),
     breakoutScore: z.number().finite(), regime: z.enum(['UPTREND','DOWNTREND','RANGE']),
-    warnings: z.array(z.string()).optional(),
+    warnings: z.array(z.string()),
   });
   const parsed = z.object({ items: z.array(diagnostic).min(5).max(500) }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid cross-sectional ranking request.', details: parsed.error.flatten() });
