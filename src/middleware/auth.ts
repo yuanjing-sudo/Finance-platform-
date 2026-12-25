@@ -35,6 +35,7 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
       uid: decoded.uid,
       email,
       displayName,
+      emailVerified: decoded.email_verified === true,
     });
     if (!user.isActive) {
       res.status(403).json({ error: 'This workspace account is inactive. Contact an administrator.' });
@@ -66,6 +67,7 @@ export async function optionalAuth(req: AuthRequest, _res: Response, next: NextF
         uid: decoded.uid,
         email,
         displayName: decoded.name ?? email.split('@')[0],
+        emailVerified: decoded.email_verified === true,
       });
       if (user.isActive) req.auth = user;
     }
