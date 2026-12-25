@@ -14,7 +14,7 @@ const makeBars=(seed:number,drift:number):any[]=>{
 const benchmarkBars=makeBars(0,.00025);
 const securities=Array.from({length:6},(_,k)=>{
  const symbol='Q'+(k+1),bars=makeBars(k+1,.00015+k*.00004);
- const provenance={publishedAt:times[0],availableAt:times[0],ingestedAt:times[0],sourceVendor:'TEST_VENDOR',sourceRecordId:symbol+'-1'};
+ const provenance={permanentId:'PERM-'+symbol,publishedAt:times[0],availableAt:times[0],ingestedAt:times[0],sourceVendor:'TEST_VENDOR',sourceRecordId:symbol+'-1'};
  return {
   symbol,bars,sectorBars:benchmarkBars.map(b=>({...b})),
   fundamentals:[{...provenance,fiscalPeriod:'FY2020-Q1',revision:1,revenueGrowthYoY:24+k,revenueAccelerationPp:4,
