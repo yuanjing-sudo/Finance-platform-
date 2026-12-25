@@ -52,6 +52,7 @@ import ApiDocsView from './components/ApiDocsView';
 import CryptoMarketsView from './components/CryptoMarketsView';
 import AuditView from './components/AuditView';
 import EmailUpdatesView from './components/EmailUpdatesView';
+import LiveResearchView from './components/LiveResearchView';
 import PitDataView from './components/PitDataView';
 import GlobalSearchModal from './components/GlobalSearchModal';
 import { authFetch, logOut, signInWithGoogle, subscribeAuth } from './lib/firebase';
@@ -67,6 +68,7 @@ interface AuthProfile {
 
 type ViewKey =
   | 'dashboard'
+  | 'research'
   | 'discover'
   | 'setups'
   | 'crypto'
@@ -84,6 +86,7 @@ type ViewKey =
 
 const NAV_ITEMS: Array<{ id: ViewKey; label: string; icon: typeof LayoutDashboard }> = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { id: 'research', label: 'Live Research', icon: Activity },
   { id: 'discover', label: 'Discover', icon: Compass },
   { id: 'setups', label: 'Setups & Early Move', icon: Target },
   { id: 'crypto', label: 'Crypto Markets', icon: Coins },
@@ -445,6 +448,7 @@ export default function App() {
               {view === 'dashboard' && overview && (
                 <DashboardView data={overview} onSelectTicker={openSecurity} onNavigate={navigateTo} />
               )}
+              {view === 'research' && <LiveResearchView onSelectTicker={openSecurity} />}
               {view === 'discover' && (
                 <DiscoverView
                   items={setupsList}
