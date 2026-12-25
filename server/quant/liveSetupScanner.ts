@@ -63,7 +63,7 @@ export function scoreLiveSetup(c:LiveScanInput):LiveSetup {
   const compression=sd(returns60)>0?sd(returns20)/sd(returns60):1;
   const dist20=pct(last.close,s20),dist50=pct(last.close,s50);
   const priorHigh=Math.max(...b.slice(-21,-1).map(x=>x.high));
-  const priorLow=Math.min(...b.slice(-20,-1).map(x=>x.low));
+  const priorLow=Math.min(...b.slice(-21,-1).map(x=>x.low));
   const breakoutProximity=pct(last.close,priorHigh);
   const drawdown20=pct(last.close,priorHigh);
   const fiveDay=pct(last.close,cl.at(-6)!);
