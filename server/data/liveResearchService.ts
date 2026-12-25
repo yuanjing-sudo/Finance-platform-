@@ -6,8 +6,10 @@ import { querySecFundamentalContexts } from './secFundamentalsIngestion.ts';
 import { scoreLiveSetup, type LiveSetup, type ScanBar } from '../quant/liveSetupScanner.ts';
 
 const CACHE_TTL_MS=4*60_000;
+const FEED_REFRESH_COOLDOWN_MS=60_000;
 let cached:LiveSetupScan|null=null;
 let cachedAt=0;
+let lastFeedRefreshAt=0;
 let inFlight:Promise<LiveSetupScan>|null=null;
 const priorScores=new Map<string,number>();
 
@@ -31,7 +33,10 @@ export async function getLiveSetupScan(force=false,refreshFeeds=true):Promise<Li
   if(inFlight)return inFlight;
   inFlight=(async()=>{
     const tickers=ALL_SECURITY_SEEDS.map(s=>s.ticker);
-    if(refreshFeeds)await syncLiveEquitiesAndIndices(tickers,invalidateQuantCache);
+    if(refreshFeeds&&Date.now()-lastFeedRefreshAt>=FEED_REFRESH_COOLDOWN_MS){
+      await syncLiveEquitiesAndIndices(tickers,invalidateQuantCache);
+      lastFeedRefreshAt=Date.now();
+    }
     const fetchedAt=getLiveTimestamp();
     const benchmark=asScanBars(SPY_BARS);
     const benchmarkLive=isBenchmarkLive()&&benchmark.length>=61;
