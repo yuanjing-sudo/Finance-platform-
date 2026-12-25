@@ -1,6 +1,6 @@
 import { ALL_SECURITY_SEEDS, invalidateQuantCache } from '../engines/quantEngine.ts';
 import { GENERATED_BARS_CACHE, SPY_BARS } from './marketData.ts';
-import { getLiveDataSourceLabel, getLiveTimestamp, isTickerLive, resolveSecurityPermanentId, syncLiveEquitiesAndIndices, getLiveStatusSummary } from './liveMarketService.ts';
+import { getLiveDataSourceLabel, getLiveTimestamp, isTickerLive, isBenchmarkLive, resolveSecurityPermanentId, syncLiveEquitiesAndIndices, getLiveStatusSummary } from './liveMarketService.ts';
 import { persistLiveResearchArchive } from './researchArchiveService.ts';
 import { scoreLiveSetup, type LiveSetup, type ScanBar } from '../quant/liveSetupScanner.ts';
 
@@ -33,11 +33,12 @@ export async function getLiveSetupScan(force=false):Promise<LiveSetupScan>{
     await syncLiveEquitiesAndIndices(tickers,invalidateQuantCache);
     const fetchedAt=getLiveTimestamp();
     const benchmark=asScanBars(SPY_BARS);
+    const benchmarkLive=isBenchmarkLive()&&benchmark.length>=61;
     const candidates:LiveSetup[]=[];
     const barsBySymbol:Record<string,ScanBar[]>={};
-    if(benchmark.length>=61)barsBySymbol.SPY=benchmark;
+    if(benchmarkLive)barsBySymbol.SPY=benchmark;
     for(const seed of ALL_SECURITY_SEEDS){
-      if(!isTickerLive(seed.ticker))continue;
+      if(!benchmarkLive||!isTickerLive(seed.ticker))continue;
       const raw=GENERATED_BARS_CACHE[seed.ticker]??[];
       if(raw.length<61)continue;
       const bars=asScanBars(raw);
@@ -69,12 +70,13 @@ export async function getLiveSetupScan(force=false):Promise<LiveSetupScan>{
     const fresh=setups.filter(s=>s.dataQuality.status==='LIVE').length;
     const qualified=setups.filter(s=>s.status!=='NOT_QUALIFIED').length;
     const scan:LiveSetupScan={
-      generatedAt:new Date().toISOString(),marketAsOf:benchmark.at(-1)?.time??'',
+      generatedAt:new Date().toISOString(),marketAsOf:benchmarkLive?(benchmark.at(-1)?.time??''):'Unavailable - live SPY benchmark not verified',
       source:getLiveDataSourceLabel(),marketRegime:regimeFromBenchmark(benchmark),
       coverage:{universe:tickers.length,live:status.liveEquitiesCount,fresh,qualified,provisionalIdentity:setups.filter(s=>s.dataQuality.identity==='PROVISIONAL_TICKER').length},
       archive:{available:archive.available,priceRowsUpserted:archive.priceRowsUpserted,signalRowsUpserted:archive.signalRowsUpserted,...(archive.reason?{reason:archive.reason}:{})},
       setups,
       warnings:[
+        ...(!benchmarkLive?['Live SPY benchmark unavailable; all candidates are suppressed rather than compared with a synthetic index.']:[]),
         'This is a live technical research screen, not a personalized buy/sell recommendation or an order instruction.',
         'Fundamentals, analyst revisions and catalysts are excluded until verified point-in-time archive coverage is available; no synthetic seed fundamentals are used.',
         'Only securities with a live, session-aligned price history are scored. Reference/simulated bars are excluded.',
