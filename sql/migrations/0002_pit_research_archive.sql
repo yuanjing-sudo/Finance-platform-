@@ -29,6 +29,8 @@ CREATE TABLE IF NOT EXISTS security_universe_membership (
   ticker TEXT NOT NULL,
   valid_from TIMESTAMPTZ NOT NULL,
   valid_to TIMESTAMPTZ NULL,
+  published_at TIMESTAMPTZ NOT NULL,
+  superseded_at TIMESTAMPTZ NULL,
   sector TEXT NOT NULL,
   exchange TEXT NOT NULL,
   security_type TEXT NOT NULL CHECK (security_type IN ('COMMON_STOCK','ADR','ETF')),
@@ -38,10 +40,11 @@ CREATE TABLE IF NOT EXISTS security_universe_membership (
   source_record_id TEXT NOT NULL,
   ingested_at TIMESTAMPTZ NOT NULL,
   CHECK (valid_to IS NULL OR valid_to > valid_from),
+  CHECK (superseded_at IS NULL OR superseded_at > GREATEST(published_at, ingested_at)),
   CHECK (delisted_at IS NULL OR final_settlement_price IS NOT NULL)
 );
 CREATE INDEX IF NOT EXISTS security_universe_asof_idx
-  ON security_universe_membership (ticker, valid_from, valid_to);
+  ON security_universe_membership (ticker, valid_from, valid_to, published_at, ingested_at, superseded_at);
 CREATE INDEX IF NOT EXISTS security_universe_permanent_idx
   ON security_universe_membership (permanent_id, valid_from);
 
