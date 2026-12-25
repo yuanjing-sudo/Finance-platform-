@@ -137,6 +137,13 @@ export function analyzeStockSelection(c:SelectionCandidate):StockSelectionResult
 export function rankStockSelectionUniverse(items:StockSelectionResult[]){
   if(items.length<5||items.length>1000||new Set(items.map(x=>x.symbol)).size!==items.length)throw new Error('Provide 5–1000 unique analyzed securities.');
   const methods:SelectionMethod[]=['MOMENTUM_TREND','MEAN_REVERSION','BREAKOUT'];
+  for(const item of items){
+    if(!item.symbol||!Number.isFinite(item.setupSpotting?.score)||!Number.isFinite(item.earlyMove?.score)||
+      item.setupSpotting.score<0||item.setupSpotting.score>100||item.earlyMove.score<0||item.earlyMove.score>100||
+      methods.some(method=>!Number.isFinite(item.methods?.[method]?.score)||item.methods[method].score<0||item.methods[method].score>100)){
+      throw new Error('Each ranked item must contain finite 0–100 setup, early-move and three method scores.');
+    }
+  }
   const rank=(key:(x:StockSelectionResult)=>number)=>items.map(x=>({symbol:x.symbol,score:key(x)})).sort((a,b)=>b.score-a.score).map((x,i)=>({...x,rank:i+1,percentile:Math.round((items.length-1-i)/(items.length-1)*1000)/10}));
   return {bySetupScore:rank(x=>x.setupSpotting.score),byEarlyMove:rank(x=>x.earlyMove.score),
     byMethod:Object.fromEntries(methods.map(m=>[m,rank(x=>x.methods[m].score)])) as Record<SelectionMethod,Array<{symbol:string;score:number;rank:number;percentile:number}>>,
