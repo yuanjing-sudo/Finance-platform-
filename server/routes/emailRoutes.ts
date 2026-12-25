@@ -21,7 +21,7 @@ export const emailRouter = Router();
 emailRouter.get('/email/preferences', requireAuth, async (req: AuthRequest, res) => {
   try {
     const enabled = await getWeeklyEmailPreference(req.auth!.userId);
-    res.json({ email: req.auth!.email, weeklyMarketUpdates: enabled });
+    res.json({ email: req.auth!.email, emailVerified: req.auth!.emailVerified, weeklyMarketUpdates: enabled });
   } catch {
     res.status(500).json({ error: 'Unable to load email preferences.' });
   }
@@ -30,6 +30,9 @@ emailRouter.get('/email/preferences', requireAuth, async (req: AuthRequest, res)
 emailRouter.put('/email/preferences', requireAuth, async (req: AuthRequest, res) => {
   const parsed = z.object({ weeklyMarketUpdates: z.boolean() }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'weeklyMarketUpdates must be a boolean.' });
+  if (parsed.data.weeklyMarketUpdates && !req.auth!.emailVerified) {
+    return res.status(403).json({ error: 'Verify your email address with your sign-in provider before subscribing.' });
+  }
   try {
     const enabled = await setWeeklyEmailPreference({
       userId: req.auth!.userId,
