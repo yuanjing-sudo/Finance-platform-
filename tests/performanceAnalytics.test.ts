@@ -13,6 +13,7 @@ assert.ok(result.annualizedVolatilityPct !== null && result.annualizedVolatility
 assert.ok(result.maxDrawdownPct !== null && result.maxDrawdownPct <= 0);
 assert.ok(result.historicalCVaRPct !== null && result.historicalCVaRPct >= result.historicalVaRPct!);
 assert.ok(result.sharpeRatio !== null);
+assert.ok(result.hacSharpeRatio !== null);
 
 const small = calculatePerformanceAnalytics(rows.slice(0, 5), { periodsPerYear: 252 });
 assert.equal(small.sharpeRatio, null);
