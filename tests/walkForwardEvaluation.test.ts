@@ -17,6 +17,7 @@ assert.equal(result.training.selectedObservations, 2);
 assert.equal(result.testing.selectedObservations, 2);
 assert.deepEqual(result.selectedTestIds, ['7', '9']);
 assert.ok((result.testing.averageNetReturnPct ?? 0) > 4.7);
+assert.equal(result.testing.sharpeEstimate, null);
 
 assert.throws(() => runWalkForwardEvaluation(rows.slice(0, 3), {
   trainSplitPct: 60, scoreThreshold: 70, transactionCostBps: 0, slippageBps: 0,
