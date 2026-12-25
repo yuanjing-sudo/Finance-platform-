@@ -61,13 +61,11 @@ async function unsubscribeFromToken(token: string | undefined): Promise<boolean>
 }
 
 emailRouter.get('/email/unsubscribe', async (req, res) => {
-  try {
-    const ok = await unsubscribeFromToken(typeof req.query.token === 'string' ? req.query.token : undefined);
-    if (!ok) return res.status(400).send('This unsubscribe link is invalid or expired.');
-    res.status(200).type('html').send('<!doctype html><html><body style="font-family:Arial,sans-serif;max-width:560px;margin:60px auto;padding:20px;color:#172033"><h1>You are unsubscribed</h1><p>Weekly Meridian market updates have been turned off for this email address.</p><p>You can re-enable them at any time in the Email Updates section of your account.</p></body></html>');
-  } catch {
-    res.status(500).send('Unable to process this unsubscribe request. Please contact the platform administrator.');
-  }
+  const token = typeof req.query.token === 'string' ? req.query.token : '';
+  if (!token || !verifyUnsubscribeToken(token)) return res.status(400).send('This unsubscribe link is invalid or expired.');
+  // GET only displays confirmation so link scanners do not silently unsubscribe users.
+  const action = `/api/email/unsubscribe?token=${encodeURIComponent(token)}`;
+  res.status(200).type('html').send(`<!doctype html><html><body style="font-family:Arial,sans-serif;max-width:560px;margin:60px auto;padding:20px;color:#172033"><h1>Unsubscribe from weekly updates?</h1><p>Confirm below to stop Meridian weekly market emails.</p><form method="POST" action="${action}"><button type="submit" style="background:#0e7490;color:white;border:0;padding:12px 18px;cursor:pointer">Confirm unsubscribe</button></form></body></html>`);
 });
 
 emailRouter.post('/email/unsubscribe', async (req, res) => {
