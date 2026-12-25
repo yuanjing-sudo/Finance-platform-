@@ -69,6 +69,7 @@ quantResearchRouter.post('/factor-model', (req, res) => {
     periodsPerYear: z.number().int().min(1).max(366),
     rollingWindow: z.number().int().min(30).max(5000).optional(),
     bootstrapSamples: z.number().int().min(100).max(5000).optional(),
+    bootstrapBlockLength: z.number().int().min(1).max(5000).optional(),
     seed: z.number().int().min(0).max(2147483647).optional(),
   });
   const parsed = schema.safeParse(req.body);
