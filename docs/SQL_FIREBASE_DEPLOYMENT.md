@@ -50,7 +50,15 @@ The scheduled job sends to active users who explicitly opted in and have a verif
 
 ### Database migration
 
-Apply `drizzle/0001_weekly_market_email.sql` with the SQL migration identity before enabling the email settings page or scheduler. This adds the verified-email flag, opt-in preferences and an idempotent delivery ledger. Existing users become verified only after their next successful Firebase sign-in refreshes the verified-email claim.
+Apply `drizzle/0001_weekly_market_email.sql` with the SQL migration identity before enabling the email settings page or scheduler. For a Cloud SQL Auth Proxy tunnel, run:
+
+```bash
+PGPASSWORD="$SQL_ADMIN_PASSWORD" psql \\
+  "host=$SQL_HOST port=$SQL_PORT dbname=$SQL_DB_NAME user=$SQL_ADMIN_USER" \\
+  -v ON_ERROR_STOP=1 -f drizzle/0001_weekly_market_email.sql
+```
+
+This adds the verified-email flag, opt-in preferences and an idempotent delivery ledger. Existing users become verified only after their next successful Firebase sign-in refreshes the verified-email claim.
 
 ### Weekly schedule
 
