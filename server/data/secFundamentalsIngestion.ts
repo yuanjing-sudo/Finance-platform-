@@ -69,7 +69,7 @@ async function ingestTicker(ticker:string,force:boolean):Promise<{inserted:numbe
   const capex=factsFor(data,CAPEX_TAGS,['USD']);
   const shares=factsFor(data,DILUTED_SHARES_TAGS,['shares']);
   const existing=await db.select().from(pitFundamentals).where(eq(pitFundamentals.permanentId,identity.permanentId));
-  const processedRows:Array<{period:string;revenueM:number;epsDiluted:number;grossMarginPct:number;operatingMarginPct:number;revisionNumber:number}> = [];
+  const processedRows:Array<{period:string;revenueM:number;epsDiluted:number;grossMarginPct:number;operatingMarginPct:number;freeCashFlowM:number;sharesDilutedM:number;revisionNumber:number}> = [];
   let inserted=0,skipped=0;
   const unique=new Map<string,FactRow>();
   for(const row of revenue){const key=[row.fact.accn,row.fact.start,row.fact.end].join('|');if(!unique.has(key))unique.set(key,row);}
@@ -86,7 +86,7 @@ async function ingestTicker(ticker:string,force:boolean):Promise<{inserted:numbe
     const grossMarginPct=grossValue/fact.val*100;
     const operatingMarginPct=operatingValue/fact.val*100;
     const freeCashFlowM=(cfoValue-capexValue)/1e6;
-    const same=priorRows.some(row=>Math.abs(row.revenueM-revenueM)<0.0001&&Math.abs(row.epsDiluted-epsValue)<0.0001&&Math.abs(row.grossMarginPct-grossMarginPct)<0.001&&Math.abs(row.operatingMarginPct-operatingMarginPct)<0.001)||processedPeriod.some(row=>Math.abs(row.revenueM-revenueM)<0.0001&&Math.abs(row.epsDiluted-epsValue)<0.0001&&Math.abs(row.grossMarginPct-grossMarginPct)<0.001&&Math.abs(row.operatingMarginPct-operatingMarginPct)<0.001);
+    const same=priorRows.some(row=>Math.abs(row.revenueM-revenueM)<0.0001&&Math.abs(row.epsDiluted-epsValue)<0.0001&&Math.abs(row.grossMarginPct-grossMarginPct)<0.001&&Math.abs(row.operatingMarginPct-operatingMarginPct)<0.001&&Math.abs(row.freeCashFlowM-freeCashFlowM)<0.0001&&Math.abs(row.sharesDilutedM-sharesValue/1e6)<0.0001)||processedPeriod.some(row=>Math.abs(row.revenueM-revenueM)<0.0001&&Math.abs(row.epsDiluted-epsValue)<0.0001&&Math.abs(row.grossMarginPct-grossMarginPct)<0.001&&Math.abs(row.operatingMarginPct-operatingMarginPct)<0.001&&Math.abs(row.freeCashFlowM-freeCashFlowM)<0.0001&&Math.abs(row.sharesDilutedM-sharesValue/1e6)<0.0001);
     if(same)continue;
     const revisionNumber=Math.max(0,...priorRows.map(row=>row.revisionNumber),...processedPeriod.map(row=>row.revisionNumber))+1;
     const publishedAt=new Date(fact.filed+'T00:00:00.000Z');
@@ -99,7 +99,7 @@ async function ingestTicker(ticker:string,force:boolean):Promise<{inserted:numbe
       sharesDilutedM:sharesValue/1e6,sourceVendor:'SEC CompanyFacts',revisionNumber,
       isRestated:priorRows.length>0||processedPeriod.length>0,restatementNote:priorRows.length||processedPeriod.length?'Later SEC filing contains revised comparative value.':null,
     }).onConflictDoNothing();
-    processedRows.push({period,revenueM,epsDiluted:epsValue,grossMarginPct,operatingMarginPct,revisionNumber});
+    processedRows.push({period,revenueM,epsDiluted:epsValue,grossMarginPct,operatingMarginPct,freeCashFlowM,sharesDilutedM:sharesValue/1e6,revisionNumber});
     inserted++;
   }
   syncCache.set(ticker,Date.now());
