@@ -34,7 +34,7 @@ export interface PITSecurityHistory {
   symbol: string; bars: SelectionBar[]; sectorBars?: SelectionBar[];
   fundamentals: PITFundamentalRecord[]; valuations: PITValuationRecord[];
   earningsRevisions: PITEarningsRevision[]; guidanceEvents: PITGuidanceEvent[];
-  catalysts: PITCatalystEvent[]; avgDollarVolume20d: number;
+  catalysts: PITCatalystEvent[];
   priceAdjustment: 'SPLIT_AND_DISTRIBUTION_ADJUSTED'|'SPLIT_ADJUSTED'|'UNADJUSTED'|'UNKNOWN';
   sourceVendor: string; sourceDatasetId: string;
 }
@@ -60,7 +60,7 @@ function assertChronological(bars:SelectionBar[],name:string,min=61){
 }
 function latestAsOf<T extends {permanentId:string;availableAt:string;publishedAt:string;ingestedAt:string;sourceVendor:string;sourceRecordId:string}>(rows:T[],asOf:string,permanentId:string):T|undefined{
   return rows.filter(x=>x.permanentId===permanentId&&time(x.availableAt)<=time(asOf)&&time(x.publishedAt)<=time(asOf)&&time(x.ingestedAt)<=time(asOf))
-    .sort((a,b)=>time(b.availableAt)-time(a.availableAt)||time(b.ingestedAt)-time(a.ingestedAt))[0];
+    .sort((a,b)=>time(b.availableAt)-time(a.availableAt)||time(b.ingestedAt)-time(a.ingestedAt)||b.sourceRecordId.localeCompare(a.sourceRecordId))[0];
 }
 function validateArchive<T extends {permanentId:string;availableAt:string;publishedAt:string;ingestedAt:string;sourceVendor:string;sourceRecordId:string}>(rows:T[],label:string){
   if(rows.length>20000)throw new Error(label+' archive exceeds 20,000 records.');
@@ -118,7 +118,7 @@ export function backtestCompositeSetupSelection(input:CompositeBacktestInput){
     assertChronological(s.bars,symbol+' price history');
     if(s.bars.length!==benchmark.length||s.bars.some((b,i)=>b.time!==benchmark[i].time))throw new Error(symbol+' bars must align exactly to benchmark timestamps.');
     if(s.sectorBars&&(s.sectorBars.length!==benchmark.length||s.sectorBars.some((b,i)=>b.time!==benchmark[i].time)))throw new Error(symbol+' sector bars must align exactly to benchmark timestamps.');
-    if(!s.sourceVendor.trim()||!s.sourceDatasetId.trim()||!finite(s.avgDollarVolume20d)||s.avgDollarVolume20d<0)throw new Error('Price history provenance or liquidity is missing for '+symbol+'.');
+    if(!s.sourceVendor.trim()||!s.sourceDatasetId.trim())throw new Error('Price history provenance is missing for '+symbol+'.');
     validateArchive(s.fundamentals,'Fundamental');validateArchive(s.valuations,'Valuation');validateArchive(s.earningsRevisions,'Estimate revision');validateArchive(s.guidanceEvents,'Guidance');validateArchive(s.catalysts,'Catalyst');
     if(s.priceAdjustment!=='SPLIT_AND_DISTRIBUTION_ADJUSTED')throw new Error(symbol+' price history must be verified split-and-distribution-adjusted for total-return research.');
     if(!(memberBySymbol.get(symbol)?.length))throw new Error('Missing point-in-time universe membership for '+symbol+'.');
@@ -155,8 +155,9 @@ export function backtestCompositeSetupSelection(input:CompositeBacktestInput){
       if(history.length<61)continue;
       const recentCatalyst=catalystAsOf(s.catalysts,date,member.permanentId);
       const regimeScore=pct(benchmark[i].close,benchmark[Math.max(0,i-50)].close)>0?65:35;
+      const avgDollarVolume20d=mean(history.slice(-20).map(b=>b.close*b.volume));
       const result=analyzeStockSelection({symbol,bars:history,benchmarkBars:benchmarkHistory,sectorBars:sector,
-        fundamentals:f.fundamentals,avgDollarVolume20d:s.avgDollarVolume20d,catalyst:recentCatalyst,
+        fundamentals:f.fundamentals,avgDollarVolume20d,catalyst:recentCatalyst,
         marketRegimeScore:regimeScore,dataQuality:{pointInTimeFundamentals:true,corporateActionAdjustedBars:true,source:s.sourceVendor,asOf:date}});
       scored.push({symbol,score:result.setupSpotting.score,confidence:result.setupSpotting.confidence,status:result.setupSpotting.researchStatus,sector:member.sector,
         provenance:{...f.provenance,catalyst:s.catalysts.filter(x=>x.permanentId===member.permanentId&&time(x.availableAt)<=time(date)&&time(x.publishedAt)<=time(date)&&time(x.ingestedAt)<=time(date)).map(x=>x.sourceVendor+':'+x.sourceRecordId).join(',')||'none',price:s.sourceVendor+':'+s.sourceDatasetId,universe:member.permanentId}});
