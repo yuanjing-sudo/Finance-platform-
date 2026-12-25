@@ -373,6 +373,7 @@ export async function syncUserAndTenant(input: {
         tenantId,
         tenantName,
         email,
+        emailVerified: input.emailVerified,
         displayName: input.displayName,
         role: assignedRole,
         isActive: true,
