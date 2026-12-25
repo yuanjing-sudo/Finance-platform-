@@ -3,6 +3,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { getLiveSetupScan } from '../data/liveResearchService.ts';
 import { queryResearchPriceArchive } from '../data/researchArchiveService.ts';
 import { syncSecCompanyFacts } from '../data/secFundamentalsIngestion.ts';
+import { LIVE_RESEARCH_UNIVERSE } from '../data/liveResearchUniverse.ts';
 import {
   fetchCryptoChart,
   fetchLiveCrypto,
@@ -12,7 +13,6 @@ import {
   syncSingleSecurityLive,
 } from '../data/liveMarketService.ts';
 import {
-  ALL_SECURITY_SEEDS,
   getSecurityByTicker,
   invalidateQuantCache,
 } from '../engines/quantEngine.ts';
