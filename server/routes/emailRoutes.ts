@@ -69,9 +69,23 @@ async function unsubscribeFromToken(token: string | undefined): Promise<boolean>
   const { db } = await import('../../src/db/index.ts');
   const { users } = await import('../../src/db/schema.ts');
   const { eq } = await import('drizzle-orm');
-  const [user] = await db.select({ tenantId: users.tenantId }).from(users).where(eq(users.id, userId)).limit(1);
+  const [user] = await db.select({ tenantId: users.tenantId, email: users.email, role: users.role }).from(users).where(eq(users.id, userId)).limit(1);
   if (!user) return true;
   await setWeeklyEmailPreference({ userId, tenantId: user.tenantId, enabled: false });
+  try {
+    await appendAuditLog({
+      tenantId: user.tenantId,
+      actorUserId: userId,
+      actorEmail: user.email,
+      actorRole: user.role,
+      action: 'EMAIL_WEEKLY_UNSUBSCRIBED',
+      resourceType: 'email_preference',
+      resourceId: userId,
+      metadata: { channel: 'weekly_market_digest', source: 'unsubscribe_link' },
+    });
+  } catch {
+    // Unsubscribe persistence is authoritative; audit failure must not block opt-out.
+  }
   return true;
 }
 
