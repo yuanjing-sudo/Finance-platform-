@@ -1,4 +1,4 @@
-import { and, desc, eq, lte } from 'drizzle-orm';
+import { and, desc, eq, inArray, lte } from 'drizzle-orm';
 import { db } from '../../src/db/index.ts';
 import { pitFundamentals } from '../../src/db/schema.ts';
 import { resolveSecurityPermanentId } from './liveMarketService.ts';
@@ -134,31 +134,48 @@ export interface SecFundamentalContext {
   grossMarginPct:number|null;operatingMarginPct:number|null;freeCashFlowMarginPct:number|null;
   source:'SEC CompanyFacts'|'Unavailable';sourceRecordId?:string;reason?:string;
 }
-export async function querySecFundamentalContext(ticker:string,asOf=new Date()):Promise<SecFundamentalContext>{
+function buildFundamentalContext(rows:Awaited<ReturnType<typeof db.select>> extends never?never:any[]):SecFundamentalContext{
   const unavailable=(reason:string):SecFundamentalContext=>({status:'NOT_AVAILABLE',revenueGrowthYoYPct:null,epsGrowthYoYPct:null,grossMarginPct:null,operatingMarginPct:null,freeCashFlowMarginPct:null,source:'Unavailable',reason});
-  if(!dbConfigured())return unavailable('PostgreSQL archive is not configured.');
-  const identity=await resolveSecurityPermanentId(ticker);
-  if(identity.identity!=='SEC_CIK')return unavailable('No SEC permanent identity is available for this ticker.');
+  const latest=rows[0];
+  if(!latest)return unavailable('No complete SEC CompanyFacts period has been archived yet.');
+  let priorPeriod:string;
+  if(latest.fiscalPeriod.startsWith('FY'))priorPeriod='FY'+(Number(latest.fiscalPeriod.slice(2))-1);
+  else {const m=latest.fiscalPeriod.match(/^(\\d{4})(Q[1-4])$/);priorPeriod=m?(Number(m[1])-1)+m[2]:'';}
+  const prior=rows.find((row:any)=>row.fiscalPeriod===priorPeriod);
+  return {
+    status:'VERIFIED_SEC',fiscalPeriod:latest.fiscalPeriod,reportDate:latest.reportDate,filingDate:latest.filingDate,
+    availableAt:latest.availableAt.toISOString(),
+    revenueGrowthYoYPct:prior&&prior.revenueM>0?(latest.revenueM/prior.revenueM-1)*100:null,
+    epsGrowthYoYPct:prior&&prior.epsDiluted>0?(latest.epsDiluted/prior.epsDiluted-1)*100:null,
+    grossMarginPct:latest.grossMarginPct,operatingMarginPct:latest.operatingMarginPct,
+    freeCashFlowMarginPct:latest.revenueM>0?latest.freeCashFlowM/latest.revenueM*100:null,
+    source:'SEC CompanyFacts',sourceRecordId:latest.sourceRecordId,
+  };
+}
+export async function querySecFundamentalContexts(tickers:string[],asOf=new Date()):Promise<Record<string,SecFundamentalContext>>{
+  const output:Record<string,SecFundamentalContext>={};
+  const unavailable=(reason:string):SecFundamentalContext=>({status:'NOT_AVAILABLE',revenueGrowthYoYPct:null,epsGrowthYoYPct:null,grossMarginPct:null,operatingMarginPct:null,freeCashFlowMarginPct:null,source:'Unavailable',reason});
+  for(const ticker of tickers)output[ticker]=unavailable('No SEC fundamental context is available.');
+  if(!dbConfigured()){for(const ticker of tickers)output[ticker]=unavailable('PostgreSQL archive is not configured.');return output;}
+  const identities=await Promise.all(tickers.map(async ticker=>({ticker,...await resolveSecurityPermanentId(ticker)})));
+  const permanentIds=[...new Set(identities.filter(x=>x.identity==='SEC_CIK').map(x=>x.permanentId))];
+  if(!permanentIds.length){for(const ticker of tickers)output[ticker]=unavailable('No SEC permanent identity is available for this ticker.');return output;}
   try{
     const rows=await db.select().from(pitFundamentals).where(and(
-      eq(pitFundamentals.permanentId,identity.permanentId),
+      inArray(pitFundamentals.permanentId,permanentIds),
       eq(pitFundamentals.sourceVendor,'SEC CompanyFacts'),
       lte(pitFundamentals.publishedAt,asOf),lte(pitFundamentals.availableAt,asOf),lte(pitFundamentals.ingestedAt,asOf),
-    )).orderBy(desc(pitFundamentals.availableAt),desc(pitFundamentals.revisionNumber)).limit(32);
-    const latest=rows[0];
-    if(!latest)return unavailable('No complete SEC CompanyFacts period has been archived yet.');
-    let priorPeriod:string;
-    if(latest.fiscalPeriod.startsWith('FY'))priorPeriod='FY'+(Number(latest.fiscalPeriod.slice(2))-1);
-    else {const m=latest.fiscalPeriod.match(/^(\d{4})(Q[1-4])$/);priorPeriod=m?(Number(m[1])-1)+m[2]:'';}
-    const prior=rows.find(row=>row.fiscalPeriod===priorPeriod);
-    return {
-      status:'VERIFIED_SEC',fiscalPeriod:latest.fiscalPeriod,reportDate:latest.reportDate,filingDate:latest.filingDate,
-      availableAt:latest.availableAt.toISOString(),
-      revenueGrowthYoYPct:prior&&prior.revenueM>0?(latest.revenueM/prior.revenueM-1)*100:null,
-      epsGrowthYoYPct:prior&&prior.epsDiluted!==0?(latest.epsDiluted/prior.epsDiluted-1)*100:null,
-      grossMarginPct:latest.grossMarginPct,operatingMarginPct:latest.operatingMarginPct,
-      freeCashFlowMarginPct:latest.revenueM>0?latest.freeCashFlowM/latest.revenueM*100:null,
-      source:'SEC CompanyFacts',sourceRecordId:latest.sourceRecordId,
-    };
-  }catch(error){return unavailable(error instanceof Error?error.message:'SEC archive query failed.');}
+    )).orderBy(desc(pitFundamentals.availableAt),desc(pitFundamentals.revisionNumber));
+    const byPermanentId=new Map<string,typeof rows>();
+    for(const row of rows)byPermanentId.set(row.permanentId,[...(byPermanentId.get(row.permanentId)??[]),row]);
+    for(const identity of identities){
+      if(identity.identity!=='SEC_CIK'){output[identity.ticker]=unavailable('No SEC permanent identity is available for this ticker.');continue;}
+      output[identity.ticker]=buildFundamentalContext(byPermanentId.get(identity.permanentId)??[]);
+    }
+  }catch(error){for(const ticker of tickers)output[ticker]=unavailable(error instanceof Error?error.message:'SEC archive query failed.');}
+  return output;
+}
+export async function querySecFundamentalContext(ticker:string,asOf=new Date()):Promise<SecFundamentalContext>{
+  const results=await querySecFundamentalContexts([ticker],asOf);
+  return results[ticker]??{status:'NOT_AVAILABLE',revenueGrowthYoYPct:null,epsGrowthYoYPct:null,grossMarginPct:null,operatingMarginPct:null,freeCashFlowMarginPct:null,source:'Unavailable',reason:'No SEC fundamental context is available.'};
 }
