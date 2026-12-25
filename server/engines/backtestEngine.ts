@@ -225,9 +225,9 @@ export function runEventDrivenBacktest(params: BacktestRequest): BacktestResult 
 
   const meanR = dailyReturns.reduce((a, b) => a + b, 0) / Math.max(1, dailyReturns.length);
   const sdR = std(dailyReturns);
-  const downSd = std(dailyReturns.filter((r) => r < 0));
+  const downsideDeviation = Math.sqrt(dailyReturns.reduce((sum, value) => sum + Math.min(0, value) ** 2, 0) / Math.max(1, dailyReturns.length));
   const sharpe = sdR > 0 ? Number(((meanR / sdR) * Math.sqrt(252)).toFixed(2)) : 0;
-  const sortino = downSd > 0 ? Number(((meanR / downSd) * Math.sqrt(252)).toFixed(2)) : 0;
+  const sortino = downsideDeviation > 0 ? Number(((meanR / downsideDeviation) * Math.sqrt(252)).toFixed(2)) : 0;
 
   const calcSharpe = (rets: number[]) => {
     const m = rets.reduce((a, b) => a + b, 0) / Math.max(1, rets.length);
