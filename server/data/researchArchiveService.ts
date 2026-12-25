@@ -91,7 +91,7 @@ export async function queryResearchPriceArchive(params: {
   const asOf=params.asOf?new Date(params.asOf):new Date();
   if(!Number.isFinite(asOf.getTime()))throw new Error('Invalid archive as-of timestamp.');
   const selected=await db.selectDistinctOn([researchPriceBars.barTime]).from(researchPriceBars)
-    .where(and(eq(researchPriceBars.permanentId,identity.permanentId),lte(researchPriceBars.barTime,asOf),lte(researchPriceBars.adjustmentAsOf,asOf),lte(researchPriceBars.ingestedAt,asOf)))
+    .where(and(eq(researchPriceBars.permanentId,identity.permanentId),eq(researchPriceBars.adjustmentBasis,'SPLIT_AND_DISTRIBUTION_ADJUSTED'),lte(researchPriceBars.barTime,asOf),lte(researchPriceBars.adjustmentAsOf,asOf),lte(researchPriceBars.ingestedAt,asOf)))
     .orderBy(desc(researchPriceBars.barTime),desc(researchPriceBars.adjustmentAsOf)).limit(limit);
   selected.sort((a,b)=>a.barTime.getTime()-b.barTime.getTime());
   return {ticker:symbol,permanentId:identity.permanentId,source:SOURCE_VENDOR,
