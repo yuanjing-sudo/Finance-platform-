@@ -54,22 +54,16 @@ Apply `drizzle/0001_weekly_market_email.sql` with the SQL migration identity bef
 
 ### Weekly schedule
 
-The default schedule is Sunday at 18:00 Japan time (Asia/Tokyo), preparing a briefing ahead of the new trading week. Create a Cloud Scheduler HTTP job after the app is deployed and all secrets are configured:
+A GitHub Actions workflow is included at `.github/workflows/weekly-market-email.yml`. It triggers every Sunday at 09:00 UTC (18:00 Asia/Tokyo) and also supports a manual `workflow_dispatch` run. Scheduled GitHub Actions workflows run only from the repository's default branch, so this schedule becomes active after the pull request is merged to `main`.
 
-```bash
-gcloud scheduler jobs create http weekly-market-digest \
-  --location=asia-northeast1 \
-  --schedule="0 18 * * 0" \
-  --time-zone="Asia/Tokyo" \
-  --uri="${APP_URL}/api/jobs/weekly-market-digest" \
-  --http-method=POST \
-  --update-headers="Content-Type=application/json,X-Cron-Secret=${CRON_SECRET}" \
-  --message-body='{}' \
-  --max-retry-attempts=3 \
-  --max-retry-duration=1h
-```
+Add these two GitHub repository Actions secrets under **Settings → Secrets and variables → Actions**:
 
-Set `APP_URL` and `CRON_SECRET` in the deployment shell from a secure secret store; do not paste actual values into source control or tickets. Restrict Cloud Scheduler administration to trusted operators because the job header contains the shared secret. The endpoint uses a constant-time secret comparison and per-user/per-week idempotency to prevent duplicate delivery when Cloud Scheduler retries.
+- `APP_URL`: public HTTPS base URL of the deployed application.
+- `CRON_SECRET`: the same random secret configured on the Cloud Run service; at least 32 characters.
+
+The workflow sends the secret in the `X-Cron-Secret` header. It does not print the secret in logs. Failed requests are retried, and the PostgreSQL user/week ledger prevents duplicate successful sends. You can test the workflow using **Actions → Weekly Market Email → Run workflow** after the application and secrets are configured.
+
+Cloud Scheduler may be used instead of GitHub Actions if you prefer a Google Cloud-managed schedule. Do not create both recurring schedules unless you intentionally want redundant triggers; the delivery ledger still protects against duplicate sends.
 
 ### Operational checks
 
