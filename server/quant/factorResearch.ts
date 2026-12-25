@@ -89,7 +89,7 @@ export function runFactorModel(input: FactorObservation[], config: FactorModelCo
   return {
     observations:rows.length,
     factors:factors.map((f,i)=>({factor:f,beta:beta[i+1],bootstrapCi95:boot.length>=samples*0.8?[percentile(boot.map(x=>x[i+1]),0.025),percentile(boot.map(x=>x[i+1]),0.975)]:null})),
-    alphaPerPeriod:beta[0],annualizedAlphaPct:(Math.pow(1+beta[0],config.periodsPerYear)-1)*100,
+    alphaPerPeriod:beta[0],annualizedAlphaPct:beta[0]*config.periodsPerYear*100,
     rSquared:sst>0?1-sse/sst:0,residualVolatilityAnnualPct:residualVol*100,
     trackingErrorAnnualPct:tracking===null?null:tracking*100,informationRatio:ir,rollingBeta,warnings
   };
