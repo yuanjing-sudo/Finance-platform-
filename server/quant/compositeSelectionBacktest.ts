@@ -174,7 +174,6 @@ export function backtestCompositeSetupSelection(input:CompositeBacktestInput){
       const navAtOpen=cash+[...holdings.values()].reduce((sum,h)=>sum+h.shares*executionPrice(h.symbol,i),0);
       const targetGross=Math.min(1,maxWeight*pending.selected.length);
       const targetWeight=pending.selected.length?targetGross/pending.selected.length:0;
-      const selectedBySymbol=new Map(pending.selected.map(x=>[x.symbol,x]));
       const targetValues=new Map<string,number>();
       for(const candidate of pending.selected){
         if(settlementAt(candidate.symbol,date)!==null||!bySymbol.get(candidate.symbol)!.bars[i]?.open)continue;
