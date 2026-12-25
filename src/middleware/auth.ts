@@ -31,11 +31,16 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
       return;
     }
     const displayName = decoded.name ?? email.split('@')[0];
-    req.auth = await syncUserAndTenant({
+    const user = await syncUserAndTenant({
       uid: decoded.uid,
       email,
       displayName,
     });
+    if (!user.isActive) {
+      res.status(403).json({ error: 'This workspace account is inactive. Contact an administrator.' });
+      return;
+    }
+    req.auth = user;
     next();
   } catch (err) {
     console.warn('Auth verification failed:', err instanceof Error ? err.message : 'Invalid token');
@@ -57,11 +62,12 @@ export async function optionalAuth(req: AuthRequest, _res: Response, next: NextF
     const decoded = await verifyBearerToken(token);
     const email = (decoded.email ?? '').toLowerCase();
     if (email) {
-      req.auth = await syncUserAndTenant({
+      const user = await syncUserAndTenant({
         uid: decoded.uid,
         email,
         displayName: decoded.name ?? email.split('@')[0],
       });
+      if (user.isActive) req.auth = user;
     }
   } catch {
     // Public endpoints gracefully degrade when optional token is invalid/stale
