@@ -9,7 +9,8 @@ import { runBlockBootstrapMonteCarlo } from '../quant/monteCarlo.ts';
 import { adjustMultipleTests, bootstrapMeanCI, evaluateRegimeStability } from '../quant/researchValidation.ts';
 import { runRollingWalkForward } from '../quant/rollingWalkForward.ts';
 import { runWalkForwardEvaluation } from '../quant/walkForwardEvaluation.ts';
-import { estimateKalmanTimeVaryingBeta, testEngleGrangerCointegration } from '../quant/timeSeriesResearch.ts';
+import { estimateKalmanTimeVaryingBeta, testEngleGrangerCointegration, analyzePairSpread } from '../quant/timeSeriesResearch.ts';
+import { runBayesianLinearRegression } from '../quant/bayesianRegression.ts';
 
 export const quantResearchRouter = Router();
 const researchLimit = createDistributedRateLimit({ namespace: 'quant-research', limit: 30, windowSeconds: 60 });
@@ -147,6 +148,29 @@ quantResearchRouter.post('/cointegration', (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: 'Invalid cointegration request.', details: parsed.error.flatten() });
   try { return res.json({ result: testEngleGrangerCointegration(parsed.data.observations, parsed.data.maxLag) }); }
   catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Cointegration test failed.' }); }
+});
+
+quantResearchRouter.post('/bayesian-regression', (req, res) => {
+  const schema = z.object({
+    observations: z.array(z.object({ time: timestamp, target: z.number().finite(), features: z.record(z.string(), z.number().finite()) })).min(30).max(5000),
+    features: z.array(z.string().min(1).max(60)).min(1).max(12),
+    priorMean: z.array(z.number().finite()).max(13).optional(),
+    priorVariance: z.number().positive().max(1e8).optional(),
+    priorAlpha: z.number().gt(1).max(1e6).optional(),
+    priorBeta: z.number().positive().max(1e8).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid Bayesian regression request.', details: parsed.error.flatten() });
+  try { return res.json({ result: runBayesianLinearRegression(parsed.data.observations, parsed.data) }); }
+  catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Bayesian regression failed.' }); }
+});
+
+quantResearchRouter.post('/pair-spread', (req, res) => {
+  const schema = z.object({ observations: z.array(pairObservation).min(40).max(5000), rollingWindow: z.number().int().min(20).max(5000).optional() });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid pair-spread request.', details: parsed.error.flatten() });
+  try { return res.json({ result: analyzePairSpread(parsed.data.observations, parsed.data.rollingWindow) }); }
+  catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Pair-spread analysis failed.' }); }
 });
 
 quantResearchRouter.post('/kalman-beta', (req, res) => {
