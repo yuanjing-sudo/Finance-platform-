@@ -11,6 +11,7 @@ import { runRollingWalkForward } from '../quant/rollingWalkForward.ts';
 import { runWalkForwardEvaluation } from '../quant/walkForwardEvaluation.ts';
 import { estimateKalmanTimeVaryingBeta, testEngleGrangerCointegration, analyzePairSpread } from '../quant/timeSeriesResearch.ts';
 import { runBayesianLinearRegression } from '../quant/bayesianRegression.ts';
+import { computeStrategyDiagnostics, rankCrossSectionalResearch } from '../quant/strategyResearch.ts';
 
 export const quantResearchRouter = Router();
 const researchLimit = createDistributedRateLimit({ namespace: 'quant-research', limit: 30, windowSeconds: 60 });
@@ -148,6 +149,35 @@ quantResearchRouter.post('/cointegration', (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: 'Invalid cointegration request.', details: parsed.error.flatten() });
   try { return res.json({ result: testEngleGrangerCointegration(parsed.data.observations, parsed.data.maxLag) }); }
   catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Cointegration test failed.' }); }
+});
+
+const strategyBar = z.object({
+  time: timestamp, open: z.number().positive(), high: z.number().positive(),
+  low: z.number().positive(), close: z.number().positive(), volume: z.number().finite().min(0),
+});
+quantResearchRouter.post('/strategy-diagnostics', (req, res) => {
+  const schema = z.object({ symbol: z.string().min(1).max(20), bars: z.array(strategyBar).min(61).max(5000) });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid strategy diagnostics request.', details: parsed.error.flatten() });
+  try { return res.json({ result: computeStrategyDiagnostics(parsed.data.symbol, parsed.data.bars) }); }
+  catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Strategy diagnostics failed.' }); }
+});
+
+quantResearchRouter.post('/cross-sectional-rank', (req, res) => {
+  const diagnostic = z.object({
+    symbol: z.string().min(1).max(20), observations: z.number().int().min(61),
+    momentum20Pct: z.number().finite(), momentum60Pct: z.number().finite(),
+    rsi14: z.number().finite(), atr14Pct: z.number().finite(),
+    realizedVol20AnnualPct: z.number().finite(), relativeVolume20: z.number().finite(),
+    bollingerZScore: z.number().finite(), drawdownFromHigh60Pct: z.number().finite(),
+    trendScore: z.number().finite(), meanReversionScore: z.number().finite(),
+    breakoutScore: z.number().finite(), regime: z.enum(['UPTREND','DOWNTREND','RANGE']),
+    warnings: z.array(z.string()).optional(),
+  });
+  const parsed = z.object({ items: z.array(diagnostic).min(5).max(500) }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid cross-sectional ranking request.', details: parsed.error.flatten() });
+  try { return res.json({ result: rankCrossSectionalResearch(parsed.data.items) }); }
+  catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Cross-sectional ranking failed.' }); }
 });
 
 quantResearchRouter.post('/bayesian-regression', (req, res) => {
