@@ -31,3 +31,53 @@ Schema management may use the optional `SQL_ADMIN_USER` and `SQL_ADMIN_PASSWORD`
 6. Confirm runtime credentials cannot perform schema DDL and that client bundles contain no SQL credentials or server-side API keys.
 
 A successful TypeScript/test/build workflow does not prove that the Firebase project or private PostgreSQL instance is configured or reachable.
+
+## Weekly market-update emails
+
+The app provides opt-in weekly market emails through Resend. The subscription is off by default, is scoped to the signed-in Firebase user, and can only be enabled for a Firebase-verified email address. Every message contains a one-click unsubscribe link and List-Unsubscribe headers. The PostgreSQL delivery ledger enforces one successful send per user per ISO week and records failed attempts for bounded retries.
+
+### Required secrets
+
+Configure these only in the Cloud Run service's Secret Manager bindings; never expose them to Vite or commit real values:
+
+- `RESEND_API_KEY`: Resend API key with permission to send from the verified domain.
+- `EMAIL_FROM`: a sender identity on a domain verified in Resend, e.g. `Meridian Research <market-updates@your-domain.com>`.
+- `EMAIL_UNSUBSCRIBE_SECRET`: independent random secret, at least 32 characters, used to sign unsubscribe links.
+- `CRON_SECRET`: independent random secret, at least 32 characters, used to authenticate the scheduled job.
+- `APP_URL`: public HTTPS base URL of this application.
+
+The scheduled job sends to active users who explicitly opted in and have a verified Firebase email. It refreshes the available equity/index snapshot, then emails a source-labelled summary of the market regime, indices, sector rotation, research watchlist, upcoming catalysts and selected news. If the feed is simulated, stale or incomplete, the email says so; the report never silently labels reference data as live. Research scores are diagnostics, not trade instructions.
+
+### Database migration
+
+Apply `drizzle/0001_weekly_market_email.sql` with the SQL migration identity before enabling the email settings page or scheduler. This adds the verified-email flag, opt-in preferences and an idempotent delivery ledger. Existing users become verified only after their next successful Firebase sign-in refreshes the verified-email claim.
+
+### Weekly schedule
+
+The default schedule is Sunday at 18:00 Japan time (Asia/Tokyo), preparing a briefing ahead of the new trading week. Create a Cloud Scheduler HTTP job after the app is deployed and all secrets are configured:
+
+```bash
+gcloud scheduler jobs create http weekly-market-digest \
+  --location=asia-northeast1 \
+  --schedule="0 18 * * 0" \
+  --time-zone="Asia/Tokyo" \
+  --uri="${APP_URL}/api/jobs/weekly-market-digest" \
+  --http-method=POST \
+  --update-headers="Content-Type=application/json,X-Cron-Secret=${CRON_SECRET}" \
+  --message-body='{}' \
+  --max-retry-attempts=3 \
+  --max-retry-duration=1h
+```
+
+Set `APP_URL` and `CRON_SECRET` in the deployment shell from a secure secret store; do not paste actual values into source control or tickets. Restrict Cloud Scheduler administration to trusted operators because the job header contains the shared secret. The endpoint uses a constant-time secret comparison and per-user/per-week idempotency to prevent duplicate delivery when Cloud Scheduler retries.
+
+### Operational checks
+
+1. Verify the sender domain and send a test email using a controlled test account.
+2. Apply the SQL migration and confirm the two email tables and `users.email_verified` column exist.
+3. Sign in with a verified Firebase account, open **Email Updates**, and explicitly opt in.
+4. Invoke the scheduler endpoint manually once with the secret header; inspect the response counts and `email_delivery_logs`.
+5. Confirm unsubscribe works from both the link and the email client's one-click unsubscribe action.
+6. Confirm Cloud Scheduler is enabled and its latest execution succeeded. CI passing alone does not send email or create a Cloud Scheduler job.
+
+The default email schedule is a deployment setting, not an in-process timer: this avoids duplicate jobs when Cloud Run scales to multiple instances.
