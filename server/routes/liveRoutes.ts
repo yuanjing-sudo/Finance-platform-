@@ -1,6 +1,8 @@
 import { Router } from 'express';
+import { timingSafeEqual } from 'node:crypto';
 import { getLiveSetupScan } from '../data/liveResearchService.ts';
 import { queryResearchPriceArchive } from '../data/researchArchiveService.ts';
+import { syncSecCompanyFacts } from '../data/secFundamentalsIngestion.ts';
 import {
   fetchCryptoChart,
   fetchLiveCrypto,
@@ -23,6 +25,27 @@ import {
 } from '../data/twelveDataService.ts';
 
 export const liveRouter = Router();
+
+function validCronSecret(req: import('express').Request): boolean {
+  const expected=process.env.CRON_SECRET??'';
+  const supplied=String(req.header('X-Cron-Secret')??req.header('Authorization')?.replace(/^Bearer\\s+/i,'')??'');
+  if(expected.length<32||supplied.length!==expected.length)return false;
+  return timingSafeEqual(Buffer.from(supplied),Buffer.from(expected));
+}
+liveRouter.post('/jobs/live-research-refresh',async(req,res)=>{
+  if(!validCronSecret(req))return res.status(401).json({error:'Unauthorized scheduler request.'});
+  try{
+    const scan=await getLiveSetupScan(true,true);
+    res.json({ok:true,generatedAt:scan.generatedAt,marketAsOf:scan.marketAsOf,marketRegime:scan.marketRegime,coverage:scan.coverage,archive:scan.archive});
+  }catch(error){res.status(502).json({error:error instanceof Error?error.message:'Scheduled live research refresh failed.'});}
+});
+liveRouter.post('/jobs/sec-fundamentals-sync',async(req,res)=>{
+  if(!validCronSecret(req))return res.status(401).json({error:'Unauthorized scheduler request.'});
+  try{
+    const result=await syncSecCompanyFacts(true);
+    res.status(result.available?200:503).json(result);
+  }catch(error){res.status(502).json({error:error instanceof Error?error.message:'Scheduled SEC fundamentals sync failed.'});}
+});
 
 liveRouter.get('/research/live-setups', async (req,res) => {
   try {
