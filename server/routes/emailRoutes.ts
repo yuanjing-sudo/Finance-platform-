@@ -115,9 +115,16 @@ emailRouter.post('/jobs/weekly-market-digest', async (req, res) => {
   const reportWeek = isoWeekKey(now);
   const warnings: string[] = [];
   try {
+    const subscribers = await listWeeklyEmailSubscribers();
+    if (subscribers.length === 0) {
+      return res.json({ ok: true, reportWeek, subscribers: 0, sent: 0, skipped: 0, failed: 0, message: 'No verified users have opted in.' });
+    }
     try {
-      await syncLiveEquitiesAndIndices(ALL_SECURITY_SEEDS.map((security) => security.ticker));
+      const syncResult = await syncLiveEquitiesAndIndices(ALL_SECURITY_SEEDS.map((security) => security.ticker));
       invalidateQuantCache();
+      if (syncResult.equitiesSynced < Math.ceil(ALL_SECURITY_SEEDS.length * 0.6)) {
+        warnings.push(`Only ${syncResult.equitiesSynced}/${ALL_SECURITY_SEEDS.length} tracked equities refreshed successfully; some values may be stale or simulated.`);
+      }
     } catch {
       warnings.push('Live market refresh failed; the report uses the most recent available snapshot.');
     }
@@ -165,7 +172,6 @@ emailRouter.post('/jobs/weekly-market-digest', async (req, res) => {
       warnings,
     };
 
-    const subscribers = await listWeeklyEmailSubscribers();
     let sent = 0, skipped = 0, failed = 0;
     for (const subscriber of subscribers) {
       const claimed = await claimWeeklyEmailDelivery({
