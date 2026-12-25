@@ -21,6 +21,7 @@ assert.equal(result.folds[0].purgedTrainingObservations, 2);
 assert.equal(result.folds[0].trainingObservations, 18);
 assert.ok(result.aggregateMeanNetReturnPct! > 3.8);
 assert.ok(result.warnings.some((warning) => warning.includes('does not retrain')));
+assert.throws(() => runRollingWalkForward(rows, { minimumTrainingObservations: 15, testWindowObservations: 5, stepObservations: 2, scoreThreshold: 70, transactionCostBps: 0, slippageBps: 0 }));
 assert.throws(() => runRollingWalkForward(rows.slice(0, 10), {
   minimumTrainingObservations: 15, testWindowObservations: 5, scoreThreshold: 70, transactionCostBps: 0, slippageBps: 0,
 }));
