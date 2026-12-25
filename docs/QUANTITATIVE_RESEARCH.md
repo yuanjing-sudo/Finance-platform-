@@ -20,9 +20,36 @@ All endpoints are mounted under `/api/research`, require a verified Firebase ID 
 | `POST /bayesian-regression` | Conjugate Bayesian linear regression with posterior coefficient uncertainty and explicit prior assumptions |
 | `POST /pair-spread` | Log-price pair spread, rolling z-scores and AR(1) half-life diagnostics |
 | `POST /strategy-diagnostics` | OHLCV-derived trend, mean-reversion, breakout, volatility and volume diagnostics |
-| `POST /cross-sectional-rank` | Cross-sectional standardized ranking of supplied strategy diagnostics |\n| `POST /stock-selection/analyze` | Independent momentum/trend, mean-reversion and breakout models, 0–100 setup spotting, and a separate early-move state detector |\n| `POST /stock-selection/rank` | Independent universe rankings by setup score, early-move score and each of the three strategy methods |
+| `POST /cross-sectional-rank` | Cross-sectional standardized ranking of supplied strategy diagnostics |
+| `POST /stock-selection/analyze` | Independent momentum/trend, mean-reversion and breakout models, 0–100 setup spotting, and a separate early-move state detector |
+| `POST /stock-selection/rank` | Independent universe rankings by setup score, early-move score and each of the three strategy methods |
+| `POST /stock-selection/validate` | Independent expanding-window walk-forward validation for each method, with training-only parameter selection, execution costs, market-regime slices and out-of-sample hit-rate intervals |
 
-## Three-method stock discovery framework\n\nThe new `server/quant/stockSelection.ts` module keeps three distinct selection methods visible rather than collapsing them into one opaque score:\n\n1. **Momentum / trend** — 20/60-session price momentum, benchmark-relative strength, SMA20/SMA50 alignment, relative volume and RSI context.\n2. **Mean reversion** — RSI and distance-to-mean dislocation, drawdown context, higher-low stabilization and explicit falling-knife penalties. Oversold conditions alone cannot create a strong reversal case.\n3. **Breakout** — distance to the prior 20-session high, volatility contraction, relative-volume expansion, trend alignment and extension penalties.\n\nThe separate **Setup Spotting Engine** scores catalyst (20), technical structure (20), fundamental improvement (20), momentum/relative strength (15), valuation (10), market/sector regime (10) and risk/reward (5), then applies explicit deductions for parabolic extension, vertical short-term moves, illiquidity, dilution, lowered guidance, broken structure and unverified data. Missing risk/reward or evidence is not silently imputed as positive.\n\nThe **Early Move Detector** separately scores volatility compression, relative volume, price/benchmark/sector strength, base structure and pivot proximity. It emits a state (base, contraction, accumulation, breakout attempt, confirmed expansion or extended), observable metrics and invalidation signals. A prior score can be supplied to calculate score change.\n\nThe universe rank endpoint returns separate ordered lists for setup score, early-move score and each method. This makes disagreements inspectable. Scores are deterministic screening heuristics, not trained probabilities, expected returns or trading instructions.\n\n## Statistical safeguards
+## Three-method stock discovery framework
+
+The new `server/quant/stockSelection.ts` module keeps three distinct selection methods visible rather than collapsing them into one opaque score:
+
+1. **Momentum / trend** — 20/60-session price momentum, benchmark-relative strength, SMA20/SMA50 alignment, relative volume and RSI context.
+2. **Mean reversion** — RSI and distance-to-mean dislocation, drawdown context, higher-low stabilization and explicit falling-knife penalties. Oversold conditions alone cannot create a strong reversal case.
+3. **Breakout** — distance to the prior 20-session high, volatility contraction, relative-volume expansion, trend alignment and extension penalties.
+
+The separate **Setup Spotting Engine** scores catalyst (20), technical structure (20), fundamental improvement (20), momentum/relative strength (15), valuation (10), market/sector regime (10) and risk/reward (5), then applies explicit deductions for parabolic extension, vertical short-term moves, illiquidity, dilution, lowered guidance, broken structure and unverified data. Missing risk/reward or evidence is not silently imputed as positive.
+
+The **Early Move Detector** separately scores volatility compression, relative volume, price/benchmark/sector strength, base structure and pivot proximity. It emits a state (base, contraction, accumulation, breakout attempt, confirmed expansion or extended), observable metrics and invalidation signals. A prior score can be supplied to calculate score change.
+
+The universe rank endpoint returns separate ordered lists for setup score, early-move score and each method. This makes disagreements inspectable. Scores are deterministic screening heuristics, not trained probabilities, expected returns or trading instructions.
+
+## Out-of-sample validation of the three selection methods
+
+`server/quant/stockSelectionValidation.ts` evaluates momentum/trend, mean-reversion and breakout independently. For each expanding-window fold and each method, it selects a score threshold and holding period from a bounded grid using only the training segment. It then freezes those parameters for the next untouched test segment. Training labels are separated from the test period by a purge gap at least as long as the maximum candidate holding period plus the next-session execution delay.
+
+Signals are calculated after a session close, entered at the next session open, and exited at the close after the selected holding horizon. Each side of a trade is charged configurable transaction-cost and slippage basis points. Positions are non-overlapping within each method and fold; trades are not carried across fold boundaries. Benchmark-only regimes are derived using trailing 50-session trend, 20-session return and a 30% annualized realized-volatility overlay.
+
+For each method the report contains fold-level selected parameters and training diagnostics, aggregated out-of-sample trade count, net hit rate with a 95% Wilson interval, average/median net return, expectancy, profit factor, maximum drawdown, an approximate trade-level Sharpe diagnostic, circular-block bootstrap expectancy interval, and performance slices across six market regimes. Parameter stability across folds is also reported. The endpoint rejects misaligned security and benchmark timestamps.
+
+This first validation stage deliberately tests the three technical signal families only. The 100-point setup score's fundamental and catalyst components are not backtested because the request schema does not yet include historical point-in-time fundamental snapshots, dated catalyst archives, delisted securities and publication/availability timestamps. Those inputs must be assembled before claiming a full composite-model backtest. Similarly, this module accepts one security and benchmark at a time; portfolio-level capital allocation, cross-sectional capacity and concurrent multi-security exposure are not simulated.
+
+## Statistical safeguards
 
 - Inputs are schema-validated and bounded before computation; timestamps must be valid and ordered where the estimator requires chronology.
 - Periodic NAV returns are kept distinct from irregular trade-level outcomes. The walk-forward trade evaluator deliberately does not manufacture an annualized Sharpe from irregular observations.
