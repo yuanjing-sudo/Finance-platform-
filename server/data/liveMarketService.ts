@@ -110,8 +110,8 @@ interface YahooChartResult {
       low?: Array<number | null>;
       close?: Array<number | null>;
       volume?: Array<number | null>;
-      adjclose?: Array<number | null>;
     }>;
+    adjclose?: Array<{ adjclose?: Array<number | null> }>;
   };
 }
 
