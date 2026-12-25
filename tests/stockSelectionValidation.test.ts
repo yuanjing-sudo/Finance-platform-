@@ -14,7 +14,7 @@ const bars=makeHistory(720,1,.00035,.009);
 const benchmarkBars=makeHistory(720,8,.0002,.0045);
 const result=validateStockSelectionMethods({
  symbol:'TEST',bars,benchmarkBars,initialTrainingBars:220,testBars:60,stepBars:60,
- minimumTrainingTrades:2,transactionCostBpsPerSide:6,slippageBpsPerSide:8,
+ minimumTrainingTrades:3,transactionCostBpsPerSide:6,slippageBpsPerSide:8,
  bootstrapIterations:200,seed:12345,
 });
 assert.equal(result.methodology.type,'EXPANDING_WINDOW_WALK_FORWARD');
