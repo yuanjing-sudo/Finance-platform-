@@ -46,8 +46,8 @@ export async function persistLiveResearchArchive(input: {
         sourceRecordId: symbol + ':' + bar.time + ':' + adjustmentAsOf.toISOString(),
         ingestedAt: new Date(),
       }));
-      await db.insert(researchPriceBars).values(values).onConflictDoNothing();
-      priceRowsUpserted += values.length;
+      const inserted = await db.insert(researchPriceBars).values(values).onConflictDoNothing().returning({id:researchPriceBars.id});
+      priceRowsUpserted += inserted.length;
     }
     for (const setup of input.setups) {
       const identity = await resolveSecurityPermanentId(setup.symbol);
