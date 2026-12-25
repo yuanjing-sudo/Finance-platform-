@@ -1,4 +1,4 @@
-import type { PortfolioAnalytics, PortfolioPosition, TradeJournalEntry } from '../../src/types/terminal.ts';
+import type { PortfolioAnalytics, PortfolioPosition, TradeJournalEntry, SecurityProfile } from '../../src/types/terminal.ts';
 import { getSecurityByTicker } from './quantEngine.ts';
 
 function dailyReturns(closes: number[]): number[] {
@@ -248,10 +248,10 @@ export function computePortfolioAnalytics(
 
   const weighted = built.map((p) => {
     const security = getSecurityByTicker(p.ticker);
-    return { position: p, security, weight: equityValue > 0 ? p.marketValue / equityValue : 0 };
-  }).filter((x) => x.security);
-  const weightedMean = (selector: (security: NonNullable<typeof weighted[number]['security']>) => number) =>
-    weighted.reduce((sum, item) => sum + selector(item.security!) * item.weight, 0);
+    return security ? { position: p, security, weight: equityValue > 0 ? p.marketValue / equityValue : 0 } : null;
+  }).filter((item): item is { position: PortfolioPosition; security: SecurityProfile; weight: number } => item !== null);
+  const weightedMean = (selector: (security: SecurityProfile) => number) =>
+    weighted.reduce((sum, item) => sum + selector(item.security) * item.weight, 0);
   const clampScore = (value: number) => Math.max(0, Math.min(100, value));
   const aiExposurePct = weighted.reduce((sum, item) =>
     sum + (/(AI|Compute|Data Center|Semiconductor|Networking|Power Infrastructure)/i.test([item.security!.sector, ...item.security!.themeTags].join(' ')) ? item.position.weightPct : 0), 0);
