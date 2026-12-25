@@ -329,7 +329,6 @@ const archiveHistory = z.object({
   earningsRevisions: archiveRevision.array().max(20000),
   guidanceEvents: archiveGuidance.array().max(5000),
   catalysts: archiveCatalyst.array().max(10000),
-  avgDollarVolume20d: z.number().finite().nonnegative(),
   priceAdjustment: z.enum(['SPLIT_AND_DISTRIBUTION_ADJUSTED','SPLIT_ADJUSTED','UNADJUSTED','UNKNOWN']),
   sourceVendor: z.string().min(1).max(120), sourceDatasetId: z.string().min(1).max(240),
 });
