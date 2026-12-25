@@ -21,7 +21,7 @@ export const emailRouter = Router();
 emailRouter.get('/email/preferences', requireAuth, async (req: AuthRequest, res) => {
   try {
     const enabled = await getWeeklyEmailPreference(req.auth!.userId);
-    res.json({ email: req.auth!.email, emailVerified: req.auth!.emailVerified, weeklyMarketUpdates: enabled });
+    res.json({ email: req.auth!.email, emailVerified: req.auth!.emailVerified, weeklyMarketUpdates: enabled && req.auth!.emailVerified });
   } catch {
     res.status(500).json({ error: 'Unable to load email preferences.' });
   }
