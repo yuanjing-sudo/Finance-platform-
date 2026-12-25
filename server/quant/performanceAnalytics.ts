@@ -9,6 +9,7 @@ export interface PerformanceAnalyticsConfig {
   annualRiskFreeRate?: number;
   varConfidence?: number;
   minimumObservations?: number;
+  hacLag?: number;
 }
 
 export interface PerformanceAnalytics {
@@ -19,6 +20,7 @@ export interface PerformanceAnalytics {
   annualizedReturnPct: number | null;
   annualizedVolatilityPct: number | null;
   sharpeRatio: number | null;
+  hacSharpeRatio: number | null;
   sortinoRatio: number | null;
   maxDrawdownPct: number | null;
   calmarRatio: number | null;
@@ -39,6 +41,20 @@ const sampleStd = (values: number[]) => {
   const avg = mean(values);
   return Math.sqrt(values.reduce((sum, value) => sum + (value - avg) ** 2, 0) / (values.length - 1));
 };
+
+function neweyWestLongRunVariance(values: number[], lag: number): number {
+  const centered = values.map((value) => value - mean(values));
+  const n = centered.length;
+  let variance = centered.reduce((sum, value) => sum + value * value, 0) / n;
+  for (let offset = 1; offset <= lag; offset += 1) {
+    let covariance = 0;
+    for (let i = offset; i < n; i += 1) covariance += centered[i] * centered[i - offset];
+    covariance /= n;
+    const bartlettWeight = 1 - offset / (lag + 1);
+    variance += 2 * bartlettWeight * covariance;
+  }
+  return Math.max(0, variance);
+}
 
 function quantile(sorted: number[], probability: number): number {
   if (sorted.length === 0) throw new Error('Cannot calculate quantile of empty sample');
@@ -61,11 +77,13 @@ export function calculatePerformanceAnalytics(
   const periodsPerYear = config.periodsPerYear;
   const minimum = config.minimumObservations ?? 30;
   const confidence = config.varConfidence ?? 0.95;
+  const requestedHacLag = config.hacLag;
   if (!Number.isInteger(periodsPerYear) || periodsPerYear < 1 || periodsPerYear > 366) {
     throw new Error('periodsPerYear must be an integer between 1 and 366');
   }
   if (!Number.isInteger(minimum) || minimum < 2) throw new Error('minimumObservations must be at least 2');
   if (!(confidence > 0.5 && confidence < 1)) throw new Error('varConfidence must be between 0.5 and 1');
+  if (requestedHacLag !== undefined && (!Number.isInteger(requestedHacLag) || requestedHacLag < 0 || requestedHacLag > 50)) throw new Error('hacLag must be an integer between 0 and 50');
 
   const rows = input.map((row) => {
     const time = Date.parse(row.time);
@@ -84,7 +102,7 @@ export function calculatePerformanceAnalytics(
   if (rows.length === 0) {
     return {
       observations: 0, start: null, end: null, totalReturnPct: null, annualizedReturnPct: null,
-      annualizedVolatilityPct: null, sharpeRatio: null, sortinoRatio: null, maxDrawdownPct: null,
+      annualizedVolatilityPct: null, sharpeRatio: null, hacSharpeRatio: null, sortinoRatio: null, maxDrawdownPct: null,
       calmarRatio: null, historicalVaRPct: null, historicalCVaRPct: null, bestPeriodPct: null,
       worstPeriodPct: null, positivePeriodPct: null, skewness: null, excessKurtosis: null,
       confidence: 'INSUFFICIENT_SAMPLE', warnings: ['No return observations supplied.'],
@@ -99,6 +117,8 @@ export function calculatePerformanceAnalytics(
   const avgExcess = mean(excess);
   const volatility = sampleStd(values);
   const excessVolatility = sampleStd(excess);
+  const hacLag = requestedHacLag ?? Math.min(values.length - 1, Math.floor(4 * Math.pow(values.length / 100, 2 / 9)));
+  const hacVariance = neweyWestLongRunVariance(excess, hacLag);
   const downside = Math.sqrt(mean(excess.map((value) => Math.min(0, value) ** 2)));
   let equity = 1;
   let peak = 1;
@@ -138,6 +158,7 @@ export function calculatePerformanceAnalytics(
     annualizedReturnPct: annualized === null ? null : annualized * 100,
     annualizedVolatilityPct: annualVol === null ? null : annualVol * 100,
     sharpeRatio: enough && excessVolatility && excessVolatility > 0 ? avgExcess / excessVolatility * Math.sqrt(periodsPerYear) : null,
+    hacSharpeRatio: enough && hacVariance > 0 ? avgExcess / Math.sqrt(hacVariance) * Math.sqrt(periodsPerYear) : null,
     sortinoRatio: enough && downside > 0 ? avgExcess / downside * Math.sqrt(periodsPerYear) : null,
     maxDrawdownPct: maxDdPct,
     calmarRatio: enough && maxDrawdown < 0 && annualized !== null ? annualized / Math.abs(maxDrawdown) : null,
