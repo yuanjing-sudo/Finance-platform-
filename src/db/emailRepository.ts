@@ -45,7 +45,7 @@ export async function listWeeklyEmailSubscribers(): Promise<WeeklyEmailSubscribe
     displayName: users.displayName,
   }).from(emailPreferences)
     .innerJoin(users, eq(emailPreferences.userId, users.id))
-    .where(and(eq(emailPreferences.weeklyMarketUpdates, true), eq(users.isActive, true)));
+    .where(and(eq(emailPreferences.weeklyMarketUpdates, true), eq(users.isActive, true), eq(users.emailVerified, true)));
   return rows.filter((row) => row.email.includes('@'));
 }
 
