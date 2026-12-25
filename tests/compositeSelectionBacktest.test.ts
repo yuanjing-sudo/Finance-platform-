@@ -59,5 +59,5 @@ versionedUniverse.push({...universe[1],publishedAt:times[310],ingestedAt:times[3
 const noLookahead=backtestCompositeSetupSelection({benchmarkBars,securities:[futureOnly,...securities.slice(1)],universe:versionedUniverse,topN:3,startIndex:180,endIndex:220});
 assert.ok(!noLookahead.scoreHistory.some((x:any)=>x.symbol===futureOnly.symbol));
 assert.ok(noLookahead.scoreHistory.filter((x:any)=>x.symbol==='Q2').every((x:any)=>x.featureProvenance.universe==='PERM-Q2:TEST_VENDOR:UNIVERSE-Q2'));
-assert.throws(()=>backtestCompositeSetupSelection({...{benchmarkBars,securities,universe},universe:[...universe,{...universe[0],id:undefined,validFrom:times[100]}],startIndex:180,endIndex:300}));
+assert.throws(()=>backtestCompositeSetupSelection({...{benchmarkBars,securities,universe},universe:[...universe,{...universe[0],validFrom:times[100]}],startIndex:180,endIndex:300}));
 console.log('✓ Point-in-time composite scoring, survivorship-aware membership, top-N portfolio simulation, costs and no-look-ahead checks passed.');
