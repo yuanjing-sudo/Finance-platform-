@@ -106,7 +106,7 @@ export function backtestCompositeSetupSelection(input:CompositeBacktestInput){
   const cost=input.transactionCostBpsPerSide??5,slippage=input.slippageBpsPerSide??5,maxWeight=input.maximumPositionWeight??0.15,maxSectorWeight=input.maximumSectorWeight??0.35,minScore=input.minimumSetupScore??55;
   const start=input.startIndex??180,end=input.endIndex??benchmark.length-1;
   if(!finite(initial)||initial<=0||!Number.isInteger(topN)||topN<1||topN>50||!Number.isInteger(rebalance)||rebalance<5||rebalance>126||
-    ![cost,slippage].every(x=>finite(x)&&x>=0&&x<=200)||!finite(maxWeight)||maxWeight<=0||maxWeight>1||!finite(maxSectorWeight)||maxSectorWeight<=0||maxSectorWeight>1||!finite(minScore)||minScore<0||minScore>100||
+    ![cost,slippage].every(x=>finite(x)&&x>=0&&x<=200)||!finite(maxWeight)||maxWeight<=0||maxWeight>1||!finite(maxSectorWeight)||maxSectorWeight<maxWeight||maxSectorWeight>1||!finite(minScore)||minScore<0||minScore>100||
     !Number.isInteger(start)||!Number.isInteger(end)||start<60||end>=benchmark.length||end-start<60)throw new Error('Invalid composite backtest configuration.');
   if(input.securities.length<5||input.securities.length>1000)throw new Error('Provide 5–1,000 security histories.');
   const bySymbol=new Map(input.securities.map(s=>[s.symbol.toUpperCase(),s]));
