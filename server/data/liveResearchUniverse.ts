@@ -74,11 +74,12 @@ const EXTENDED_LIVE_UNIVERSE:LiveResearchSecurity[]=[
   {ticker:'MA',company:'Mastercard',sector:'Financials'},
   {ticker:'PYPL',company:'PayPal',sector:'Financials'},
   {ticker:'SOFI',company:'SoFi Technologies',sector:'Financials'},
+  {ticker:'HIMS',company:'Hims & Hers Health',sector:'Health Care'},
   {ticker:'REGN',company:'Regeneron Pharmaceuticals',sector:'Health Care'},
   {ticker:'AMGN',company:'Amgen',sector:'Health Care'},
   {ticker:'GILD',company:'Gilead Sciences',sector:'Health Care'},
 ];
 const byTicker=new Map<string,LiveResearchSecurity>();
-for(const s of ALL_SECURITY_SEEDS)byTicker.set(s.ticker,{ticker:s.ticker,company:s.company,sector:s.sector});
+for(const s of ALL_SECURITY_SEEDS)if(s.ticker!=='MACRO')byTicker.set(s.ticker,{ticker:s.ticker,company:s.company,sector:s.sector});
 for(const s of EXTENDED_LIVE_UNIVERSE)if(!byTicker.has(s.ticker))byTicker.set(s.ticker,s);
 export const LIVE_RESEARCH_UNIVERSE:LiveResearchSecurity[]=[...byTicker.values()];
