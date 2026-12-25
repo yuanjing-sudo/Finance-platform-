@@ -56,7 +56,7 @@ assert.throws(()=>backtestCompositeSetupSelection({...{benchmarkBars,securities,
 const futureOnly={...securities[0],fundamentals:securities[0].fundamentals.map(f=>({...f,availableAt:times[310],publishedAt:times[310],ingestedAt:times[311]}))};
 const versionedUniverse=universe.map(m=>m.symbol==='Q2'?{...m,supersededAt:times[310]}:m);
 versionedUniverse.push({...universe[1],publishedAt:times[310],ingestedAt:times[311],supersededAt:null,sourceRecordId:'UNIVERSE-Q2-FUTURE'});
-const noLookahead=backtestCompositeSetupSelection({benchmarkBars,securities:[futureOnly,...securities.slice(1)],universe:versionedUniverse,topN:3,startIndex:180,endIndex:220});
+const noLookahead=backtestCompositeSetupSelection({benchmarkBars,securities:[futureOnly,...securities.slice(1)],universe:versionedUniverse,topN:3,startIndex:180,endIndex:240});
 assert.ok(!noLookahead.scoreHistory.some((x:any)=>x.symbol===futureOnly.symbol));
 assert.ok(noLookahead.scoreHistory.filter((x:any)=>x.symbol==='Q2').every((x:any)=>x.featureProvenance.universe==='PERM-Q2:TEST_VENDOR:UNIVERSE-Q2'));
 assert.throws(()=>backtestCompositeSetupSelection({...{benchmarkBars,securities,universe},universe:[...universe,{...universe[0],validFrom:times[100]}],startIndex:180,endIndex:300}));
