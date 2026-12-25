@@ -129,6 +129,7 @@ export function backtestCompositeSetupSelection(input:CompositeBacktestInput){
   let cash=initial;const holdings=new Map<string,Holding>();const nav:number[]=[],dailyReturns:number[]=[],rebalanceLog:any[]=[],equityCurve:Array<{time:string;nav:number;cash:number;invested:number}>=[];
   const allScoreRows:Array<{time:string;symbol:string;score:number;confidence:number;rank:number;researchStatus:string;featureProvenance:Record<string,string>}>=[];
   let previousNav=initial;
+  const coverageRows:Array<{date:string;eligible:number;active:number}> = [];
   let pending:{signalDate:string;selected:Array<{symbol:string;score:number;confidence:number;status:string;sector:string;provenance:Record<string,string>}>;eligible:number}|null=null;
   const settlementAt=(symbol:string,date:string)=>{
     const m=(memberBySymbol.get(symbol)??[]).find(x=>x.delistedAt&&time(x.delistedAt)<=time(date)&&x.finalSettlementPrice!==null);
@@ -161,6 +162,8 @@ export function backtestCompositeSetupSelection(input:CompositeBacktestInput){
         provenance:{...f.provenance,catalyst:s.catalysts.filter(x=>x.permanentId===member.permanentId&&time(x.availableAt)<=time(date)&&time(x.publishedAt)<=time(date)&&time(x.ingestedAt)<=time(date)).map(x=>x.sourceVendor+':'+x.sourceRecordId).join(',')||'none',price:s.sourceVendor+':'+s.sourceDatasetId,universe:member.permanentId}});
     }
     scored.sort((a,b)=>b.score-a.score||a.symbol.localeCompare(b.symbol));
+    const activeCount=input.universe.filter(m=>time(m.validFrom)<=time(date)&&(!m.validTo||time(date)<time(m.validTo))).length;
+    coverageRows.push({date,eligible:scored.length,active:activeCount});
     for(let r=0;r<scored.length;r++)allScoreRows.push({time:date,symbol:scored[r].symbol,score:scored[r].score,confidence:scored[r].confidence,rank:r+1,researchStatus:scored[r].status,featureProvenance:scored[r].provenance});
     return {eligible:scored.length,selected:scored.filter(x=>x.score>=minScore).slice(0,topN)};
   };
@@ -169,19 +172,41 @@ export function backtestCompositeSetupSelection(input:CompositeBacktestInput){
     // Execute yesterday's close signal at today's open before marking today's NAV.
     if(pending){
       const navAtOpen=cash+[...holdings.values()].reduce((sum,h)=>sum+h.shares*executionPrice(h.symbol,i),0);
-      for(const [symbol,h] of holdings){const px=executionPrice(symbol,i);if(px>0)cash+=h.shares*px*(1-friction);holdings.delete(symbol);}
       const targetGross=Math.min(1,maxWeight*pending.selected.length);
-      const budget=Math.min(cash,navAtOpen*targetGross*(1-friction));
+      const targetWeight=pending.selected.length?targetGross/pending.selected.length:0;
+      const selectedBySymbol=new Map(pending.selected.map(x=>[x.symbol,x]));
+      const targetValues=new Map<string,number>();
       for(const candidate of pending.selected){
-        const px=bySymbol.get(candidate.symbol)!.bars[i]?.open;
-        if(!px||!finite(px)||px<=0||settlementAt(candidate.symbol,date)!==null)continue;
-        const allocation=pending.selected.length?budget/pending.selected.length:0;
-        const shares=allocation/(px*(1+friction)),spent=shares*px*(1+friction);
-        if(spent>cash)continue;cash-=spent;holdings.set(candidate.symbol,{symbol:candidate.symbol,shares,lastMark:px});
+        if(settlementAt(candidate.symbol,date)!==null||!bySymbol.get(candidate.symbol)!.bars[i]?.open)continue;
+        targetValues.set(candidate.symbol,navAtOpen*targetWeight*(1-friction));
+      }
+      let tradedNotional=0;
+      // Sell reductions and exits first so their net proceeds fund additions.
+      for(const [symbol,h] of [...holdings]){
+        const px=executionPrice(symbol,i);if(px<=0)continue;
+        const targetValue=targetValues.get(symbol)??0,currentValue=h.shares*px;
+        if(targetValue<currentValue){
+          const sharesToSell=(currentValue-targetValue)/px;
+          cash+=sharesToSell*px*(1-friction);tradedNotional+=sharesToSell*px;
+          const remaining=h.shares-sharesToSell;
+          if(remaining*px<1e-8)holdings.delete(symbol);
+          else holdings.set(symbol,{...h,shares:remaining,lastMark:px});
+        }
+      }
+      // Additions and top-ups are executed only at the next session open.
+      for(const [symbol,targetValue] of targetValues){
+        const px=bySymbol.get(symbol)!.bars[i]!.open;
+        const existing=holdings.get(symbol),currentShares=existing?.shares??0;
+        const targetShares=targetValue/px,sharesToBuy=Math.max(0,targetShares-currentShares);
+        const required=sharesToBuy*px*(1+friction);
+        if(required<=cash&&sharesToBuy>0){
+          cash-=required;tradedNotional+=sharesToBuy*px;
+          holdings.set(symbol,{symbol,shares:currentShares+sharesToBuy,lastMark:px});
+        }
       }
       rebalanceLog.push({signalDate:pending.signalDate,executionDate:date,eligibleSecurities:pending.eligible,
         selected:pending.selected.map(x=>({symbol:x.symbol,score:x.score,confidence:x.confidence,sector:x.sector,featureProvenance:x.provenance})),
-        grossExposureTargetPct:targetGross*100,navBeforeExecution:navAtOpen});
+        grossExposureTargetPct:targetGross*100,navBeforeExecution:navAtOpen,tradedNotional,turnoverPct:navAtOpen>0?tradedNotional/navAtOpen*100:0});
       pending=null;
     }
     let invested=0;
@@ -196,7 +221,7 @@ export function backtestCompositeSetupSelection(input:CompositeBacktestInput){
   }
   const sectorCounts:Record<string,number>={};for(const r of rebalanceLog)for(const p of r.selected)sectorCounts[p.sector]=(sectorCounts[p.sector]??0)+1;
   const scoresByDate=new Map<string,number[]>();for(const row of allScoreRows){const arr=scoresByDate.get(row.time)??[];arr.push(row.score);scoresByDate.set(row.time,arr);}
-  const scoreDistribution=[...scoresByDate.entries()].map(([date,scores])=>{const active=input.universe.filter(m=>time(m.validFrom)<=time(date)&&(!m.validTo||time(date)<time(m.validTo))).length;return{date,eligible:scores.length,activeUniverse:active,coveragePct:active?scores.length/active*100:0,meanScore:mean(scores),p90Score:quantile(scores,.9)};});
+  const scoreDistribution=coverageRows.map(({date,eligible,active})=>{const scores=scoresByDate.get(date)??[];return{date,eligible,activeUniverse:active,coveragePct:active?eligible/active*100:0,meanScore:mean(scores),p90Score:quantile(scores,.9)};});
   const finalNav=nav.at(-1)??initial;
   return {methodology:{model:'100-point composite Setup Spotting',selection:'Point-in-time cross-sectional rank; highest eligible scores selected at each rebalance.',execution:'Signal after close; existing holdings liquidated and new holdings entered at next session open.',weighting:'Equal weight subject to maximumPositionWeight; residual capital remains in cash.',costs:{transactionCostBpsPerSide:cost,slippageBpsPerSide:slippage,chargedOnBothSides:true},rebalanceEveryBars:rebalance,topN,minimumSetupScore:minScore,maximumPositionWeight:maxWeight,pointInTimeJoin:'Fundamental, valuation, estimate revision, guidance and catalyst records are eligible only when publishedAt, availableAt and ingestedAt are all no later than the signal timestamp.',universe:'Membership is evaluated using validFrom/validTo intervals; permanent IDs preserve identity across ticker changes; delisted securities must remain in the supplied membership archive.'},
     data:{benchmarkObservations:benchmark.length,securities:bySymbol.size,universeMembershipRecords:input.universe.length,periodStart:benchmark[start].time,periodEnd:benchmark[end].time,
