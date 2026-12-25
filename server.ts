@@ -38,6 +38,7 @@ import {
 import { analyticsRouter } from './server/routes/analyticsRoutes.ts';
 import { enterpriseRouter } from './server/routes/enterpriseRoutes.ts';
 import { liveRouter } from './server/routes/liveRoutes.ts';
+import { quantResearchRouter } from './server/routes/quantResearchRoutes.ts';
 import { getPublicReferencePortfolio } from './server/store.ts';
 import { createDistributedRateLimit } from './src/db/rateLimiter.ts';
 import {
@@ -92,6 +93,7 @@ function getErrStatusAndMessage(err: unknown): { status: number; message: string
 app.use('/api', analyticsRouter);
 app.use('/api', enterpriseRouter);
 app.use('/api', liveRouter);
+app.use('/api/research', quantResearchRouter);
 
 // ---------- Market Overview & Regime ----------
 app.get('/api/market/overview', optionalAuth, async (req: AuthRequest, res) => {
