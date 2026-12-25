@@ -2,6 +2,7 @@ import { ALL_SECURITY_SEEDS, invalidateQuantCache } from '../engines/quantEngine
 import { GENERATED_BARS_CACHE, SPY_BARS } from './marketData.ts';
 import { getLiveDataSourceLabel, getLiveTimestamp, isTickerLive, isBenchmarkLive, resolveSecurityPermanentId, syncLiveEquitiesAndIndices, getLiveStatusSummary } from './liveMarketService.ts';
 import { persistLiveResearchArchive } from './researchArchiveService.ts';
+import { querySecFundamentalContext } from './secFundamentalsIngestion.ts';
 import { scoreLiveSetup, type LiveSetup, type ScanBar } from '../quant/liveSetupScanner.ts';
 
 const CACHE_TTL_MS=4*60_000;
@@ -12,7 +13,7 @@ const priorScores=new Map<string,number>();
 
 export interface LiveSetupScan {
   generatedAt:string;marketAsOf:string;source:string;marketRegime:'BULL'|'BEAR'|'SIDEWAYS'|'UNAVAILABLE';
-  coverage:{universe:number;live:number;fresh:number;qualified:number;provisionalIdentity:number};
+  coverage:{universe:number;live:number;fresh:number;qualified:number;provisionalIdentity:number;fundamentalsVerified:number};
   archive:{available:boolean;priceRowsUpserted:number;signalRowsUpserted:number;reason?:string};
   setups:LiveSetup[];
   warnings:string[];
@@ -56,6 +57,7 @@ export async function getLiveSetupScan(force=false,refreshFeeds=true):Promise<Li
         // Exclude symbols whose history is incomplete, stale, or not aligned to the benchmark session.
       }
     }
+    await Promise.all(candidates.map(async setup=>{setup.fundamentals=await querySecFundamentalContext(setup.symbol,new Date());}));
     const archive=await persistLiveResearchArchive({barsBySymbol,setups:candidates,fetchedAt});
     for(const setup of candidates){
       const previous=archive.previousScores[setup.symbol]??priorScores.get(setup.symbol);
@@ -72,13 +74,13 @@ export async function getLiveSetupScan(force=false,refreshFeeds=true):Promise<Li
     const scan:LiveSetupScan={
       generatedAt:new Date().toISOString(),marketAsOf:benchmarkLive?(benchmark.at(-1)?.time??''):'Unavailable - live SPY benchmark not verified',
       source:getLiveDataSourceLabel(),marketRegime:regimeFromBenchmark(benchmark),
-      coverage:{universe:tickers.length,live:status.liveEquitiesCount,fresh,qualified,provisionalIdentity:setups.filter(s=>s.dataQuality.identity==='PROVISIONAL_TICKER').length},
+      coverage:{universe:tickers.length,live:status.liveEquitiesCount,fresh,qualified,provisionalIdentity:setups.filter(s=>s.dataQuality.identity==='PROVISIONAL_TICKER').length,fundamentalsVerified:setups.filter(s=>s.fundamentals?.status==='VERIFIED_SEC').length},
       archive:{available:archive.available,priceRowsUpserted:archive.priceRowsUpserted,signalRowsUpserted:archive.signalRowsUpserted,...(archive.reason?{reason:archive.reason}:{})},
       setups,
       warnings:[
         ...(!benchmarkLive?['Live SPY benchmark unavailable; all candidates are suppressed rather than compared with a synthetic index.']:[]),
         'This is a live technical research screen, not a personalized buy/sell recommendation or an order instruction.',
-        'Fundamentals, analyst revisions and catalysts are excluded until verified point-in-time archive coverage is available; no synthetic seed fundamentals are used.',
+        'SEC-reported fundamentals are displayed separately when available, but are not included in the technical score. Analyst revisions, valuation snapshots, guidance and catalysts still require verified point-in-time coverage.',
         'Only securities with a live, session-aligned price history are scored. Reference/simulated bars are excluded.',
         'The universe is the platform current coverage list, not a complete survivorship-free historical universe.',
         ...(status.liveEquitiesCount<tickers.length?['Live market coverage is partial; unrefreshed tickers are omitted.']:[]),
