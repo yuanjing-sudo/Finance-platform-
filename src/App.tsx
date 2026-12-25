@@ -15,6 +15,7 @@ import {
   LogIn,
   LogOut,
   Menu,
+  Mail,
   MessageSquare,
   Search,
   ShieldCheck,
@@ -50,6 +51,7 @@ import DataQualityView from './components/DataQualityView';
 import ApiDocsView from './components/ApiDocsView';
 import CryptoMarketsView from './components/CryptoMarketsView';
 import AuditView from './components/AuditView';
+import EmailUpdatesView from './components/EmailUpdatesView';
 import PitDataView from './components/PitDataView';
 import GlobalSearchModal from './components/GlobalSearchModal';
 import { authFetch, logOut, signInWithGoogle, subscribeAuth } from './lib/firebase';
@@ -75,6 +77,7 @@ type ViewKey =
   | 'watchlists'
   | 'copilot'
   | 'audit'
+  | 'email'
   | 'quality'
   | 'apidocs'
   | 'security';
@@ -91,6 +94,7 @@ const NAV_ITEMS: Array<{ id: ViewKey; label: string; icon: typeof LayoutDashboar
   { id: 'watchlists', label: 'Watchlists & Alerts', icon: Bell },
   { id: 'copilot', label: 'Research Copilot', icon: MessageSquare },
   { id: 'audit', label: 'Audit & RBAC', icon: Lock },
+  { id: 'email', label: 'Email Updates', icon: Mail },
   { id: 'quality', label: 'Data Quality', icon: ShieldCheck },
   { id: 'apidocs', label: 'API Docs & Schema', icon: Code2 },
 ];
@@ -521,6 +525,16 @@ export default function App() {
                   </div>
                 ))}
               {view === 'copilot' && <CopilotView />}
+              {view === 'email' && (authProfile ? (
+                <EmailUpdatesView />
+              ) : (
+                <div className="mx-auto max-w-lg border border-slate-800 bg-[#0D1320] p-8 text-center">
+                  <Mail className="mx-auto h-6 w-6 text-sky-400" />
+                  <h2 className="mt-3 text-base font-semibold text-white">Sign In to Manage Email Updates</h2>
+                  <p className="mt-2 text-xs text-slate-400">Weekly market briefings are opt-in and are delivered to your verified account email.</p>
+                  <button onClick={() => void handleSignIn()} className="mt-5 bg-sky-600 px-4 py-2 text-xs font-medium text-white hover:bg-sky-500">Sign In with Google</button>
+                </div>
+              ))}
               {view === 'audit' && (
                 <AuditView
                   signedIn={Boolean(authProfile)}
