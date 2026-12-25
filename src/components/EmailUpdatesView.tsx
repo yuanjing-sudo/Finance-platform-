@@ -4,6 +4,7 @@ import { authFetch } from '../lib/firebase';
 
 interface PreferencesResponse {
   email: string;
+  emailVerified: boolean;
   weeklyMarketUpdates: boolean;
 }
 export default function EmailUpdatesView() {
@@ -82,7 +83,7 @@ export default function EmailUpdatesView() {
             type="checkbox"
             checked={enabled}
             onChange={(event) => setEnabled(event.target.checked)}
-            disabled={loading || saving}
+            disabled={loading || saving || !preferences?.emailVerified}
             className="mt-0.5 h-4 w-4 accent-sky-500"
           />
           <span>
@@ -90,6 +91,8 @@ export default function EmailUpdatesView() {
             <span className="mt-1 block text-xs leading-5 text-slate-400">Includes market regime, major indices, sector rotation, research watchlist, upcoming catalysts, selected news and data-quality warnings.</span>
           </span>
         </label>
+
+        {!preferences?.emailVerified && !loading && <p className="mt-3 text-xs text-amber-300">Your sign-in provider has not confirmed this email address. Verify it before subscribing.</p>}
 
         <div className="mt-4 flex items-center gap-2 text-[11px] text-slate-500">
           <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
@@ -101,7 +104,7 @@ export default function EmailUpdatesView() {
 
         <button
           onClick={() => void save()}
-          disabled={loading || saving || !preferences}
+          disabled={loading || saving || !preferences || (enabled && !preferences.emailVerified)}
           className="mt-5 inline-flex items-center gap-2 bg-sky-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {loading || saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
