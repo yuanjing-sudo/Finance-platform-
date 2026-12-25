@@ -80,13 +80,13 @@ The migration is a schema artifact only. This branch does not provision PostgreS
 
 ### Backtest interpretation
 
-The new walk-forward evaluator is a leakage-aware evaluation primitive, not a complete portfolio simulator. It requires upstream scores to be point-in-time feature-safe and does not model overlapping positions, capital allocation, borrow, corporate actions, delistings or intraday execution. Its Sharpe estimate is explicitly descriptive until supplied with a verified periodic return series.
+The new walk-forward evaluator is a leakage-aware evaluation primitive, not a complete portfolio simulator. It requires upstream scores to be point-in-time feature-safe and does not model overlapping positions, capital allocation, borrow, corporate actions, delistings or intraday execution. It intentionally does not calculate Sharpe from irregular trade-level returns; use the periodic portfolio-return analytics endpoint for risk-adjusted ratios.
 
 
 ## Quantitative research and API hardening — current branch
 
 The research API now exposes two separate statistical contracts:
-- `POST /api/research/performance` accepts a dated periodic portfolio return series and calculates geometric total/annualized return, annualized volatility, sample-gated Sharpe and Sortino, drawdown, Calmar, historical VaR/CVaR, distribution shape and explicit sample warnings.
+- `POST /api/research/performance` accepts a dated periodic portfolio return series and calculates geometric total/annualized return, annualized volatility, sample-gated Sharpe, Newey–West autocorrelation-adjusted Sharpe and Sortino, drawdown, Calmar, historical VaR/CVaR, distribution shape and explicit sample warnings.
 - `POST /api/research/walk-forward` runs expanding-window, non-overlapping test folds and purges training labels not available before each test window. It deliberately does not report Sharpe from irregular trade-level observations.
 
 The event-driven backtest now marks open holdings to market daily, tracks a cash ledger, accounts for entry and exit friction on both sides, and liquidates training positions at the in-sample/out-of-sample boundary. Daily NAV returns therefore include unrealized P&L rather than only realized exits.
