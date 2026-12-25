@@ -111,3 +111,8 @@ The rate limiter is process-local and must be replaced by a shared gateway/Redis
 ### Remaining institutional controls
 
 The PostgreSQL adapters now persist market-data revisions and research-run manifests, but provider ingestion is not yet wired into those repositories and the portfolio/order store remains JSON-backed. Append-only audit trails, authentication and tenant isolation, a shared distributed rate limiter, database readiness probes, block-bootstrap factor-coefficient intervals (the current coefficient intervals use IID resampling), robust/HAC factor standard errors, a multivariate correlated-asset Monte Carlo engine, explicit model-comparison registries and independent validation are still outstanding. No real market-data license or point-in-time delisted-security universe is bundled. CI must pass before treating this branch as merge-ready.
+
+
+## Portfolio risk research engine
+
+The `POST /api/research/portfolio-risk` endpoint accepts aligned per-asset periodic simple-return histories and portfolio weights. It computes a configurable diagonal-target covariance shrinkage estimate, annualized covariance/correlation matrices, portfolio volatility, EWMA portfolio volatility, historical VaR/CVaR, diversification ratio, marginal and component volatility contributions, and deterministic user-supplied stress scenarios. Input bounds limit assets, observations, gross exposure and scenario counts. The estimator explicitly labels its limitations: the shrinkage intensity is user-configured (not estimated Ledoit-Wolf), EWMA is a portfolio-level recursion rather than a full multivariate EWMA covariance model, and historical tail estimates are sample-dependent. It is a research calculation endpoint, not an execution or allocation recommendation.
