@@ -111,99 +111,100 @@ export function computeMarketRegime(): MarketRegimeSnapshot {
   const spyLast = spyCloses[spyCloses.length - 1];
   const spySma50 = sma(spyCloses, 50);
   const spySma200 = sma(spyCloses, 200);
-  const vix = MARKET_INDICES.find((i) => i.symbol === 'VIX')?.price ?? 14.3;
-  const tnx = MARKET_INDICES.find((i) => i.symbol === 'TNX')?.price ?? 4.18;
-  const dxy = MARKET_INDICES.find((i) => i.symbol === 'DXY')?.price ?? 103.4;
+  const vix = MARKET_INDICES.find((i) => i.symbol === 'VIX')?.price ?? 20;
+  const tnx = MARKET_INDICES.find((i) => i.symbol === 'TNX')?.price ?? 4.25;
+  const dxy = MARKET_INDICES.find((i) => i.symbol === 'DXY')?.price ?? 100;
 
-  const pctAbove50d = 64.2;
-  const pctAbove200d = 69.8;
+  const breadthRows = ALL_SECURITY_SEEDS.map((seed) => {
+    const bars = GENERATED_BARS_CACHE[seed.ticker] ?? [];
+    if (bars.length < 200) return null;
+    const closes = bars.map((bar) => bar.close);
+    const last = bars[bars.length - 1];
+    const prior = bars[bars.length - 2];
+    const recent = bars.slice(-252);
+    const high = Math.max(...recent.map((bar) => bar.high));
+    const low = Math.min(...recent.map((bar) => bar.low));
+    return {
+      ticker: seed.ticker,
+      sector: seed.sector,
+      change: prior.close > 0 ? last.close / prior.close - 1 : 0,
+      above20: last.close > sma(closes, 20),
+      above50: last.close > sma(closes, 50),
+      above200: last.close > sma(closes, 200),
+      newHigh: last.close >= high * 0.999,
+      newLow: last.close <= low * 1.001,
+      upVolume: last.close > prior.close ? last.volume : 0,
+      totalVolume: last.volume,
+      return1m: pctChange(closes, 21),
+    };
+  }).filter((row): row is NonNullable<typeof row> => row !== null);
+  const breadthCount = Math.max(1, breadthRows.length);
+  const advancers = breadthRows.filter((row) => row.change > 0).length;
+  const decliners = breadthRows.filter((row) => row.change < 0).length;
+  const pctAbove20d = breadthRows.filter((row) => row.above20).length / breadthCount * 100;
+  const pctAbove50d = breadthRows.filter((row) => row.above50).length / breadthCount * 100;
+  const pctAbove200d = breadthRows.filter((row) => row.above200).length / breadthCount * 100;
+  const upVolumePct = breadthRows.reduce((sum, row) => sum + row.upVolume, 0) /
+    Math.max(1, breadthRows.reduce((sum, row) => sum + row.totalVolume, 0)) * 100;
+  const momentumBreadthPct = breadthRows.filter((row) => row.return1m > 0).length / breadthCount * 100;
+  const sectorReturns = new Map<string, number[]>();
+  for (const row of breadthRows) {
+    const values = sectorReturns.get(row.sector) ?? [];
+    values.push(row.return1m);
+    sectorReturns.set(row.sector, values);
+  }
+  const sectorLeaders = [...sectorReturns.entries()]
+    .map(([sector, values]) => ({ sector, return1m: values.reduce((sum, value) => sum + value, 0) / values.length }))
+    .sort((a, b) => b.return1m - a.return1m);
+  const leaderLabel = sectorLeaders.slice(0, 3).map((row) => row.sector).join(' / ') || 'Insufficient sector history';
+  const liveCoverage = ALL_SECURITY_SEEDS.filter((seed) => isTickerLive(seed.ticker)).length;
+  const coverageNote = liveCoverage === breadthRows.length
+    ? 'All breadth constituents currently have live-feed status.'
+    : `${liveCoverage}/${breadthRows.length} breadth constituents currently have live-feed status; remaining histories may be reference or fallback data.`;
 
   const above50 = spyLast > spySma50;
   const above200 = spyLast > spySma200;
-
   let regimeScore = 50;
   if (above50) regimeScore += 12;
   if (above200) regimeScore += 10;
   if (vix < 16) regimeScore += 10;
   else if (vix > 24) regimeScore -= 14;
   if (pctAbove50d > 60) regimeScore += 8;
+  else if (pctAbove50d < 40) regimeScore -= 8;
   if (tnx > 4.6) regimeScore -= 8;
-
   regimeScore = clamp(Math.round(regimeScore), 0, 100);
 
+  const breadthTag = pctAbove50d >= 60 ? 'Broad Positive Breadth' : pctAbove50d <= 40 ? 'Weak Market Breadth' : 'Mixed Market Breadth';
+  const volatilityTag = vix < 16 ? 'Low Volatility' : vix > 24 ? 'Elevated Volatility' : 'Moderate Volatility';
+  const trendTag = above50 && above200 ? 'Index Uptrend' : !above50 && !above200 ? 'Index Downtrend' : 'Mixed Index Trend';
   return {
     primaryRegime: regimeScore >= 65 ? 'Risk-On / Growth-Led Expansion' : regimeScore >= 45 ? 'Selective Sideways Tape' : 'Risk-Off / Defensive',
-    secondaryTags: ['Low Volatility', 'Semis Leading', 'Constructive Breadth', 'Event-Sensitive'],
+    secondaryTags: [volatilityTag, breadthTag, trendTag, 'Event-Sensitive'],
     regimeScore,
-    confidence: 'Moderate',
-    summary:
-      'Major growth indices trade above rising 50- and 200-day moving averages with VIX contained at 14.3 and 64.2% of tracked equities above their 50-day mean. Leadership concentrates in AI infrastructure, semiconductors, cybersecurity, and nuclear baseload power while traditional energy and staples lag.',
+    confidence: breadthRows.length >= 30 ? 'Moderate' : 'Low',
+    summary: `Regime score is derived from SPY trend, the observed VIX reference, Treasury-yield reference and breadth across ${breadthRows.length} securities. ${pctAbove50d.toFixed(1)}% trade above their 50-day average; ${coverageNote}`,
     factors: [
-      {
-        name: 'Index Trend (SPY)',
-        value: above50 && above200 ? 'Bullish Alignment' : 'Mixed',
-        signal: above50 && above200 ? 'Risk-On' : 'Neutral',
-        detail: `SPY $${spyLast.toFixed(2)} vs SMA50 $${spySma50.toFixed(2)} / SMA200 $${spySma200.toFixed(2)}`,
-      },
-      {
-        name: 'Implied Volatility (VIX)',
-        value: vix.toFixed(2),
-        signal: vix < 17 ? 'Risk-On' : vix > 22 ? 'Risk-Off' : 'Neutral',
-        detail: 'Low fear regime favors volatility contraction breakouts over crash mean-reversion.',
-      },
-      {
-        name: 'Market Breadth (% > 50d)',
-        value: `${pctAbove50d.toFixed(1)}%`,
-        signal: pctAbove50d >= 58 ? 'Risk-On' : 'Neutral',
-        detail: 'Broadening participation supports high-quality mid-cap setups.',
-      },
-      {
-        name: 'Rates (10Y Treasury)',
-        value: `${tnx.toFixed(2)}%`,
-        signal: tnx < 4.35 ? 'Neutral' : 'Risk-Off',
-        detail: 'Rangebound yields keep long-duration growth multiples stable ahead of Jan CPI.',
-      },
-      {
-        name: 'US Dollar (DXY)',
-        value: dxy.toFixed(2),
-        signal: 'Neutral',
-        detail: 'Mild softening provides modest tailwind for multinational tech revenues.',
-      },
-      {
-        name: 'Sector Rotation',
-        value: 'SMH / DTCR / BUG',
-        signal: 'Risk-On',
-        detail: 'Growth and infrastructure sectors outperforming defensive staples by +4.5% to +7.8% (1M).',
-      },
+      { name: 'Index Trend (SPY)', value: above50 && above200 ? 'Bullish Alignment' : 'Mixed', signal: above50 && above200 ? 'Risk-On' : 'Neutral', detail: `SPY $${spyLast.toFixed(2)} vs SMA50 $${spySma50.toFixed(2)} / SMA200 $${spySma200.toFixed(2)}` },
+      { name: 'Implied Volatility (VIX)', value: vix.toFixed(2), signal: vix < 17 ? 'Risk-On' : vix > 22 ? 'Risk-Off' : 'Neutral', detail: 'Uses the VIX value currently present in the market-index feed; fallback is a neutral reference when absent.' },
+      { name: 'Market Breadth (% > 50d)', value: `${pctAbove50d.toFixed(1)}%`, signal: pctAbove50d >= 58 ? 'Risk-On' : pctAbove50d <= 40 ? 'Risk-Off' : 'Neutral', detail: `Calculated from ${breadthRows.length} available security price histories, not a hard-coded breadth percentage.` },
+      { name: 'Rates (10Y Treasury)', value: `${tnx.toFixed(2)}%`, signal: tnx < 4.35 ? 'Neutral' : 'Risk-Off', detail: 'Uses the current market-index value or a neutral fallback reference when the feed is absent.' },
+      { name: 'US Dollar (DXY)', value: dxy.toFixed(2), signal: 'Neutral', detail: 'Uses the current market-index value or a neutral fallback reference when the feed is absent.' },
+      { name: 'Sector Rotation', value: leaderLabel, signal: sectorLeaders[0]?.return1m > 0 ? 'Risk-On' : 'Neutral', detail: sectorLeaders.slice(0, 3).map((row) => `${row.sector} ${row.return1m >= 0 ? '+' : ''}${row.return1m.toFixed(1)}% (1M)`).join(' · ') || 'Insufficient sector history' },
     ],
-    scoreWeights: {
-      catalyst: 20,
-      technical: 20,
-      fundamental: 20,
-      momentum: 15,
-      valuation: 10,
-      regime: 10,
-      riskReward: 5,
-    },
+    scoreWeights: { catalyst: 20, technical: 20, fundamental: 20, momentum: 15, valuation: 10, regime: 10, riskReward: 5 },
     breadth: {
-      advancers: 328,
-      decliners: 167,
-      adRatio: 1.96,
-      newHighs52w: 74,
-      newLows52w: 19,
-      pctAbove20d: 61.5,
-      pctAbove50d,
-      pctAbove200d,
-      upVolumePct: 68.4,
-      momentumBreadthPct: 59.1,
+      advancers, decliners, adRatio: advancers / Math.max(1, decliners),
+      newHighs52w: breadthRows.filter((row) => row.newHigh).length,
+      newLows52w: breadthRows.filter((row) => row.newLow).length,
+      pctAbove20d, pctAbove50d, pctAbove200d, upVolumePct, momentumBreadthPct,
     },
     macro: [
-      { name: 'Fed Funds Target', value: '4.25%–4.50%', change: 'Unchanged', impact: 'Neutral for risk multiples' },
-      { name: 'Core CPI YoY', value: '2.9%', change: '-0.1pp MoM', impact: 'Next print Jan 13, 2027' },
-      { name: 'HY Credit Spread', value: '298 bps', change: '-12 bps', impact: 'Tight spreads signal low stress' },
-      { name: 'WTI Crude Oil', value: '$70.85', change: '-0.9%', impact: 'Disinflationary tailwind' },
+      { name: 'Fed Funds Target', value: 'Reference unavailable', change: 'Not connected', impact: 'Do not treat as a live macro observation until a verified source is configured.' },
+      { name: 'Core CPI YoY', value: 'Reference unavailable', change: 'Not connected', impact: 'Connect a verified macro data provider before using this field in research.' },
+      { name: 'HY Credit Spread', value: 'Reference unavailable', change: 'Not connected', impact: 'Credit-spread series is not currently wired into this snapshot.' },
+      { name: 'WTI Crude Oil', value: 'Reference unavailable', change: 'Not connected', impact: 'Connect a verified commodity feed before using this field in research.' },
     ],
-    timestamp: SNAPSHOT_TIMESTAMP,
+    timestamp: getLiveTimestamp(),
   };
 }
 
