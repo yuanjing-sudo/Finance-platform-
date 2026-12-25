@@ -12,7 +12,7 @@ SET permanent_id = COALESCE(permanent_id, 'LEGACY:' || ticker),
     available_at = COALESCE(available_at, knowledge_date::timestamptz),
     ingested_at = COALESCE(ingested_at, created_at),
     source_record_id = COALESCE(source_record_id, id)
-WHERE available_at IS NULL OR ingested_at IS NULL OR source_record_id IS NULL;
+WHERE permanent_id IS NULL OR available_at IS NULL OR ingested_at IS NULL OR source_record_id IS NULL;
 
 ALTER TABLE pit_fundamentals
   ALTER COLUMN permanent_id SET NOT NULL,
@@ -64,7 +64,7 @@ CREATE TABLE IF NOT EXISTS pit_valuation_snapshots (
   CHECK (ingested_at >= published_at)
 );
 CREATE INDEX IF NOT EXISTS pit_valuation_asof_idx
-  ON pit_valuation_snapshots (ticker, available_at DESC, ingested_at DESC);
+  ON pit_valuation_snapshots (permanent_id, available_at DESC, ingested_at DESC);
 
 CREATE TABLE IF NOT EXISTS pit_estimate_revisions (
   id TEXT PRIMARY KEY,
@@ -81,7 +81,7 @@ CREATE TABLE IF NOT EXISTS pit_estimate_revisions (
   CHECK (ingested_at >= published_at)
 );
 CREATE INDEX IF NOT EXISTS pit_estimate_revision_asof_idx
-  ON pit_estimate_revisions (ticker, horizon, available_at DESC);
+  ON pit_estimate_revisions (permanent_id, horizon, available_at DESC);
 
 CREATE TABLE IF NOT EXISTS pit_guidance_events (
   id TEXT PRIMARY KEY,
@@ -98,7 +98,7 @@ CREATE TABLE IF NOT EXISTS pit_guidance_events (
   CHECK (ingested_at >= published_at)
 );
 CREATE INDEX IF NOT EXISTS pit_guidance_asof_idx
-  ON pit_guidance_events (ticker, available_at DESC);
+  ON pit_guidance_events (permanent_id, available_at DESC);
 
 CREATE TABLE IF NOT EXISTS pit_catalyst_events (
   id TEXT PRIMARY KEY,
@@ -117,7 +117,7 @@ CREATE TABLE IF NOT EXISTS pit_catalyst_events (
   CHECK (ingested_at >= published_at)
 );
 CREATE INDEX IF NOT EXISTS pit_catalyst_asof_idx
-  ON pit_catalyst_events (ticker, available_at DESC, event_date);
+  ON pit_catalyst_events (permanent_id, available_at DESC, event_date);
 
 -- Immutable vendor bar vintages allow adjustment policy and source lineage to be audited.
 CREATE TABLE IF NOT EXISTS research_price_bars (
