@@ -81,7 +81,7 @@ async function ingestTicker(ticker:string,force:boolean):Promise<{inserted:numbe
     const revenueM=fact.val/1e6;
     const grossMarginPct=grossValue/fact.val*100;
     const operatingMarginPct=operatingValue/fact.val*100;
-    const freeCashFlowM=(cfoValue-capexValue)/1e6;
+    const freeCashFlowM=(cfoValue-Math.abs(capexValue))/1e6;
     const same=priorRows.some(row=>Math.abs(row.revenueM-revenueM)<0.0001&&Math.abs(row.epsDiluted-epsValue)<0.0001&&Math.abs(row.grossMarginPct-grossMarginPct)<0.001&&Math.abs(row.operatingMarginPct-operatingMarginPct)<0.001&&Math.abs(row.freeCashFlowM-freeCashFlowM)<0.0001&&Math.abs(row.sharesDilutedM-sharesValue/1e6)<0.0001)||processedPeriod.some(row=>Math.abs(row.revenueM-revenueM)<0.0001&&Math.abs(row.epsDiluted-epsValue)<0.0001&&Math.abs(row.grossMarginPct-grossMarginPct)<0.001&&Math.abs(row.operatingMarginPct-operatingMarginPct)<0.001&&Math.abs(row.freeCashFlowM-freeCashFlowM)<0.0001&&Math.abs(row.sharesDilutedM-sharesValue/1e6)<0.0001);
     if(same)continue;
     const revisionNumber=Math.max(0,...priorRows.map(row=>row.revisionNumber),...processedPeriod.map(row=>row.revisionNumber))+1;
