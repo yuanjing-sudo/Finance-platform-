@@ -71,10 +71,10 @@ export function calculatePortfolioRisk(assets: RiskAssetInput[], config: Portfol
   const portfolioReturns = Array.from({ length: n }, (_, t) => assets.reduce((s, a) => s + a.weight * a.returns[t], 0));
   const losses = portfolioReturns.map(r => -r).sort((a, b) => b - a);
   const tailCount = Math.max(1, Math.ceil(n * (1 - confidence)));
-  const historicalVaR = quantile(portfolioReturns, 1 - confidence);
+  const historicalVaR = -quantile(portfolioReturns, 1 - confidence);
   const historicalCVaR = avg(losses.slice(0, tailCount));
 
-  let ewmaVariance = variances.reduce((s, v) => s + v, 0) / variances.length;
+  let ewmaVariance = dailyVariance;
   for (let t = 0; t < n; t++) {
     const pr = portfolioReturns[t];
     ewmaVariance = lambda * ewmaVariance + (1 - lambda) * pr * pr;
