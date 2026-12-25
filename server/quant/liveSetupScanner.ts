@@ -27,6 +27,13 @@ function validate(bars:ScanBar[],name:string){
   }
 }
 function sma(x:number[],n:number){return mean(x.slice(-n));}
+function isUsRegularSessionOpen(barDate:string):boolean{
+  const parts= new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date());
+  const p=Object.fromEntries(parts.map(x=>[x.type,x.value]));
+  const today=p.year+'-'+p.month+'-'+p.day;
+  const minutes=Number(p.hour)*60+Number(p.minute);
+  return barDate===today&&!['Sat','Sun'].includes(p.weekday)&&minutes>=570&&minutes<960;
+}
 function atr(bars:ScanBar[],n=14){
   const tr:number[]=[];
   for(let i=bars.length-n;i<bars.length;i++){const b=bars[i],p=bars[i-1];tr.push(Math.max(b.high-b.low,Math.abs(b.high-p.close),Math.abs(b.low-p.close)));}
@@ -43,8 +50,14 @@ export function scoreLiveSetup(c:LiveScanInput):LiveSetup {
   const bench20=pct(bench.at(-1)!,bench.at(-21)!),bench60=pct(bench.at(-1)!,bench.at(-61)!);
   const rs20=ret20-bench20,rs60=ret60-bench60;
   const sectorRS=c.sectorBars?pct(last.close,b.at(-21)!.close)-pct(c.sectorBars.at(-1)!.close,c.sectorBars.at(-21)!.close):null;
-  const avgVol=mean(vol.slice(-21,-1)),relativeVolume=avgVol>0?last.volume/avgVol:0;
-  const dollarVol=mean(b.slice(-20).map(x=>x.close*x.volume));
+  const partialSession=isUsRegularSessionOpen(last.time);
+  const volumeReferenceBar=partialSession?prior:last;
+  const volumeReferencePrevious=partialSession?b.at(-3)!:prior;
+  const volumeBaseline=partialSession?vol.slice(-22,-2):vol.slice(-21,-1);
+  const avgVol=mean(volumeBaseline),relativeVolume=avgVol>0?volumeReferenceBar.volume/avgVol:0;
+  const dollarVolumeBars=partialSession?b.slice(-21,-1):b.slice(-20);
+  const dollarVol=mean(dollarVolumeBars.map(x=>x.close*x.volume));
+  const volumeUpSession=volumeReferenceBar.close>volumeReferencePrevious.close;
   const returns20=cl.slice(-21).slice(1).map((v,i)=>v/cl.slice(-21)[i]-1);
   const returns60=cl.slice(-61).slice(1).map((v,i)=>v/cl.slice(-61)[i]-1);
   const compression=sd(returns60)>0?sd(returns20)/sd(returns60):1;
@@ -57,7 +70,7 @@ export function scoreLiveSetup(c:LiveScanInput):LiveSetup {
   const trendScore=(last.close>s20?9:0)+(s20>s50?9:0)+(s50>sma20Prior?7:0);
   const rsScore=clamp(10+rs20*0.7,0,12)+clamp(8+rs60*0.35,0,8);
   const structureScore=clamp(10+Math.max(-8,breakoutProximity)*1.2,0,14)+(compression<0.72?6:compression<0.9?3:0);
-  const volumeScore=clamp((relativeVolume-0.7)*10,0,10)+(last.close>prior.close&&relativeVolume>1.2?5:0);
+  const volumeScore=clamp((relativeVolume-0.7)*10,0,10)+(volumeUpSession&&relativeVolume>1.2?5:0);
   const liquidityScore=dollarVol>=50_000_000?10:dollarVol>=20_000_000?8:dollarVol>=10_000_000?6:dollarVol>=2_000_000?3:0;
   const volatilityScore=(a/last.close*100<5?5:a/last.close*100<8?3:0)+(dist20<8?5:dist20<12?2:0);
   let score=Math.round(clamp(trendScore+rsScore+structureScore+volumeScore+liquidityScore+volatilityScore));
@@ -88,7 +101,7 @@ export function scoreLiveSetup(c:LiveScanInput):LiveSetup {
     'Live price history from '+c.source+'; latest session '+last.time+'.',
     'Trend structure: '+(last.close>s20&&s20>s50?'price > SMA20 > SMA50':last.close>s20?'above SMA20':'trend not fully aligned')+'.',
     '20/60-session relative strength versus benchmark: '+rs20.toFixed(1)+'pp / '+rs60.toFixed(1)+'pp.',
-    'Relative volume '+relativeVolume.toFixed(2)+'x; volatility compression ratio '+compression.toFixed(2)+'.',
+    'Last completed-session relative volume '+relativeVolume.toFixed(2)+'x; volatility compression ratio '+compression.toFixed(2)+'.',
     'Average 20-session dollar volume: $'+(dollarVol/1e6).toFixed(1)+'m.',
   ];
   if(sectorRS!==null)evidence.push('Sector-relative 20-session strength: '+sectorRS.toFixed(1)+'pp.');
