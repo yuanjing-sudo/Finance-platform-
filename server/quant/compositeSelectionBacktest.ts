@@ -238,11 +238,25 @@ export function backtestCompositeSetupSelection(input:CompositeBacktestInput){
   const scoresByDate=new Map<string,number[]>();for(const row of allScoreRows){const arr=scoresByDate.get(row.time)??[];arr.push(row.score);scoresByDate.set(row.time,arr);}
   const scoreDistribution=coverageRows.map(({date,eligible,active})=>{const scores=scoresByDate.get(date)??[];return{date,eligible,activeUniverse:active,coveragePct:active?eligible/active*100:0,meanScore:mean(scores),p90Score:quantile(scores,.9)};});
   const finalNav=nav.at(-1)??initial;
+  const benchmarkReturns:number[]=[];
+  for(let i=start+1;i<=end;i++)benchmarkReturns.push(benchmark[i].close/benchmark[i-1].close-1);
+  const activeReturns=dailyReturns.map((r,i)=>r-(benchmarkReturns[i]??0));
+  const meanStrategy=mean(dailyReturns),meanBenchmark=mean(benchmarkReturns);
+  const varianceBenchmark=mean(benchmarkReturns.map(x=>(x-meanBenchmark)**2));
+  const covariance=dailyReturns.length>1?mean(dailyReturns.map((x,i)=>(x-meanStrategy)*((benchmarkReturns[i]??0)-meanBenchmark))):0;
+  const activeVol=activeReturns.length>1?Math.sqrt(mean(activeReturns.map(x=>(x-mean(activeReturns))**2))):0;
+  const strategyVol=dailyReturns.length>1?Math.sqrt(mean(dailyReturns.map(x=>(x-meanStrategy)**2))):0;
+  const benchmarkVol=benchmarkReturns.length>1?Math.sqrt(mean(benchmarkReturns.map(x=>(x-meanBenchmark)**2))):0;
+  const correlation=strategyVol>0&&benchmarkVol>0?covariance/(strategyVol*benchmarkVol):null;
+  const benchmarkTotalReturnPct=(benchmark[end].close/benchmark[start].close-1)*100;
   return {methodology:{model:'100-point composite Setup Spotting',selection:'Point-in-time cross-sectional rank; highest eligible scores selected at each rebalance.',execution:'Signal after close; existing holdings liquidated and new holdings entered at next session open.',weighting:'Equal weight subject to maximumPositionWeight; residual capital remains in cash.',costs:{transactionCostBpsPerSide:cost,slippageBpsPerSide:slippage,chargedOnBothSides:true},rebalanceEveryBars:rebalance,topN,minimumSetupScore:minScore,maximumPositionWeight:maxWeight,maximumSectorWeight:maxSectorWeight,
       riskRewardProxy:'Upside distance to prior 60-session high (or 2 ATR when above it) divided by 1.5 ATR downside; included only as a disclosed technical proxy.',pointInTimeJoin:'Fundamental, valuation, estimate revision, guidance and catalyst records are eligible only when publishedAt, availableAt and ingestedAt are all no later than the signal timestamp.',universe:'Membership is evaluated using validFrom/validTo intervals; permanent IDs preserve identity across ticker changes; delisted securities must remain in the supplied membership archive.'},
     data:{benchmarkObservations:benchmark.length,securities:bySymbol.size,universeMembershipRecords:input.universe.length,periodStart:benchmark[start].time,periodEnd:benchmark[end].time,
       allPriceHistoriesAligned:true,allPriceHistoriesAdjusted:true,pointInTimeFundamentalCoveragePct:mean(scoreDistribution.map(x=>x.coveragePct)),coverageNote:'Coverage is the average proportion of point-in-time active universe members with eligible fundamental and valuation records at rebalance dates.'},
-    performance:{initialCapital:initial,finalNAV:finalNav,totalReturnPct:(finalNav/initial-1)*100,dailyMetrics:summarizeReturns(dailyReturns),exposurePct:nav.length?mean(equityCurve.map(x=>x.invested/x.nav*100)):0,averageCashPct:mean(equityCurve.map(x=>x.cash/x.nav*100)),sectorSelectionCounts:sectorCounts},
+    performance:{initialCapital:initial,finalNAV:finalNav,totalReturnPct:(finalNav/initial-1)*100,dailyMetrics:summarizeReturns(dailyReturns),
+      benchmark:{totalReturnPct:benchmarkTotalReturnPct,dailyMetrics:summarizeReturns(benchmarkReturns),excessReturnPct:(finalNav/initial-1)*100-benchmarkTotalReturnPct,
+        beta:varianceBenchmark>0?covariance/varianceBenchmark:null,correlation,trackingErrorAnnualizedPct:activeVol*Math.sqrt(252)*100,
+        informationRatio:activeVol>0?mean(activeReturns)/activeVol*Math.sqrt(252):null},exposurePct:nav.length?mean(equityCurve.map(x=>x.invested/x.nav*100)):0,averageCashPct:mean(equityCurve.map(x=>x.cash/x.nav*100)),sectorSelectionCounts:sectorCounts},
     diagnostics:{rebalanceCount:rebalanceLog.length,rebalanceLog,scoreDistribution,topSelectionsByDate:rebalanceLog.map(x=>({signalDate:x.signalDate,selected:x.selected})),
       warnings:['Composite score is a deterministic heuristic, not a calibrated probability or forecast.',
         'This backtest is only as reliable as the supplied survivorship-free universe and vendor archives; schema validation cannot independently certify licensing or completeness.',
