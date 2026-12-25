@@ -120,7 +120,7 @@ export function backtestCompositeSetupSelection(input:CompositeBacktestInput){
     if(s.sectorBars&&(s.sectorBars.length!==benchmark.length||s.sectorBars.some((b,i)=>b.time!==benchmark[i].time)))throw new Error(symbol+' sector bars must align exactly to benchmark timestamps.');
     if(!s.sourceVendor.trim()||!s.sourceDatasetId.trim()||!finite(s.avgDollarVolume20d)||s.avgDollarVolume20d<0)throw new Error('Price history provenance or liquidity is missing for '+symbol+'.');
     validateArchive(s.fundamentals,'Fundamental');validateArchive(s.valuations,'Valuation');validateArchive(s.earningsRevisions,'Estimate revision');validateArchive(s.guidanceEvents,'Guidance');validateArchive(s.catalysts,'Catalyst');
-    if(s.priceAdjustment==='UNADJUSTED'||s.priceAdjustment==='UNKNOWN')throw new Error(symbol+' price history is not verified adjusted; split/dividend-adjusted history is required.');
+    if(s.priceAdjustment!=='SPLIT_AND_DISTRIBUTION_ADJUSTED')throw new Error(symbol+' price history must be verified split-and-distribution-adjusted for total-return research.');
     if(!(memberBySymbol.get(symbol)?.length))throw new Error('Missing point-in-time universe membership for '+symbol+'.');
   }
   for(const [symbol,records] of memberBySymbol){records.sort((a,b)=>time(a.validFrom)-time(b.validFrom));for(let i=1;i<records.length;i++)if(time(records[i].validFrom)<time(records[i-1].validTo??'9999-12-31'))throw new Error('Overlapping universe membership intervals for '+symbol+'.');}
@@ -151,7 +151,8 @@ export function backtestCompositeSetupSelection(input:CompositeBacktestInput){
           marketRegimeScore:regimeScore,dataQuality:{pointInTimeFundamentals:true,corporateActionAdjustedBars:true,source:s.sourceVendor,asOf:date}});
         scored.push({symbol,score:result.setupSpotting.score,confidence:result.setupSpotting.confidence,status:result.setupSpotting.researchStatus,price:s.bars[i+1]?.open??s.bars[i].close,sector:member.sector});
       }
-      const selected=scored.filter(x=>x.score>=minScore).sort((a,b)=>b.score-a.score||a.symbol.localeCompare(b.symbol)).slice(0,topN);
+      scored.sort((a,b)=>b.score-a.score||a.symbol.localeCompare(b.symbol));
+      const selected=scored.filter(x=>x.score>=minScore).slice(0,topN);
       const executionIndex=Math.min(i+1,end),executionDate=benchmark[executionIndex].time;
       const navAtExecution=cash+[...holdings.values()].reduce((sum,h)=>sum+h.shares*(bySymbol.get(h.symbol)!.bars[executionIndex]?.open??h.lastMark),0);
       for(const [symbol,h] of holdings){
@@ -177,11 +178,11 @@ export function backtestCompositeSetupSelection(input:CompositeBacktestInput){
   }
   const sectorCounts:Record<string,number>={};for(const r of rebalanceLog)for(const p of r.selected)sectorCounts[p.sector]=(sectorCounts[p.sector]??0)+1;
   const scoresByDate=new Map<string,number[]>();for(const row of allScoreRows){const arr=scoresByDate.get(row.time)??[];arr.push(row.score);scoresByDate.set(row.time,arr);}
-  const scoreDistribution=[...scoresByDate.entries()].map(([date,scores])=>({date,eligible:scores.length,meanScore:mean(scores),p90Score:quantile(scores,.9)}));
+  const scoreDistribution=[...scoresByDate.entries()].map(([date,scores])=>{const active=input.universe.filter(m=>time(m.validFrom)<=time(date)&&(!m.validTo||time(date)<time(m.validTo))).length;return{date,eligible:scores.length,activeUniverse:active,coveragePct:active?scores.length/active*100:0,meanScore:mean(scores),p90Score:quantile(scores,.9)};});
   const finalNav=nav.at(-1)??initial;
   return {methodology:{model:'100-point composite Setup Spotting',selection:'Point-in-time cross-sectional rank; highest eligible scores selected at each rebalance.',execution:'Signal after close; existing holdings liquidated and new holdings entered at next session open.',weighting:'Equal weight subject to maximumPositionWeight; residual capital remains in cash.',costs:{transactionCostBpsPerSide:cost,slippageBpsPerSide:slippage,chargedOnBothSides:true},rebalanceEveryBars:rebalance,topN,minimumSetupScore:minScore,maximumPositionWeight:maxWeight,pointInTimeJoin:'Fundamental, valuation, estimate revision, guidance and catalyst records are eligible only when publishedAt, availableAt and ingestedAt are all no later than the signal timestamp.',universe:'Membership is evaluated using validFrom/validTo intervals; permanent IDs preserve identity across ticker changes; delisted securities must remain in the supplied membership archive.'},
     data:{benchmarkObservations:benchmark.length,securities:bySymbol.size,universeMembershipRecords:input.universe.length,periodStart:benchmark[start].time,periodEnd:benchmark[end].time,
-      allPriceHistoriesAligned:true,allPriceHistoriesAdjusted:true,pointInTimeFundamentalCoveragePct:null,coverageNote:'Coverage is computed from eligible security-date snapshots; this response includes score distributions and eligible counts by rebalance date.'},
+      allPriceHistoriesAligned:true,allPriceHistoriesAdjusted:true,pointInTimeFundamentalCoveragePct:mean(scoreDistribution.map(x=>x.coveragePct)),coverageNote:'Coverage is the average proportion of point-in-time active universe members with eligible fundamental and valuation records at rebalance dates.'},
     performance:{initialCapital:initial,finalNAV:finalNav,totalReturnPct:(finalNav/initial-1)*100,dailyMetrics:summarizeReturns(dailyReturns),exposurePct:nav.length?mean(equityCurve.map(x=>x.invested/x.nav*100)):0,averageCashPct:mean(equityCurve.map(x=>x.cash/x.nav*100)),sectorSelectionCounts:sectorCounts},
     diagnostics:{rebalanceCount:rebalanceLog.length,rebalanceLog,scoreDistribution,topSelectionsByDate:rebalanceLog.map(x=>({signalDate:x.signalDate,selected:x.selected})),
       warnings:['Composite score is a deterministic heuristic, not a calibrated probability or forecast.',
