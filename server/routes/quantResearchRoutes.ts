@@ -329,7 +329,7 @@ const archiveHistory = z.object({
   earningsRevisions: archiveRevision.array().max(20000),
   guidanceEvents: archiveGuidance.array().max(5000),
   catalysts: archiveCatalyst.array().max(10000),
-  priceAdjustment: z.enum(['SPLIT_AND_DISTRIBUTION_ADJUSTED','SPLIT_ADJUSTED','UNADJUSTED','UNKNOWN']),
+  priceAdjustment: z.literal('SPLIT_AND_DISTRIBUTION_ADJUSTED'),
   sourceVendor: z.string().min(1).max(120), sourceDatasetId: z.string().min(1).max(240),
 });
 const archiveMembership = z.object({
@@ -342,7 +342,7 @@ const archiveMembership = z.object({
 });
 quantResearchRouter.post('/stock-selection/composite-backtest', (req,res) => {
   const schema = z.object({
-    benchmarkBars: selectionBar.array().min(180).max(5000),
+    benchmarkBars: selectionBar.array().min(241).max(5000),
     securities: archiveHistory.array().min(5).max(100),
     universe: archiveMembership.array().min(5).max(5000),
     initialCapital: z.number().positive().max(1e12).optional(),
