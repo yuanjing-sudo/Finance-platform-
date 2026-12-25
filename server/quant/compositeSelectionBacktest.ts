@@ -61,7 +61,7 @@ function assertChronological(bars:SelectionBar[],name:string,min=61){
 }
 function latestAsOf<T extends {permanentId:string;availableAt:string;publishedAt:string;ingestedAt:string;sourceVendor:string;sourceRecordId:string}>(rows:T[],asOf:string,permanentId:string):T|undefined{
   return rows.filter(x=>x.permanentId===permanentId&&time(x.availableAt)<=time(asOf)&&time(x.publishedAt)<=time(asOf)&&time(x.ingestedAt)<=time(asOf))
-    .sort((a,b)=>time(b.availableAt)-time(a.availableAt)||time(b.ingestedAt)-time(a.ingestedAt)||b.sourceRecordId.localeCompare(a.sourceRecordId))[0];
+    .sort((a,b)=>time(b.availableAt)-time(a.availableAt)||time(b.ingestedAt)-time(a.ingestedAt)||Number((b as any).revision??0)-Number((a as any).revision??0)||b.sourceRecordId.localeCompare(a.sourceRecordId))[0];
 }
 function validateArchive<T extends {permanentId:string;availableAt:string;publishedAt:string;ingestedAt:string;sourceVendor:string;sourceRecordId:string}>(rows:T[],label:string){
   if(rows.length>20000)throw new Error(label+' archive exceeds 20,000 records.');
