@@ -54,6 +54,7 @@ export async function getLiveSetupScan(force=false,refreshFeeds=true):Promise<Li
           symbol:seed.ticker,company:seed.company,sector:seed.sector,bars,benchmarkBars:benchmark,
           source:'Yahoo Finance adjusted daily OHLCV',fetchedAt,identity:identity.identity,
         });
+        if(result.dataQuality.status!=='LIVE')continue;
         const previous=priorScores.get(seed.ticker);
         result.scoreDelta=previous===undefined?null:result.score-previous;
         candidates.push(result);
