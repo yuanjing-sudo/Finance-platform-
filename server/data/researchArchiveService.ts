@@ -2,7 +2,7 @@ import { and, desc, eq, lte } from 'drizzle-orm';
 import { db } from '../../src/db/index.ts';
 import { researchPriceBars, researchSignalSnapshots } from '../../src/db/schema.ts';
 import type { LiveSetup } from '../quant/liveSetupScanner.ts';
-import type { ScanBar } from '../quant/liveSetupScanner.ts';
+import { isUsRegularSessionOpen, type ScanBar } from '../quant/liveSetupScanner.ts';
 import { resolveSecurityPermanentId } from './liveMarketService.ts';
 
 const MODEL_VERSION = 'live-technical-v1';
@@ -34,21 +34,32 @@ export async function persistLiveResearchArchive(input: {
     for (const [symbol,bars] of Object.entries(input.barsBySymbol)) {
       if (!bars.length) continue;
       const identity = await resolveSecurityPermanentId(symbol);
-      const values = bars.map((bar) => ({
-        id: [identity.permanentId,bar.time,SOURCE_VENDOR,adjustmentAsOf.toISOString()].join('|'),
-        permanentId: identity.permanentId,
-        ticker: symbol,
-        barTime: dateAtUtc(bar.time),
-        open: bar.open, high: bar.high, low: bar.low, close: bar.close, volume: bar.volume,
-        adjustmentBasis: 'SPLIT_AND_DISTRIBUTION_ADJUSTED',
-        adjustmentAsOf,
-        sourceVendor: SOURCE_VENDOR,
-        sourceDatasetId: 'yahoo-chart-1y-daily-adjusted',
-        sourceRecordId: symbol + ':' + bar.time + ':' + adjustmentAsOf.toISOString(),
-        ingestedAt: new Date(),
+      // Do not archive an in-progress daily candle; it would be overwritten repeatedly during the session.
+      const archiveBars=isUsRegularSessionOpen(bars.at(-1)!.time)?bars.slice(0,-1):bars;
+      if(!archiveBars.length)continue;
+      const existing=await db.selectDistinctOn([researchPriceBars.barTime]).from(researchPriceBars)
+        .where(and(eq(researchPriceBars.permanentId,identity.permanentId),eq(researchPriceBars.sourceVendor,SOURCE_VENDOR),eq(researchPriceBars.adjustmentBasis,'SPLIT_AND_DISTRIBUTION_ADJUSTED')))
+        .orderBy(desc(researchPriceBars.barTime),desc(researchPriceBars.adjustmentAsOf)).limit(archiveBars.length);
+      const existingByDate=new Map(existing.map(row=>[row.barTime.toISOString().slice(0,10),row]));
+      const values=archiveBars.map((bar)=>({
+        id:[identity.permanentId,bar.time,SOURCE_VENDOR,adjustmentAsOf.toISOString()].join('|'),
+        permanentId:identity.permanentId,ticker:symbol,barTime:dateAtUtc(bar.time),
+        open:bar.open,high:bar.high,low:bar.low,close:bar.close,volume:bar.volume,
+        adjustmentBasis:'SPLIT_AND_DISTRIBUTION_ADJUSTED',adjustmentAsOf,
+        sourceVendor:SOURCE_VENDOR,sourceDatasetId:'yahoo-chart-1y-daily-adjusted',
+        sourceRecordId:symbol+':'+bar.time+':'+adjustmentAsOf.toISOString(),ingestedAt:new Date(),
       }));
-      const inserted = await db.insert(researchPriceBars).values(values).onConflictDoNothing().returning({id:researchPriceBars.id});
-      priceRowsUpserted += inserted.length;
+      const changed=values.filter(row=>{
+        const old=existingByDate.get(row.barTime.toISOString().slice(0,10));
+        return !old||Math.abs(old.open-row.open)>0.0001||Math.abs(old.high-row.high)>0.0001||Math.abs(old.low-row.low)>0.0001||Math.abs(old.close-row.close)>0.0001||old.volume!==row.volume;
+      });
+      if(!changed.length)continue;
+      const written=await db.insert(researchPriceBars).values(changed).onConflictDoUpdate({
+        target:[researchPriceBars.permanentId,researchPriceBars.barTime,researchPriceBars.sourceVendor,researchPriceBars.adjustmentAsOf],
+        set:{open:changed[0].open,high:changed[0].high,low:changed[0].low,close:changed[0].close,volume:changed[0].volume,
+          sourceDatasetId:changed[0].sourceDatasetId,sourceRecordId:changed[0].sourceRecordId,ingestedAt:changed[0].ingestedAt},
+      }).returning({id:researchPriceBars.id});
+      priceRowsUpserted+=written.length;
     }
     for (const setup of input.setups) {
       const identity = await resolveSecurityPermanentId(setup.symbol);
