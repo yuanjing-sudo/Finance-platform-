@@ -1,6 +1,6 @@
 # PostgreSQL research registry
 
-The branch now includes a PostgreSQL `pg` pool adapter for reproducible research-run manifests and a one-shot migration runner. It does **not** switch the existing portfolio/order JSON store or provider OHLCV/fundamental ingestion to PostgreSQL.
+The branch now includes a PostgreSQL `pg` pool adapter, a serialized migration runner, transactional OHLCV/fundamental revision repositories and a reproducible research-run registry. It does **not** switch the existing portfolio/order JSON store or provider OHLCV/fundamental ingestion to PostgreSQL.
 
 ## Setup
 
@@ -19,4 +19,4 @@ The branch now includes a PostgreSQL `pg` pool adapter for reproducible research
 
 ## Still not integrated
 
-The market-bars and point-in-time-fundamentals tables remain schema-only. Provider ingestion, immutable bar/fundamental revision repositories, user/tenant authorization, audit persistence, migration rollback/forward-repair tests and operational database health checks are still required. Do not interpret the presence of `DATABASE_URL` as proof that the database is ready.
+The market-bars and point-in-time-fundamentals repositories are implemented, including atomic revision replacement and point-in-time queries using both publication and ingestion cut-offs. Provider ingestion is not yet wired to call them, and the portfolio/order JSON store remains in place. User/tenant authorization, audit persistence, migration rollback/forward-repair tests and operational database health checks are still required. Do not interpret the presence of `DATABASE_URL` as proof that the database is ready.
