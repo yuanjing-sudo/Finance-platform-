@@ -28,7 +28,6 @@ import { computePortfolioAnalytics } from './server/engines/portfolioEngine.ts';
 import {
   ALL_CATALYSTS,
   ALL_NEWS,
-  ALL_SECURITY_SEEDS,
   getMarketRegime,
   getSecurityByTicker,
   getSecurityUniverse,
@@ -37,6 +36,7 @@ import {
 } from './server/engines/quantEngine.ts';
 import { analyticsRouter } from './server/routes/analyticsRoutes.ts';
 import { getLiveSetupScan } from './server/data/liveResearchService.ts';
+import { LIVE_RESEARCH_UNIVERSE } from './server/data/liveResearchUniverse.ts';
 import { syncSecCompanyFacts } from './server/data/secFundamentalsIngestion.ts';
 import { emailRouter } from './server/routes/emailRoutes.ts';
 import { enterpriseRouter } from './server/routes/enterpriseRoutes.ts';
