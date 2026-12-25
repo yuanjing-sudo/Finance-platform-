@@ -350,6 +350,7 @@ quantResearchRouter.post('/stock-selection/composite-backtest', (req,res) => {
     transactionCostBpsPerSide: z.number().finite().min(0).max(200).optional(),
     slippageBpsPerSide: z.number().finite().min(0).max(200).optional(),
     maximumPositionWeight: z.number().finite().gt(0).max(1).optional(),
+    maximumSectorWeight: z.number().finite().gt(0).max(1).optional(),
     minimumSetupScore: z.number().finite().min(0).max(100).optional(),
     startIndex: z.number().int().min(60).optional(),
     endIndex: z.number().int().min(60).optional(),
