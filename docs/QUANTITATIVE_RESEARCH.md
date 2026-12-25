@@ -19,6 +19,8 @@ All endpoints are mounted under `/api/research`, require a verified Firebase ID 
 | `POST /kalman-beta` | Two-state random-walk Kalman filter for time-varying intercept and hedge beta |
 | `POST /bayesian-regression` | Conjugate Bayesian linear regression with posterior coefficient uncertainty and explicit prior assumptions |
 | `POST /pair-spread` | Log-price pair spread, rolling z-scores and AR(1) half-life diagnostics |
+| `POST /strategy-diagnostics` | OHLCV-derived trend, mean-reversion, breakout, volatility and volume diagnostics |
+| `POST /cross-sectional-rank` | Cross-sectional standardized ranking of supplied strategy diagnostics |
 
 ## Statistical safeguards
 
@@ -32,6 +34,7 @@ All endpoints are mounted under `/api/research`, require a verified Firebase ID 
 - Cointegration critical values are approximate asymptotic references; the implementation does not claim a finite-sample MacKinnon p-value.
 - Bayesian regression uses a conjugate Gaussian / inverse-gamma prior; displayed 95% intervals use a normal approximation to Student-t marginals and should be checked for prior sensitivity.
 - Pair-spread half-life is an AR(1) descriptive statistic, not evidence of stationarity or a profitable mean-reversion process.
+- Strategy scores are deterministic heuristics rather than calibrated probabilities; cross-sectional ranks depend on the submitted universe and feature scaling.
 
 ## Data and production boundaries
 
