@@ -1,4 +1,6 @@
 import { Router } from 'express';
+import { getLiveSetupScan } from '../data/liveResearchService.ts';
+import { queryResearchPriceArchive } from '../data/researchArchiveService.ts';
 import {
   fetchCryptoChart,
   fetchLiveCrypto,
@@ -21,6 +23,31 @@ import {
 } from '../data/twelveDataService.ts';
 
 export const liveRouter = Router();
+
+liveRouter.get('/research/live-setups', async (req,res) => {
+  try {
+    const force=req.query.refresh==='1';
+    const scan=await getLiveSetupScan(force);
+    res.setHeader('Cache-Control','no-store');
+    res.json(scan);
+  } catch(error) {
+    res.status(502).json({error:error instanceof Error?error.message:'Live research scan failed.'});
+  }
+});
+
+liveRouter.get('/research/archive/:ticker', async (req,res) => {
+  const ticker=String(req.params.ticker??'').trim().toUpperCase();
+  if(!/^[A-Z0-9.\\-]{1,20}$/.test(ticker))return res.status(400).json({error:'Invalid ticker.'});
+  const rawLimit=Number(req.query.limit??252);
+  if(!Number.isFinite(rawLimit)||rawLimit<61||rawLimit>1000)return res.status(400).json({error:'limit must be between 61 and 1000.'});
+  try {
+    const result=await queryResearchPriceArchive({ticker,limit:rawLimit,asOf:typeof req.query.asOf==='string'?req.query.asOf:undefined});
+    res.setHeader('Cache-Control','no-store');
+    res.json(result);
+  } catch(error) {
+    res.status(503).json({error:error instanceof Error?error.message:'Research archive query failed.'});
+  }
+});
 
 liveRouter.get('/live/status', (_req, res) => {
   res.json(getLiveStatusSummary());
