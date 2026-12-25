@@ -5,7 +5,7 @@ import { persistLiveResearchArchive } from './researchArchiveService.ts';
 import { querySecFundamentalContexts } from './secFundamentalsIngestion.ts';
 import { scoreLiveSetup, type LiveSetup, type ScanBar } from '../quant/liveSetupScanner.ts';
 
-const CACHE_TTL_MS=4*60_000;
+const CACHE_TTL_MS=14*60_000;
 const FEED_REFRESH_COOLDOWN_MS=60_000;
 let cached:LiveSetupScan|null=null;
 let cachedAt=0;
