@@ -4,7 +4,7 @@ This module set provides deterministic, auditable research calculations behind a
 
 ## API surface
 
-All endpoints are mounted under `/api/research`, require a verified Firebase ID token, resolve the caller's PostgreSQL tenant, and use a PostgreSQL-backed distributed rate limiter.
+Authenticated calculation endpoints in `quantResearchRouter` are mounted under `/api/research`, require a verified Firebase ID token, resolve the caller's PostgreSQL tenant, and use a PostgreSQL-backed distributed rate limiter. The live market research scanner and read-only archive route are mounted through the public live-data router and use bounded server-side refresh/cache behavior.
 
 | Endpoint | Purpose |
 |---|---|
@@ -25,6 +25,8 @@ All endpoints are mounted under `/api/research`, require a verified Firebase ID 
 | `POST /stock-selection/rank` | Independent universe rankings by setup score, early-move score and each of the three strategy methods |
 | `POST /stock-selection/validate` | Independent expanding-window walk-forward validation for each method, with training-only parameter selection, execution costs, market-regime slices and out-of-sample hit-rate intervals |
 | `POST /stock-selection/composite-backtest` | Point-in-time 100-point Setup Spotting score, as-of fundamentals/valuation/revisions/guidance/catalysts, historical universe membership and top-N portfolio simulation |
+| `GET /api/research/live-setups` | Live-only technical candidate ranking, fresh setup references, score changes, SEC-filed fundamental context and coverage warnings; `?refresh=1` requests a market refresh |
+| `GET /api/research/archive/:ticker` | Server-side PostgreSQL query for versioned adjusted daily OHLCV bars; supports `limit` and `asOf` query parameters |
 
 ## Three-method stock discovery framework
 
@@ -80,6 +82,28 @@ Use `POST /api/research/stock-selection/composite-backtest`. The request contain
 The migration is `sql/migrations/0002_pit_research_archive.sql`; apply it after `0001_weekly_market_email.sql`. Existing fundamentals are backfilled with legacy permanent-ID placeholders (`LEGACY:<ticker>`), which must be reconciled against a vendor's true permanent identifiers before multi-ticker / ticker-change research. New PIT records must provide explicit permanent IDs and publication, availability and ingestion timestamps.
 
 This is a deterministic research simulation, not a live trading system. The engine cannot independently certify that a vendor's history is complete, licensed, survivorship-free, or correctly adjusted; those properties require vendor contracts, reconciliation and data QA. It rejects unadjusted or split-only histories because dividend distributions are necessary for total-return studies. It does not model market impact, borrow, taxes, partial fills, intraday execution, or capacity. Delisting settlement values are used only when explicitly supplied. The request schema is bounded and the existing HTTP JSON body limit still applies, so large institutional universes should be ingested into the SQL archive and loaded server-side in a subsequent data-service integration rather than posted as a very large client payload.
+
+
+## Live research discovery, ingestion and dashboard
+
+The Live Research page is backed by `server/quant/liveSetupScanner.ts` and `server/data/liveResearchService.ts`. It is intentionally separate from the static reference-seed scoring path:
+
+- It only scores symbols successfully refreshed from Yahoo Finance and requires a verified live SPY benchmark with the same latest session. If the benchmark or a security is stale/missing, that candidate is suppressed; synthetic reference bars are never substituted.
+- The Yahoo chart parser requires the provider's adjusted-close series and applies its adjusted-close / raw-close factor to OHLC prices. The archive records the adjustment vintage timestamp, provider, dataset and source-record identity.
+- The 100-point live technical screen allocates 25 points to trend structure, 20 to benchmark-relative strength, 20 to base / breakout structure and volatility contraction, 15 to volume participation, 10 to dollar liquidity and 10 to volatility / extension context. Explicit penalties apply to extended price, vertical five-session moves, thin liquidity and severe trend deterioration.
+- Output includes a named setup state, conditional trigger reference, entry zone, invalidation reference, illustrative 2R / 3R scenario levels, confirmation conditions, score confidence and visible risks. These are research references, not order instructions or calibrated probabilities.
+- The dashboard refreshes on page load, polls every five minutes and supports a manual refresh. The server creates an initial snapshot after boot market sync and repeats live scans every 15 minutes.
+- Score snapshots are versioned by model and session in `research_signal_snapshots`; the OHLCV archive is stored in `research_price_bars`. `GET /api/research/archive/:ticker` selects only price vintages available by the requested as-of time and returns the latest eligible vintage per bar.
+
+### SEC-filed fundamental context
+
+`server/data/secFundamentalsIngestion.ts` ingests eligible 10-K / 10-Q XBRL facts from SEC CompanyFacts into `pit_fundamentals`. It groups revenue, diluted EPS, gross profit, operating income, operating cash flow, capital expenditure and diluted-share facts by accession and matching period. Incomplete fact groups are skipped rather than filled with made-up zeroes. Filing publication date is retained; availability is conservatively set to the following UTC calendar day to avoid same-day look-ahead. Later filings that revise a period receive a higher revision number.
+
+The server starts a non-blocking SEC sync after boot and refreshes it daily. Configure a real monitored contact in `SEC_EDGAR_USER_AGENT`; SEC ingestion is deliberately disabled without it. The dashboard shows revenue / EPS growth and margins only when an eligible SEC record is available. These metrics are displayed separately and are **not yet part of the technical score** because analyst revisions, valuation, guidance and catalyst coverage are not complete. No synthetic reference fundamentals are substituted.
+
+### Operational boundaries
+
+Apply migrations `0001_weekly_market_email.sql`, `0002_pit_research_archive.sql` and `0003_live_research_pipeline.sql` before enabling SQL persistence. Without PostgreSQL configuration, the live technical scanner still works but durable bar / signal history and SEC fundamentals remain unavailable. The public Yahoo chart feed is a useful live research input, not a licensed institutional historical database. Adjusted-price vintages are preserved, but this does not create a survivorship-free historical universe. The composite historical backtest endpoint remains caller-supplied; the live archive query is now available, but a bulk server-side loader for a licensed, survivorship-free historical universe is still a separate integration task.
 
 ## Statistical safeguards
 
