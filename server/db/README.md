@@ -1,21 +1,22 @@
-# PostgreSQL research data plane
+# PostgreSQL research registry
 
-This directory contains database migration artifacts. The application does **not** connect to PostgreSQL yet.
+The branch now includes a PostgreSQL `pg` pool adapter for reproducible research-run manifests and a one-shot migration runner. It does **not** switch the existing portfolio/order JSON store or provider OHLCV/fundamental ingestion to PostgreSQL.
 
-## Provisioning checklist
+## Setup
 
-1. Provision a managed PostgreSQL instance in the target environment.
-2. Store the connection URL in the deployment secret manager; never expose it to Vite/client environment variables.
-3. Select and add a PostgreSQL driver and connection-pool library after validating runtime compatibility.
-4. Add a migration runner and apply SQL migrations as a deployment step, not on every web-server boot.
-5. Implement repository interfaces for OHLCV and fundamentals. Use transactions for revision replacement and preserve prior rows.
-6. Configure TLS, least-privilege database roles, statement timeouts, pool limits, backups and point-in-time recovery.
-7. Run migration, rollback/forward-repair, concurrency and restore tests before routing production traffic.
+1. Provision PostgreSQL and store `DATABASE_URL` in the server secret manager only. Never expose it through a `VITE_*` variable.
+2. Install dependencies and run `bun run db:migrate` as a deployment step, not during each web-server boot.
+3. Set `DATABASE_SSL=true` when the provider requires TLS. The adapter validates certificates.
+4. Grant the migration role DDL permissions; use a separate least-privilege runtime role for the application.
+5. Verify connection pooling, statement timeouts, backups, point-in-time recovery, restore drills and concurrent-write behavior before production traffic.
 
-## Revision semantics
+## Research registry
 
-- `market_bars` uses a natural provider/symbol/interval/time key and an `is_current` marker. An ingestion transaction should mark the prior current row false and insert the new revision true atomically.
-- `fundamental_observations` preserves provider/source revisions. Point-in-time queries must filter on both `published_at` and `ingested_at`, not merely `period_end`.
-- `research_runs` stores the strategy/model versions, config, dataset manifest, code commit and random seed. The manifest should identify immutable input snapshots by content hash.
+- `POST /api/research/runs` persists strategy/model versions, JSON configuration, dataset manifest, code commit, random seed and immutable input snapshot hashes in one transaction.
+- `GET /api/research/runs/:runId` retrieves a persisted run.
+- The API returns 503 when `DATABASE_URL` is absent; it does not silently fall back to in-memory storage.
+- Migration `002_research_governance.sql` adds completion metadata, metrics, warnings, artifact hashes and model-validation events.
 
-Do not enable TimescaleDB or another extension without confirming it is available on the selected managed service. Plain PostgreSQL indexes are the baseline.
+## Still not integrated
+
+The market-bars and point-in-time-fundamentals tables remain schema-only. Provider ingestion, immutable bar/fundamental revision repositories, user/tenant authorization, audit persistence, migration rollback/forward-repair tests and operational database health checks are still required. Do not interpret the presence of `DATABASE_URL` as proof that the database is ready.
