@@ -124,6 +124,8 @@ export function backtestCompositeSetupSelection(input:CompositeBacktestInput){
     if(!(memberBySymbol.get(symbol)?.length))throw new Error('Missing point-in-time universe membership for '+symbol+'.');
   }
   for(const [symbol,records] of memberBySymbol){records.sort((a,b)=>time(a.validFrom)-time(b.validFrom));for(let i=1;i<records.length;i++)if(time(records[i].validFrom)<time(records[i-1].validTo??'9999-12-31'))throw new Error('Overlapping universe membership intervals for '+symbol+'.');}
+  const byPermanentId=new Map<string,UniverseMembership[]>();for(const m of input.universe)byPermanentId.set(m.permanentId,[...(byPermanentId.get(m.permanentId)??[]),m]);
+  for(const [permanentId,records] of byPermanentId){records.sort((a,b)=>time(a.validFrom)-time(b.validFrom));for(let i=1;i<records.length;i++)if(time(records[i].validFrom)<time(records[i-1].validTo??'9999-12-31'))throw new Error('Overlapping ticker membership intervals for permanent security '+permanentId+'.');}
   for(const records of memberBySymbol.values())for(const m of records)if(m.delistedAt&&(!finite(m.finalSettlementPrice??NaN)||!(m.finalSettlementPrice!>0)))throw new Error('Delisted membership requires an explicit positive final settlement price.');
   const friction=(cost+slippage)/10000;
   let cash=initial;const holdings=new Map<string,Holding>();const nav:number[]=[],dailyReturns:number[]=[],rebalanceLog:any[]=[],equityCurve:Array<{time:string;nav:number;cash:number;invested:number}>=[];
