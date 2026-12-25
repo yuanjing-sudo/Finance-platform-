@@ -37,7 +37,6 @@ import {
 import { analyticsRouter } from './server/routes/analyticsRoutes.ts';
 import { getLiveSetupScan } from './server/data/liveResearchService.ts';
 import { LIVE_RESEARCH_UNIVERSE } from './server/data/liveResearchUniverse.ts';
-import { syncSecCompanyFacts } from './server/data/secFundamentalsIngestion.ts';
 import { emailRouter } from './server/routes/emailRoutes.ts';
 import { enterpriseRouter } from './server/routes/enterpriseRoutes.ts';
 import { liveRouter } from './server/routes/liveRoutes.ts';
@@ -709,10 +708,6 @@ async function startServer() {
       .then(([eq]) => {
         console.log(`Live feed sync complete: ${eq.equitiesSynced}/${tickers.length} equities, ${eq.indicesSynced} indices.`);
         void getLiveSetupScan(false, false).then((scan) => console.log(`Initial live research snapshot: ${scan.setups.length} securities scored, ${scan.coverage.qualified} qualified.`)).catch((err) => console.warn('Initial live research snapshot skipped:', err instanceof Error ? err.message : err));
-        void syncSecCompanyFacts(false).then((result) => {
-          console.log(`SEC CompanyFacts sync: ${result.rowsInserted} rows inserted across ${result.symbolsWithFacts}/${result.symbolsVisited} securities.`);
-          void getLiveSetupScan(true, false).then((scan) => console.log(`SEC-enriched live research snapshot: ${scan.coverage.fundamentalsVerified} securities have filed fundamentals.`)).catch((err) => console.warn('SEC-enriched scan skipped:', err instanceof Error ? err.message : err));
-        }).catch((err) => console.warn('SEC CompanyFacts sync skipped:', err instanceof Error ? err.message : err));
       })
       .catch((err) => {
         console.warn('Initial live sync warning (fallback active):', err instanceof Error ? err.message : err);
