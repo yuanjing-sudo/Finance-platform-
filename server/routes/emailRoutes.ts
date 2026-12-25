@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { requireAuth, type AuthRequest } from '../../src/middleware/auth.ts';
+import { appendAuditLog } from '../../src/db/repository.ts';
 import {
   claimWeeklyEmailDelivery,
   listWeeklyEmailSubscribers,
@@ -39,7 +40,21 @@ emailRouter.put('/email/preferences', requireAuth, async (req: AuthRequest, res)
       tenantId: req.auth!.tenantId,
       enabled: parsed.data.weeklyMarketUpdates,
     });
-    res.json({ email: req.auth!.email, weeklyMarketUpdates: enabled });
+    try {
+      await appendAuditLog({
+        tenantId: req.auth!.tenantId,
+        actorUserId: req.auth!.userId,
+        actorEmail: req.auth!.email,
+        actorRole: req.auth!.role,
+        action: enabled ? 'EMAIL_WEEKLY_OPT_IN' : 'EMAIL_WEEKLY_OPT_OUT',
+        resourceType: 'email_preference',
+        resourceId: req.auth!.userId,
+        metadata: { channel: 'weekly_market_digest' },
+      });
+    } catch {
+      // Preference persistence is authoritative; audit-log failure must not undo the user's setting.
+    }
+    res.json({ email: req.auth!.email, emailVerified: req.auth!.emailVerified, weeklyMarketUpdates: enabled });
   } catch {
     res.status(500).json({ error: 'Unable to save email preferences.' });
   }
