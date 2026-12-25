@@ -855,7 +855,7 @@ export function getSecurityUniverse(): SecurityProfile[] {
       beta: seed.beta,
       description: seed.description,
       competitors: seed.competitors,
-      dataSource: isTickerLive(seed.ticker) ? 'Yahoo Finance (Live Market Data)' : DATA_SOURCE_LABEL,
+      dataSource: isTickerLive(seed.ticker) ? 'Yahoo Finance (Live OHLCV) + Reference Fundamentals (Simulated)' : DATA_SOURCE_LABEL,
       dataQuality: isTickerLive(seed.ticker) ? 'Warning' : 'Stale',
       lastUpdated: isTickerLive(seed.ticker) ? getLiveTimestamp() : SNAPSHOT_TIMESTAMP,
       fundamentals: seed.fundamentals,
