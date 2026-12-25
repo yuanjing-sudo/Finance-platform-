@@ -304,6 +304,7 @@ export const pitFundamentals = pgTable(
   {
     id: text('id').primaryKey(),
     ticker: text('ticker').notNull(),
+    permanentId: text('permanent_id').notNull().default('LEGACY'),
     fiscalPeriod: text('fiscal_period').notNull(), // e.g., FY2025 Q4
     reportDate: text('report_date').notNull(), // Period end YYYY-MM-DD
     filingDate: text('filing_date').notNull(), // SEC 10-Q/10-K filing date
@@ -325,6 +326,7 @@ export const pitFundamentals = pgTable(
   },
   (table) => ({
     tickerKnowledgeIdx: index('pit_fundamentals_ticker_kd_idx').on(table.ticker, table.knowledgeDate),
+    permanentAvailableIdx: index('pit_fundamentals_permanent_available_idx').on(table.permanentId, table.availableAt),
     periodRevisionUq: uniqueIndex('pit_fundamentals_period_rev_uq').on(
       table.ticker,
       table.fiscalPeriod,
