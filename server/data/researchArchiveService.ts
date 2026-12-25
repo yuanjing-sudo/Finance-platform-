@@ -1,4 +1,4 @@
-import { and, desc, eq, lte } from 'drizzle-orm';
+import { and, desc, eq, lte, sql } from 'drizzle-orm';
 import { db } from '../../src/db/index.ts';
 import { researchPriceBars, researchSignalSnapshots } from '../../src/db/schema.ts';
 import type { LiveSetup } from '../quant/liveSetupScanner.ts';
@@ -56,8 +56,8 @@ export async function persistLiveResearchArchive(input: {
       if(!changed.length)continue;
       const written=await db.insert(researchPriceBars).values(changed).onConflictDoUpdate({
         target:[researchPriceBars.permanentId,researchPriceBars.barTime,researchPriceBars.sourceVendor,researchPriceBars.adjustmentAsOf],
-        set:{open:changed[0].open,high:changed[0].high,low:changed[0].low,close:changed[0].close,volume:changed[0].volume,
-          sourceDatasetId:changed[0].sourceDatasetId,sourceRecordId:changed[0].sourceRecordId,ingestedAt:changed[0].ingestedAt},
+        set:{open:sql\`excluded.open\`,high:sql\`excluded.high\`,low:sql\`excluded.low\`,close:sql\`excluded.close\`,volume:sql\`excluded.volume\`,
+          sourceDatasetId:sql\`excluded.source_dataset_id\`,sourceRecordId:sql\`excluded.source_record_id\`,ingestedAt:sql\`excluded.ingested_at\`},
       }).returning({id:researchPriceBars.id});
       priceRowsUpserted+=written.length;
     }
