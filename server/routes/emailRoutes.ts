@@ -134,7 +134,7 @@ emailRouter.post('/jobs/weekly-market-digest', async (req, res) => {
 
     const today = now.toISOString().slice(0, 10);
     const weekAhead = new Date(now.getTime() + 14 * 86400_000).toISOString().slice(0, 10);
-    const digest = buildWeeklyMarketDigest({
+    const digestInput = {
       reportWeek,
       generatedAt: getLiveTimestamp() || now.toISOString(),
       dataSource,
@@ -163,7 +163,7 @@ emailRouter.post('/jobs/weekly-market-digest', async (req, res) => {
         publishedAt: x.publishedAt, ticker: x.ticker, headline: x.headline, source: x.source, sentiment: x.sentiment,
       })),
       warnings,
-    });
+    };
 
     const subscribers = await listWeeklyEmailSubscribers();
     let sent = 0, skipped = 0, failed = 0;
@@ -174,6 +174,7 @@ emailRouter.post('/jobs/weekly-market-digest', async (req, res) => {
       if (!claimed) { skipped++; continue; }
       try {
         const unsubscribeUrl = getUnsubscribeUrl(subscriber.userId);
+        const digest = buildWeeklyMarketDigest(digestInput, unsubscribeUrl);
         const message = await sendWeeklyEmail({
           to: subscriber.email,
           subject: digest.subject,
