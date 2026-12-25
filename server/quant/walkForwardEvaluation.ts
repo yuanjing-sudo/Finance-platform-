@@ -21,7 +21,7 @@ export interface EvaluationMetrics {
   averageNetReturnPct: number | null;
   compoundedReturnPct: number | null;
   maxDrawdownPct: number | null;
-  sharpeEstimate: number | null;
+  sharpeEstimate: null;
 }
 
 export interface WalkForwardResult {
@@ -55,10 +55,6 @@ function metrics(rows: ResearchObservation[], config: WalkForwardConfig): Evalua
     maxDrawdown = Math.min(maxDrawdown, (equity / peak - 1) * 100);
   }
   const mean = returns.reduce((sum, value) => sum + value, 0) / returns.length;
-  const variance = returns.length > 1
-    ? returns.reduce((sum, value) => sum + (value - mean) ** 2, 0) / (returns.length - 1)
-    : 0;
-  const std = Math.sqrt(variance);
   return {
     observations: rows.length,
     selectedObservations: selected.length,
@@ -66,7 +62,9 @@ function metrics(rows: ResearchObservation[], config: WalkForwardConfig): Evalua
     averageNetReturnPct: mean,
     compoundedReturnPct: (equity - 1) * 100,
     maxDrawdownPct: maxDrawdown,
-    sharpeEstimate: std > 0 ? mean / std * Math.sqrt(252) : null,
+    // These are event/trade returns, not a verified periodic portfolio NAV series.
+    // Annualized Sharpe would be statistically invalid here.
+    sharpeEstimate: null,
   };
 }
 
