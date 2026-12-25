@@ -7,6 +7,7 @@ import { ALL_SECURITY_SEEDS } from '../engines/quantEngine.ts';
 type Fact={accn:string;filed:string;form:string;end:string;start?:string;val:number;fy?:number;fp?:string;frame?:string};
 type CompanyFacts={facts?:{ 'us-gaap'?:Record<string,{units?:Record<string,Fact[]>}> }};
 type FactRow={tag:string;fact:Fact};
+type PitFundamentalRow=typeof pitFundamentals.$inferSelect;
 const REVENUE_TAGS=['RevenueFromContractWithCustomerExcludingAssessedTax','Revenues','SalesRevenueNet','RevenueFromContractWithCustomerIncludingAssessedTax','SalesRevenueGoodsNet'];
 const EPS_TAGS=['EarningsPerShareDiluted'];
 const GROSS_TAGS=['GrossProfit'];
@@ -134,14 +135,14 @@ export interface SecFundamentalContext {
   grossMarginPct:number|null;operatingMarginPct:number|null;freeCashFlowMarginPct:number|null;
   source:'SEC CompanyFacts'|'Unavailable';sourceRecordId?:string;reason?:string;
 }
-function buildFundamentalContext(rows:Awaited<ReturnType<typeof db.select>> extends never?never:any[]):SecFundamentalContext{
+function buildFundamentalContext(rows:PitFundamentalRow[]):SecFundamentalContext{
   const unavailable=(reason:string):SecFundamentalContext=>({status:'NOT_AVAILABLE',revenueGrowthYoYPct:null,epsGrowthYoYPct:null,grossMarginPct:null,operatingMarginPct:null,freeCashFlowMarginPct:null,source:'Unavailable',reason});
   const latest=rows[0];
   if(!latest)return unavailable('No complete SEC CompanyFacts period has been archived yet.');
   let priorPeriod:string;
   if(latest.fiscalPeriod.startsWith('FY'))priorPeriod='FY'+(Number(latest.fiscalPeriod.slice(2))-1);
   else {const m=latest.fiscalPeriod.match(/^(\\d{4})(Q[1-4])$/);priorPeriod=m?(Number(m[1])-1)+m[2]:'';}
-  const prior=rows.find((row:any)=>row.fiscalPeriod===priorPeriod);
+  const prior=rows.find(row=>row.fiscalPeriod===priorPeriod);
   return {
     status:'VERIFIED_SEC',fiscalPeriod:latest.fiscalPeriod,reportDate:latest.reportDate,filingDate:latest.filingDate,
     availableAt:latest.availableAt.toISOString(),
