@@ -23,7 +23,7 @@ Schema management may use the optional `SQL_ADMIN_USER` and `SQL_ADMIN_PASSWORD`
 
 ## Verification before production
 
-1. Apply the Drizzle schema to a disposable database first and review the generated SQL.
+1. Generate reviewed migrations with `bun run db:generate`, then apply them with `bun run db:migrate`; do this in a controlled release step, not automatically on each web-server boot. Test against a disposable database first and review the generated SQL.
 2. Confirm all required tables and indexes exist in the target SQL instance.
 3. Run the database integration suite with an explicitly provisioned test database; the default CI workflow does not connect to a private Cloud SQL instance.
 4. Verify Firebase Authorized domains, provider settings, server service-account permissions, and expired-token behavior.
