@@ -9,6 +9,7 @@ export interface FactorModelConfig {
   periodsPerYear: number;
   rollingWindow?: number;
   bootstrapSamples?: number;
+  bootstrapBlockLength?: number;
   seed?: number;
 }
 export interface FactorCoefficient {
@@ -71,9 +72,15 @@ export function runFactorModel(input: FactorObservation[], config: FactorModelCo
   const ir=tracking&&activeMean!==null?activeMean*config.periodsPerYear/tracking:null;
   const samples=config.bootstrapSamples??500;
   if(!Number.isInteger(samples)||samples<100||samples>5000) throw new Error("bootstrapSamples must be between 100 and 5000.");
+  const blockLength=config.bootstrapBlockLength??Math.max(2,Math.floor(Math.cbrt(rows.length)));
+  if(!Number.isInteger(blockLength)||blockLength<1||blockLength>rows.length) throw new Error("bootstrapBlockLength must be between 1 and the observation count.");
   const random=rng(config.seed??20261225), boot:number[][]=[];
   for(let b=0;b<samples;b++){
-    const sample=Array.from({length:rows.length},()=>rows[Math.floor(random()*rows.length)]);
+    const sample:typeof rows=[];
+    while(sample.length<rows.length){
+      const start=Math.floor(random()*rows.length);
+      for(let j=0;j<blockLength&&sample.length<rows.length;j++)sample.push(rows[(start+j)%rows.length]);
+    }
     try{boot.push(fit(sample,factors));}catch{/* singular resample is discarded */}
   }
   const rollingWindow=config.rollingWindow??Math.max(30,Math.floor(rows.length/2));
@@ -83,7 +90,7 @@ export function runFactorModel(input: FactorObservation[], config: FactorModelCo
     const coeff=fit(rows.slice(end-rollingWindow,end),factors);
     rollingBeta.push({time:rows[end-1].time,betas:Object.fromEntries(factors.map((f,i)=>[f,coeff[i+1]]))});
   }
-  const warnings=["OLS factor coefficients are descriptive, not causal; omitted factors and multicollinearity can bias estimates.","Bootstrap intervals use IID row resampling; use block bootstrap when serial dependence is material."];
+  const warnings=["OLS factor coefficients are descriptive, not causal; omitted factors and multicollinearity can bias estimates.","Bootstrap intervals use circular moving-block resampling to preserve local serial dependence; block length remains a user-configurable modelling choice."];
   if(boot.length<samples*0.8) warnings.push("Many bootstrap resamples were singular; inspect factor collinearity.");
   if(rows.length<60) warnings.push("Short estimation window: coefficient and alpha estimates may be unstable.");
   return {
