@@ -28,7 +28,7 @@ export const liveRouter = Router();
 
 function validCronSecret(req: import('express').Request): boolean {
   const expected=process.env.CRON_SECRET??'';
-  const supplied=String(req.header('X-Cron-Secret')??req.header('Authorization')?.replace(/^Bearer\\s+/i,'')??'');
+  const supplied=String(req.header('X-Cron-Secret')??req.header('Authorization')?.replace(/^Bearer\s+/i,'')??'');
   if(expected.length<32||supplied.length!==expected.length)return false;
   return timingSafeEqual(Buffer.from(supplied),Buffer.from(expected));
 }
