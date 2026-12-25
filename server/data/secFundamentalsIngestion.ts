@@ -106,7 +106,7 @@ async function ingestTicker(ticker:string,force:boolean):Promise<{inserted:numbe
   return {inserted,skipped,hasFacts:revenue.length>0};
 }
 export async function syncSecCompanyFacts(force=false):Promise<SecFundamentalSyncResult>{
-  if(!SEC_UA)return {available:false,symbolsVisited:0,symbolsWithFacts:0,rowsInserted:0,skippedIncomplete:0,errors:[],reason:'SEC_EDGAR_USER_AGENT must identify the application and provide a monitored contact address.'};
+  if(!SEC_UA||!/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/i.test(SEC_UA)||/(example\\.com|your-domain)/i.test(SEC_UA))return {available:false,symbolsVisited:0,symbolsWithFacts:0,rowsInserted:0,skippedIncomplete:0,errors:[],reason:'SEC_EDGAR_USER_AGENT must identify the application and provide a real monitored contact address; example placeholders are rejected.'};
   if(!dbConfigured())return {available:false,symbolsVisited:0,symbolsWithFacts:0,rowsInserted:0,skippedIncomplete:0,errors:[],reason:'PostgreSQL connection settings are not configured.'};
   if(activeSync)return activeSync;
   activeSync=(async()=>{
