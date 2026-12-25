@@ -297,7 +297,7 @@ quantResearchRouter.post('/stock-selection/validate', (req,res) => {
 
 const archiveStamp = z.string().datetime({ offset: true });
 const archiveProvenance = {
-  availableAt: archiveStamp, publishedAt: archiveStamp, ingestedAt: archiveStamp,
+  permanentId: z.string().min(1).max(120), availableAt: archiveStamp, publishedAt: archiveStamp, ingestedAt: archiveStamp,
   sourceVendor: z.string().min(1).max(120), sourceRecordId: z.string().min(1).max(240),
 };
 const archiveFundamental = z.object({
