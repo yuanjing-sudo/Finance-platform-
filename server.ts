@@ -49,6 +49,7 @@ import { adjustMultipleTests, bootstrapMeanCI, evaluateRegimeStability } from '.
 import { createResearchRun, getResearchRun } from './server/db/researchRunRepository.ts';
 import { randomUUID } from 'node:crypto';
 import { runBlockBootstrapMonteCarlo } from './server/quant/monteCarlo.ts';
+import { calculatePortfolioRisk } from './server/quant/portfolioRisk.ts';
 
 
 
@@ -84,6 +85,31 @@ const factorObservationSchema = z.object({
   benchmarkReturn: z.number().finite().gt(-1).optional(),
   factors: z.record(z.string(), z.number().finite()),
 });
+app.post('/api/research/portfolio-risk', quantRateLimit, (req, res) => {
+  const schema = z.object({
+    assets: z.array(z.object({
+      symbol: z.string().min(1).max(20),
+      weight: z.number().finite().min(-5).max(5),
+      returns: z.array(z.number().finite().gt(-1)).min(30).max(5000),
+    })).min(1).max(50),
+    periodsPerYear: z.number().int().min(1).max(366),
+    covarianceShrinkage: z.number().min(0).max(1).optional(),
+    ewmaLambda: z.number().gt(0).lt(1).optional(),
+    varConfidence: z.number().gt(0.5).lt(1).optional(),
+    stressScenarios: z.array(z.object({
+      name: z.string().min(1).max(80),
+      assetShocks: z.record(z.string(), z.number().finite().gt(-1).lt(10)),
+    })).max(20).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid portfolio-risk request.', details: parsed.error.flatten() });
+  try {
+    return res.json({ result: calculatePortfolioRisk(parsed.data.assets, parsed.data), requestId: res.getHeader('x-request-id') });
+  } catch (error) {
+    return res.status(400).json({ error: error instanceof Error ? error.message : 'Portfolio risk analysis failed.' });
+  }
+});
+
 app.post('/api/research/factor-model', quantRateLimit, (req, res) => {
   const schema = z.object({
     observations: z.array(factorObservationSchema).min(30).max(5000),
