@@ -17,6 +17,8 @@ All endpoints are mounted under `/api/research`, require a verified Firebase ID 
 | `POST /validation` | Bootstrap mean interval, regime-split diagnostics, Holm family-wise and Benjamini–Hochberg FDR adjustments |
 | `POST /cointegration` | Engle–Granger residual ADF test with AIC lag selection and explicitly approximate asymptotic critical references |
 | `POST /kalman-beta` | Two-state random-walk Kalman filter for time-varying intercept and hedge beta |
+| `POST /bayesian-regression` | Conjugate Bayesian linear regression with posterior coefficient uncertainty and explicit prior assumptions |
+| `POST /pair-spread` | Log-price pair spread, rolling z-scores and AR(1) half-life diagnostics |
 
 ## Statistical safeguards
 
@@ -28,6 +30,8 @@ All endpoints are mounted under `/api/research`, require a verified Firebase ID 
 - Portfolio covariance shrinkage is a convex blend of the sample covariance and its diagonal target. It is not presented as a fitted Ledoit–Wolf estimator.
 - Kalman process noise and observation variance are model assumptions; the endpoint returns the path and uncertainty rather than a buy/sell decision.
 - Cointegration critical values are approximate asymptotic references; the implementation does not claim a finite-sample MacKinnon p-value.
+- Bayesian regression uses a conjugate Gaussian / inverse-gamma prior; displayed 95% intervals use a normal approximation to Student-t marginals and should be checked for prior sensitivity.
+- Pair-spread half-life is an AR(1) descriptive statistic, not evidence of stationarity or a profitable mean-reversion process.
 
 ## Data and production boundaries
 
