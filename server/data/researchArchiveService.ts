@@ -56,8 +56,8 @@ export async function persistLiveResearchArchive(input: {
       if(!changed.length)continue;
       const written=await db.insert(researchPriceBars).values(changed).onConflictDoUpdate({
         target:[researchPriceBars.permanentId,researchPriceBars.barTime,researchPriceBars.sourceVendor,researchPriceBars.adjustmentAsOf],
-        set:{open:sql\`excluded.open\`,high:sql\`excluded.high\`,low:sql\`excluded.low\`,close:sql\`excluded.close\`,volume:sql\`excluded.volume\`,
-          sourceDatasetId:sql\`excluded.source_dataset_id\`,sourceRecordId:sql\`excluded.source_record_id\`,ingestedAt:sql\`excluded.ingested_at\`},
+        set:{open:sql`excluded.open`,high:sql`excluded.high`,low:sql`excluded.low`,close:sql`excluded.close`,volume:sql`excluded.volume`,
+          sourceDatasetId:sql`excluded.source_dataset_id`,sourceRecordId:sql`excluded.source_record_id`,ingestedAt:sql`excluded.ingested_at`},
       }).returning({id:researchPriceBars.id});
       priceRowsUpserted+=written.length;
     }
