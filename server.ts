@@ -48,8 +48,24 @@ import { runFactorModel } from './server/quant/factorResearch.ts';
 import { adjustMultipleTests, bootstrapMeanCI, evaluateRegimeStability } from './server/quant/researchValidation.ts';
 import { createResearchRun, getResearchRun } from './server/db/researchRunRepository.ts';
 import { randomUUID } from 'node:crypto';
+import { runBlockBootstrapMonteCarlo } from './server/quant/monteCarlo.ts';
 
 
+
+app.post('/api/research/monte-carlo', quantRateLimit, (req, res) => {
+  const schema = z.object({
+    returns: z.array(z.number().finite().gt(-1)).min(30).max(5000),
+    horizonObservations: z.number().int().min(1).max(1000),
+    paths: z.number().int().min(100).max(20000),
+    blockLength: z.number().int().min(1).max(60),
+    seed: z.number().int().min(0).max(2147483647),
+    drawdownThresholdPct: z.number().gt(0).lt(100).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid Monte Carlo request.', details: parsed.error.flatten() });
+  try { return res.json({ result: runBlockBootstrapMonteCarlo(parsed.data.returns, parsed.data), requestId: res.getHeader('x-request-id') }); }
+  catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Monte Carlo simulation failed.' }); }
+});
 
 const factorObservationSchema = z.object({
   time: z.string().datetime({ offset: true }),
@@ -167,7 +183,8 @@ app.get('/api/system/readiness', (_req, res) => {
   const redisConfigured = Boolean(process.env.REDIS_URL);
   const checks = {
     api: 'ready',
-    persistence: 'prototype_json_store_database_adapter_not_integrated',
+    persistence: 'portfolio_orders_still_use_prototype_json_store',
+    researchRegistry: process.env.DATABASE_URL ? 'configured_connection_not_verified' : 'not_configured',
     distributedRateLimit: redisConfigured ? 'configured_not_verified' : 'single_process_only',
   };
   // DATABASE_URL alone is not evidence of a working, migrated, backed-up database.
