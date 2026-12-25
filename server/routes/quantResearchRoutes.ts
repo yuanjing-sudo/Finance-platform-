@@ -334,7 +334,8 @@ const archiveHistory = z.object({
 });
 const archiveMembership = z.object({
   symbol: z.string().min(1).max(20), permanentId: z.string().min(1).max(120),
-  validFrom: archiveStamp, validTo: archiveStamp.nullable(),
+  validFrom: archiveStamp, validTo: archiveStamp.nullable(), publishedAt: archiveStamp, ingestedAt: archiveStamp,
+  supersededAt: archiveStamp.nullable(), sourceVendor: z.string().min(1).max(120), sourceRecordId: z.string().min(1).max(240),
   sector: z.string().min(1).max(120), exchange: z.string().min(1).max(40),
   securityType: z.enum(['COMMON_STOCK','ADR','ETF']), delistedAt: archiveStamp.nullable(),
   finalSettlementPrice: z.number().positive().nullable(),
