@@ -52,7 +52,7 @@ export function runRollingWalkForward(
   const step = config.stepObservations ?? testWindowObservations;
   if (!Number.isInteger(minimumTrainingObservations) || minimumTrainingObservations < 10) throw new Error('minimumTrainingObservations must be at least 10');
   if (!Number.isInteger(testWindowObservations) || testWindowObservations < 2) throw new Error('testWindowObservations must be at least 2');
-  if (!Number.isInteger(step) || step < 1) throw new Error('stepObservations must be a positive integer');
+  if (!Number.isInteger(step) || step < testWindowObservations) throw new Error('stepObservations must be at least testWindowObservations to keep test folds non-overlapping');
   if (!Number.isFinite(scoreThreshold) || scoreThreshold < 0 || scoreThreshold > 100) throw new Error('scoreThreshold must be between 0 and 100');
   if (!Number.isFinite(transactionCostBps) || transactionCostBps < 0 || !Number.isFinite(slippageBps) || slippageBps < 0) throw new Error('Trading frictions must be finite and non-negative');
 
