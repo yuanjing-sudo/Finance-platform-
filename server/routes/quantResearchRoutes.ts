@@ -14,6 +14,7 @@ import { runBayesianLinearRegression } from '../quant/bayesianRegression.ts';
 import { computeStrategyDiagnostics, rankCrossSectionalResearch } from '../quant/strategyResearch.ts';
 import { analyzeStockSelection, rankStockSelectionUniverse } from '../quant/stockSelection.ts';
 import { validateStockSelectionMethods } from '../quant/stockSelectionValidation.ts';
+import { backtestCompositeSetupSelection } from '../quant/compositeSelectionBacktest.ts';
 
 export const quantResearchRouter = Router();
 const researchLimit = createDistributedRateLimit({ namespace: 'quant-research', limit: 30, windowSeconds: 60 });
@@ -292,4 +293,70 @@ quantResearchRouter.post('/stock-selection/validate', (req,res) => {
   if(!parsed.success)return res.status(400).json({error:'Invalid stock-selection validation request.',details:parsed.error.flatten()});
   try{return res.json({result:validateStockSelectionMethods(parsed.data)});}
   catch(error){return res.status(400).json({error:error instanceof Error?error.message:'Stock-selection validation failed.'});}
+});
+
+const archiveStamp = z.string().datetime({ offset: true });
+const archiveProvenance = {
+  availableAt: archiveStamp, publishedAt: archiveStamp, ingestedAt: archiveStamp,
+  sourceVendor: z.string().min(1).max(120), sourceRecordId: z.string().min(1).max(240),
+};
+const archiveFundamental = z.object({
+  ...archiveProvenance, fiscalPeriod: z.string().min(1).max(40), revision: z.number().int().min(1),
+  revenueGrowthYoY: z.number().finite(), revenueAccelerationPp: z.number().finite(), epsGrowthYoY: z.number().finite(),
+  grossMarginPct: z.number().finite(), operatingMarginPct: z.number().finite(), operatingMarginChangePp: z.number().finite(),
+  fcfMarginPct: z.number().finite(), dilutionRisk: z.enum(['LOW','MODERATE','HIGH']),
+});
+const archiveValuation = z.object({
+  ...archiveProvenance, evToSales: z.number().finite().nonnegative().nullable(),
+  forwardPE: z.number().finite().nonnegative().nullable(), peg: z.number().finite().nonnegative().nullable(),
+});
+const archiveRevision = z.object({
+  ...archiveProvenance, estimateChangePct: z.number().finite(), horizon: z.enum(['FY1','FY2','NTM']),
+});
+const archiveGuidance = z.object({
+  ...archiveProvenance, guidance: z.enum(['RAISED','MAINTAINED','LOWERED','MIXED']), evidence: z.string().min(1).max(1000),
+});
+const archiveCatalyst = z.object({
+  ...archiveProvenance, eventDate: archiveStamp, importance: z.enum(['HIGH','MEDIUM','LOW']),
+  status: z.enum(['SCHEDULED','CONFIRMED','CANCELLED']), evidence: z.string().min(1).max(1000),
+});
+const archiveHistory = z.object({
+  symbol: z.string().min(1).max(20),
+  bars: selectionBar.array().min(61).max(5000),
+  sectorBars: selectionBar.array().min(61).max(5000).optional(),
+  fundamentals: archiveFundamental.array().max(5000),
+  valuations: archiveValuation.array().max(10000),
+  earningsRevisions: archiveRevision.array().max(20000),
+  guidanceEvents: archiveGuidance.array().max(5000),
+  catalysts: archiveCatalyst.array().max(10000),
+  avgDollarVolume20d: z.number().finite().nonnegative(),
+  priceAdjustment: z.enum(['SPLIT_AND_DISTRIBUTION_ADJUSTED','SPLIT_ADJUSTED','UNADJUSTED','UNKNOWN']),
+  sourceVendor: z.string().min(1).max(120), sourceDatasetId: z.string().min(1).max(240),
+});
+const archiveMembership = z.object({
+  symbol: z.string().min(1).max(20), permanentId: z.string().min(1).max(120),
+  validFrom: archiveStamp, validTo: archiveStamp.nullable(),
+  sector: z.string().min(1).max(120), exchange: z.string().min(1).max(40),
+  securityType: z.enum(['COMMON_STOCK','ADR','ETF']), delistedAt: archiveStamp.nullable(),
+  finalSettlementPrice: z.number().positive().nullable(),
+});
+quantResearchRouter.post('/stock-selection/composite-backtest', (req,res) => {
+  const schema = z.object({
+    benchmarkBars: selectionBar.array().min(180).max(5000),
+    securities: archiveHistory.array().min(5).max(100),
+    universe: archiveMembership.array().min(5).max(5000),
+    initialCapital: z.number().positive().max(1e12).optional(),
+    topN: z.number().int().min(1).max(50).optional(),
+    rebalanceEveryBars: z.number().int().min(5).max(126).optional(),
+    transactionCostBpsPerSide: z.number().finite().min(0).max(200).optional(),
+    slippageBpsPerSide: z.number().finite().min(0).max(200).optional(),
+    maximumPositionWeight: z.number().finite().gt(0).max(1).optional(),
+    minimumSetupScore: z.number().finite().min(0).max(100).optional(),
+    startIndex: z.number().int().min(60).optional(),
+    endIndex: z.number().int().min(60).optional(),
+  });
+  const parsed=schema.safeParse(req.body);
+  if(!parsed.success)return res.status(400).json({error:'Invalid composite point-in-time backtest request.',details:parsed.error.flatten()});
+  try{return res.json({result:backtestCompositeSetupSelection(parsed.data)});}
+  catch(error){return res.status(400).json({error:error instanceof Error?error.message:'Composite backtest failed.'});}
 });
