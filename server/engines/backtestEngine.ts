@@ -20,7 +20,7 @@ export function runEventDrivenBacktest(params: BacktestRequest): BacktestResult 
   const startIdx = 55; // Warmup window for SMA50 / RS
   const splitIdx = Math.floor(startIdx + ((nBars - startIdx) * params.trainSplitPct) / 100);
 
-  const costRoundTripPct = ((params.transactionCostBps + params.slippageBps) * 2) / 100;
+  const frictionPerSide = (params.transactionCostBps + params.slippageBps) / 10000;
   const trades: BacktestTrade[] = [];
 
   interface OpenPos {
@@ -30,6 +30,7 @@ export function runEventDrivenBacktest(params: BacktestRequest): BacktestResult 
     entryPrice: number;
     sample: 'In-Sample' | 'Out-of-Sample';
     setupScoreAtEntry: number;
+    capitalNotional: number;
   }
 
   let openPositions: OpenPos[] = [];
@@ -43,9 +44,35 @@ export function runEventDrivenBacktest(params: BacktestRequest): BacktestResult 
   const equityCurve: BacktestResult['equityCurve'] = [];
 
   for (let t = startIdx; t < nBars; t++) {
-    const sample: 'In-Sample' | 'Out-of-Sample' = t < splitIdx ? 'In-Sample' : 'Out-of-Sample';
+    const sample: 'In-Sample' | 'Out-of-Sample' = t <= splitIdx ? 'In-Sample' : 'Out-of-Sample';
     const prevEquity = equity;
     const todayDate = SPY_BARS[t].time;
+
+    // Purge in-sample holdings at the split boundary. The boundary day's
+    // return belongs to training; out-of-sample begins flat on the next bar.
+    if (t === splitIdx && openPositions.length > 0) {
+      for (const pos of openPositions) {
+        const sec = universe.find((s) => s.ticker === pos.ticker);
+        if (!sec) continue;
+        const exitPrice = sec.bars[t].open;
+        const proceeds = pos.capitalNotional * (exitPrice / pos.entryPrice) * (1 - frictionPerSide);
+        cashBalance += proceeds;
+        const netPct = ((proceeds / (pos.capitalNotional * (1 + frictionPerSide))) - 1) * 100;
+        trades.push({
+          ticker: pos.ticker,
+          entryDate: pos.entryDate,
+          exitDate: sec.bars[t].time,
+          entryPrice: Number(pos.entryPrice.toFixed(2)),
+          exitPrice: Number(exitPrice.toFixed(2)),
+          netReturnPct: Number(netPct.toFixed(2)),
+          holdingDays: t - pos.entryIdx,
+          exitReason: 'Time Exit',
+          sample: pos.sample,
+          setupScoreAtEntry: pos.setupScoreAtEntry,
+        });
+      }
+      openPositions = [];
+    }
 
     // 1. Evaluate exits on open positions using bar t prices
     const stillOpen: OpenPos[] = [];
@@ -74,9 +101,9 @@ export function runEventDrivenBacktest(params: BacktestRequest): BacktestResult 
 
       if (exitPrice !== null && exitReason !== null) {
         const grossPct = ((exitPrice - pos.entryPrice) / pos.entryPrice) * 100;
-        const netPct = grossPct - costRoundTripPct;
-        const allocation = equity / Math.max(1, params.maxPositions);
-        equity += allocation * (netPct / 100);
+        const proceeds = pos.capitalNotional * (exitPrice / pos.entryPrice) * (1 - frictionPerSide);
+        cashBalance += proceeds;
+        const netPct = ((proceeds / (pos.capitalNotional * (1 + frictionPerSide))) - 1) * 100;
         trades.push({
           ticker: pos.ticker,
           entryDate: pos.entryDate,
@@ -96,7 +123,7 @@ export function runEventDrivenBacktest(params: BacktestRequest): BacktestResult 
     openPositions = stillOpen;
 
     // 2. Evaluate new entries strictly using PRIOR bar (t - 1) signals -> enter at bar t OPEN
-    if (openPositions.length < params.maxPositions && t < nBars - 2) {
+    if (openPositions.length < params.maxPositions && t < nBars - 2 && t !== splitIdx) {
       const candidates: Array<{ ticker: string; score: number; openToday: number }> = [];
       for (const sec of universe) {
         if (openPositions.some((p) => p.ticker === sec.ticker)) continue;
@@ -138,6 +165,10 @@ export function runEventDrivenBacktest(params: BacktestRequest): BacktestResult 
       candidates.sort((a, b) => b.score - a.score);
       for (const c of candidates) {
         if (openPositions.length >= params.maxPositions) break;
+        const allocationBudget = Math.min(cashBalance, equity / Math.max(1, params.maxPositions));
+        if (allocationBudget <= 0) continue;
+        const capitalNotional = allocationBudget / (1 + frictionPerSide);
+        cashBalance -= allocationBudget;
         openPositions.push({
           ticker: c.ticker,
           entryIdx: t,
@@ -145,9 +176,18 @@ export function runEventDrivenBacktest(params: BacktestRequest): BacktestResult 
           entryPrice: c.openToday,
           sample,
           setupScoreAtEntry: c.score,
+          capitalNotional,
         });
       }
     }
+
+    // Close-of-bar NAV includes cash plus marked-to-market open holdings.
+    const markedPositions = openPositions.reduce((total, pos) => {
+      const sec = universe.find((item) => item.ticker === pos.ticker);
+      const close = sec?.bars[t]?.close;
+      return total + (close && Number.isFinite(close) ? pos.capitalNotional * (close / pos.entryPrice) : 0);
+    }, 0);
+    equity = cashBalance + markedPositions;
 
     const dayRet = prevEquity > 0 ? (equity - prevEquity) / prevEquity : 0;
     dailyReturns.push(dayRet);
@@ -217,6 +257,8 @@ export function runEventDrivenBacktest(params: BacktestRequest): BacktestResult 
     'Look-Ahead Bias Prevention: Signals computed strictly on t-1 close; entries execute at t open.',
     `Execution Friction Applied: ${params.transactionCostBps} bps fee + ${params.slippageBps} bps slippage per side.`,
     'Conservative Intraday Sequencing: Stop-loss evaluated before take-profit on overlapping bars.',
+    'Portfolio NAV is marked to market daily; in-sample positions are liquidated at the split boundary before out-of-sample evaluation.',
+    'Risk ratios use daily NAV returns with a zero risk-free-rate assumption; input universe and bars remain simulated/current-snapshot data.',
     'Survivorship Notice: Reference universe reflects current snapshot tickers; live research requires delisted data.',
   ];
 
