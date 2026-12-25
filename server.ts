@@ -58,14 +58,14 @@ const quantRateLimit = createRateLimiter({ keyPrefix: 'quant', windowMs: 60_000,
 
 function getErrStatusAndMessage(err: unknown): { status: number; message: string } {
   const msg = err instanceof Error ? err.message : 'Unexpected server error';
-  if (msg.includes('GEMINI_API_KEY')) return { status: 503, message: msg };
+  if (msg.includes('GEMINI_API_KEY')) return { status: 503, message: 'AI research provider is not configured on the server.' };
   if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) {
     return { status: 429, message: 'AI quota reached. Check Settings > Secrets for your API key billing tier.' };
   }
   if (msg.includes('403') || msg.includes('PERMISSION_DENIED') || msg.includes('API_KEY_INVALID')) {
     return { status: 403, message: 'API key rejected. Please verify your key in Settings > Secrets.' };
   }
-  return { status: 500, message: msg };
+  return { status: 500, message: 'Internal server error. Use the request ID to locate the server log.' };
 }
 
 app.use('/api', analyticsRouter);
@@ -76,14 +76,14 @@ app.get('/api/system/health', (_req, res) => {
 });
 
 app.get('/api/system/readiness', (_req, res) => {
-  const databaseConfigured = Boolean(process.env.DATABASE_URL);
   const redisConfigured = Boolean(process.env.REDIS_URL);
   const checks = {
     api: 'ready',
-    persistence: databaseConfigured ? 'configured_not_verified' : 'prototype_json_store',
+    persistence: 'prototype_json_store_database_adapter_not_integrated',
     distributedRateLimit: redisConfigured ? 'configured_not_verified' : 'single_process_only',
   };
-  const ready = databaseConfigured;
+  // DATABASE_URL alone is not evidence of a working, migrated, backed-up database.
+  const ready = false;
   res.status(ready ? 200 : 503).json({
     status: ready ? 'ready' : 'degraded',
     checks,
