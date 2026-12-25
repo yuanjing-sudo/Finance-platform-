@@ -87,8 +87,17 @@ The default email schedule is a deployment setting, not an in-process timer: thi
 
 ## Point-in-time quantitative research archive
 
-After applying the weekly-email migration, apply `sql/migrations/0002_pit_research_archive.sql` using the same controlled SQL migration identity. This creates the historical universe, valuation, estimate-revision, guidance, catalyst and versioned research-price archives, and adds availability / ingestion / permanent-ID fields to point-in-time fundamentals.
+Apply the research migrations in order after the weekly-email migration:
 
-Existing fundamental rows are assigned `LEGACY:<ticker>` identifiers during migration. These are compatibility placeholders, not verified permanent identifiers. Reconcile them with the licensed data vendor's security master before using them in historical ticker-change or delisted-security studies. New archive ingestion must populate vendor record IDs and publication, availability and ingestion timestamps; do not default those timestamps to the current time during a historical backfill.
+1. `sql/migrations/0002_pit_research_archive.sql` — point-in-time fundamentals metadata, bitemporal universe membership, valuation / revision / guidance / catalyst archives and versioned research OHLCV bars.
+2. `sql/migrations/0003_live_research_pipeline.sql` — idempotent adjusted-bar vintage key and durable live research signal snapshots.
 
-The composite backtest API currently accepts a bounded caller-supplied archive payload. The SQL schema is ready for server-side ingestion and query integration, but this PR does not claim that vendor archives have been populated or that the API already loads a production historical universe from PostgreSQL.
+Existing fundamental rows are assigned `LEGACY:<ticker>` identifiers during migration. These are compatibility placeholders, not verified permanent identifiers. Reconcile them with a vendor's security master before historical ticker-change or delisted-security studies. New historical backfills must preserve the actual publication, availability and ingestion timestamps; do not replace them with today's date.
+
+### Live research data pipeline
+
+The Live Research page scans only current securities whose Yahoo Finance daily history refreshed successfully and aligns them to a live SPY benchmark. The server applies the provider adjusted-close factor, then stores versioned OHLCV bars and score snapshots in PostgreSQL. It exposes `GET /api/research/archive/:ticker` for bounded, as-of archive reads. The server refreshes technical scans every 15 minutes; the page polls every five minutes and supports manual refresh.
+
+To enable SEC-filed fundamental context, set `SEC_EDGAR_USER_AGENT` to an application identifier plus a real, monitored contact address (for example, `MeridianTerminal/1.0 research@your-domain.com`). Do not leave the example address unchanged. With PostgreSQL configured, the server ingests complete 10-K / 10-Q XBRL fact groups from the public SEC CompanyFacts API after boot and daily thereafter. It skips incomplete groups, retains accession / filing / availability timestamps, and records later comparative revisions. No SEC ingestion occurs without the configured user-agent or a reachable database.
+
+The dashboard may still operate as a live technical screen when PostgreSQL is unavailable, but then it cannot persist OHLCV / signal history or display SEC fundamentals. Yahoo public chart data is not a substitute for licensed point-in-time fundamentals, analyst revisions, historical guidance, catalyst archives or a survivorship-free security master. The composite backtest endpoint remains a bounded caller-supplied-data API; it does not yet load an institutionally complete historical universe from SQL.
