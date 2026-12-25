@@ -90,7 +90,7 @@ export async function getLiveSetupScan(force=false,refreshFeeds=true):Promise<Li
         'This is a live technical research screen, not a personalized buy/sell recommendation or an order instruction.',
         'SEC-reported fundamentals are displayed separately when available, but are not included in the technical score. Analyst revisions, valuation snapshots, guidance and catalysts still require verified point-in-time coverage.',
         'Only securities with a live, session-aligned price history are scored. Reference/simulated bars are excluded.',
-        'The live scanner covers a curated 120-security universe, not the entire US market or a complete survivorship-free historical universe.',
+        'The live scanner covers a curated 122-security universe, not the entire US market or a complete survivorship-free historical universe.',
         ...(status.liveEquitiesCount<tickers.length?['Live market coverage is partial; unrefreshed tickers are omitted.']:[]),
         ...(!archive.available?['SQL archive persistence is unavailable: '+(archive.reason??'unknown reason')]:[]),
       ],
