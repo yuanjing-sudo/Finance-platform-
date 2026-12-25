@@ -423,7 +423,7 @@ export const pitValuationSnapshots = pgTable(
     sourceRecordId: text('source_record_id').notNull(),
   },
   (table) => ({
-    tickerAsOfIdx: index('pit_valuation_asof_idx').on(table.ticker, table.availableAt, table.ingestedAt),
+    tickerAsOfIdx: index('pit_valuation_asof_idx').on(table.permanentId, table.availableAt, table.ingestedAt),
   }),
 );
 
@@ -442,7 +442,7 @@ export const pitEstimateRevisions = pgTable(
     sourceRecordId: text('source_record_id').notNull(),
   },
   (table) => ({
-    tickerHorizonAsOfIdx: index('pit_estimate_revision_asof_idx').on(table.ticker, table.horizon, table.availableAt),
+    tickerHorizonAsOfIdx: index('pit_estimate_revision_asof_idx').on(table.permanentId, table.horizon, table.availableAt),
   }),
 );
 
@@ -461,7 +461,7 @@ export const pitGuidanceEvents = pgTable(
     sourceRecordId: text('source_record_id').notNull(),
   },
   (table) => ({
-    tickerAsOfIdx: index('pit_guidance_asof_idx').on(table.ticker, table.availableAt),
+    tickerAsOfIdx: index('pit_guidance_asof_idx').on(table.permanentId, table.availableAt),
   }),
 );
 
@@ -482,7 +482,7 @@ export const pitCatalystEvents = pgTable(
     sourceRecordId: text('source_record_id').notNull(),
   },
   (table) => ({
-    tickerAsOfIdx: index('pit_catalyst_asof_idx').on(table.ticker, table.availableAt, table.eventDate),
+    tickerAsOfIdx: index('pit_catalyst_asof_idx').on(table.permanentId, table.availableAt, table.eventDate),
   }),
 );
 
