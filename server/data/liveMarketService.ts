@@ -349,8 +349,6 @@ function parseYahooBars(result: YahooChartResult): { bars: OHLCVBar[]; latestPri
     const adjustmentFactor = adjustedClose != null && Number.isFinite(adjustedClose) && adjustedClose > 0 ? adjustedClose / c : 1;
     const adjOpen = o * adjustmentFactor, adjHigh = h * adjustmentFactor, adjLow = l * adjustmentFactor, adjClose = c * adjustmentFactor;
     const dateStr = new Date(timestamps[i] * 1000).toISOString().slice(0, 10);
-    const high = Math.max(h, o, c);
-    const low = Math.min(l, o, c);
     byDate.set(dateStr, {
       time: dateStr,
       open: Number(adjOpen.toFixed(4)),
