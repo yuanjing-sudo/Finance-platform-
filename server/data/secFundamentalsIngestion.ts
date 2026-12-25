@@ -149,7 +149,7 @@ export async function querySecFundamentalContext(ticker:string,asOf=new Date()):
     if(!latest)return unavailable('No complete SEC CompanyFacts period has been archived yet.');
     let priorPeriod:string;
     if(latest.fiscalPeriod.startsWith('FY'))priorPeriod='FY'+(Number(latest.fiscalPeriod.slice(2))-1);
-    else {const m=latest.fiscalPeriod.match(/^(\\d{4})(Q[1-4])$/);priorPeriod=m?(Number(m[1])-1)+m[2]:'';}
+    else {const m=latest.fiscalPeriod.match(/^(\d{4})(Q[1-4])$/);priorPeriod=m?(Number(m[1])-1)+m[2]:'';}
     const prior=rows.find(row=>row.fiscalPeriod===priorPeriod);
     return {
       status:'VERIFIED_SEC',fiscalPeriod:latest.fiscalPeriod,reportDate:latest.reportDate,filingDate:latest.filingDate,
