@@ -179,7 +179,7 @@ export function backtestCompositeSetupSelection(input:CompositeBacktestInput){
         fundamentals:f.fundamentals,avgDollarVolume20d,catalyst:recentCatalyst,riskReward:{upsidePct,downsidePct},
         marketRegimeScore:regimeScore,dataQuality:{pointInTimeFundamentals:true,corporateActionAdjustedBars:true,source:s.sourceVendor,asOf:date}});
       scored.push({symbol,score:result.setupSpotting.score,confidence:result.setupSpotting.confidence,status:result.setupSpotting.researchStatus,sector:member.sector,
-        provenance:{...f.provenance,catalyst:s.catalysts.filter(x=>x.permanentId===member.permanentId&&time(x.availableAt)<=time(date)&&time(x.publishedAt)<=time(date)&&time(x.ingestedAt)<=time(date)).map(x=>x.sourceVendor+':'+x.sourceRecordId).join(',')||'none',price:s.sourceVendor+':'+s.sourceDatasetId,universe:member.permanentId}});
+        provenance:{...f.provenance,catalyst:s.catalysts.filter(x=>x.permanentId===member.permanentId&&time(x.availableAt)<=time(date)&&time(x.publishedAt)<=time(date)&&time(x.ingestedAt)<=time(date)).map(x=>x.sourceVendor+':'+x.sourceRecordId).join(',')||'none',price:s.sourceVendor+':'+s.sourceDatasetId,universe:member.permanentId+':'+member.sourceVendor+':'+member.sourceRecordId}});
     }
     scored.sort((a,b)=>b.score-a.score||a.symbol.localeCompare(b.symbol));
     const activeCount=input.universe.filter(m=>time(m.validFrom)<=time(date)&&(!m.validTo||time(date)<time(m.validTo))&&time(m.publishedAt)<=time(date)&&time(m.ingestedAt)<=time(date)&&(!m.supersededAt||time(m.supersededAt)>time(date))).length;
