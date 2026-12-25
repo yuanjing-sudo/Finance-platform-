@@ -44,6 +44,94 @@ import { loadState, placePaperOrder, saveState } from './server/store.ts';
 import { requestContext, createRateLimiter, apiErrorHandler } from './server/middleware/httpHardening.ts';
 import { calculatePerformanceAnalytics } from './server/quant/performanceAnalytics.ts';
 import { runRollingWalkForward } from './server/quant/rollingWalkForward.ts';
+import { runFactorModel } from './server/quant/factorResearch.ts';
+import { adjustMultipleTests, bootstrapMeanCI, evaluateRegimeStability } from './server/quant/researchValidation.ts';
+import { createResearchRun, getResearchRun } from './server/db/researchRunRepository.ts';
+import { randomUUID } from 'node:crypto';
+
+
+
+const factorObservationSchema = z.object({
+  time: z.string().datetime({ offset: true }),
+  portfolioReturn: z.number().finite().gt(-1),
+  benchmarkReturn: z.number().finite().gt(-1).optional(),
+  factors: z.record(z.string(), z.number().finite()),
+});
+app.post('/api/research/factor-model', quantRateLimit, (req, res) => {
+  const schema = z.object({
+    observations: z.array(factorObservationSchema).min(30).max(5000),
+    factors: z.array(z.string().min(1).max(60)).min(1).max(12),
+    periodsPerYear: z.number().int().min(1).max(366),
+    rollingWindow: z.number().int().min(30).max(5000).optional(),
+    bootstrapSamples: z.number().int().min(100).max(5000).optional(),
+    seed: z.number().int().min(0).max(2147483647).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid factor-model request.', details: parsed.error.flatten() });
+  try { return res.json({ result: runFactorModel(parsed.data.observations, parsed.data), requestId: res.getHeader('x-request-id') }); }
+  catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Factor model failed.' }); }
+});
+
+app.post('/api/research/validation', quantRateLimit, (req, res) => {
+  const schema = z.object({
+    returns: z.array(z.number().finite()).min(10).max(10000),
+    observations: z.array(z.object({
+      time: z.string().datetime({ offset: true }),
+      strategyReturn: z.number().finite().gt(-1),
+      regime: z.string().min(1).max(80),
+    })).min(1).max(10000),
+    tests: z.array(z.object({ id: z.string().min(1).max(120), pValue: z.number().min(0).max(1) })).max(1000),
+    bootstrapSamples: z.number().int().min(500).max(10000).optional(),
+    seed: z.number().int().min(0).max(2147483647).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid research-validation request.', details: parsed.error.flatten() });
+  try {
+    return res.json({
+      bootstrapMean: bootstrapMeanCI(parsed.data.returns, parsed.data.bootstrapSamples, parsed.data.seed),
+      regimeStability: evaluateRegimeStability(parsed.data.observations),
+      multipleTesting: adjustMultipleTests(parsed.data.tests),
+      caveats: ['IID bootstrap intervals may understate uncertainty with serial dependence.', 'Regime splits are descriptive and depend on the supplied regime labels.', 'Adjusted p-values do not correct data snooping outside the submitted test family.'],
+      requestId: res.getHeader('x-request-id'),
+    });
+  } catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Validation analysis failed.' }); }
+});
+
+const researchRunSchema = z.object({
+  strategyVersion: z.string().min(1).max(120),
+  modelVersion: z.string().min(1).max(120),
+  config: z.record(z.string(), z.unknown()),
+  datasetManifest: z.record(z.string(), z.unknown()),
+  codeCommit: z.string().max(80).optional(),
+  randomSeed: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+  inputs: z.array(z.object({
+    inputType: z.string().min(1).max(80),
+    inputKey: z.string().min(1).max(240),
+    snapshotHash: z.string().regex(/^[a-f0-9]{64}$/i),
+    asOf: z.string().datetime({ offset: true }),
+  })).max(500),
+});
+app.post('/api/research/runs', quantRateLimit, async (req, res) => {
+  const parsed = researchRunSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid research-run manifest.', details: parsed.error.flatten() });
+  try {
+    const runId = randomUUID();
+    await createResearchRun({ runId, ...parsed.data });
+    return res.status(201).json({ runId, status: 'queued', requestId: res.getHeader('x-request-id') });
+  } catch (error) {
+    const missingDb = !process.env.DATABASE_URL;
+    return res.status(missingDb ? 503 : 500).json({ error: missingDb ? 'Research registry is unavailable: DATABASE_URL is not configured.' : 'Research run could not be persisted.' });
+  }
+});
+app.get('/api/research/runs/:runId', quantRateLimit, async (req, res) => {
+  if (!z.string().uuid().safeParse(req.params.runId).success) return res.status(400).json({ error: 'Invalid research run ID.' });
+  try {
+    const run = await getResearchRun(req.params.runId);
+    return run ? res.json({ run }) : res.status(404).json({ error: 'Research run not found.' });
+  } catch {
+    return res.status(!process.env.DATABASE_URL ? 503 : 500).json({ error: !process.env.DATABASE_URL ? 'Research registry is unavailable.' : 'Research run lookup failed.' });
+  }
+});
 
 const PORT = Number(process.env.PORT) || 3000;
 const app = express();
