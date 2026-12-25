@@ -8,11 +8,12 @@ interface LiveSetup {
   asOf:string;fetchedAt:string;source:string;
   metrics:{momentum20Pct:number;momentum60Pct:number;relativeStrength20Pct:number;relativeStrength60Pct:number;sectorRelativeStrength20Pct:number|null;relativeVolume:number;averageDollarVolume20d:number;atrPct:number;volatilityCompression:number;distanceSma20Pct:number;distanceSma50Pct:number;breakoutProximityPct:number;drawdownFromHigh20Pct:number};
   setup:{type:'BREAKOUT'|'PULLBACK'|'BASE';triggerPrice:number;entryZoneLow:number;entryZoneHigh:number;invalidationReference:number;illustrativeTarget2R:number;illustrativeTarget3R:number;conditions:string[]};
+  fundamentals?:{status:'VERIFIED_SEC'|'NOT_AVAILABLE';fiscalPeriod?:string;reportDate?:string;filingDate?:string;availableAt?:string;revenueGrowthYoYPct:number|null;epsGrowthYoYPct:number|null;grossMarginPct:number|null;operatingMarginPct:number|null;freeCashFlowMarginPct:number|null;source:'SEC CompanyFacts'|'Unavailable';sourceRecordId?:string;reason?:string};
   evidence:string[];risks:string[];dataQuality:{status:'LIVE'|'STALE';identity:'SEC_CIK'|'PROVISIONAL_TICKER';bars:number;asOf:string;fetchedAt:string;fundamentals:'NOT_INCLUDED';catalysts:'NOT_INCLUDED'};
 }
 interface ScanResponse {
   generatedAt:string;marketAsOf:string;source:string;marketRegime:'BULL'|'BEAR'|'SIDEWAYS'|'UNAVAILABLE';
-  coverage:{universe:number;live:number;fresh:number;qualified:number;provisionalIdentity:number};
+  coverage:{universe:number;live:number;fresh:number;qualified:number;provisionalIdentity:number;fundamentalsVerified:number};
   archive:{available:boolean;priceRowsUpserted:number;signalRowsUpserted:number;reason?:string};
   setups:LiveSetup[];warnings:string[];
 }
@@ -53,12 +54,13 @@ export default function LiveResearchView({onSelectTicker}:{onSelectTicker:(ticke
     {error&&<div className="border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">{error}</div>}
     {!data&&!error&&<div className="border border-slate-800 bg-[#0F1522] p-8 text-center text-xs text-slate-400">Loading live market data and evaluating current setups…</div>}
     {data&&<>
-      <div className="grid grid-cols-2 gap-2 lg:grid-cols-5">
+      <div className="grid grid-cols-2 gap-2 lg:grid-cols-6">
         {[
           ['Market regime',data.marketRegime],
           ['Live coverage',data.coverage.live+'/'+data.coverage.universe],
           ['Fresh histories',String(data.coverage.fresh)],
           ['Qualified research',String(data.coverage.qualified)],
+          ['SEC fundamentals',String(data.coverage.fundamentalsVerified)],
           ['Archive',data.archive.available?'Persisting':'Not connected'],
         ].map(([label,value])=><div key={label} className="border border-slate-800 bg-[#0F1522] p-3"><div className="text-[10px] uppercase tracking-wide text-slate-500">{label}</div><div className="mt-1 text-lg font-semibold text-slate-100">{value}</div></div>)}
       </div>
@@ -98,6 +100,20 @@ export default function LiveResearchView({onSelectTicker}:{onSelectTicker:(ticke
             </div>
             <div><div className="mb-2 text-[10px] font-semibold uppercase tracking-wide text-slate-400">Confirmation conditions</div><ul className="space-y-1.5">{active.setup.conditions.map(x=><li key={x} className="flex gap-2 text-[11px] text-slate-300"><ArrowUpRight className="mt-0.5 h-3 w-3 shrink-0 text-sky-400"/>{x}</li>)}</ul></div>
             <div><div className="mb-2 text-[10px] font-semibold uppercase tracking-wide text-slate-400">Evidence</div><ul className="space-y-1.5">{active.evidence.map(x=><li key={x} className="text-[10px] leading-relaxed text-slate-400">• {x}</li>)}</ul></div>
+            <div className="border border-slate-700/70 bg-[#090D16] p-3">
+              <div className="mb-2 text-[10px] font-semibold uppercase tracking-wide text-slate-400">Filed fundamentals · separate from technical score</div>
+              {active.fundamentals?.status==='VERIFIED_SEC'?<>
+                <div className="mb-2 text-[10px] text-emerald-300">SEC CompanyFacts · {active.fundamentals.fiscalPeriod} · filed {active.fundamentals.filingDate}</div>
+                <div className="grid grid-cols-2 gap-2 text-[10px]">
+                  <div><span className="text-slate-500">Revenue YoY</span><div className="mt-0.5 text-slate-200">{active.fundamentals.revenueGrowthYoYPct===null?'n/a':pct(active.fundamentals.revenueGrowthYoYPct)}</div></div>
+                  <div><span className="text-slate-500">EPS YoY</span><div className="mt-0.5 text-slate-200">{active.fundamentals.epsGrowthYoYPct===null?'n/a':pct(active.fundamentals.epsGrowthYoYPct)}</div></div>
+                  <div><span className="text-slate-500">Gross margin</span><div className="mt-0.5 text-slate-200">{active.fundamentals.grossMarginPct===null?'n/a':active.fundamentals.grossMarginPct.toFixed(1)+'%'}</div></div>
+                  <div><span className="text-slate-500">Operating margin</span><div className="mt-0.5 text-slate-200">{active.fundamentals.operatingMarginPct===null?'n/a':active.fundamentals.operatingMarginPct.toFixed(1)+'%'}</div></div>
+                  <div><span className="text-slate-500">FCF margin</span><div className="mt-0.5 text-slate-200">{active.fundamentals.freeCashFlowMarginPct===null?'n/a':active.fundamentals.freeCashFlowMarginPct.toFixed(1)+'%'}</div></div>
+                  <div><span className="text-slate-500">Report period</span><div className="mt-0.5 text-slate-200">{active.fundamentals.reportDate}</div></div>
+                </div>
+              </>:<div className="text-[10px] text-slate-500">{active.fundamentals?.reason??'No verified point-in-time filing data available.'}</div>}
+            </div>
             {active.risks.length>0&&<div className="border border-amber-500/20 bg-amber-500/5 p-2"><div className="mb-1 flex items-center gap-1 text-[10px] font-semibold text-amber-300"><ShieldAlert className="h-3 w-3"/>Risks / disqualifiers</div>{active.risks.map(x=><div key={x} className="mt-1 text-[10px] text-amber-100/80">• {x}</div>)}</div>}
             <button onClick={()=>onSelectTicker(active.symbol)} className="w-full border border-slate-700 px-3 py-2 text-xs text-slate-200 hover:border-sky-500/50 hover:text-white">Open full security research <ArrowUpRight className="ml-1 inline h-3 w-3"/></button>
           </div>:<div className="border border-slate-800 bg-[#0F1522] p-8 text-center text-xs text-slate-500">Select a live candidate to inspect its setup.</div>}
