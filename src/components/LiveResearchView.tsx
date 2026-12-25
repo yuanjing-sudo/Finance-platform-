@@ -92,7 +92,7 @@ export default function LiveResearchView({onSelectTicker}:{onSelectTicker:(ticke
             <div className="h-1.5 overflow-hidden bg-slate-800"><div className="h-full bg-sky-500" style={{width:active.score+'%'}}/></div>
             <div className="grid grid-cols-2 gap-2 text-[11px]">
               <div className="bg-[#090D16] p-2"><div className="text-slate-500">Setup type</div><div className="mt-1 text-slate-200">{active.setup.type}</div></div>
-              <div className="bg-[#090D16] p-2"><div className="text-slate-500">Relative volume</div><div className="mt-1 text-slate-200">{active.metrics.relativeVolume.toFixed(2)}x</div></div>
+              <div className="bg-[#090D16] p-2"><div className="text-slate-500">Last completed-session rel. volume</div><div className="mt-1 text-slate-200">{active.metrics.relativeVolume.toFixed(2)}x</div></div>
               <div className="bg-[#090D16] p-2"><div className="text-slate-500">Trigger reference</div><div className="mt-1 font-mono text-slate-200">{money(active.setup.triggerPrice)}</div></div>
               <div className="bg-[#090D16] p-2"><div className="text-slate-500">Invalidation reference</div><div className="mt-1 font-mono text-rose-300">{money(active.setup.invalidationReference)}</div></div>
               <div className="bg-[#090D16] p-2"><div className="text-slate-500">Illustrative 2R</div><div className="mt-1 font-mono text-slate-200">{money(active.setup.illustrativeTarget2R)}</div></div>
