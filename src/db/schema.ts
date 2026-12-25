@@ -308,6 +308,7 @@ export const pitFundamentals = pgTable(
     fiscalPeriod: text('fiscal_period').notNull(), // e.g., FY2025 Q4
     reportDate: text('report_date').notNull(), // Period end YYYY-MM-DD
     filingDate: text('filing_date').notNull(), // SEC 10-Q/10-K filing date
+    publishedAt: timestamp('published_at', { withTimezone: true }).notNull(),
     knowledgeDate: text('knowledge_date').notNull(), // Legacy as-known-on date
     availableAt: timestamp('available_at', { withTimezone: true }).notNull(),
     ingestedAt: timestamp('ingested_at', { withTimezone: true }).notNull(),
