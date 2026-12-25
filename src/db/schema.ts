@@ -49,6 +49,44 @@ export const users = pgTable(
 
 // ---------- Portfolio, Positions, Orders & Trade Journal ----------
 
+export const emailPreferences = pgTable(
+  'email_preferences',
+  {
+    userId: text('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
+    tenantId: text('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+    weeklyMarketUpdates: boolean('weekly_market_updates').notNull().default(false),
+    consentedAt: timestamp('consented_at', { withTimezone: true }),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => ({
+    tenantIdx: index('email_preferences_tenant_idx').on(table.tenantId),
+    optedInIdx: index('email_preferences_opted_in_idx').on(table.weeklyMarketUpdates, table.updatedAt),
+  }),
+);
+
+export const emailDeliveryLogs = pgTable(
+  'email_delivery_logs',
+  {
+    idempotencyKey: text('idempotency_key').primaryKey(),
+    userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    tenantId: text('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+    reportWeek: text('report_week').notNull(),
+    status: text('status').notNull().default('PROCESSING'), // PROCESSING | SENT | FAILED
+    attemptCount: integer('attempt_count').notNull().default(1),
+    providerMessageId: text('provider_message_id'),
+    lastError: text('last_error'),
+    lastAttemptAt: timestamp('last_attempt_at', { withTimezone: true }).defaultNow().notNull(),
+    sentAt: timestamp('sent_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => ({
+    userWeekUq: uniqueIndex('email_delivery_user_week_uq').on(table.userId, table.reportWeek),
+    statusIdx: index('email_delivery_status_idx').on(table.status, table.lastAttemptAt),
+    tenantIdx: index('email_delivery_tenant_idx').on(table.tenantId, table.createdAt),
+  }),
+);
+
 export const portfolios = pgTable(
   'portfolios',
   {
