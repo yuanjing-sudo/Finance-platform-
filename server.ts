@@ -36,6 +36,7 @@ import {
   runDataQualityChecks,
 } from './server/engines/quantEngine.ts';
 import { analyticsRouter } from './server/routes/analyticsRoutes.ts';
+import { getLiveSetupScan } from './server/data/liveResearchService.ts';
 import { emailRouter } from './server/routes/emailRoutes.ts';
 import { enterpriseRouter } from './server/routes/enterpriseRoutes.ts';
 import { liveRouter } from './server/routes/liveRoutes.ts';
@@ -706,6 +707,10 @@ async function startServer() {
     ])
       .then(([eq]) => {
         console.log(`Live feed sync complete: ${eq.equitiesSynced}/${tickers.length} equities, ${eq.indicesSynced} indices.`);
+        void getLiveSetupScan(false, false).then((scan) => console.log(`Initial live research snapshot: ${scan.setups.length} securities scored, ${scan.coverage.qualified} qualified.`)).catch((err) => console.warn('Initial live research snapshot skipped:', err instanceof Error ? err.message : err));
+        setInterval(() => {
+          void getLiveSetupScan(true, true).then((scan) => console.log(`Scheduled live research snapshot: ${scan.setups.length} securities scored.`)).catch((err) => console.warn('Scheduled live research refresh skipped:', err instanceof Error ? err.message : err));
+        }, 15 * 60_000);
       })
       .catch((err) => {
         console.warn('Initial live sync warning (fallback active):', err instanceof Error ? err.message : err);
