@@ -41,7 +41,8 @@ export function runBayesianLinearRegression(rows:BayesianObservation[],config:Ba
  const covariance=invert(precision),posteriorMean=covariance.map(row=>row.reduce((sum,v,j)=>sum+v*xty[j],0));
  const quadratic=(v:number[],m:number[][])=>v.reduce((sum,x,i)=>sum+x*m[i].reduce((s,a,j)=>s+a*v[j],0),0);
  const posteriorAlpha=alpha0+n/2;
- const posteriorBeta=Math.max(1e-12,beta0+.5*(yty+priorPrecision*quadratic(m0,[[...Array(k)].map((_,i)=>i===0?1:0),...Array.from({length:k-1},(_,i)=>Array.from({length:k},(_,j)=>i+1===j?1:0))])-quadratic(posteriorMean,precision)));
+ const priorPenalty=priorPrecision*m0.reduce((sum,value)=>sum+value*value,0);
+ const posteriorBeta=Math.max(1e-12,beta0+.5*(yty+priorPenalty-quadratic(posteriorMean,precision)));
  const posteriorVariance=posteriorBeta/(posteriorAlpha-1);
  const predicted=design.map(row=>row.reduce((sum,v,i)=>sum+v*posteriorMean[i],0));
  const avg=target.reduce((a,b)=>a+b,0)/n,sst=target.reduce((s,v)=>s+(v-avg)**2,0),sse=target.reduce((s,v,i)=>s+(v-predicted[i])**2,0);
