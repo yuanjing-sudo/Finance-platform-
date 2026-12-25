@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { buildWeeklyMarketDigest, isoWeekKey } from '../server/services/weeklyMarketDigest.ts';
+import { createUnsubscribeToken, verifyUnsubscribeToken } from '../server/services/emailDelivery.ts';
 
 const input = {
   reportWeek: '2026-W52',
@@ -21,4 +22,10 @@ assert.doesNotMatch(report.html, /<script>alert\(1\)<\/script>/);
 assert.match(report.text, /not investment advice/);
 assert.equal(isoWeekKey(new Date('2026-12-27T09:00:00.000Z')), '2026-W52');
 assert.equal(isoWeekKey(new Date('2027-01-01T09:00:00.000Z')), '2026-W53');
-console.log('✓ Weekly market digest rendering and ISO-week tests passed.');
+process.env.EMAIL_UNSUBSCRIBE_SECRET = 'test-only-secret-with-at-least-32-characters';
+const issuedAt = Date.now();
+const token = createUnsubscribeToken('firebase-user-123', issuedAt);
+assert.equal(verifyUnsubscribeToken(token, issuedAt + 1000), 'firebase-user-123');
+assert.equal(verifyUnsubscribeToken(token + 'tampered', issuedAt + 1000), null);
+assert.equal(verifyUnsubscribeToken(token, issuedAt + 401 * 86400_000), null);
+console.log('✓ Weekly market digest, ISO-week and unsubscribe-token tests passed.');
