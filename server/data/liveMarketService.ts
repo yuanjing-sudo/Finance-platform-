@@ -18,6 +18,7 @@ import {
 import { getTwelveDataMeta, isTwelveDataConfigured } from './twelveDataService.ts';
 import { assessCrossVenueConsensus, normalizeQuoteCandidate, validPositivePrices } from './marketDataIntegrity.ts';
 import { fetchWithResilience } from './providerResilience.ts';
+import { persistYahooDailyBars } from './yahooBarPersistence.ts';
 
 const YF_HEADERS = {
   'User-Agent': 'Mozilla/5.0 (compatible; MeridianTerminal/2.0)',
@@ -412,6 +413,8 @@ export async function syncLiveEquitiesAndIndices(
   const t0 = Date.now();
   let equitiesSynced = 0;
   let indicesSynced = 0;
+  let barsPersisted = 0;
+  let persistenceFailures = 0;
 
   try {
     // 1. Sync indices & SPY benchmark
@@ -468,6 +471,13 @@ export async function syncLiveEquitiesAndIndices(
     await runWithConcurrency(tickers, 6, async (ticker) => {
       const parsed = await fetchYahooChart(ticker, '1y');
       if (!parsed || parsed.bars.length < 30) return;
+      try {
+        const persisted = await persistYahooDailyBars({ symbol: ticker, bars: parsed.bars });
+        if (persisted) barsPersisted += persisted.inserted + persisted.unchanged;
+      } catch {
+        // Keep provider availability separate from persistence health; readiness reports DB failure.
+        persistenceFailures++;
+      }
       GENERATED_BARS_CACHE[ticker] = parsed.bars.slice(-Math.max(210, Math.min(252, spyBarsLen || 210)));
       liveSyncedTickers.add(ticker.toUpperCase());
       equitiesSynced++;
@@ -486,7 +496,7 @@ export async function syncLiveEquitiesAndIndices(
         latencyMs: Math.round(elapsed / Math.max(1, equitiesSynced + indicesSynced)),
         lastSync: nowIso,
         recordsLoaded: equitiesSynced + indicesSynced + SECTOR_ROTATION.length,
-        note: `${equitiesSynced}/${tickers.length} equities, ${indicesSynced} indices, ${SECTOR_ROTATION.length} sector ETFs live`,
+        note: `${equitiesSynced}/${tickers.length} equities, ${indicesSynced} indices, ${SECTOR_ROTATION.length} sector ETFs live; ${barsPersisted} daily bars persisted${persistenceFailures ? `; ${persistenceFailures} persistence batches failed` : ''}${!process.env.DATABASE_URL ? '; PostgreSQL persistence disabled (DATABASE_URL missing)' : ''}`,
       });
       if (onUpdated) onUpdated();
     } else {
@@ -507,6 +517,10 @@ export async function syncSingleSecurityLive(ticker: string, onUpdated?: () => v
   const tk = ticker.trim().toUpperCase();
   const parsed = await fetchYahooChart(tk, '1y');
   if (!parsed || parsed.bars.length < 30) return false;
+  if (process.env.DATABASE_URL) {
+    try { await persistYahooDailyBars({ symbol: tk, bars: parsed.bars }); }
+    catch { updateProvider('yahoo', { note: `Live ${tk} data received, but PostgreSQL persistence failed.` }); }
+  }
   GENERATED_BARS_CACHE[tk] = parsed.bars.slice(-210);
   liveSyncedTickers.add(tk);
   liveEquitiesCount = liveSyncedTickers.size;
