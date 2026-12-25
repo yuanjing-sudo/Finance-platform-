@@ -80,7 +80,7 @@ liveRouter.get('/live/status', (_req, res) => {
 
 liveRouter.post('/live/sync', async (_req, res) => {
   try {
-    const tickers = ALL_SECURITY_SEEDS.map((s) => s.ticker);
+    const tickers = LIVE_RESEARCH_UNIVERSE.map((s) => s.ticker);
     const [eqResult] = await Promise.all([
       syncLiveEquitiesAndIndices(tickers, invalidateQuantCache),
       fetchLiveCrypto(true),
