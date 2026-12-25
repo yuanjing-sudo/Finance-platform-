@@ -67,6 +67,10 @@ function runTests() {
     'Portfolio engine should detect common AI Infrastructure factor concentration'
   );
   assert.equal(port.correlationMatrix.tickers.length, port.correlationMatrix.values.length);
+  assert.ok(port.maxDrawdownPct <= 0, 'Portfolio drawdown must be computed as a non-positive historical NAV drawdown');
+  assert.ok(Number.isFinite(port.annualizedVolPct) && Number.isFinite(port.sharpeEstimate), 'Portfolio risk statistics must be finite');
+  assert.ok((port.analyticsWarnings ?? []).length > 0, 'Portfolio risk statistics must disclose data-quality limitations');
+  assert.ok(port.factorExposure.every((factor) => factor.score >= 0 && factor.score <= 100), 'Portfolio factor exposures must be data-derived and bounded');
 
   // 7. Black-Scholes Options Surface checks
   const opt = buildOptionsChain('CRDO');
