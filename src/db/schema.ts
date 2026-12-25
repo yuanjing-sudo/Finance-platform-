@@ -304,14 +304,14 @@ export const pitFundamentals = pgTable(
   {
     id: text('id').primaryKey(),
     ticker: text('ticker').notNull(),
-    permanentId: text('permanent_id').notNull().default('LEGACY'),
+    permanentId: text('permanent_id').notNull(),
     fiscalPeriod: text('fiscal_period').notNull(), // e.g., FY2025 Q4
     reportDate: text('report_date').notNull(), // Period end YYYY-MM-DD
     filingDate: text('filing_date').notNull(), // SEC 10-Q/10-K filing date
     knowledgeDate: text('knowledge_date').notNull(), // Legacy as-known-on date
-    availableAt: timestamp('available_at', { withTimezone: true }).notNull().defaultNow(),
-    ingestedAt: timestamp('ingested_at', { withTimezone: true }).notNull().defaultNow(),
-    sourceRecordId: text('source_record_id').notNull().default('legacy'),
+    availableAt: timestamp('available_at', { withTimezone: true }).notNull(),
+    ingestedAt: timestamp('ingested_at', { withTimezone: true }).notNull(),
+    sourceRecordId: text('source_record_id').notNull(),
     revisionNumber: integer('revision_number').notNull().default(1), // 1 = initial, 2+ = restatement
     revenueM: doublePrecision('revenue_m').notNull(),
     epsDiluted: doublePrecision('eps_diluted').notNull(),
