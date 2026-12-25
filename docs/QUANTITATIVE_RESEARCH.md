@@ -24,6 +24,7 @@ All endpoints are mounted under `/api/research`, require a verified Firebase ID 
 | `POST /stock-selection/analyze` | Independent momentum/trend, mean-reversion and breakout models, 0–100 setup spotting, and a separate early-move state detector |
 | `POST /stock-selection/rank` | Independent universe rankings by setup score, early-move score and each of the three strategy methods |
 | `POST /stock-selection/validate` | Independent expanding-window walk-forward validation for each method, with training-only parameter selection, execution costs, market-regime slices and out-of-sample hit-rate intervals |
+| `POST /stock-selection/composite-backtest` | Point-in-time 100-point Setup Spotting score, as-of fundamentals/valuation/revisions/guidance/catalysts, historical universe membership and top-N portfolio simulation |
 
 ## Three-method stock discovery framework
 
@@ -48,6 +49,35 @@ Signals are calculated after a session close, entered at the next session open, 
 For each method the report contains fold-level selected parameters and training diagnostics, aggregated out-of-sample trade count, net hit rate with a 95% Wilson interval, average/median net return, expectancy, profit factor, maximum drawdown, an approximate trade-level Sharpe diagnostic, circular-block bootstrap expectancy interval, and performance slices across six market regimes. Parameter stability across folds is also reported. The endpoint rejects misaligned security and benchmark timestamps.
 
 This first validation stage deliberately tests the three technical signal families only. The 100-point setup score's fundamental and catalyst components are not backtested because the request schema does not yet include historical point-in-time fundamental snapshots, dated catalyst archives, delisted securities and publication/availability timestamps. Those inputs must be assembled before claiming a full composite-model backtest. Similarly, this module accepts one security and benchmark at a time; portfolio-level capital allocation, cross-sectional capacity and concurrent multi-security exposure are not simulated.
+
+
+## Point-in-time composite model and cross-sectional portfolio backtest
+
+The next validation stage is implemented in `server/quant/compositeSelectionBacktest.ts`. It applies the existing 100-point Setup Spotting model at each historical rebalance timestamp, rather than trying to infer past fundamentals from today's values.
+
+### Historical as-of joins
+
+For each security and signal timestamp, the engine independently selects the latest eligible fundamental and valuation records. A record is eligible only if **publishedAt, availableAt and ingestedAt are all no later than the signal timestamp**. Estimate revisions are restricted to the trailing 30 calendar days and the NTM horizon. The latest available guidance event is used, and only catalysts already disclosed by the signal time can contribute; future event dates are retained as catalyst timing, not as information available before disclosure. Late-arriving corrections and restatements cannot leak into earlier decisions.
+
+Every archive observation carries vendor and source-record identifiers. The database migration adds:
+- Permanent-ID based historical universe membership with valid-from / valid-to intervals, exchange, sector, delisting date and explicit final settlement value.
+- Versioned valuation snapshots, estimate revisions, guidance events and dated catalyst events.
+- Research price-bar vintages with adjustment basis, adjustment as-of timestamp, vendor, dataset and source-record provenance.
+- Availability, ingestion and source-record metadata on the existing point-in-time fundamentals table.
+
+The historical universe is evaluated as of each rebalance date. Delisted names must remain in the membership archive; current constituents alone are not an acceptable backtest universe. Ticker changes should be represented by the same permanent security ID and separate validity intervals. The API rejects overlapping membership intervals and price histories that are not explicitly marked split-and-distribution adjusted.
+
+### Portfolio simulation
+
+At each rebalance, the engine scores all active securities with eligible point-in-time fundamentals and valuation records, ranks the 100-point composite score, and selects the top N above a configurable threshold. Signals are computed after close; the portfolio is liquidated and reconstituted at the next session open. Target allocations are equal-weighted and capped by a maximum per-name weight; unallocated capital remains in cash. Configurable transaction cost and slippage assumptions are applied on both sells and buys.
+
+The output includes a daily marked-to-market NAV curve, daily return analytics, drawdown, volatility, Sharpe diagnostic, hit-rate Wilson interval, profit factor, return quantiles, cash / invested exposure, sector selection counts, score coverage by rebalance date, and the full selection audit trail with signal/execution dates and source record IDs for the selected feature inputs.
+
+### Endpoint and important boundaries
+
+Use `POST /api/research/stock-selection/composite-backtest`. The request contains synchronized benchmark and security histories, PIT archives, and historical membership intervals. It is authenticated and uses the existing research rate limiter.
+
+This is a deterministic research simulation, not a live trading system. The engine cannot independently certify that a vendor's history is complete, licensed, survivorship-free, or correctly adjusted; those properties require vendor contracts, reconciliation and data QA. It rejects unadjusted or split-only histories because dividend distributions are necessary for total-return studies. It does not model market impact, borrow, taxes, partial fills, intraday execution, or capacity. Delisting settlement values are used only when explicitly supplied. The request schema is bounded and the existing HTTP JSON body limit still applies, so large institutional universes should be ingested into the SQL archive and loaded server-side in a subsequent data-service integration rather than posted as a very large client payload.
 
 ## Statistical safeguards
 
