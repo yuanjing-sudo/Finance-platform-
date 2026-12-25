@@ -123,6 +123,7 @@ let liveIndicesCount = 0;
 let totalEquitiesTracked = 41;
 let isSyncing = false;
 let liveSyncedTickers = new Set<string>();
+let liveIndexSymbols = new Set<string>();
 let liveTimestamp = new Date().toISOString();
 
 let cryptoCache: { data: LiveCryptoResponse; fetchedAt: number } | null = null;
@@ -281,6 +282,8 @@ export function isTickerLive(ticker: string): boolean {
   return liveSyncedTickers.has(ticker.trim().toUpperCase());
 }
 
+export function isBenchmarkLive(): boolean { return liveIndexSymbols.has('SPY'); }
+
 export async function resolveSecurityPermanentId(ticker: string): Promise<{ permanentId: string; identity: 'SEC_CIK' | 'PROVISIONAL_TICKER' }> {
   const symbol = ticker.trim().toUpperCase();
   const cik = await resolveCik(symbol);
@@ -415,6 +418,7 @@ export async function syncLiveEquitiesAndIndices(
 ): Promise<{ equitiesSynced: number; indicesSynced: number }> {
   if (isSyncing) return { equitiesSynced: liveEquitiesCount, indicesSynced: liveIndicesCount };
   isSyncing = true;
+  liveIndexSymbols.clear();
   totalEquitiesTracked = tickers.length;
   const t0 = Date.now();
   let equitiesSynced = 0;
@@ -428,6 +432,7 @@ export async function syncLiveEquitiesAndIndices(
       const parsed = await fetchYahooChart(yfSym, '1y');
       if (!parsed) return;
 
+      liveIndexSymbols.add(sym);
       const idxEntry = MARKET_INDICES.find((m) => m.symbol === sym);
       if (idxEntry) {
         idxEntry.price = parsed.latestPrice;
