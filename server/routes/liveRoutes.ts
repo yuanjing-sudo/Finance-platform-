@@ -36,7 +36,7 @@ liveRouter.post('/jobs/live-research-refresh',async(req,res)=>{
   if(!validCronSecret(req))return res.status(401).json({error:'Unauthorized scheduler request.'});
   try{
     const scan=await getLiveSetupScan(true,true);
-    if(scan.coverage.live===0||scan.marketRegime==='UNAVAILABLE')return res.status(503).json({ok:false,reason:'Live benchmark or equity coverage is unavailable.',coverage:scan.coverage,marketAsOf:scan.marketAsOf});
+    if(scan.coverage.live===0||scan.coverage.fresh===0||scan.marketRegime==='UNAVAILABLE')return res.status(503).json({ok:false,reason:'Live benchmark or equity coverage is unavailable.',coverage:scan.coverage,marketAsOf:scan.marketAsOf});
     res.json({ok:true,generatedAt:scan.generatedAt,marketAsOf:scan.marketAsOf,marketRegime:scan.marketRegime,coverage:scan.coverage,archive:scan.archive});
   }catch(error){res.status(502).json({error:error instanceof Error?error.message:'Scheduled live research refresh failed.'});}
 });
