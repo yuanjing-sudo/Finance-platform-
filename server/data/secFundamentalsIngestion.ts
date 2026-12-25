@@ -2,7 +2,7 @@ import { and, desc, eq, inArray, lte } from 'drizzle-orm';
 import { db } from '../../src/db/index.ts';
 import { pitFundamentals } from '../../src/db/schema.ts';
 import { resolveSecurityPermanentId } from './liveMarketService.ts';
-import { ALL_SECURITY_SEEDS } from '../engines/quantEngine.ts';
+import { LIVE_RESEARCH_UNIVERSE } from './liveResearchUniverse.ts';
 
 type Fact={accn:string;filed:string;form:string;end:string;start?:string;val:number;fy?:number;fp?:string;frame?:string};
 type CompanyFacts={facts?:{ 'us-gaap'?:Record<string,{units?:Record<string,Fact[]>}> }};
@@ -108,7 +108,7 @@ export async function syncSecCompanyFacts(force=false):Promise<SecFundamentalSyn
   if(!dbConfigured())return {available:false,symbolsVisited:0,symbolsWithFacts:0,rowsInserted:0,skippedIncomplete:0,errors:[],reason:'PostgreSQL connection settings are not configured.'};
   if(activeSync)return activeSync;
   activeSync=(async()=>{
-    const symbols=ALL_SECURITY_SEEDS.map(s=>s.ticker);
+    const symbols=LIVE_RESEARCH_UNIVERSE.map(s=>s.ticker);
     let symbolsWithFacts=0,rowsInserted=0,skippedIncomplete=0;
     const errors:Array<{ticker:string;message:string}>=[];
     let next=0;
