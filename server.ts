@@ -52,6 +52,17 @@ import { runBlockBootstrapMonteCarlo } from './server/quant/monteCarlo.ts';
 
 
 
+const PORT = Number(process.env.PORT) || 3000;
+const app = express();
+app.disable('x-powered-by');
+app.use(requestContext);
+app.use(express.json({ limit: '1mb', strict: true }));
+
+// Bounded in-process limiter for single-instance deployments. Put a shared
+// gateway/Redis limiter in front of horizontally scaled production instances.
+const aiRateLimit = createRateLimiter({ keyPrefix: 'ai', windowMs: 60_000, maxRequests: 25 });
+const quantRateLimit = createRateLimiter({ keyPrefix: 'quant', windowMs: 60_000, maxRequests: 12 });
+
 app.post('/api/research/monte-carlo', quantRateLimit, (req, res) => {
   const schema = z.object({
     returns: z.array(z.number().finite().gt(-1)).min(30).max(5000),
@@ -149,16 +160,7 @@ app.get('/api/research/runs/:runId', quantRateLimit, async (req, res) => {
   }
 });
 
-const PORT = Number(process.env.PORT) || 3000;
-const app = express();
-app.disable('x-powered-by');
-app.use(requestContext);
-app.use(express.json({ limit: '1mb', strict: true }));
 
-// Bounded in-process limiter for single-instance deployments. Put a shared
-// gateway/Redis limiter in front of horizontally scaled production instances.
-const aiRateLimit = createRateLimiter({ keyPrefix: 'ai', windowMs: 60_000, maxRequests: 25 });
-const quantRateLimit = createRateLimiter({ keyPrefix: 'quant', windowMs: 60_000, maxRequests: 12 });
 
 function getErrStatusAndMessage(err: unknown): { status: number; message: string } {
   const msg = err instanceof Error ? err.message : 'Unexpected server error';
