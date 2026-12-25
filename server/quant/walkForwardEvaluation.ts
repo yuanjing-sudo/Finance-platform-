@@ -115,7 +115,7 @@ export function runWalkForwardEvaluation(
       'This is a single chronological holdout, not a multi-fold rolling-origin study.',
       'Input scores must be generated from point-in-time features; feature lineage is not independently audited.',
       'Overlapping trades and portfolio capital constraints are not modeled.',
-      'Sharpe estimate is descriptive and is not annualized from a verified daily return series.',
+      'Sharpe is intentionally not calculated from irregular trade-level returns; use periodic portfolio NAV returns for risk-adjusted performance statistics.',
     ],
   };
 }
