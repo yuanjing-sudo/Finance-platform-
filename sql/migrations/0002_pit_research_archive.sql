@@ -2,23 +2,26 @@
 -- Apply after 0001_weekly_market_email.sql. Existing PIT fundamentals remain compatible.
 
 ALTER TABLE pit_fundamentals
+  ADD COLUMN IF NOT EXISTS permanent_id TEXT,
   ADD COLUMN IF NOT EXISTS available_at TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS ingested_at TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS source_record_id TEXT;
 
 UPDATE pit_fundamentals
-SET available_at = COALESCE(available_at, knowledge_date::timestamptz),
+SET permanent_id = COALESCE(permanent_id, 'LEGACY:' || ticker),
+    available_at = COALESCE(available_at, knowledge_date::timestamptz),
     ingested_at = COALESCE(ingested_at, created_at),
     source_record_id = COALESCE(source_record_id, id)
 WHERE available_at IS NULL OR ingested_at IS NULL OR source_record_id IS NULL;
 
 ALTER TABLE pit_fundamentals
+  ALTER COLUMN permanent_id SET NOT NULL,
   ALTER COLUMN available_at SET NOT NULL,
   ALTER COLUMN ingested_at SET NOT NULL,
   ALTER COLUMN source_record_id SET NOT NULL;
 
 CREATE INDEX IF NOT EXISTS pit_fundamentals_available_idx
-  ON pit_fundamentals (ticker, available_at DESC, ingested_at DESC);
+  ON pit_fundamentals (permanent_id, available_at DESC, ingested_at DESC);
 
 CREATE TABLE IF NOT EXISTS security_universe_membership (
   id TEXT PRIMARY KEY,
