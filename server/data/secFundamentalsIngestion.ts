@@ -14,7 +14,7 @@ const OPERATING_TAGS=['OperatingIncomeLoss'];
 const CFO_TAGS=['NetCashProvidedByUsedInOperatingActivities'];
 const CAPEX_TAGS=['PaymentsToAcquirePropertyPlantAndEquipment'];
 const DILUTED_SHARES_TAGS=['WeightedAverageNumberOfDilutedSharesOutstanding'];
-const SEC_UA=process.env.SEC_EDGAR_USER_AGENT?.trim()||'MeridianTerminal research@example.com';
+const SEC_UA=process.env.SEC_EDGAR_USER_AGENT?.trim()||'';
 const syncCache=new Map<string,number>();
 let activeSync:Promise<SecFundamentalSyncResult>|null=null;
 export interface SecFundamentalSyncResult {available:boolean;symbolsVisited:number;symbolsWithFacts:number;rowsInserted:number;skippedIncomplete:number;errors:Array<{ticker:string;message:string}>;reason?:string}
@@ -41,7 +41,7 @@ function matchShares(rows:FactRow[],base:Fact):number|null{
   return matches.length?matches[0].fact.val:null;
 }
 function fiscalPeriod(f:Fact){
-  const year=f.fy??Number(f.end.slice(0,4));
+  const year=Number(f.end.slice(0,4));
   if(f.form.startsWith('10-K'))return 'FY'+year;
   const q=f.fp&&/^Q[1-4]$/.test(f.fp)?f.fp:'Q'+Math.ceil(Number(f.end.slice(5,7))/3);
   return year+q;
@@ -69,7 +69,7 @@ async function ingestTicker(ticker:string,force:boolean):Promise<{inserted:numbe
   const capex=factsFor(data,CAPEX_TAGS,['USD']);
   const shares=factsFor(data,DILUTED_SHARES_TAGS,['shares']);
   const existing=await db.select().from(pitFundamentals).where(eq(pitFundamentals.permanentId,identity.permanentId));
-  const insertedPeriods=new Map<string,number>();
+  const processedRows:Array<{period:string;revenueM:number;epsDiluted:number;grossMarginPct:number;operatingMarginPct:number;revisionNumber:number}> = [];
   let inserted=0,skipped=0;
   const unique=new Map<string,FactRow>();
   for(const row of revenue){const key=[row.fact.accn,row.fact.start,row.fact.end].join('|');if(!unique.has(key))unique.set(key,row);}
@@ -81,13 +81,14 @@ async function ingestTicker(ticker:string,force:boolean):Promise<{inserted:numbe
     const sourceRecordId=[fact.accn,fact.start,fact.end,tag].join('|');
     if(existing.some(row=>row.sourceRecordId===sourceRecordId))continue;
     const priorRows=existing.filter(row=>row.fiscalPeriod===period);
+    const processedPeriod=processedRows.filter(row=>row.period===period);
     const revenueM=fact.val/1e6;
     const grossMarginPct=grossValue/fact.val*100;
     const operatingMarginPct=operatingValue/fact.val*100;
     const freeCashFlowM=(cfoValue-capexValue)/1e6;
-    const same=priorRows.some(row=>Math.abs(row.revenueM-revenueM)<0.0001&&Math.abs(row.epsDiluted-epsValue)<0.0001&&Math.abs(row.grossMarginPct-grossMarginPct)<0.001&&Math.abs(row.operatingMarginPct-operatingMarginPct)<0.001);
+    const same=priorRows.some(row=>Math.abs(row.revenueM-revenueM)<0.0001&&Math.abs(row.epsDiluted-epsValue)<0.0001&&Math.abs(row.grossMarginPct-grossMarginPct)<0.001&&Math.abs(row.operatingMarginPct-operatingMarginPct)<0.001)||processedPeriod.some(row=>Math.abs(row.revenueM-revenueM)<0.0001&&Math.abs(row.epsDiluted-epsValue)<0.0001&&Math.abs(row.grossMarginPct-grossMarginPct)<0.001&&Math.abs(row.operatingMarginPct-operatingMarginPct)<0.001);
     if(same)continue;
-    const revisionNumber=Math.max(0,...priorRows.map(row=>row.revisionNumber))+1;
+    const revisionNumber=Math.max(0,...priorRows.map(row=>row.revisionNumber),...processedPeriod.map(row=>row.revisionNumber))+1;
     const publishedAt=new Date(fact.filed+'T00:00:00.000Z');
     const availableAt=new Date(nextDayIso(fact.filed));
     await db.insert(pitFundamentals).values({
@@ -98,12 +99,14 @@ async function ingestTicker(ticker:string,force:boolean):Promise<{inserted:numbe
       sharesDilutedM:sharesValue/1e6,sourceVendor:'SEC CompanyFacts',revisionNumber,
       isRestated:priorRows.length>0,restatementNote:priorRows.length?'Later SEC filing contains revised comparative value.':null,
     }).onConflictDoNothing();
+    processedRows.push({period,revenueM,epsDiluted:epsValue,grossMarginPct,operatingMarginPct,revisionNumber});
     inserted++;
   }
   syncCache.set(ticker,Date.now());
   return {inserted,skipped,hasFacts:revenue.length>0};
 }
 export async function syncSecCompanyFacts(force=false):Promise<SecFundamentalSyncResult>{
+  if(!SEC_UA)return {available:false,symbolsVisited:0,symbolsWithFacts:0,rowsInserted:0,skippedIncomplete:0,errors:[],reason:'SEC_EDGAR_USER_AGENT must identify the application and provide a monitored contact address.'};
   if(!dbConfigured())return {available:false,symbolsVisited:0,symbolsWithFacts:0,rowsInserted:0,skippedIncomplete:0,errors:[],reason:'PostgreSQL connection settings are not configured.'};
   if(activeSync)return activeSync;
   activeSync=(async()=>{
