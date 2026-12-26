@@ -33,6 +33,9 @@ assert.ok(nested.foldCount>=3);
 assert.ok(nested.folds.every(f=>Date.parse(f.testStart)>Date.parse(f.trainEnd)));
 assert.ok(nested.folds.every(f=>f.purgeObservations===5));
 assert.equal(nested.outOfSampleObservations,nested.foldCount*30);
+const mismatched=[...candidates];
+mismatched[1]={...mismatched[1],returns:mismatched[1].returns.map((r,i)=>i===0?{...r,time:"2022-12-31T00:00:00.000Z"}:r)};
+assert.throws(()=>runNestedWalkForward(mismatched,{trainWindow:100,testWindow:30,step:30,purge:5,periodsPerYear:252,costBps:2,slippageBps:1}));
 
 const psd=verifySymmetricMatrix([[1,.5],[.5,1]]);
 assert.equal(psd.positiveSemidefinite,true);
