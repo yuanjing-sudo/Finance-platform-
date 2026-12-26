@@ -16,6 +16,7 @@ assert.ok(single.metrics.outOfSample.observations>0);
 const portfolio=runUniverseBacktest({scope:'PORTFOLIO',symbols:['AAA','CCC'],assets,benchmarkBars:benchmark,weights:{AAA:.7,CCC:.3}});
 assert.equal(portfolio.universe.length,2);
 assert.ok(Math.abs(portfolio.universe.find(x=>x.symbol==='AAA')!.weightPct-70)<1e-8);
+assert.throws(()=>runUniverseBacktest({scope:'PORTFOLIO',symbols:['AAA','CCC'],assets,benchmarkBars:benchmark,weights:{AAA:.7}}),/every selected constituent/);
 const sector=runUniverseBacktest({scope:'SECTOR',sector:'Technology',assets,benchmarkBars:benchmark});
 assert.equal(sector.universe.length,2);
 assert.equal(sector.constituentPerformance.length,2);
