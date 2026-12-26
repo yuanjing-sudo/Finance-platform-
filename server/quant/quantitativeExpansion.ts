@@ -124,7 +124,7 @@ export function validateMonitoringSnapshot(model:RegisteredModelLineage,snapshot
  if(!finite(trainingEnd)||!finite(created))errors.push("Registered model lineage timestamps are invalid.");
  if(snapshot.labelDefinition!==model.targetDefinition)errors.push("Monitoring label definition does not match the registered target definition.");
  if(finite(start)&&finite(trainingEnd)&&start<trainingEnd)errors.push("Monitoring window overlaps the model training period.");
- if(finite(start)&&finite(created)&&start<created)errors.push("Monitoring window begins before this model version was created.");
+ if(finite(start)&&finite(created)&&start<=created)errors.push("Monitoring window must begin strictly after this model version was created.");
  if(finite(end)&&end>now)errors.push("Monitoring window cannot end in the future.");
  if(!Number.isInteger(snapshot.sampleCount)||snapshot.sampleCount<1)errors.push("Monitoring sample count must be a positive integer.");
  const metrics=[snapshot.auc,snapshot.brier,snapshot.calibrationError,snapshot.featureDriftScore];
