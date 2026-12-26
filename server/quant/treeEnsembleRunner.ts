@@ -22,7 +22,7 @@ const MAX_INPUT_BYTES = 7_500_000;
 
 export interface TreeEnsembleWalkForwardRequest {
   mode: 'walk_forward';
-  observations: Array<TreeEnsembleObservation & { permanentId?: string; target: 0 | 1; labelAvailableAt: string }>;
+  observations: Array<TreeEnsembleObservation & { permanentId: string; target: 0 | 1; labelAvailableAt: string }>;
   evaluationCutoff: string;
   targetDefinitionVersion: string;
   minimumTrainingDates?: number;
