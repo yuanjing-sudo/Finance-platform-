@@ -29,6 +29,7 @@ import { reviewFrontierModelResults } from '../engines/geminiService.ts';
 export const quantResearchRouter = Router();
 const researchLimit = createDistributedRateLimit({ namespace: 'quant-research', limit: 30, windowSeconds: 60 });
 const treeEnsembleLimit = createDistributedRateLimit({ namespace: 'tree-ensemble', limit: 3, windowSeconds: 600 });
+const frontierReviewLimit = createDistributedRateLimit({ namespace: 'frontier-model-review', limit: 5, windowSeconds: 600 });
 quantResearchRouter.use(requireAuth, researchLimit);
 
 const timestamp = z.string().datetime({ offset: true });
@@ -730,8 +731,8 @@ quantResearchRouter.post('/frontier-models', (req,res)=>{
  catch(e){return res.status(422).json({error:e instanceof Error?e.message:'Frontier model suite failed.'});}
 });
 
-quantResearchRouter.post('/frontier-models/llm-review', async (req,res)=>{
- const schema=z.object({modelResults:z.record(z.string(),z.unknown())});
+quantResearchRouter.post('/frontier-models/llm-review', frontierReviewLimit, async (req,res)=>{
+ const schema=z.object({modelResults:z.object({models:z.record(z.string(),z.unknown()),modelGovernance:z.unknown()}).passthrough()});
  const p=schema.safeParse(req.body);
  if(!p.success)return res.status(400).json({error:'Provide a valid modelResults object.',details:p.error.flatten()});
  if(JSON.stringify(p.data.modelResults).length>30000)return res.status(413).json({error:'Model result payload exceeds 30 KB.'});
