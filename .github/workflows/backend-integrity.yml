@@ -36,3 +36,24 @@ jobs:
 
       - name: Build frontend and backend
         run: bun run build
+
+  ml-model-integration:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-ml.txt
+
+      - name: Install optional ML runtime
+        run: python -m pip install --upgrade pip && python -m pip install -r requirements-ml.txt
+
+      - name: Fit, calibrate and evaluate all three model families
+        run: python tests/treeEnsembleIntegration.test.py
+        env:
+          TREE_ENSEMBLE_TEST_FAST: "1"
