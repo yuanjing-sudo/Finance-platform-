@@ -9,7 +9,7 @@ export type QAObservation = {
   securityId: string; ticker: string; time: string; availableAt: string; ingestedAt: string; adjustmentAsOf: string;
   adjustmentBasis: 'SPLIT_AND_DISTRIBUTION_ADJUSTED' | 'SPLIT_ADJUSTED' | 'UNADJUSTED' | 'UNKNOWN';
   open: number; high: number; low: number; close: number; adjustedClose: number;
-  volume: number; currency: string; source: string;
+  volume: number; currency: string; source: string; sourceDatasetId: string; sourceRecordId: string;
 };
 const isFiniteNumber = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
 const timestamp = (x: string) => {
@@ -32,15 +32,18 @@ export function auditMarketData(rows: QAObservation[], decisionAsOf: string, exp
   const cutoff = timestamp(decisionAsOf);
   if (!Number.isFinite(cutoff) || !Array.isArray(rows) || rows.length === 0 || rows.length > 500000)
     throw new Error("A valid decision timestamp and 1–500,000 observations are required.");
-  const errors: string[] = [], warnings: string[] = [], seen = new Map<string, number>(), duplicateFirstIndexes = new Set<number>();
+  const errors: string[] = [], warnings: string[] = [], seen = new Map<string, number>(), sourceRecords = new Set<string>(), duplicateFirstIndexes = new Set<number>();
   const lastBySecurity = new Map<string, number>();
   const observedBySecurity = new Map<string, number>();
   let pointInTimeViolations = 0, malformedBars = 0, duplicateBars = 0;
   for (const [i, r] of rows.entries()) {
     const label = `${r.ticker || "?"}[${i}]`;
     const t = timestamp(r.time), available = timestamp(r.availableAt), ingested = timestamp(r.ingestedAt), adjusted = timestamp(r.adjustmentAsOf);
-    if (!r.securityId?.trim() || !r.ticker?.trim() || !r.source?.trim() || !/^[A-Z]{3}$/.test(r.currency) || !r.adjustmentBasis)
+    if (!r.securityId?.trim() || !r.ticker?.trim() || !r.source?.trim() || !r.sourceDatasetId?.trim() || !r.sourceRecordId?.trim() || !/^[A-Z]{3}$/.test(r.currency) || !r.adjustmentBasis)
       errors.push(`${label}: missing permanent ID, ticker, source or ISO currency.`);
+    const sourceKey = `${r.sourceDatasetId}|${r.sourceRecordId}`;
+    if (sourceRecords.has(sourceKey)) errors.push(`${label}: duplicate vendor source-record identity.`);
+    sourceRecords.add(sourceKey);
     const key = `${r.securityId}|${Number.isFinite(t) ? new Date(t).toISOString() : r.time}`;
     const firstSeenIndex = seen.get(key);
     if (firstSeenIndex !== undefined) { duplicateBars++; duplicateFirstIndexes.add(firstSeenIndex); errors.push(`${label}: duplicate security/session key.`); }
@@ -48,7 +51,7 @@ export function auditMarketData(rows: QAObservation[], decisionAsOf: string, exp
     if (![t, available, ingested, adjusted].every(Number.isFinite)) {
       malformedBars++; errors.push(`${label}: invalid timestamp; use timezone-qualified ISO-8601.`);
     } else {
-      if (t > cutoff || available > cutoff || ingested > cutoff || adjusted > cutoff || available < t || ingested < available) { pointInTimeViolations++; errors.push(`${label}: bar, availability, ingestion or adjustment vintage violates point-in-time ordering.`); }
+      if (t > cutoff || available > cutoff || ingested > cutoff || adjusted > cutoff || available < t || ingested < available || adjusted < t) { pointInTimeViolations++; errors.push(`${label}: bar, availability, ingestion or adjustment vintage violates point-in-time ordering.`); }
       if (r.adjustmentBasis !== 'SPLIT_AND_DISTRIBUTION_ADJUSTED') errors.push(`${label}: total-return analysis requires split-and-distribution-adjusted prices.`);
       const prior = lastBySecurity.get(r.securityId);
       if (prior !== undefined && t <= prior) errors.push(`${label}: sessions are not strictly chronological for permanent security ID.`);
