@@ -176,7 +176,7 @@ export function analyzeFactorStructure(rows:Array<{time:string;target:number;fac
    const cross=xs.map(col=>col.reduce((a,v,k)=>a+v*(y[k]-ym),0)/(y.length-1)),beta=solve(gram,cross);
    return {predict:(i:number)=>ym+names.reduce((a,n,j)=>a+beta[j]*(rows[i].factors[n]-xm[j])/xsd[j],0)};
  };
- const folds:any[]=[],factorSse=Object.fromEntries(factorNames.map(n=>[n,{full:0,reduced:0}])) as Record<string,{full:number;reduced:number}>;
+ const folds:any[]=[],factorSse=Object.fromEntries(factorNames.map(n=>[n,{full:0,reduced:0}])) as Record<string,{full:number;reduced:number}>,factorFoldScores=Object.fromEntries(factorNames.map(n=>[n,[]])) as Record<string,Array<number|null>>;
  let baselineSse=0,fullSse=0,observed=0;
  for(let f=0;f<foldCount;f++){
    const start=initialTrain+f*foldSize,end=f===foldCount-1?rows.length:Math.min(rows.length,start+foldSize);
@@ -185,10 +185,11 @@ export function analyzeFactorStructure(rows:Array<{time:string;target:number;fac
    const base=fit(train,[]),full=fit(train,factorNames);
    const bSse=test.reduce((a,i)=>a+(rows[i].target-base.predict(i))**2,0),fSse=test.reduce((a,i)=>a+(rows[i].target-full.predict(i))**2,0);
    baselineSse+=bSse;fullSse+=fSse;observed+=test.length;
-   for(const name of factorNames){const reduced=fit(train,factorNames.filter(x=>x!==name));factorSse[name].full+=fSse;factorSse[name].reduced+=test.reduce((a,i)=>a+(rows[i].target-reduced.predict(i))**2,0);}
-   folds.push({fold:f+1,trainingObservations:train.length,testObservations:test.length,baselineMSE:bSse/test.length,fullModelMSE:fSse/test.length,incrementalOosR2:bSse>0?1-fSse/bSse:null});
+   const foldFactorScores:Record<string,number|null>={};
+   for(const name of factorNames){const reduced=fit(train,factorNames.filter(x=>x!==name)),reducedSse=test.reduce((a,i)=>a+(rows[i].target-reduced.predict(i))**2,0);factorSse[name].full+=fSse;factorSse[name].reduced+=reducedSse;const score=reducedSse>0?1-fSse/reducedSse:null;factorFoldScores[name].push(score);foldFactorScores[name]=score;}
+   folds.push({fold:f+1,trainingObservations:train.length,testObservations:test.length,baselineMSE:bSse/test.length,fullModelMSE:fSse/test.length,incrementalOosR2:bSse>0?1-fSse/bSse:null,factorIncrementalOosR2:foldFactorScores});
  }
- const factorIncremental=factorNames.map(f=>({factor:f,incrementalOosR2Conditional:factorSse[f].reduced>0?1-factorSse[f].full/factorSse[f].reduced:null,interpretation:factorSse[f].reduced>factorSse[f].full?"IMPROVES_OOS_FIT":"NO_OOS_IMPROVEMENT"}));
+ const factorIncremental=factorNames.map(f=>{const scores=factorFoldScores[f].filter((x):x is number=>x!==null);return {factor:f,incrementalOosR2Conditional:factorSse[f].reduced>0?1-factorSse[f].full/factorSse[f].reduced:null,foldScores:factorFoldScores[f],positiveFoldSharePct:scores.length?scores.filter(x=>x>0).length/scores.length*100:null,interpretation:factorSse[f].reduced>factorSse[f].full?"IMPROVES_OOS_FIT":"NO_OOS_IMPROVEMENT"};});
  const foldScores=folds.map(x=>x.incrementalOosR2).filter((x:number|null)=>x!==null) as number[];
  return {observations:rows.length,trainObservations:initialTrain,testObservations:observed,folds,foldCount:folds.length,correlationMatrix:factorNames.map((_,i)=>corr[i]),vif,highVif:vif.filter(x=>x.vif>5),incrementalOutOfSampleR2:baselineSse>0?1-fullSse/baselineSse:null,foldsWithPositiveIncrementalR2:foldScores.filter(x=>x>0).length,foldStabilityPct:foldScores.length?foldScores.filter(x=>x>0).length/foldScores.length*100:null,factorIncrementalOosR2:factorIncremental,baselineOosMSE:observed?baselineSse/observed:null,factorModelOosMSE:observed?fullSse/observed:null,methodology:"Expanding-window chronological validation; each fold trains only on observations preceding its test block. VIF remains a full-sample descriptive redundancy diagnostic.",warnings:["This is a small-sample ridge-regression diagnostic, not causal attribution or a complete factor-pricing model.","Repeated model/factor selection can create data-snooping bias; use nested research trials, HAC inference and multiplicity control.","A single target definition and one universe do not establish persistent economic independence."]};
 }
