@@ -112,7 +112,7 @@ export async function loadPITModelTrainingRows(input: {
   const result = await pool.query(
     'SELECT f.permanent_id AS "permanentId", f.ticker AS symbol, f.observed_at AS "asOf", ' +
     'f.feature_available_at AS "featureAvailableAt", l.label_available_at AS "labelAvailableAt", ' +
-    'l.target::int AS target, f.feature_payload AS features ' +
+    'l.target::int AS target, (f.feature_payload - 'referenceClose' - 'referenceBenchmarkClose' - 'referenceBarTime' - 'referenceAdjustmentDate') AS features ' +
     'FROM pit_model_feature_snapshots f JOIN pit_model_labels l ON l.snapshot_id=f.id ' +
     'WHERE f.feature_schema_version=$1 AND l.target_definition_version=$2 ' +
     'AND f.observed_at<$3::timestamptz AND f.feature_available_at<=f.observed_at ' +
