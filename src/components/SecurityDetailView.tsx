@@ -44,20 +44,20 @@ interface SecurityDetailProps {
 }
 
 type IndicatorFamily = 'Trend' | 'Momentum' | 'Volume' | 'Volatility';
-type IndicatorBias = 'bullish' | 'neutral' | 'bearish' | 'non_directional';
+type IndicatorBias = 'bullish' | 'neutral' | 'bearish' | 'non_directional' | 'unavailable';
 interface TechnicalIndicatorReading {
   name: string; family: IndicatorFamily; value: number | string; unit: string;
   bias: IndicatorBias; weight: number; explanation: string; rule: string;
 }
 interface TechnicalIndicatorFamily {
   family: IndicatorFamily; bullish: number; neutral: number; bearish: number;
-  nonDirectional: number; score: number;
+  nonDirectional: number; unavailable: number; score: number;
   assessment: 'Bullish' | 'Bearish' | 'Mixed / Neutral' | 'Insufficient data';
 }
 interface TechnicalIndicatorReport {
   ticker: string; timeframe: '1D'; asOf: string; barCount: number;
   coverage: 'Full' | 'Partial' | 'Insufficient';
-  overall: { bullish: number; neutral: number; bearish: number; nonDirectional: number;
+  overall: { bullish: number; neutral: number; bearish: number; nonDirectional: number; unavailable: number;
     score: number; assessment: 'Bullish' | 'Bearish' | 'Mixed / Neutral' | 'Insufficient data';
     categoryAgreement: number; };
   families: TechnicalIndicatorFamily[]; indicators: TechnicalIndicatorReading[]; methodology: string[];
@@ -673,12 +673,13 @@ export default function SecurityDetailView({
                   </div>
                   <span className={`border px-2.5 py-1 text-xs font-semibold ${technicalReport.overall.assessment === 'Bullish' ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300' : technicalReport.overall.assessment === 'Bearish' ? 'border-rose-500/40 bg-rose-500/10 text-rose-300' : 'border-amber-500/40 bg-amber-500/10 text-amber-300'}`}>{technicalReport.overall.assessment}</span>
                 </div>
-                <div className="mt-4 grid grid-cols-2 gap-2 md:grid-cols-5">
+                <div className="mt-4 grid grid-cols-2 gap-2 md:grid-cols-6">
                   {[
                     ['Bullish', technicalReport.overall.bullish, 'text-emerald-300'],
                     ['Neutral', technicalReport.overall.neutral, 'text-slate-300'],
                     ['Bearish', technicalReport.overall.bearish, 'text-rose-300'],
                     ['Non-directional', technicalReport.overall.nonDirectional, 'text-sky-300'],
+                    ['Unavailable', technicalReport.overall.unavailable, 'text-slate-500'],
                     ['Family score', technicalReport.overall.score.toFixed(1), technicalReport.overall.score >= 25 ? 'text-emerald-300' : technicalReport.overall.score <= -25 ? 'text-rose-300' : 'text-amber-300'],
                   ].map(([label, value, color]) => (
                     <div key={String(label)} className="border border-slate-800 bg-[#090D16] p-3">
@@ -703,6 +704,7 @@ export default function SecurityDetailView({
                       <span className="text-slate-300">Hold {family.neutral}</span>
                       <span className="text-rose-300">Bear {family.bearish}</span>
                       <span className="text-sky-300">N/D {family.nonDirectional}</span>
+                      <span className="text-slate-500">N/A {family.unavailable}</span>
                     </div>
                   </div>
                 ))}
@@ -726,7 +728,7 @@ export default function SecurityDetailView({
                         <td className="px-3 py-3 font-medium text-white">{indicator.name}</td>
                         <td className="px-3 py-3 text-slate-400">{indicator.family}</td>
                         <td className="px-3 py-3 text-right font-mono tabular-nums text-slate-200">{typeof indicator.value === 'number' ? indicator.value.toFixed(2) : indicator.value} <span className="text-[10px] text-slate-500">{indicator.unit}</span></td>
-                        <td className="px-3 py-3"><span className={`border px-2 py-1 text-[10px] font-semibold ${indicator.bias === 'bullish' ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300' : indicator.bias === 'bearish' ? 'border-rose-500/30 bg-rose-500/10 text-rose-300' : indicator.bias === 'neutral' ? 'border-slate-600 text-slate-300' : 'border-sky-500/30 bg-sky-500/10 text-sky-300'}`}>{indicator.bias === 'bullish' ? 'Bullish' : indicator.bias === 'bearish' ? 'Bearish' : indicator.bias === 'neutral' ? 'Hold / Neutral' : 'Non-directional'}</span></td>
+                        <td className="px-3 py-3"><span className={`border px-2 py-1 text-[10px] font-semibold ${indicator.bias === 'bullish' ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300' : indicator.bias === 'bearish' ? 'border-rose-500/30 bg-rose-500/10 text-rose-300' : indicator.bias === 'neutral' ? 'border-slate-600 text-slate-300' : indicator.bias === 'unavailable' ? 'border-slate-700 text-slate-500' : 'border-sky-500/30 bg-sky-500/10 text-sky-300'}`}>{indicator.bias === 'bullish' ? 'Bullish' : indicator.bias === 'bearish' ? 'Bearish' : indicator.bias === 'neutral' ? 'Hold / Neutral' : indicator.bias === 'unavailable' ? 'Unavailable' : 'Non-directional'}</span></td>
                         <td className="px-3 py-3 text-[11px] text-slate-400"><div>{indicator.explanation}</div><div className="mt-1 text-[10px] text-slate-500">Rule: {indicator.rule}</div></td>
                       </tr>
                     ))}
