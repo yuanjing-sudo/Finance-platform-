@@ -884,7 +884,7 @@ quantResearchRouter.post('/model-arena/realizations', async (req:AuthRequest,res
 quantResearchRouter.get('/model-arena/pending-forecasts', async (req:AuthRequest,res)=>{
  const horizon=Number(req.query.horizonDays??20);
  const limit=Math.min(500,Math.max(1,Number(req.query.limit??100)));
- const target=String(req.query.targetDefinition??'EXCESS_RETURN_V1'),benchmark=String(req.query.benchmarkId??'SPY'),currency=String(req.query.baseCurrency??'USD').toUpperCase();
+ const target=String(req.query.targetDefinition??'EXCESS_RETURN_20_CALENDAR_DAY_V1'),benchmark=String(req.query.benchmarkId??'SPY'),currency=String(req.query.baseCurrency??'USD').toUpperCase();
  if(!Number.isInteger(horizon)||horizon<1||horizon>365||!Number.isInteger(limit))return res.status(400).json({error:'Invalid horizonDays or limit.'});
  try{
   const rows=await pool.query(`SELECT f.id AS "forecastId",f.model_id AS "modelId",f.model_version AS "modelVersion",f.target_definition AS "targetDefinition",f.benchmark_id AS "benchmarkId",f.base_currency AS "baseCurrency",f.source_fingerprint AS "sourceFingerprint",f.code_revision AS "codeRevision",f.instrument,f.horizon_days AS "horizonDays",
