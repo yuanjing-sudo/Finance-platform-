@@ -93,18 +93,15 @@ function capWeights(features: Feature[], candidate: ResearchCandidate): Map<stri
   let remaining=total, active=selected.map((_,i)=>i);
   while(active.length&&remaining>1e-12){
     const activeRaw=active.reduce((s,i)=>s+raw[i],0);
-    const capped:number[]=[];
-    for(const i of active){
-      const proposed=remaining*raw[i]/activeRaw;
-      if(proposed>=candidate.maximumWeight-1e-12){
-        result.set(selected[i].symbol,candidate.maximumWeight);
-        remaining-=candidate.maximumWeight;capped.push(i);
-      }
-    }
+    const capped=active.filter(i=>remaining*raw[i]/activeRaw>=candidate.maximumWeight-1e-12);
     if(!capped.length){
       for(const i of active)result.set(selected[i].symbol,remaining*raw[i]/activeRaw);
       remaining=0;
-    }else active=active.filter(i=>!capped.includes(i));
+    }else{
+      for(const i of capped)result.set(selected[i].symbol,candidate.maximumWeight);
+      remaining-=candidate.maximumWeight*capped.length;
+      active=active.filter(i=>!capped.includes(i));
+    }
   }
   return result;
 }
@@ -212,12 +209,12 @@ function simulate(
     let target=rebalance
       ? capWeights(buildFeatures(assets,barMaps,sessions,i-1,candidate),candidate)
       : new Map(preTrade);
-    if(rebalance)for(const symbol of target.keys())selectedCounts.set(symbol,(selectedCounts.get(symbol)??0)+1);
     // Orders without a valid next-session open are rejected and remain in cash.
     for(const symbol of [...target.keys()]){
       const asset=assetBySymbol.get(symbol)!;
       if(!validOpen(barMaps.get(asset.permanentId)!.get(i),current))target.delete(symbol);
     }
+    if(rebalance)for(const symbol of target.keys())selectedCounts.set(symbol,(selectedCounts.get(symbol)??0)+1);
     const targetGross=[...target.values()].reduce((s,x)=>s+x,0);
     if(targetGross>1+1e-9)throw new Error("Portfolio construction exceeded 100% gross exposure.");
     const targetCash=1-targetGross;
