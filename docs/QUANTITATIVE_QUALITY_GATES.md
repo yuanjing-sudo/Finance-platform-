@@ -133,3 +133,10 @@ deduplicated drift alerts with observation IDs and threshold evidence.
 This closes the scheduling and alert-generation plumbing gap only. It does not
 replace the upstream matured-label evaluation process, establish that submitted
 metrics are correct, or automate retraining, promotion, rollback or order execution.
+
+
+## Regime-conditioned tail and liquidity risk diagnostics
+
+- `POST /api/research/advanced-risk/regime-conditional` computes empirical one-period VaR and expected shortfall separately for caller-labelled regimes. Sparse regimes are marked unavailable, and disjoint regime samples are not compounded into synthetic paths.
+- `POST /api/research/advanced-risk/liquidity` estimates liquidation days, half-spread cost, square-root impact, one-way implementation cost and user-defined gap loss from explicit ADV, volatility, spread and participation inputs.
+- Both engines expose assumptions and limitations. Regime labels and liquidity inputs are not independently verified; square-root impact is a stylised capacity diagnostic, not calibrated execution-cost analysis.
