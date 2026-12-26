@@ -63,7 +63,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '8mb' }));
 
 // PostgreSQL-backed distributed rate limiters (shared across horizontally scaled instances)
 const aiRateLimit = createDistributedRateLimit({
