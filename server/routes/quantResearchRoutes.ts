@@ -836,13 +836,14 @@ quantResearchRouter.post('/model-arena/realizations', async (req:AuthRequest,res
 quantResearchRouter.get('/model-arena/pending-forecasts', async (req:AuthRequest,res)=>{
  const horizon=Number(req.query.horizonDays??20);
  const limit=Math.min(500,Math.max(1,Number(req.query.limit??100)));
+ const target=String(req.query.targetDefinition??'EXCESS_RETURN_V1'),benchmark=String(req.query.benchmarkId??'SPY'),currency=String(req.query.baseCurrency??'USD').toUpperCase();
  if(!Number.isInteger(horizon)||horizon<1||horizon>365||!Number.isInteger(limit))return res.status(400).json({error:'Invalid horizonDays or limit.'});
  try{
   const rows=await pool.query(`SELECT f.id AS "forecastId",f.model_id AS "modelId",f.model_version AS "modelVersion",f.target_definition AS "targetDefinition",f.benchmark_id AS "benchmarkId",f.base_currency AS "baseCurrency",f.source_fingerprint AS "sourceFingerprint",f.code_revision AS "codeRevision",f.instrument,f.horizon_days AS "horizonDays",
    f.forecast_at AS "forecastAt",f.expected_excess_return_pct AS "expectedExcessReturnPct",f.probability_positive AS "probabilityPositive"
    FROM model_arena_forecasts f LEFT JOIN model_arena_realizations r ON r.forecast_id=f.id AND r.tenant_id=f.tenant_id
-   WHERE f.tenant_id=$1 AND f.horizon_days=$2 AND r.id IS NULL
-   ORDER BY f.forecast_at DESC LIMIT $3`,[req.auth!.tenantId,horizon,limit]);
+   WHERE f.tenant_id=$1 AND f.horizon_days=$2 AND f.target_definition=$3 AND f.benchmark_id=$4 AND f.base_currency=$5 AND r.id IS NULL
+   ORDER BY f.forecast_at DESC LIMIT $6`,[req.auth!.tenantId,horizon,target,benchmark,currency,limit]);
   return res.json({items:rows.rows.map((row:any)=>({...row,forecastAt:new Date(row.forecastAt).toISOString(),horizonDays:Number(row.horizonDays)}))});
  }catch(e){return res.status(503).json({error:'Pending forecast ledger unavailable.'});}
 });
