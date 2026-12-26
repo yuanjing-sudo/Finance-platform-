@@ -7,10 +7,10 @@ The implementation lives in `server/quant/arenaModelAdapters.ts`. Each roster ID
 | Model | Actual implementation | Distinctive purpose |
 |---|---|---|
 | Random Forest | 64-tree bootstrap CART forest with randomized feature subspaces | Captures nonlinear thresholds/interactions; retains tree-dispersion as an uncertainty proxy |
-| XGBoost | 100-round, shrinkage-controlled residual CART boosting | Sequentially fits nonlinear residual structure with shallow trees |
+| XGBoost | Stochastic residual CART boosting with row/column subsampling and shrinkage | Reduces tree correlation through randomized observations and feature subsets |
 | CatBoost | Chronologically ordered category target encoding plus residual boosting | Adds leakage-aware category priors (sector/industry) before boosting |
 | Ridge Factor | Standardized cross-sectional ridge regression | Controls multicollinearity and exposes factor coefficients |
-| Bayesian Regression | Gaussian-prior ridge posterior-mean approximation | Adds parameter shrinkage and predictive uncertainty proxy |
+| Bayesian Regression | Gaussian-prior ridge posterior with analytic design-matrix predictive leverage | Adds parameter shrinkage and input-dependent posterior predictive uncertainty |
 | Elastic Net | Cyclic coordinate descent with L1/L2 penalty | Sparse factor selection while retaining grouped shrinkage |
 | Cross-sectional Rank | Same-timestamp peer cohort ranks, learned signed factor weights and cross-sectional slope | Scores a security relative to its contemporaneous peer set |
 | Momentum | Volatility-scaled 20/60/120-day momentum blend | Rewards persistent relative strength while controlling volatility |
@@ -49,13 +49,13 @@ The resulting model version, expected excess return, positive probability, predi
 
 These are transparent, dependency-light research implementations, not certified replicas of proprietary libraries or proof of predictive alpha.
 
-- The XGBoost path is residual CART gradient boosting; it does not claim exact native XGBoost split-gain, histogram, sparsity-aware or distributed-training parity.
+- The XGBoost path is stochastic residual CART boosting with row/column subsampling and shrinkage; it does not claim native XGBoost histogram, sparsity-aware or distributed-training parity.
 - The CatBoost path implements ordered category target encoding with a prior and residual boosting; it does not claim the full native CatBoost ordered-boosting engine.
-- Bayesian Regression is a Gaussian-prior ridge posterior-mean approximation, not a full posterior sampler or exact posterior covariance engine.
+- Bayesian Regression uses a Gaussian-prior ridge posterior mean and analytic design-matrix predictive leverage; it is not a full posterior sampler, and its uncertainty remains conditional on linear-Gaussian assumptions.
 - The Neural Sequence model is a compact MLP over engineered lag features, not a transformer or raw-market sequence architecture.
 - Momentum, reversal, trend, quality/momentum and relative-value paths depend on the semantic correctness and units of caller-supplied feature names.
 - Cross-sectional rank depends on a genuinely synchronized, point-in-time peer panel; stale or mismatched peer data invalidates its interpretation.
-- Predictive standard deviations and 90% intervals are model residual proxies until independently calibrated on a purged, untouched calibration set.
+- Predictive standard deviations and 90% intervals are residual/posterior proxies until independently calibrated on a purged, untouched calibration set. Kalman process and observation noise are adaptively updated from innovations; AR(2) coefficients are constrained to a stable absolute-sum bound.
 - A single fit is not a validation study. Production model eligibility must still depend on matured ledger outcomes, purged nested walk-forward testing, dependence-aware uncertainty, multiple-testing controls and drift monitoring.
 
 No model is automatically promoted or given allocation because it produced a finite forecast. Alpha Arena's separate performance engine remains the only source of adaptive ensemble weights.

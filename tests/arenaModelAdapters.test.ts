@@ -20,6 +20,8 @@ for(const id of ids){
   assert.ok(out.predictiveStdPct>0);
   assert.ok(out.interval90Pct[0]<out.interval90Pct[1]);
   assert.ok(out.diagnostics.algorithm.length>15);
+  if(id==='arima'){const stable=out.diagnostics.regularization.stabilityScaledCoefficients as number[];assert.ok(stable.reduce((sum,v)=>sum+Math.abs(v),0)<=.980001,'AR coefficients satisfy the stability bound');}
+  if(id==='kalman_state_space'){assert.ok(Number.isFinite(out.diagnostics.regularization.adaptiveProcessNoise),'Kalman process noise is adaptively estimated');}
 }
 const permuted=Array.from({length:15},(_,day)=>rows.slice(day*12,(day+1)*12).reverse()).flat();
 const catOriginal=fitArenaModel('catboost',rows,input,{seed:42});

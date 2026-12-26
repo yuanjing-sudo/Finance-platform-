@@ -81,7 +81,7 @@ function assertRows(rows:ModelTrainingRow[], input:ModelForecastInput, spec:Aren
   if(new Set(rows.map(r=>r.instrument+'|'+r.asOf)).size!==rows.length)throw new Error('Duplicate instrument/timestamp training rows are not allowed.');
   const forecastTime=Date.parse(input.asOf);
   if(!Number.isFinite(forecastTime)||times.some(t=>t>=forecastTime))throw new Error('Training rows must be strictly earlier than the forecast timestamp.');
-  for(const row of rows){const labelTime=Date.parse(row.labelAvailableAt),featureTime=Date.parse(row.asOf);if(!Number.isFinite(labelTime)||labelTime<featureTime||labelTime>=forecastTime)throw new Error('Every training label must mature after its feature timestamp and before the forecast timestamp.');}
+  for(const row of rows){const labelTime=Date.parse(row.labelAvailableAt);if(!Number.isFinite(labelTime)||labelTime>=forecastTime)throw new Error('Every training label must be fully matured and observable before the forecast timestamp.');}
   for(const row of rows) {
     if(!Number.isFinite(row.targetExcessReturnPct)||Math.abs(row.targetExcessReturnPct)>1000)throw new Error('Training target is invalid or outside supported bounds.');
     for(const [k,v] of Object.entries(row.features))if(!k||!Number.isFinite(v))throw new Error('Feature '+k+' must be finite.');
@@ -272,14 +272,14 @@ export function fitArenaModel(
       const cohorts=new Map<string,number[]>();
       rows.forEach((row,i)=>{const group=cohorts.get(row.asOf)??[];group.push(i);cohorts.set(row.asOf,group);});
       const orderedTimes=[...cohorts.keys()].sort((a,b)=>Date.parse(a)-Date.parse(b));
-      const sums=new Map<string,{sum:number;n:number}>(),enc=Array(rows.length).fill(0),globalPrior=0,priorStrength=8;
+      const sums=new Map<string,{sum:number;n:number}>(),enc=Array(rows.length).fill(0),globalPrior=mean(y);
       for(const time of orderedTimes){
         const ids=cohorts.get(time)!;
-        for(const i of ids){const key=rows[i].category??'__MISSING__',s=sums.get(key);enc[i]=s?(s.sum+globalPrior*priorStrength)/(s.n+priorStrength):globalPrior;}
+        for(const i of ids){const key=rows[i].category??'__MISSING__',s=sums.get(key);enc[i]=s?(s.sum+globalPrior*8)/(s.n+8):globalPrior;}
         for(const i of ids){const key=rows[i].category??'__MISSING__',s=sums.get(key)??{sum:0,n:0};s.sum+=y[i];s.n++;sums.set(key,s);}
       }
-      const category=input.category??'__MISSING__',s=sums.get(category),forecastPrior=mean(y),forecastEncoding=s?(s.sum+forecastPrior*priorStrength)/(s.n+priorStrength):forecastPrior;
-      const xx=x.map((r,i)=>[...r,enc[i]]),zz=[...z,forecastEncoding];const out=gradientBoost(xx,y,zz,100,.025,2,(options.seed??37)+13,.9,.9);value=out.value;uncertainty=residualStd(y,y.map((_,i)=>y[i]-out.residual[i]));selected=[...selected,'ordered_category_mean'];regularization.orderedPriorStrength=priorStrength;regularization.rounds=100;regularization.rowSubsample=.9;regularization.columnSubsample=.9;regularization.categoryHistory='strictly prior rows only';break;
+      const category=input.category??'__MISSING__',s=sums.get(category),forecastEncoding=s?(s.sum+globalPrior*8)/(s.n+8):globalPrior;
+      const order=rows.map((_,i)=>i).sort((a,b)=>Date.parse(rows[a].asOf)-Date.parse(rows[b].asOf)||rows[a].instrument.localeCompare(rows[b].instrument)),xx=order.map(i=>[...x[i],enc[i]]),yy=order.map(i=>y[i]),zz=[...z,forecastEncoding];const out=gradientBoost(xx,yy,zz,100,.025,2,(options.seed??37)+13,.9,.9);value=out.value;uncertainty=residualStd(yy,yy.map((_,i)=>yy[i]-out.residual[i]));selected=[...selected,'ordered_category_mean'];regularization.orderedPriorStrength=8;regularization.rounds=100;regularization.rowSubsample=.9;regularization.columnSubsample=.9;regularization.categoryHistory='strictly prior rows only';break;
     }
     case 'ridge_factor': {
       const targetMean=mean(y),centered=y.map(v=>v-targetMean),w=ridge(x,centered,8);value=targetMean+z.reduce((s,v,j)=>s+v*w[j],0);selected=names.filter((_,i)=>Math.abs(w[i])>.05).slice(0,12);uncertainty=residualStd(y,x.map(r=>targetMean+r.reduce((s,v,j)=>s+v*w[j],0)));regularization.l2=8;regularization.intercept='unpenalized target mean';break;
@@ -312,7 +312,6 @@ export function fitArenaModel(
         return (vals.filter(v=>v<target).length+.5*vals.filter(v=>v===target).length)/vals.length-.5;
       });
       const currentScore=currentRanks.reduce((s,v,j)=>s+v*Math.sign(weights[j])*Math.abs(weights[j]),0);
-      const intercept=mean(y)-slope*scoreMean;
       value=clamp(mean(y)+slope*currentScore*rankTargetScale,-15,15);
       uncertainty=residualStd(y,trainScore.map(v=>mean(y)+slope*v*rankTargetScale));
       selected=names.filter((_,j)=>Math.abs(weights[j])>.05).slice(0,12);
@@ -333,13 +332,13 @@ export function fitArenaModel(
       if(history.length<12)throw new Error('ARIMA requires at least 12 chronologically ordered targetHistory observations.');
       validateTargetHistory(history,input);
       const h=history.map(v=>v.targetExcessReturnPct),m=mean(h),centered=h.map(v=>v-m),lagRows=centered.slice(2).map((_,i)=>[centered[i+1],centered[i]]),targets=centered.slice(2);
-      const w=ridge(lagRows,targets,.8),stability=Math.max(1,Math.abs(w[0])+Math.abs(w[1]))/.98,stable=w.map(v=>v/stability);
+      const w=ridge(lagRows,targets,.8),stability=Math.max(1,(Math.abs(w[0])+Math.abs(w[1]))/.98),stable=w.map(v=>v/stability);
       value=clamp(m+stable[0]*centered.at(-1)!+stable[1]*centered.at(-2)!,-15,15);
       uncertainty=residualStd(targets,lagRows.map(r=>r[0]*stable[0]+r[1]*stable[1]));
       selected=['lag_1','lag_2'];regularization.l2=.8;regularization.arMean=m;regularization.rawCoefficients=w;regularization.stabilityScaledCoefficients=stable;regularization.stationarityConstraint='sum absolute AR coefficients <= 0.98';break;
     }
     case 'kalman_state_space': {
-      const history=options.targetHistory??[];if(history.length<12)throw new Error('Kalman model requires at least 12 chronological targetHistory observations.');validateTargetHistory(history,input);const h=history.map(v=>v.targetExcessReturnPct);let level=h[0],slope=0,p00=1,p01=0,p11=1,q=.02,r=Math.max(.05,variance(h)*.15);for(const obs of h.slice(1)){const pred=level+slope,pp00=p00+2*p01+p11+q,pp01=p01+p11,pp11=p11+q,innovation=obs-pred,k0=pp00/(pp00+r),k1=pp01/(pp00+r);level=pred+k0*innovation;slope=slope+k1*innovation;p00=(1-k0)*pp00;p01=(1-k0)*pp01;p11=pp11-k1*pp01;}value=clamp(level+slope,-15,15);uncertainty=Math.sqrt(Math.max(.05,p00+2*p01+p11+r));selected=['latent_level','latent_slope'];regularization.processNoise=q;regularization.observationNoise=r;break;
+      const history=options.targetHistory??[];if(history.length<12)throw new Error('Kalman model requires at least 12 chronological targetHistory observations.');validateTargetHistory(history,input);const h=history.map(v=>v.targetExcessReturnPct);let level=h[0],slope=0,p00=1,p01=0,p11=1,q=Math.max(.001,variance(h)*.02),r=Math.max(.05,variance(h)*.15),innovationVariance=0;for(const obs of h.slice(1)){const pred=level+slope,pp00=p00+2*p01+p11+q,pp01=p01+p11,pp11=p11+q,innovation=obs-pred;innovationVariance=.94*innovationVariance+.06*innovation*innovation;r=clamp(.97*r+.03*innovation*innovation,.01,variance(h)*4+1);q=clamp(.98*q+.02*Math.max(.001,innovationVariance-pp00),.001,variance(h)*2+1);const k0=pp00/(pp00+r),k1=pp01/(pp00+r);level=pred+k0*innovation;slope=slope+k1*innovation;p00=(1-k0)*pp00;p01=(1-k0)*pp01;p11=pp11-k1*pp01;}value=clamp(level+slope,-15,15);uncertainty=Math.sqrt(Math.max(.05,p00+2*p01+p11+r));selected=['latent_level','latent_slope'];regularization.adaptiveProcessNoise=q;regularization.adaptiveObservationNoise=r;regularization.finalInnovationVariance=innovationVariance;break;
     }
     case 'hmm_regime': {
       const targetHistory=options.targetHistory??[];
