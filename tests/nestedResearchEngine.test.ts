@@ -74,10 +74,10 @@ assert.equal(result.dataLineage.pointInTimeMembershipRequired,true);
 const lastOosIndex=315+30;
 const futureChanged=structuredClone(input);
 for(const asset of futureChanged.assets){
-  for(let i=lastOosIndex+1;i<asset.bars.length;i++){
+  for(let i=lastOosIndex;i<asset.bars.length;i++){
     const b=asset.bars[i];
     const scale=asset.symbol==="ASSET0"?3:.5;
-    b.open*=scale;b.high*=scale;b.low*=scale;b.close*=scale;
+    b.open*=scale;b.high*=scale;b.low*=scale;b.close*=scale;b.rawClose*=scale;b.volume*=2;
   }
 }
 const futureResult=runEndToEndNestedResearch(futureChanged);
@@ -93,7 +93,7 @@ assert.ok((capacityResult.outOfSample.fillRatioPct??100)<100);
 
 // Missing held-position bars are never silently forward-filled.
 const missingHeldBar=structuredClone(input);
-for(const asset of missingHeldBar.assets)asset.bars=asset.bars.filter((_,i)=>i!==200);
+for(const asset of missingHeldBar.assets)asset.bars=asset.bars.filter((_,i)=>i!==166);
 assert.throws(()=>runEndToEndNestedResearch(missingHeldBar),/Missing point-in-time executable open/);
 const invalidRawClose=structuredClone(input);
 invalidRawClose.assets[0].bars[0].rawClose=0;
