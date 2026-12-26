@@ -87,6 +87,7 @@ export const QUANT_RESEARCH_MODULES: WorkbenchModule[] = [
         label: "Nested PIT portfolio research",
         method: "POST",
         endpoint: "/api/research/institutional/backtest/nested-portfolio",
+        template: json({}),
         description: "End-to-end nested inner/outer walk-forward simulation rebuilding signals, membership, weights and execution from point-in-time OHLCV.",
         requirements: "Supply complete sessions, versioned assets/membership, benchmark, predeclared candidates, nested folds and execution assumptions. The engine validates lineage, compute budget, fold isolation and fills.",
       },
@@ -121,13 +122,13 @@ export const QUANT_RESEARCH_MODULES: WorkbenchModule[] = [
         label: "Hierarchical risk parity", method: "POST", endpoint: "/api/research/institutional/portfolio/hrp",
         description: "Single-linkage correlation clustering and recursive bisection with long-only caps.",
         requirements: "2–40 assets with at least 60 aligned observations and non-zero variance.",
-        template: json({ assets: [{ symbol: "ASSET_A", returns: [] }, { symbol: "ASSET_B", returns: [] }], periodsPerYear: 252, maxWeight: 0.6 }),
+        template: json({ assets: [{ symbol: "ASSET_A", returns: [] }, { symbol: "ASSET_B", returns: [] }], periodsPerYear: 252, maxWeight: 0.6, shrinkage: 0.1 }),
       },
       {
         id: "black-litterman", label: "Black–Litterman posterior", method: "POST", endpoint: "/api/research/institutional/portfolio/black-litterman",
         description: "Combines market-cap equilibrium priors, covariance and explicit linear views with confidence variances.",
         requirements: "2–30 assets; market-cap weights sum to one; views have one coefficient per asset and positive confidence variance.",
-        template: json({ assets: [{ symbol: "ASSET_A", marketCapWeight: 0.6, returns: [] }, { symbol: "ASSET_B", marketCapWeight: 0.4, returns: [] }], views: [{ name: "A outperforms B", weights: [1, -1], expectedReturn: 0.02, confidenceVariance: 0.01 }], tau: 0.05, riskAversion: 2.5, periodsPerYear: 252 }),
+        template: json({ assets: [{ symbol: "ASSET_A", marketCapWeight: 0.6, returns: [] }, { symbol: "ASSET_B", marketCapWeight: 0.4, returns: [] }], views: [{ name: "A outperforms B", weights: [1, -1], expectedReturn: 0.02, confidenceVariance: 0.01 }], tau: 0.05, riskAversion: 2.5, periodsPerYear: 252, shrinkage: 0.05 }),
       },
       {
         id: "mean-variance",
@@ -231,7 +232,7 @@ export const QUANT_RESEARCH_MODULES: WorkbenchModule[] = [
   {
     id: "alpha", title: "Alpha discovery laboratory", subtitle: "Rank IC, quantile spreads and multiple testing",
     description: "Evaluates cross-sectional signal information content, top-minus-bottom spreads, HAC uncertainty and Benjamini–Hochberg false-discovery adjustment.",
-    operations: [{ id: "alpha-discovery", label: "Signal discovery", method: "POST", endpoint: "/api/research/institutional/alpha-discovery", description: "Computes daily Spearman rank IC, quantile return spread, HAC t-statistics and cross-signal FDR q-values.", requirements: "1–100 signals; score available by decision time; labels mature after decision; at least 12 usable cross-sections.", template: json({ signals: { momentum: [], quality: [] }, minimumCrossSection: 10, quantileBuckets: 5, hacLag: 3 }) }],
+    operations: [{ id: "alpha-discovery", label: "Signal discovery", method: "POST", endpoint: "/api/research/institutional/alpha-discovery", description: "Computes daily Spearman rank IC, quantile return spread, HAC t-statistics and cross-signal FDR q-values.", requirements: "1–100 signals; score available by decision time; labels mature after decision; at least 12 usable cross-sections.", template: json({ signals: { momentum: [], quality: [] }, minimumCrossSection: 10, quantileBuckets: 5, hacLag: 3, evaluationAsOf: "2026-12-26T00:00:00.000Z" }) }],
   },
   {
     id: "frontier", title: "Regime & frontier models", subtitle: "HMM regimes, GARCH volatility and EVT tails",
