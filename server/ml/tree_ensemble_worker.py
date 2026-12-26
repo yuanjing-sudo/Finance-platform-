@@ -111,8 +111,8 @@ def validate(payload):
         features = row.get("features")
         if not isinstance(features, dict) or not features:
             raise ValueError("Each row requires a non-empty features object.")
-        if len(features) > 200 or any(not isinstance(k, str) or not k or len(k) > 80 for k in features):
-            raise ValueError("Feature schema must contain 1–200 named columns (maximum 80 characters each).")
+        if len(features) > 100 or any(not isinstance(k, str) or not k or len(k) > 80 for k in features):
+            raise ValueError("Feature schema must contain 1–100 named columns (maximum 80 characters each).")
         names = tuple(sorted(features))
         if feature_names is None:
             feature_names = names
@@ -129,13 +129,17 @@ def validate(payload):
 
     if not feature_names:
         raise ValueError("No model features supplied.")
+    categorical_cardinality_total = 0
     for name in feature_names:
         if name not in feature_types:
             raise ValueError("Feature column is entirely missing: " + name)
         if feature_types[name] == "categorical":
             cardinality = len({str(r["features"][name]) for r in training if r["features"].get(name) is not None})
-            if cardinality > 500:
-                raise ValueError("Categorical feature exceeds 500 distinct values: " + name)
+            if cardinality > 200:
+                raise ValueError("Categorical feature exceeds 200 distinct values: " + name)
+            categorical_cardinality_total += cardinality
+    if categorical_cardinality_total > 2000:
+        raise ValueError("Combined categorical cardinality exceeds the 2,000-category model budget.")
 
     prediction_seen = set()
     for row in prediction:
@@ -174,9 +178,9 @@ def build_purged_temporal_folds(rows, n_splits=3, minimum_train_fraction=0.4):
     folds = []
     for i in range(n_splits):
         start = dates[boundaries[i]]
-        end = dates[boundaries[i + 1]] if i + 1 < n_splits else dates[-1].replace(microsecond=dates[-1].microsecond + 1) if dates[-1].microsecond < 999999 else dates[-1]
+        next_start = dates[boundaries[i + 1]] if i + 1 < n_splits else None
         fit = [r for r in rows if parse_time(r["asOf"]) < start and parse_time(r["labelAvailableAt"]) < start]
-        valid = [r for r in rows if start <= parse_time(r["asOf"]) <= end]
+        valid = [r for r in rows if parse_time(r["asOf"]) >= start and (next_start is None or parse_time(r["asOf"]) < next_start)]
         if len(fit) < 20 or len(valid) < 5:
             continue
         counts = Counter(r["target"] for r in fit)
@@ -228,8 +232,9 @@ def _make_models(feature_names, categorical_names, y_train, seed):
         transformers.append(("categorical", cat_pipe, categorical))
     preprocessor = ColumnTransformer(transformers, remainder="drop", sparse_threshold=0.3)
 
+    from sklearn.base import clone
     rf = Pipeline([
-        ("preprocess", preprocessor),
+        ("preprocess", clone(preprocessor)),
         ("model", RandomForestClassifier(
             n_estimators=600, max_features="sqrt", min_samples_leaf=5,
             max_depth=12, max_samples=0.85, class_weight="balanced_subsample",
@@ -237,7 +242,7 @@ def _make_models(feature_names, categorical_names, y_train, seed):
         )),
     ])
     xgb = Pipeline([
-        ("preprocess", preprocessor),
+        ("preprocess", clone(preprocessor)),
         ("model", XGBClassifier(
             n_estimators=450, max_depth=3, learning_rate=0.025,
             subsample=0.8, colsample_bytree=0.75, min_child_weight=10,
@@ -425,6 +430,7 @@ def run(payload):
     holdout_labels = [r["target"] for r in holdout_rows]
     holdout_dates = [parse_time(r["asOf"]).date().isoformat() for r in holdout_rows]
     evaluation = {}
+    oof_evaluation = {name: metrics(oof_labels, oof_predictions[name]) for name in MODEL_ORDER}
     for name in MODEL_ORDER:
         calibrated = calibrate(calibrators[name], holdout_raw[name])
         evaluation[name] = {
@@ -469,6 +475,7 @@ def run(payload):
             "holdoutObservations": len(holdout_rows),
             "calibrationObservations": len(oof_labels),
             "temporalCalibrationFolds": fold_diagnostics,
+            "outOfFoldCalibrationMetrics": oof_evaluation,
             "metrics": evaluation,
         },
         "predictions": results,
