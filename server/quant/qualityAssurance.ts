@@ -32,7 +32,7 @@ export function auditMarketData(rows: QAObservation[], decisionAsOf: string, exp
   const cutoff = timestamp(decisionAsOf);
   if (!Number.isFinite(cutoff) || !Array.isArray(rows) || rows.length === 0 || rows.length > 500000)
     throw new Error("A valid decision timestamp and 1–500,000 observations are required.");
-  const errors: string[] = [], warnings: string[] = [], seen = new Set<string>();
+  const errors: string[] = [], warnings: string[] = [], seen = new Map<string, number>(), duplicateFirstIndexes = new Set<number>();
   const lastBySecurity = new Map<string, number>();
   const observedBySecurity = new Map<string, number>();
   let pointInTimeViolations = 0, malformedBars = 0, duplicateBars = 0;
@@ -42,8 +42,9 @@ export function auditMarketData(rows: QAObservation[], decisionAsOf: string, exp
     if (!r.securityId?.trim() || !r.ticker?.trim() || !r.source?.trim() || !/^[A-Z]{3}$/.test(r.currency) || !r.adjustmentBasis)
       errors.push(`${label}: missing permanent ID, ticker, source or ISO currency.`);
     const key = `${r.securityId}| ${r.time}`;
-    if (seen.has(key)) { duplicateBars++; errors.push(`${label}: duplicate security/session key.`); }
-    seen.add(key);
+    const firstSeenIndex = seen.get(key);
+    if (firstSeenIndex !== undefined) { duplicateBars++; duplicateFirstIndexes.add(firstSeenIndex); errors.push(`${label}: duplicate security/session key.`); }
+    else seen.set(key, i);
     if (![t, available, ingested, adjusted].every(Number.isFinite)) {
       malformedBars++; errors.push(`${label}: invalid timestamp; use timezone-qualified ISO-8601.`);
     } else {
@@ -71,6 +72,7 @@ export function auditMarketData(rows: QAObservation[], decisionAsOf: string, exp
     }
   }
   const invalidIndexes = new Set(errors.map(e => Number(e.match(/\[(\d+)\]/)?.[1])).filter(Number.isFinite));
+  for (const i of duplicateFirstIndexes) invalidIndexes.add(i);
   if (rows.length < 100) warnings.push("Small sample: data-quality pass does not establish historical coverage.");
   if (rows.some(r => r.volume === 0)) warnings.push("Zero-volume sessions exist; assess halts, stale marks and illiquidity.");
   return {
