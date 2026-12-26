@@ -43,7 +43,7 @@ export interface EndToEndNestedInput {
   initialCapital: number; maximumParticipationPct: number; impactCoefficient: number;
   drawdownPenalty?: number;
 }
-type ParsedSession = { open: number; close: number; openMs: number; closeMs: number };
+type ParsedSession = { open: number; close: number };
 type Feature = { symbol: string; momentum: number; volatility: number; averageDollarVolume: number; score: number };
 type SimResult = { returns: number[]; turnover: number[]; costs: number[]; selectedCounts: Map<string,number>; requestedOrderNotional: number; filledOrderNotional: number; partialFillCount: number };
 type CandidateScore = {
@@ -155,7 +155,7 @@ function membershipAt(asset: ResearchAsset, decision: number): boolean {
   return applicable[0].isMember;
 }
 function buildFeatures(
-  assets: ResearchAsset[], barMaps: Map<string,Map<number,ResearchBar>>, sessions: ParsedSession[],
+  assets: ResearchAsset[], barMaps: Map<string,Map<number,ResearchBar>>,
   decisionIndex: number, candidate: ResearchCandidate, decisionTime: number,
 ): Feature[] {
   const decision=decisionTime;
@@ -238,7 +238,7 @@ function simulate(
     for(const [symbol,value] of preTrade)preTrade.set(symbol,value/openFactor);
     const rebalance=(i-start)%candidate.rebalanceEvery===0;
     const desired=rebalance
-      ? capWeights(buildFeatures(assets,barMaps,sessions,decisionIndex,candidate,decisionTime),candidate)
+      ? capWeights(buildFeatures(assets,barMaps,decisionIndex,candidate,decisionTime),candidate)
       : new Map(preTrade);
     const desiredBeforeOpenChecks=new Map(desired);
     // A new order without an available opening print is rejected; existing holdings
@@ -348,7 +348,7 @@ function simulate(
   }
   return {returns,turnover:turnovers,costs,selectedCounts,requestedOrderNotional,filledOrderNotional,partialFillCount};
 }
-function benchmarkReturns(start:number,end:number,benchmark:ResearchBar[],sessions:ParsedSession[]):number[] {
+function benchmarkReturns(start:number,end:number,benchmark:ResearchBar[]):number[] {
   const map=new Map(benchmark.map((b,i)=>[i,b]));
   const result:number[]=[];
   for(let i=start;i<end;i++){
@@ -393,7 +393,7 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
     const priorClose=i>0?ms(sessions[i-1].closeTime,"prior closeTime"):-Infinity;
     if(open>=close||(i>0&&(open<=priorClose||close<=priorClose)))
       throw new Error("Exchange sessions must be strictly chronological and non-overlapping with open before close.");
-    return {open,close,openMs:open,closeMs:close};
+    return {open,close};
   });
   const sessionIndex=new Map(parsed.map((s,i)=>[s.close,i]));
   const allRecordIds=new Set<string>();
@@ -472,7 +472,7 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
     const winner=candidates.find(c=>c.id===candidateScores[0].candidateId)!;
     const testEnd=testStart+input.outer.testWindow;
     const test=simulate(testStart,testEnd,winner,assets,barMaps,parsed,input);
-    const benchmarkReturnsForFold=benchmarkReturns(testStart,testEnd,[...benchmarkMap.entries()].sort((a,b)=>a[0]-b[0]).map(x=>x[1]),parsed);
+    const benchmarkReturnsForFold=benchmarkReturns(testStart,testEnd,[...benchmarkMap.entries()].sort((a,b)=>a[0]-b[0]).map(x=>x[1]));
     const m=metrics(test.returns,input.periodsPerYear,input.annualRiskFreeRate);
     const bm=metrics(benchmarkReturnsForFold,input.periodsPerYear,input.annualRiskFreeRate);
     const fold={fold:outerFolds.length+1,selectedCandidate:winner.id,
