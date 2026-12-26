@@ -149,6 +149,8 @@ def validate(payload):
     for row in prediction:
         if not isinstance(row, dict):
             raise ValueError("Each prediction observation must be an object.")
+        if "target" in row or "labelAvailableAt" in row:
+            raise ValueError("Prediction rows must not contain target labels or label-availability timestamps.")
         key = row_key(row)
         if not key[0] or key in seen or key in prediction_seen:
             raise ValueError("Prediction rows must be unique and cannot overlap training symbol/asOf observations.")
@@ -468,7 +470,9 @@ def run(payload):
         results.append({"symbol": row["symbol"].upper(), "asOf": row["asOf"], "models": models})
 
     fingerprint_payload = json.dumps(training, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    prediction_fingerprint_payload = json.dumps(prediction, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     fingerprint = hashlib.sha256(fingerprint_payload).hexdigest()
+    prediction_fingerprint = hashlib.sha256(prediction_fingerprint_payload).hexdigest()
     return {
         "modelVersion": "tree-ensembles-2.0.0",
         "models": list(MODEL_ORDER),
@@ -487,6 +491,7 @@ def run(payload):
         "predictions": results,
         "dataLineage": {
             "trainingRowsSha256": fingerprint,
+            "predictionRowsSha256": prediction_fingerprint,
             "trainingRows": len(training),
             "predictionRows": len(prediction),
             "distinctTrainingDates": len(unique_dates),
