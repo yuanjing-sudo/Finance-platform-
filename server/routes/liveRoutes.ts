@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { timingSafeEqual } from 'node:crypto';
 import { getLiveSetupScan } from '../data/liveResearchService.ts';
+import { applyLiveModelResearch } from '../quant/liveModelResearch.ts';
+import { optionalAuth, type AuthRequest } from '../../src/middleware/auth.ts';
 import { queryResearchPriceArchive } from '../data/researchArchiveService.ts';
 import { syncSecCompanyFacts } from '../data/secFundamentalsIngestion.ts';
 import { LIVE_RESEARCH_UNIVERSE } from '../data/liveResearchUniverse.ts';
@@ -49,12 +51,20 @@ liveRouter.post('/jobs/sec-fundamentals-sync',async(req,res)=>{
   }catch(error){res.status(502).json({error:error instanceof Error?error.message:'Scheduled SEC fundamentals sync failed.'});}
 });
 
-liveRouter.get('/research/live-setups', async (req,res) => {
+liveRouter.get('/research/live-setups', optionalAuth, async (req:AuthRequest,res) => {
   try {
     const force=req.query.refresh==='1';
     const scan=await getLiveSetupScan(force);
+    // The technical scan is shared, but model validation reports are tenant-scoped.
+    // Clone before attaching them so one tenant's validation cannot leak to another.
+    const response=structuredClone(scan);
+    response.modelResearch=await applyLiveModelResearch(response.setups,response.marketRegime,req.auth?.tenantId);
+    const priority=(s:typeof response.setups[number])=>s.status==='HIGH_PRIORITY_RESEARCH'?0:s.status==='WATCH_FOR_CONFIRMATION'?1:2;
+    response.setups.sort((a,b)=>priority(a)-priority(b)||
+      (b.modelSignal?.researchRankScore??b.score)-(a.modelSignal?.researchRankScore??a.score)||
+      b.score-a.score||b.metrics.relativeStrength20Pct-a.metrics.relativeStrength20Pct);
     res.setHeader('Cache-Control','no-store');
-    res.json(scan);
+    res.json(response);
   } catch(error) {
     res.status(502).json({error:error instanceof Error?error.message:'Live research scan failed.'});
   }
