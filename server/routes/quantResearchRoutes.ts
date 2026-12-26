@@ -749,7 +749,10 @@ quantResearchRouter.post('/frontier-models/llm-review', frontierReviewLimit, asy
 // Alpha Arena: persistent, tenant-scoped OOS forecast ledger and adaptive 16-model ensemble.
 const arenaModelIds = ARENA_MODELS.map(model=>model.id) as [typeof ARENA_MODELS[number]['id'],...typeof ARENA_MODELS[number]['id'][]];
 const arenaForecastSchema = z.object({
- modelId:z.enum(arenaModelIds), instrument:z.string().regex(/^[A-Z0-9.^_:-]{1,32}$/),
+ modelId:z.enum(arenaModelIds), modelVersion:z.string().regex(/^[A-Za-z0-9._+-]{1,64}$/),
+ targetDefinition:z.string().regex(/^[A-Z0-9._:-]{1,80}$/), benchmarkId:z.string().regex(/^[A-Z0-9.^_:-]{1,32}$/),
+ baseCurrency:z.string().regex(/^[A-Z]{3}$/), sourceFingerprint:z.string().regex(/^sha256:[0-9a-f]{64}$/i),
+ codeRevision:z.string().regex(/^[0-9a-f]{7,64}$/i), instrument:z.string().regex(/^[A-Z0-9.^_:-]{1,32}$/),
  horizonDays:z.number().int().min(1).max(365), forecastAt:timestamp,
  expectedExcessReturnPct:z.number().finite().min(-100).max(500),
  probabilityPositive:z.number().min(0).max(1),
@@ -764,12 +767,12 @@ const arenaConfigSchema = z.object({
  maximumModelWeight:z.number().min(.0625).max(.2).optional(),
  probabilitySkillShare:z.number().min(0).max(1).optional(),
 });
-async function loadArenaRealizations(tenantId:string,horizonDays:number,limit=20000):Promise<ArenaRealization[]>{
- const rows=await pool.query(`SELECT f.model_id AS "modelId",f.instrument,f.horizon_days AS "horizonDays",f.forecast_at AS "forecastAt",
+async function loadArenaRealizations(tenantId:string,horizonDays:number,targetDefinition:string,benchmarkId:string,baseCurrency:string,limit=20000):Promise<ArenaRealization[]>{
+ const rows=await pool.query(`SELECT f.model_id AS "modelId",f.model_version AS "modelVersion",f.target_definition AS "targetDefinition",f.benchmark_id AS "benchmarkId",f.base_currency AS "baseCurrency",f.source_fingerprint AS "sourceFingerprint",f.code_revision AS "codeRevision",f.instrument,f.horizon_days AS "horizonDays",f.forecast_at AS "forecastAt",
  f.expected_excess_return_pct AS "expectedExcessReturnPct",f.probability_positive AS "probabilityPositive",
  r.actual_excess_return_pct AS "actualExcessReturnPct",r.realized_at AS "realizedAt"
  FROM model_arena_forecasts f JOIN model_arena_realizations r ON r.forecast_id=f.id AND r.tenant_id=f.tenant_id
- WHERE f.tenant_id=$1 AND f.horizon_days=$2 ORDER BY r.realized_at DESC LIMIT $3`,[tenantId,horizonDays,limit]);
+ WHERE f.tenant_id=$1 AND f.horizon_days=$2 AND f.target_definition=$3 AND f.benchmark_id=$4 AND f.base_currency=$5 ORDER BY r.realized_at DESC LIMIT $6`,[tenantId,horizonDays,targetDefinition,benchmarkId,baseCurrency,limit]);
  return rows.rows.map((row:any)=>({...row,forecastAt:new Date(row.forecastAt).toISOString(),realizedAt:new Date(row.realizedAt).toISOString(),horizonDays:Number(row.horizonDays)}));
 }
 
@@ -786,16 +789,16 @@ quantResearchRouter.post('/model-arena/forecasts', async (req:AuthRequest,res)=>
   const saved:string[]=[];
   for(const row of p.data.forecasts){
    const inserted=await client.query(`INSERT INTO model_arena_forecasts
-    (tenant_id,model_id,instrument,horizon_days,forecast_at,expected_excess_return_pct,probability_positive)
-    VALUES ($1,$2,$3,$4,$5,$6,$7)
-    ON CONFLICT (tenant_id,model_id,instrument,horizon_days,forecast_at) DO NOTHING RETURNING id`,
-    [req.auth!.tenantId,row.modelId,row.instrument,row.horizonDays,row.forecastAt,row.expectedExcessReturnPct,row.probabilityPositive]);
+    (tenant_id,model_id,model_version,target_definition,benchmark_id,base_currency,source_fingerprint,code_revision,instrument,horizon_days,forecast_at,expected_excess_return_pct,probability_positive)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+    ON CONFLICT (tenant_id,model_id,model_version,instrument,horizon_days,forecast_at) DO NOTHING RETURNING id`,
+    [req.auth!.tenantId,row.modelId,row.modelVersion,row.targetDefinition,row.benchmarkId,row.baseCurrency,row.sourceFingerprint,row.codeRevision,row.instrument,row.horizonDays,row.forecastAt,row.expectedExcessReturnPct,row.probabilityPositive]);
    if(inserted.rows[0]){saved.push(inserted.rows[0].id);continue;}
-   const existing=await client.query(`SELECT id,expected_excess_return_pct,probability_positive FROM model_arena_forecasts
-    WHERE tenant_id=$1 AND model_id=$2 AND instrument=$3 AND horizon_days=$4 AND forecast_at=$5`,
-    [req.auth!.tenantId,row.modelId,row.instrument,row.horizonDays,row.forecastAt]);
+   const existing=await client.query(`SELECT id,expected_excess_return_pct,probability_positive,target_definition,benchmark_id,base_currency,source_fingerprint,code_revision FROM model_arena_forecasts
+    WHERE tenant_id=$1 AND model_id=$2 AND model_version=$3 AND instrument=$4 AND horizon_days=$5 AND forecast_at=$6`,
+    [req.auth!.tenantId,row.modelId,row.modelVersion,row.instrument,row.horizonDays,row.forecastAt]);
    const prior=existing.rows[0];
-   if(!prior||Number(prior.expected_excess_return_pct)!==row.expectedExcessReturnPct||Number(prior.probability_positive)!==row.probabilityPositive)
+   if(!prior||Number(prior.expected_excess_return_pct)!==row.expectedExcessReturnPct||Number(prior.probability_positive)!==row.probabilityPositive||prior.target_definition!==row.targetDefinition||prior.benchmark_id!==row.benchmarkId||prior.base_currency!==row.baseCurrency||prior.source_fingerprint!==row.sourceFingerprint||prior.code_revision!==row.codeRevision)
     throw Object.assign(new Error('A forecast with this identity already exists with different values; forecast history is immutable.'),{statusCode:409});
    saved.push(prior.id);
   }
@@ -835,7 +838,7 @@ quantResearchRouter.get('/model-arena/pending-forecasts', async (req:AuthRequest
  const limit=Math.min(500,Math.max(1,Number(req.query.limit??100)));
  if(!Number.isInteger(horizon)||horizon<1||horizon>365||!Number.isInteger(limit))return res.status(400).json({error:'Invalid horizonDays or limit.'});
  try{
-  const rows=await pool.query(`SELECT f.id AS "forecastId",f.model_id AS "modelId",f.instrument,f.horizon_days AS "horizonDays",
+  const rows=await pool.query(`SELECT f.id AS "forecastId",f.model_id AS "modelId",f.model_version AS "modelVersion",f.target_definition AS "targetDefinition",f.benchmark_id AS "benchmarkId",f.base_currency AS "baseCurrency",f.source_fingerprint AS "sourceFingerprint",f.code_revision AS "codeRevision",f.instrument,f.horizon_days AS "horizonDays",
    f.forecast_at AS "forecastAt",f.expected_excess_return_pct AS "expectedExcessReturnPct",f.probability_positive AS "probabilityPositive"
    FROM model_arena_forecasts f LEFT JOIN model_arena_realizations r ON r.forecast_id=f.id AND r.tenant_id=f.tenant_id
    WHERE f.tenant_id=$1 AND f.horizon_days=$2 AND r.id IS NULL
@@ -849,7 +852,8 @@ quantResearchRouter.get('/model-arena/dashboard', async (req:AuthRequest,res)=>{
  const parsed=arenaConfigSchema.safeParse({minimumObservations:req.query.minimumObservations===undefined?undefined:Number(req.query.minimumObservations),decayHalfLifeDays:req.query.decayHalfLifeDays===undefined?undefined:Number(req.query.decayHalfLifeDays)});
  if(!Number.isInteger(horizon)||horizon<1||horizon>365||!parsed.success)return res.status(400).json({error:'Invalid horizon or arena configuration.'});
  try{
-  const history=await loadArenaRealizations(req.auth!.tenantId,horizon);
+  const target=String(req.query.targetDefinition??'EXCESS_RETURN_V1'),benchmark=String(req.query.benchmarkId??'SPY'),currency=String(req.query.baseCurrency??'USD').toUpperCase();
+  const history=await loadArenaRealizations(req.auth!.tenantId,horizon,target,benchmark,currency);
   const allocation=calculateArenaWeights(history,new Date().toISOString(),parsed.data);
   return res.json({catalog:ARENA_MODELS,allocation});
  }catch(e){return res.status(503).json({error:e instanceof Error?e.message:'Model Arena dashboard unavailable.'});}
@@ -861,8 +865,10 @@ quantResearchRouter.post('/model-arena/ensemble', async (req:AuthRequest,res)=>{
  if(!p.success)return res.status(400).json({error:'Invalid ensemble request.',details:p.error.flatten()});
  if(p.data.forecasts.some(x=>x.horizonDays!==p.data.horizonDays))return res.status(400).json({error:'All current forecasts must match the selected horizon.'});
  try{
-  const history=await loadArenaRealizations(req.auth!.tenantId,p.data.horizonDays);
-  const allocation=calculateArenaWeights(history,new Date().toISOString(),p.data.config);
+  const first=p.data.forecasts[0];
+  const history=await loadArenaRealizations(req.auth!.tenantId,p.data.horizonDays,first.targetDefinition,first.benchmarkId,first.baseCurrency);
+  const modelVersions=Object.fromEntries(p.data.forecasts.map(row=>[row.modelId,row.modelVersion]));
+  const allocation=calculateArenaWeights(history,new Date().toISOString(),{...p.data.config,modelVersions});
   const ensemble=combineArenaForecasts(p.data.forecasts,allocation);
   return res.json({allocation,ensemble,governance:{weightsLearnedFrom:'Tenant-isolated matured historical out-of-sample forecasts',unvalidatedModelsReceiveZeroWeight:true,maximumModelWeight:p.data.config?.maximumModelWeight??.20,unallocatedWeightIsNotRedistributedToUnvalidatedModels:true,notAnInvestmentRecommendation:true}});
  }catch(e){return res.status(422).json({error:e instanceof Error?e.message:'Alpha Arena ensemble failed.'});}
