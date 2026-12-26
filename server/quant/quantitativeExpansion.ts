@@ -22,7 +22,7 @@ export function runRobustnessGrid(rows:ReturnRow[],config:RobustnessConfig){
    cells.push({window:w,costBpsPerSide:c,slippageBpsPerSide:s,observations:w,totalReturnPct:growth*100,meanReturnPct:avg*100,volatilityPct:vol*100,positiveRatePct:sample.filter(x=>x>0).length/w*100});
  }
  const profitable=cells.filter(x=>x.totalReturnPct>0).length;
- const regimes=config.regimes?Object.entries(config.regimes).map(([name,tag])=>{const x=rows.filter(r=>config.regimes?.[r.time]===tag).map(r=>r.value);return{name:tag,observations:x.length,meanReturnPct:x.length?mean(x)*100:null};}):[];
+ const regimes=config.regimes?[...new Set(Object.values(config.regimes))].map(tag=>{const x=rows.filter(r=>config.regimes?.[r.time]===tag).map(r=>r.value);return{name:tag,observations:x.length,meanReturnPct:x.length?mean(x)*100:null};}):[];
  return {combinations:cells.length,profitableCombinations:profitable,profitableSharePct:profitable/cells.length*100,cells,regimeDiagnostics:regimes,warnings:["This grid tests supplied return streams; it does not independently regenerate signals or re-run parameter selection.","No probability of future profitability is implied. Include benchmark, cash, delisted assets and realistic turnover before interpreting results."]};
 }
 
@@ -75,7 +75,7 @@ export function analyzeMultiAssetUniverse(assets:MultiAssetSeries[],periodsPerYe
 
 export function analyzeFactorIndependence(rows:Array<{time:string;factors:Record<string,number>}>,factorNames:string[]){
  if(factorNames.length<2||factorNames.length>12||rows.length<30||new Set(factorNames).size!==factorNames.length)throw new Error("At least two unique factors and 30 observations are required.");
- for(const r of rows)for(const f of factorNames)if(!finite(r.factors[f]))throw new Error(`Missing factor observation: ${f}`);
+ let prior=-Infinity;for(const r of rows){const t=Date.parse(r.time);if(!finite(t)||t<=prior)throw new Error("Factor observations must be unique and chronological.");prior=t;for(const f of factorNames)if(!finite(r.factors[f]))throw new Error(`Missing factor observation: ${f}`);}
  const cols=factorNames.map(f=>rows.map(r=>r.factors[f])),means=cols.map(mean),sd=cols.map((x,i)=>Math.sqrt(variance(x)));
  if(sd.some(x=>x<1e-12))throw new Error("Constant factors cannot be assessed for independence.");
  const corr=cols.map((x,i)=>cols.map((y,j)=>x.reduce((s,v,k)=>s+((v-means[i])/sd[i])*((y[k]-means[j])/sd[j]),0)/(rows.length-1)));
