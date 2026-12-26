@@ -205,6 +205,15 @@ export const QUANT_RESEARCH_MODULES: WorkbenchModule[] = [
     description: "Compares synchronized total-return series in a common reporting currency. Missing timestamps are not forward-filled; stale and non-synchronous marks remain a material limitation.",
     operations: [
       {
+        id: "multiasset-fx-normalize",
+        label: "FX-normalized returns",
+        method: "POST",
+        endpoint: "/api/research/institutional/multiasset/fx-normalize",
+        description: "Converts local-currency return series into a chosen base currency using explicit point-in-time FX fixings, then aligns all assets on the exact common timestamp intersection.",
+        requirements: "2–40 assets with matured local returns; provide FX level series for every non-base currency. Quote convention is basePerLocal (base currency units per one local currency unit). Each FX series must include the prior timestamp needed for the first return. No forward-fill or implicit quote inversion.",
+        template: json({ baseCurrency: "USD", evaluationAsOf: "2026-12-26T00:00:00.000Z", periodsPerYear: 252, minimumCommonObservations: 60, assets: [{ symbol: "US_ASSET", currency: "USD", observations: [] }, { symbol: "EU_ASSET", currency: "EUR", observations: [] }], fxRates: [{ currency: "EUR", observations: [] }] }),
+      },
+      {
         id: "multiasset-dependence",
         label: "Dependence & rolling correlation",
         method: "POST",
