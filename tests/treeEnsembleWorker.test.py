@@ -10,7 +10,7 @@ SPEC.loader.exec_module(worker)
 
 
 class WorkerValidationTests(unittest.TestCase):
-    def prediction(self, asof=datetime(2024, 5, 1, tzinfo=timezone.utc)):
+    def prediction(self, asof=datetime(2025, 5, 1, tzinfo=timezone.utc)):
         return [{"symbol": "NEXT", "asOf": asof.isoformat(),
                  "featureAvailableAt": (asof - timedelta(days=1)).isoformat(),
                  "features": {"momentum": 1.0, "sector": "tech"}}]
@@ -38,14 +38,14 @@ class WorkerValidationTests(unittest.TestCase):
 
     def test_rejects_unavailable_labels(self):
         rows = self.sample()
-        payload = {"training": rows, "prediction": self.prediction(datetime(2024, 1, 31, tzinfo=timezone.utc)), "trainingCutoff": datetime(2024, 2, 1, tzinfo=timezone.utc).isoformat()}
+        payload = {"training": rows, "prediction": self.prediction(datetime(2024, 2, 1, tzinfo=timezone.utc)), "trainingCutoff": datetime(2024, 2, 1, tzinfo=timezone.utc).isoformat()}
         with self.assertRaisesRegex(ValueError, "not yet available"):
             worker.validate(payload)
 
     def test_rejects_feature_schema_mismatch(self):
         rows = self.sample()
-        prediction = [{"symbol": "NEXT", "asOf": datetime(2025, 1, 1, tzinfo=timezone.utc).isoformat(),
-                       "featureAvailableAt": datetime(2024, 12, 31, tzinfo=timezone.utc).isoformat(),
+        prediction = [{"symbol": "NEXT", "asOf": datetime(2025, 1, 3, tzinfo=timezone.utc).isoformat(),
+                       "featureAvailableAt": datetime(2025, 1, 2, tzinfo=timezone.utc).isoformat(),
                        "features": {"momentum": 1.0}}]
         payload = {"training": rows, "prediction": prediction,
                    "trainingCutoff": datetime(2025, 1, 2, tzinfo=timezone.utc).isoformat()}
