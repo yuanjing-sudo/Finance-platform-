@@ -137,6 +137,7 @@ export function runNestedWalkForward(
     const selected = scored[0];
     const gross = candidates.find(c => c.id === selected.id)!.returns.slice(testStart, testEnd).map(r => r.value);
     const net = gross.map(r => r - 2 * (costBps + slippageBps) / 10000);
+    if (net.some(r => !Number.isFinite(r) || r <= -1)) throw new Error('Transaction costs produce an invalid return at or below -100%.');
     const growth = net.reduce((v, r) => v * (1 + r), 1) - 1;
     aggregate.push(...net);
     folds.push({
@@ -227,8 +228,9 @@ export function calculateExtremeTailRisk(returns: number[], confidence = .99, mi
   const tailIndex = hill !== null && hill > 0 ? 1 / hill : null;
   const beta = hill !== null ? average(exceedances.map(x => x - threshold)) : null;
   const ratio = exceedances.length / (losses.length * (1 - confidence));
-  const evtVaR = hill !== null && beta !== null && hill > 0 && ratio > 1
+  const evtCandidate = hill !== null && beta !== null && hill > 0 && ratio > 1
     ? threshold + beta / hill * (Math.pow(ratio, hill) - 1) : null;
+  const evtVaR = evtCandidate !== null && Number.isFinite(evtCandidate) ? evtCandidate : null;
   return {
     observations: returns.length, lossObservations: losses.length, confidence,
     empiricalVaRPct: empiricalVaR * 100,
@@ -239,7 +241,8 @@ export function calculateExtremeTailRisk(returns: number[], confidence = .99, mi
     warnings: [
       "Hill/POT estimates are highly threshold- and sample-sensitive; the estimate is diagnostic, not a reliable tail guarantee.",
       "Returns are treated as one-period portfolio returns. Overlapping horizons, volatility clustering and regime changes are not modelled.",
-      "Use filtered EVT, threshold-stability plots and independent crisis validation before operational use."
+      "Use filtered EVT, threshold-stability plots and independent crisis validation before operational use.",
+      ...(evtVaR === null ? ["EVT estimate withheld: too few exceedances or an unstable/non-finite tail extrapolation."] : [])
     ]
   };
 }
