@@ -81,7 +81,7 @@ function assertRows(rows:ModelTrainingRow[], input:ModelForecastInput, spec:Aren
   if(new Set(rows.map(r=>r.instrument+'|'+r.asOf)).size!==rows.length)throw new Error('Duplicate instrument/timestamp training rows are not allowed.');
   const forecastTime=Date.parse(input.asOf);
   if(!Number.isFinite(forecastTime)||times.some(t=>t>=forecastTime))throw new Error('Training rows must be strictly earlier than the forecast timestamp.');
-  for(const row of rows){const labelTime=Date.parse(row.labelAvailableAt);if(!Number.isFinite(labelTime)||labelTime>=forecastTime)throw new Error('Every training label must be fully matured and observable before the forecast timestamp.');}
+  for(const row of rows){const labelTime=Date.parse(row.labelAvailableAt),featureTime=Date.parse(row.asOf);if(!Number.isFinite(labelTime)||labelTime<featureTime||labelTime>=forecastTime)throw new Error('Every training label must mature after its feature timestamp and before the forecast timestamp.');}
   for(const row of rows) {
     if(!Number.isFinite(row.targetExcessReturnPct)||Math.abs(row.targetExcessReturnPct)>1000)throw new Error('Training target is invalid or outside supported bounds.');
     for(const [k,v] of Object.entries(row.features))if(!k||!Number.isFinite(v))throw new Error('Feature '+k+' must be finite.');
@@ -272,14 +272,14 @@ export function fitArenaModel(
       const cohorts=new Map<string,number[]>();
       rows.forEach((row,i)=>{const group=cohorts.get(row.asOf)??[];group.push(i);cohorts.set(row.asOf,group);});
       const orderedTimes=[...cohorts.keys()].sort((a,b)=>Date.parse(a)-Date.parse(b));
-      const sums=new Map<string,{sum:number;n:number}>(),enc=Array(rows.length).fill(0),globalPrior=mean(y);
+      const sums=new Map<string,{sum:number;n:number}>(),enc=Array(rows.length).fill(0),globalPrior=0,priorStrength=8;
       for(const time of orderedTimes){
         const ids=cohorts.get(time)!;
-        for(const i of ids){const key=rows[i].category??'__MISSING__',s=sums.get(key);enc[i]=s?(s.sum+globalPrior*8)/(s.n+8):globalPrior;}
+        for(const i of ids){const key=rows[i].category??'__MISSING__',s=sums.get(key);enc[i]=s?(s.sum+globalPrior*priorStrength)/(s.n+priorStrength):globalPrior;}
         for(const i of ids){const key=rows[i].category??'__MISSING__',s=sums.get(key)??{sum:0,n:0};s.sum+=y[i];s.n++;sums.set(key,s);}
       }
-      const category=input.category??'__MISSING__',s=sums.get(category),forecastEncoding=s?(s.sum+globalPrior*8)/(s.n+8):globalPrior;
-      const xx=x.map((r,i)=>[...r,enc[i]]),zz=[...z,forecastEncoding];const out=gradientBoost(xx,y,zz,100,.025,2,(options.seed??37)+13,.9,.9);value=out.value;uncertainty=residualStd(y,y.map((_,i)=>y[i]-out.residual[i]));selected=[...selected,'ordered_category_mean'];regularization.orderedPriorStrength=8;regularization.rounds=100;regularization.rowSubsample=.9;regularization.columnSubsample=.9;regularization.categoryHistory='strictly prior rows only';break;
+      const category=input.category??'__MISSING__',s=sums.get(category),forecastPrior=mean(y),forecastEncoding=s?(s.sum+forecastPrior*priorStrength)/(s.n+priorStrength):forecastPrior;
+      const xx=x.map((r,i)=>[...r,enc[i]]),zz=[...z,forecastEncoding];const out=gradientBoost(xx,y,zz,100,.025,2,(options.seed??37)+13,.9,.9);value=out.value;uncertainty=residualStd(y,y.map((_,i)=>y[i]-out.residual[i]));selected=[...selected,'ordered_category_mean'];regularization.orderedPriorStrength=priorStrength;regularization.rounds=100;regularization.rowSubsample=.9;regularization.columnSubsample=.9;regularization.categoryHistory='strictly prior rows only';break;
     }
     case 'ridge_factor': {
       const targetMean=mean(y),centered=y.map(v=>v-targetMean),w=ridge(x,centered,8);value=targetMean+z.reduce((s,v,j)=>s+v*w[j],0);selected=names.filter((_,i)=>Math.abs(w[i])>.05).slice(0,12);uncertainty=residualStd(y,x.map(r=>targetMean+r.reduce((s,v,j)=>s+v*w[j],0)));regularization.l2=8;regularization.intercept='unpenalized target mean';break;
