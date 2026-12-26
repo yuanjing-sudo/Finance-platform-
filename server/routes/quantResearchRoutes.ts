@@ -25,7 +25,7 @@ import { fetchYahooChart } from '../data/liveMarketService.ts';
 import { LIVE_RESEARCH_UNIVERSE } from '../data/liveResearchUniverse.ts';
 import { runFrontierModelSuite } from '../quant/frontierModels.ts';
 import { ARENA_MODELS, calculateArenaWeights, combineArenaForecasts, type ArenaForecast, type ArenaRealization } from '../quant/modelArena.ts';
-import { runArenaEstimator, runAllArenaEstimators, type ArenaEstimatorId } from '../quant/modelArenaEstimators.ts';
+import { ARENA_MODEL_SPECS, fitArenaModel, type ModelTrainingRow, type ModelForecastInput } from '../quant/arenaModelAdapters.ts';
 import { reviewFrontierModelResults } from '../engines/geminiService.ts';
 
 export const quantResearchRouter = Router();
@@ -779,35 +779,40 @@ async function loadArenaRealizations(tenantId:string,horizonDays:number,targetDe
 }
 
 
-const arenaEstimatorIds = ARENA_MODELS.map(model=>model.id) as [typeof ARENA_MODELS[number]['id'],...typeof ARENA_MODELS[number]['id'][]];
+const arenaAdapterIds = ARENA_MODEL_SPECS.map(model=>model.id) as [typeof ARENA_MODEL_SPECS[number]['id'],...typeof ARENA_MODEL_SPECS[number]['id'][]];
 const arenaTrainingRowSchema = z.object({
- time:timestamp, instrument:z.string().min(1).max(64),
+ asOf:timestamp,instrument:z.string().min(1).max(64),category:z.string().max(80).optional(),
  features:z.record(z.string().min(1).max(80),z.number().finite()).refine(x=>Object.keys(x).length>0&&Object.keys(x).length<=256),
- targetReturnPct:z.number().finite().min(-100).max(1000),
+ targetExcessReturnPct:z.number().finite().min(-100).max(1000),
 });
-const arenaCurrentObservationSchema = z.object({time:timestamp,instrument:z.string().min(1).max(64),features:z.record(z.string().min(1).max(80),z.number().finite()).refine(x=>Object.keys(x).length>0&&Object.keys(x).length<=256)});
-const arenaEstimatorConfigSchema = z.object({
- holdoutFraction:z.number().min(.1).max(.35).optional(), seed:z.number().int().min(0).max(2147483647).optional(),
- regularization:z.number().min(.0001).max(1000).optional(), maxIterations:z.number().int().min(20).max(1500).optional(),
- learningRate:z.number().min(.0001).max(.2).optional(), treeCount:z.number().int().min(10).max(300).optional(),
- maxDepth:z.number().int().min(1).max(7).optional(),
+const arenaForecastInputSchema = z.object({
+ asOf:timestamp,instrument:z.string().min(1).max(64),category:z.string().max(80).optional(),
+ features:z.record(z.string().min(1).max(80),z.number().finite()).refine(x=>Object.keys(x).length>0&&Object.keys(x).length<=256),
+ peerFeatures:z.array(z.object({instrument:z.string().min(1).max(64),features:z.record(z.string().min(1).max(80),z.number().finite())})).min(4).max(500).optional(),
 });
-quantResearchRouter.post('/model-arena/estimate', arenaEstimatorLimit, requireRole(['admin','analyst']), (req,res)=>{
- const schema=z.object({modelId:z.enum(arenaEstimatorIds),observations:z.array(arenaTrainingRowSchema).min(80).max(100000),current:arenaCurrentObservationSchema,config:arenaEstimatorConfigSchema.optional()});
+const arenaAdapterOptionsSchema = z.object({
+ seed:z.number().int().min(0).max(2147483647).optional(),
+ targetHistory:z.array(z.number().finite()).min(12).max(10000).optional(),
+ categoryHistory:z.array(z.string().max(80)).max(10000).optional(),
+});
+quantResearchRouter.post('/model-arena/forecast', arenaEstimatorLimit, requireRole(['admin','analyst']), (req,res)=>{
+ const schema=z.object({modelId:z.enum(arenaAdapterIds),trainingRows:z.array(arenaTrainingRowSchema).min(30).max(100000),input:arenaForecastInputSchema,options:arenaAdapterOptionsSchema.optional()});
  const p=schema.safeParse(req.body);
- if(!p.success)return res.status(400).json({error:'Invalid specialist estimator request.',details:p.error.flatten()});
- try{return res.json({result:runArenaEstimator(p.data.modelId as ArenaEstimatorId,p.data.observations,p.data.current,p.data.config),publishedToArenaLedger:false});}
- catch(e){return res.status(422).json({error:e instanceof Error?e.message:'Specialist estimator failed.'});}
+ if(!p.success)return res.status(400).json({error:'Invalid specialist model forecast request.',details:p.error.flatten()});
+ try{return res.json({result:fitArenaModel(p.data.modelId,p.data.trainingRows as ModelTrainingRow[],p.data.input as ModelForecastInput,p.data.options),publishedToArenaLedger:false});}
+ catch(e){return res.status(422).json({error:e instanceof Error?e.message:'Specialist model forecast failed.'});}
 });
-quantResearchRouter.post('/model-arena/estimate-all', arenaEstimatorLimit, requireRole(['admin','analyst']), (req,res)=>{
- const schema=z.object({observations:z.array(arenaTrainingRowSchema).min(80).max(100000),current:arenaCurrentObservationSchema,config:arenaEstimatorConfigSchema.optional()});
+quantResearchRouter.post('/model-arena/forecast-all', arenaEstimatorLimit, requireRole(['admin','analyst']), (req,res)=>{
+ const schema=z.object({trainingRows:z.array(arenaTrainingRowSchema).min(30).max(100000),input:arenaForecastInputSchema,options:arenaAdapterOptionsSchema.optional()});
  const p=schema.safeParse(req.body);
- if(!p.success)return res.status(400).json({error:'Invalid 16-model estimator request.',details:p.error.flatten()});
- try{return res.json({results:runAllArenaEstimators(p.data.observations,p.data.current,p.data.config),modelCount:ARENA_MODELS.length,publishedToArenaLedger:false});}
- catch(e){return res.status(422).json({error:e instanceof Error?e.message:'Specialist model suite failed.'});}
+ if(!p.success)return res.status(400).json({error:'Invalid 16-model forecast request.',details:p.error.flatten()});
+ try{
+  const results=ARENA_MODEL_SPECS.map((spec,index)=>fitArenaModel(spec.id,p.data.trainingRows as ModelTrainingRow[],p.data.input as ModelForecastInput,{...p.data.options,seed:(p.data.options?.seed??17)+index*7919}));
+  return res.json({results,modelCount:results.length,publishedToArenaLedger:false});
+ }catch(e){return res.status(422).json({error:e instanceof Error?e.message:'Specialist model suite failed.'});}
 });
 
-quantResearchRouter.get('/model-arena/catalog', (_req,res)=>res.json({models:ARENA_MODELS,modelCount:ARENA_MODELS.length,weighting:'Matured out-of-sample performance only'}));
+quantResearchRouter.get('/model-arena/catalog', (_req,res)=>res.json({models:ARENA_MODELS,modelSpecs:ARENA_MODEL_SPECS,modelCount:ARENA_MODELS.length,weighting:'Matured out-of-sample performance only'}));
 
 quantResearchRouter.post('/model-arena/forecasts', async (req:AuthRequest,res)=>{
  const schema=z.object({forecasts:z.array(arenaForecastSchema).min(1).max(8000)});
