@@ -69,22 +69,23 @@ function emptySignal(status: LiveSetupModelSignal['status'], reason: string): Li
     models: { random_forest: emptyMetric(reason), xgboost: emptyMetric(reason), catboost: emptyMetric(reason) },
   };
 }
-function applySignals(setups: LiveSetup[], assessment: CachedAssessment): void {
+function applySignals(setups: LiveSetup[], assessment: CachedAssessment, permanentIdBySymbol: Map<string, string>): void {
   // Signals are keyed by permanent identifier, never ticker, so ticker changes do not
   // silently transfer an old model prediction to a different issuer.
   for (const setup of setups) {
-    const permanentId = (setup as LiveSetup & { permanentId?: string }).permanentId;
+    const permanentId = permanentIdBySymbol.get(setup.symbol);
     if (permanentId) setup.modelSignal = assessment.byPermanentId.get(permanentId) ?? emptySignal('NO_MODEL_PASSES_VALIDATION', 'No matching prediction was returned for this permanent security identity.');
     else setup.modelSignal = emptySignal('INSUFFICIENT_HISTORY', 'A reconciled SEC CIK permanent identifier is required for model inference.');
   }
 }
 async function buildPredictionRows(setups: LiveSetup[], marketRegime: string, asOf: string) {
   const rows: Array<TreeEnsembleObservation & { permanentId: string }> = [];
+  const permanentIdBySymbol = new Map<string, string>();
   for (const setup of setups) {
     if (setup.dataQuality.identity !== 'SEC_CIK' || setup.dataQuality.status !== 'LIVE') continue;
     const identity = await resolveSecurityPermanentId(setup.symbol);
     if (identity.identity !== 'SEC_CIK' || !identity.permanentId) continue;
-    (setup as LiveSetup & { permanentId?: string }).permanentId = identity.permanentId;
+    permanentIdBySymbol.set(setup.symbol, identity.permanentId);
     rows.push({
       permanentId: identity.permanentId,
       symbol: setup.symbol,
@@ -93,7 +94,7 @@ async function buildPredictionRows(setups: LiveSetup[], marketRegime: string, as
       features: buildLiveTechnicalModelFeatures(setup, marketRegime),
     });
   }
-  return rows;
+  return { rows, permanentIdBySymbol };
 }
 function buildSignals(result: any, predictionRows: Array<TreeEnsembleObservation & { permanentId: string }>, technicalScores: Map<string, number>) {
   const evaluation = result?.evaluation?.metrics ?? {};
@@ -146,22 +147,23 @@ function buildSignals(result: any, predictionRows: Array<TreeEnsembleObservation
         ...validationByModel[name],
       };
     }
-    const probabilities = eligible.map(name => Number(row?.models?.[name]?.calibratedProbability)).filter(Number.isFinite);
+    const eligiblePredictions = eligible.filter(name => Number.isFinite(Number(row?.models?.[name]?.calibratedProbability)));
+    const probabilities = eligiblePredictions.map(name => Number(row.models[name].calibratedProbability));
     const consensus = probabilities.length ? probabilities.reduce((a, b) => a + b, 0) / probabilities.length : null;
     const dispersion = probabilities.length > 1 ? (Math.max(...probabilities) - Math.min(...probabilities)) * 100 : null;
     const allAbove = probabilities.length > 0 && probabilities.every(value => value >= 0.5);
     const allBelow = probabilities.length > 0 && probabilities.every(value => value < 0.5);
-    const status: LiveSetupModelSignal['status'] = eligible.length >= 2 ? 'VALIDATED_CONSENSUS'
-      : eligible.length === 1 ? 'LIMITED_VALIDATION' : 'NO_MODEL_PASSES_VALIDATION';
+    const status: LiveSetupModelSignal['status'] = eligiblePredictions.length >= 2 ? 'VALIDATED_CONSENSUS'
+      : eligiblePredictions.length === 1 ? 'LIMITED_VALIDATION' : 'NO_MODEL_PASSES_VALIDATION';
     const technicalScore = technicalScores.get(prediction.symbol) ?? 0;
     byPermanentId.set(prediction.permanentId, {
       status, targetDefinitionVersion: LIVE_MODEL_TARGET,
       probabilityOutperformSPY20dPct: consensus === null ? null : Number((consensus * 100).toFixed(2)),
-      researchRankScore: eligible.length >= 2 && consensus !== null
+      researchRankScore: eligiblePredictions.length >= 2 && consensus !== null
         ? Number((technicalScore * 0.8 + consensus * 100 * 0.2).toFixed(2)) : null,
       modelAgreement: probabilities.length < 2 ? 'UNAVAILABLE' : allAbove ? 'AGREE_OUTPERFORM' : allBelow ? 'AGREE_UNDERPERFORM' : 'MIXED',
       probabilityDispersionPp: dispersion === null ? null : Number(dispersion.toFixed(2)),
-      validatedModels: eligible.length, models: metrics,
+      validatedModels: eligiblePredictions.length, models: metrics,
     });
   }
   return { byPermanentId, validatedModels, positiveRatePct: Number.isFinite(positiveRatePct) ? positiveRatePct : null };
@@ -210,26 +212,27 @@ export async function applyLiveModelResearch(setups: LiveSetup[], marketRegime: 
       featureSchemaVersion: LIVE_MODEL_FEATURE_SCHEMA, targetDefinitionVersion: LIVE_MODEL_TARGET,
       evaluationCutoff: evaluatedAt, limit: 10000,
     });
-    const prediction = await buildPredictionRows(setups, marketRegime, evaluatedAt);
+    const predictionBuild = await buildPredictionRows(setups, marketRegime, evaluatedAt);
+    const prediction = predictionBuild.rows;
     const key = stableHash({
       training,
       prediction: prediction.map(row => ({ permanentId: row.permanentId, symbol: row.symbol, features: row.features })),
     });
     if (cachedAssessment && cachedAssessment.key === key && Date.now() - cachedAssessment.createdAt < CACHE_TTL_MS) {
-      applySignals(setups, cachedAssessment);
+      applySignals(setups, cachedAssessment, predictionBuild.permanentIdBySymbol);
       return cachedAssessment.summary;
     }
     if (inFlight && inFlightKey === key) {
       const assessment = await inFlight;
-      applySignals(setups, assessment);
+      applySignals(setups, assessment, predictionBuild.permanentIdBySymbol);
       return assessment.summary;
     }
     inFlightKey = key;
-    inFlight = calculateAssessment(key, setups, marketRegime, evaluatedAt);
+    inFlight = calculateAssessment(key, setups, training, prediction, evaluatedAt);
     try {
       const assessment = await inFlight;
       cachedAssessment = assessment;
-      applySignals(setups, assessment);
+      applySignals(setups, assessment, predictionBuild.permanentIdBySymbol);
       return assessment.summary;
     } finally {
       inFlight = null;
