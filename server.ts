@@ -18,6 +18,7 @@ import {
 } from './server/data/liveMarketService.ts';
 import { runEventDrivenBacktest } from './server/engines/backtestEngine.ts';
 import { modelDiagnostics, runResearchOrchestrator } from './server/engines/researchPlatformEngine.ts';
+import { runEndToEndNestedResearch } from './server/quant/nestedResearchEngine.ts';
 import {
   generateDailyMarketBrief,
   runCopilotQuery,
@@ -40,7 +41,7 @@ import { analyticsRouter } from './server/routes/analyticsRoutes.ts';
 import { enterpriseRouter } from './server/routes/enterpriseRoutes.ts';
 import { liveRouter } from './server/routes/liveRoutes.ts';
 import { getPublicReferencePortfolio } from './server/store.ts';
-import { createDistributedRateLimit } from './src/db/rateLimiter.ts';
+import { createDistributedRateLimit, checkDbRateLimit } from './src/db/rateLimiter.ts';
 import {
   cancelPaperOrderPg,
   createAlertPg,
@@ -232,6 +233,54 @@ app.post('/api/research-platform/model-diagnostics', optionalAuth, researchPlatf
   if(parsed.data.predictions.length!==parsed.data.actuals.length)return res.status(400).json({error:'Prediction and label lengths must match.'});
   try{res.json(modelDiagnostics(parsed.data));}
   catch(err){res.status(422).json({error:err instanceof Error?err.message:'Model diagnostics rejected.'});}
+});
+
+
+// End-to-end nested PIT portfolio research. Fail closed on rate-limit storage errors.
+const nestedResearchRateLimit = async (req: import('express').Request, res: express.Response, next: express.NextFunction) => {
+  const tenantId=(req as AuthRequest).auth?.tenantId;
+  if(!tenantId)return res.status(401).json({error:'Tenant authentication is required.'});
+  try{
+    const result=await checkDbRateLimit('nested-research:'+tenantId,2,600);
+    res.setHeader('X-RateLimit-Limit',String(result.limit));
+    res.setHeader('X-RateLimit-Remaining',String(result.remaining));
+    res.setHeader('X-RateLimit-Reset',String(Math.floor(result.resetAt.getTime()/1000)));
+    if(!result.allowed){const retryAfterSec=Math.max(1,Math.ceil((result.resetAt.getTime()-Date.now())/1000));res.setHeader('Retry-After',String(retryAfterSec));return res.status(429).json({error:'Nested research is limited to two runs per tenant every ten minutes.',retryAfterSec});}
+    return next();
+  }catch{return res.status(503).json({error:'Nested research is temporarily unavailable because its tenant rate-limit store could not be verified.'});}
+};
+const researchTimestamp=z.string().datetime({offset:true});
+const nestedBarSchema=z.object({
+ sessionTime:researchTimestamp,open:z.number().positive().finite(),high:z.number().positive().finite(),low:z.number().positive().finite(),close:z.number().positive().finite(),
+ rawClose:z.number().positive().finite(),volume:z.number().nonnegative().finite(),currency:z.string().min(3).max(8),
+ adjustmentBasis:z.literal('TOTAL_RETURN_ADJUSTED_OHLC'),adjustmentAsOf:researchTimestamp,
+ openAvailableAt:researchTimestamp,openIngestedAt:researchTimestamp,closeAvailableAt:researchTimestamp,closeIngestedAt:researchTimestamp,
+ source:z.string().min(1).max(120),sourceDatasetId:z.string().min(1).max(160),sourceRecordId:z.string().min(1).max(200)
+}).strict();
+const nestedResearchSchema=z.object({
+ sessions:z.array(z.object({openTime:researchTimestamp,closeTime:researchTimestamp}).strict()).min(100).max(1000),
+ assets:z.array(z.object({
+  permanentId:z.string().min(1).max(100),symbol:z.string().min(1).max(20),sector:z.string().min(1).max(80),currency:z.string().min(3).max(8),
+  bars:z.array(nestedBarSchema).min(60).max(1000),
+  memberships:z.array(z.object({effectiveFrom:researchTimestamp,effectiveTo:researchTimestamp.nullable(),knownAt:researchTimestamp,isMember:z.boolean(),source:z.string().min(1).max(120),sourceRecordId:z.string().min(1).max(200)}).strict()).min(1).max(3000)
+ }).strict()).min(2).max(15),
+ benchmark:z.object({symbol:z.string().min(1).max(20),currency:z.string().min(3).max(8),bars:z.array(nestedBarSchema).min(60).max(1000)}).strict(),
+ candidates:z.array(z.object({
+  id:z.string().min(1).max(80),momentumLookback:z.number().int().min(2).max(252),volatilityLookback:z.number().int().min(2).max(252),
+  topK:z.number().int().min(1).max(15),minimumMomentum:z.number().finite().min(-1).max(5),maximumWeight:z.number().positive().max(1),
+  maximumGrossExposure:z.number().positive().max(1),rebalanceEvery:z.number().int().min(1).max(252),minimumAverageDollarVolume:z.number().nonnegative().finite()
+ }).strict()).min(1).max(15),
+ outer:z.object({trainWindow:z.number().int().min(80).max(800),testWindow:z.number().int().min(10).max(250),step:z.number().int().min(10).max(250),purge:z.number().int().min(0).max(252)}).strict(),
+ inner:z.object({minimumTrainingObservations:z.number().int().min(30).max(800),validationWindow:z.number().int().min(5).max(200),step:z.number().int().min(5).max(200)}).strict(),
+ periodsPerYear:z.number().int().min(1).max(366),annualRiskFreeRate:z.number().finite().min(-1).max(2),
+ transactionCostBpsPerSide:z.number().finite().min(0).max(500),slippageBpsPerSide:z.number().finite().min(0).max(500),
+ initialCapital:z.number().positive().finite(),maximumParticipationPct:z.number().positive().max(100),impactCoefficient:z.number().finite().min(0).max(10),drawdownPenalty:z.number().finite().min(0).max(10).optional()
+}).strict();
+app.post('/api/research-platform/nested-backtest',requireAuth,requireRole(['admin','analyst']),nestedResearchRateLimit,(req:AuthRequest,res)=>{
+ const parsed=nestedResearchSchema.safeParse(req.body);
+ if(!parsed.success)return res.status(400).json({error:'Invalid nested point-in-time research payload.',details:parsed.error.flatten()});
+ try{return res.json(runEndToEndNestedResearch(parsed.data));}
+ catch(err){return res.status(422).json({error:err instanceof Error?err.message:'Nested research run rejected.'});}
 });
 
 // ---------- Securities & Discover ----------
