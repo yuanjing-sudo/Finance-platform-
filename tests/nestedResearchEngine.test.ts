@@ -63,6 +63,7 @@ assert.ok(result.outerFolds.every(f=>f.candidateRanking.length===3&&f.innerValid
 assert.ok(result.outerFolds.every(f=>Date.parse(f.testStart)>Date.parse(f.trainingEnd)));
 assert.ok(result.outerFolds.every(f=>f.purgeStart&&f.purgeEnd));
 assert.ok(result.outerFolds.every(f=>f.performance.observations===30));
+assert.ok(result.outerFolds.slice(1).every((f,i)=>Math.abs(f.startingCapital-result.outerFolds[i].endingCapital)<1e-6));
 assert.ok(result.outerFolds.every(f=>f.candidateRanking.every(c=>Number.isFinite(c.selectionScore))));
 assert.ok(result.outOfSample.endingNav>0);
 assert.ok(result.outOfSample.totalEstimatedTradingCostPct>=0);
