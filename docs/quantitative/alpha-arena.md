@@ -2,7 +2,7 @@
 
 Alpha Arena is a separate workbench and a tenant-scoped, append-only forecast competition. Its job is to learn which model forecasts have demonstrated better out-of-sample performance for a particular forecast horizon, then combine only eligible forecasts with capped weights.
 
-It is deliberately not a model trainer. It never invents a forecast when an adapter has not submitted one. The sixteen entries are a fixed model contract; model execution adapters must publish their point-in-time forecasts to the ledger.
+It now includes a scheduled execution service that constructs a point-in-time technical panel, fits the available specialist adapters on each refresh, publishes only outputs actually emitted by those adapters, reconciles matured outcomes and records adaptive-weight snapshots. It does not persist fitted model artifacts. Missing prerequisites are reported as skips rather than replaced with synthetic forecasts. The fixed roster remains a competition contract: the automated price-only path currently skips Quality + Momentum until point-in-time accounting fundamentals are connected.
 
 ## Sixteen model roster
 
