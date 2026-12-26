@@ -52,8 +52,7 @@ interface CachedAssessment {
   byPermanentId: Map<string, LiveSetupModelSignal>;
 }
 let cachedAssessment: CachedAssessment | null = null;
-let inFlightKey: string | null = null;
-let inFlight: Promise<CachedAssessment> | null = null;
+const inFlightAssessments = new Map<string, Promise<CachedAssessment>>();
 
 function stableHash(value: unknown): string {
   return crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -216,27 +215,27 @@ export async function applyLiveModelResearch(setups: LiveSetup[], marketRegime: 
     const prediction = predictionBuild.rows;
     const key = stableHash({
       training,
-      prediction: prediction.map(row => ({ permanentId: row.permanentId, symbol: row.symbol, features: row.features })),
+      prediction: prediction.map(row => ({ permanentId: row.permanentId, symbol: row.symbol, features: row.features, technicalScore: setups.find(setup => setup.symbol === row.symbol)?.score ?? null })),
     });
     if (cachedAssessment && cachedAssessment.key === key && Date.now() - cachedAssessment.createdAt < CACHE_TTL_MS) {
       applySignals(setups, cachedAssessment, predictionBuild.permanentIdBySymbol);
       return cachedAssessment.summary;
     }
-    if (inFlight && inFlightKey === key) {
-      const assessment = await inFlight;
+    const existingRun = inFlightAssessments.get(key);
+    if (existingRun) {
+      const assessment = await existingRun;
       applySignals(setups, assessment, predictionBuild.permanentIdBySymbol);
       return assessment.summary;
     }
-    inFlightKey = key;
-    inFlight = calculateAssessment(key, setups, training, prediction, evaluatedAt);
+    const run = calculateAssessment(key, setups, training, prediction, evaluatedAt);
+    inFlightAssessments.set(key, run);
     try {
-      const assessment = await inFlight;
+      const assessment = await run;
       cachedAssessment = assessment;
       applySignals(setups, assessment, predictionBuild.permanentIdBySymbol);
       return assessment.summary;
     } finally {
-      inFlight = null;
-      inFlightKey = null;
+      inFlightAssessments.delete(key);
     }
   } catch (error) {
     const reason = error instanceof Error ? error.message : 'Tree-ensemble inference is unavailable.';
