@@ -154,7 +154,7 @@ export function runNestedWalkForward(
   for (const r of aggregate) { nav *= 1 + r; peak = Math.max(peak, nav); maxDrawdown = Math.min(maxDrawdown, nav / peak - 1); }
   const vol = Math.sqrt(sampleVariance(aggregate));
   return {
-    folds, foldCount: folds.length, selectedCandidateCounts: candidates.map(c => ({ id: c.id, selections: folds.filter(f => f.selectedCandidate === c.id).length })),
+    folds, foldWindows: folds.map(f => ({start:f.testStart,end:f.testEnd})), foldCount: folds.length, selectedCandidateCounts: candidates.map(c => ({ id: c.id, selections: folds.filter(f => f.selectedCandidate === c.id).length })),
     outOfSampleObservations: aggregate.length, compoundedNetReturnPct: (nav - 1) * 100,
     annualizedVolatilityPct: vol * Math.sqrt(periodsPerYear) * 100,
     annualizedSharpeZeroRf: vol > 0 ? average(aggregate) / vol * Math.sqrt(periodsPerYear) : null,
