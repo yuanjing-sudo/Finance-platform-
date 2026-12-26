@@ -78,7 +78,7 @@ assert.equal(malformed.barCount, 35);
 
 const monotonic = Array.from({ length: 80 }, (_, i) => ({
   time: new Date(Date.UTC(2025, 0, 1 + i)).toISOString().slice(0, 10),
-  open: 50 + i, high: 51 + i, low: 49, close: 50.5 + i, volume: 1000 + i,
+  open: 50 + i, high: 51 + i, low: 49 + i, close: 50.5 + i, volume: 1000 + i,
 }));
 const monotonicReport = buildTechnicalIndicatorReport('MONO', monotonic);
 const aroon = monotonicReport.indicators.find(x => x.name === 'Aroon Up − Down');
