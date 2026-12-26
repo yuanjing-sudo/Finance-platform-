@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Activity, AlertTriangle, BarChart3, CheckCircle2, Database, Gauge, Layers3, Play, RefreshCw, Send, Trophy } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Layers3, Play, RefreshCw, Send, Trophy } from 'lucide-react';
 import { authFetch } from '../lib/firebase';
 
 type ArenaMode='ensemble'|'forecasts'|'realizations';
