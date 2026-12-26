@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { LiveSetup } from './liveSetupScanner.ts';
+import { isUsRegularSessionOpen, type LiveSetup } from './liveSetupScanner.ts';
 import { buildLiveTechnicalModelFeatures, loadPITModelTrainingRows } from './pitFeatureStore.ts';
 import { resolveSecurityPermanentId } from '../data/liveMarketService.ts';
 import { runTreeEnsembleModels, type TreeEnsembleObservation } from './treeEnsembleRunner.ts';
@@ -82,7 +82,7 @@ async function buildPredictionRows(setups: LiveSetup[], marketRegime: string, as
   const rows: Array<TreeEnsembleObservation & { permanentId: string }> = [];
   const permanentIdBySymbol = new Map<string, string>();
   for (const setup of setups) {
-    if (setup.dataQuality.identity !== 'SEC_CIK' || setup.dataQuality.status !== 'LIVE') continue;
+    if (setup.dataQuality.identity !== 'SEC_CIK' || setup.dataQuality.status !== 'LIVE' || isUsRegularSessionOpen(setup.asOf)) continue;
     const identity = await resolveSecurityPermanentId(setup.symbol);
     if (identity.identity !== 'SEC_CIK' || !identity.permanentId) continue;
     permanentIdBySymbol.set(setup.symbol, identity.permanentId);
