@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { calculateSelectionInference } from "./statisticalInference.ts";
+import { buildResearchRobustness } from "./researchRobustness.ts";
 /**
  * End-to-end nested, point-in-time portfolio research engine.
  *
@@ -472,7 +473,8 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
     throw new Error("The requested windows cannot produce at least three outer folds and two inner validation folds.");
 
   const inputFingerprint=fingerprintInput(input);
-  const outerFolds:any[]=[],allOos:number[]=[],allBenchmark:number[]=[],allTurnover:number[]=[],allCosts:number[]=[];
+  const candidateFamilySha256=createHash("sha256").update(JSON.stringify(canonicalize(candidates))).digest("hex");
+  const outerFolds:any[]=[],robustnessFolds:any[]=[],allOos:number[]=[],allBenchmark:number[]=[],allOosDates:string[]=[],allTurnover:number[]=[],allCosts:number[]=[];
   let testStart=input.outer.trainWindow+input.outer.purge;
   while(testStart+input.outer.testWindow<=sessions.length){
     const trainStart=Math.max(0,testStart-input.outer.purge-input.outer.trainWindow);
@@ -527,7 +529,10 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
       selectedSymbols:[...test.selectedCounts.entries()].sort((a,b)=>b[1]-a[1]).slice(0,20).map(([symbol,rebalances])=>({symbol,rebalances})),
       executionModel:"Next-session open execution proxy; total-return-adjusted OHLC; spread/impact approximated only by explicit per-side bps."
     };
-    outerFolds.push(fold);allOos.push(...test.returns);allBenchmark.push(...benchmarkReturnsForFold);
+    outerFolds.push(fold);
+    robustnessFolds.push({fold:fold.fold,selectedCandidate:winner.id,strategyReturns:[...test.returns],benchmarkReturns:[...benchmarkReturnsForFold],candidateRanking:candidateScores});
+    allOos.push(...test.returns);allBenchmark.push(...benchmarkReturnsForFold);
+    allOosDates.push(...Array.from({length:test.returns.length},(_,i)=>sessions[testStart+i].closeTime));
     allTurnover.push(...test.turnover);allCosts.push(...test.costs);
     testStart+=input.outer.step;
   }
@@ -537,14 +542,16 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
   const active=allOos.map((x,i)=>x-allBenchmark[i]);
   const covariance=allOos.length>1?allOos.reduce((s,x,i)=>s+(x-mean(allOos))*(allBenchmark[i]-mean(allBenchmark)),0)/(allOos.length-1):0;
   const benchmarkVariance=variance(allBenchmark);
+  const robustness=buildResearchRobustness(robustnessFolds,candidates,input.periodsPerYear,input.annualRiskFreeRate,Number.parseInt(inputFingerprint.slice(8,16),16));
   return {
     methodology:"Nested chronological walk-forward. Inner validation selects a fixed candidate per outer fold; features, membership, weights and execution are regenerated from point-in-time OHLCV in every inner and outer simulation.",
-    reproducibility:{engineVersion:"nested-research-v2",inputSha256:inputFingerprint,deterministic:true,hashMethod:"SHA-256 over canonical JSON input with recursively sorted object keys; array order preserved."},
+    reproducibility:{engineVersion:"nested-research-v3",inputSha256:inputFingerprint,candidateFamilySha256,deterministic:true,hashMethod:"SHA-256 over canonical JSON input with recursively sorted object keys; array order preserved."},
     computeBudget:{estimatedTotalOperations:estimatedWorkUnits,estimatedFeatureWindowAssetSessionOperations:estimatedFeatureWorkUnits,
       estimatedBootstrapOperations:estimatedInferenceWorkUnits,maximumOperations:MAX_RESEARCH_WORK_UNITS,
       bootstrapReplicates:INFERENCE_BOOTSTRAP_REPLICATES,maximumFeatureLookback:maxLookback,estimatedOuterFolds,estimatedInnerFolds},
-    foldCount:outerFolds.length,outerFolds,
-    outOfSample:{...aggregate,benchmarkTotalReturnPct:benchmarkAggregate.totalReturnPct,
+    foldCount:outerFolds.length,outerFolds,robustness,
+    crossMarketRobustness:{status:"not_evaluated",reason:"This run contains one market panel. Use analyzeIndependentMarketExperiments with separate completed engine outputs to evaluate cross-market consistency.",candidateFamilySha256},
+    outOfSample:{...aggregate,dailyReturns:allOos,benchmarkDailyReturns:allBenchmark,observationCloseTimes:allOosDates,benchmarkTotalReturnPct:benchmarkAggregate.totalReturnPct,
       excessTotalReturnPct:aggregate.totalReturnPct-benchmarkAggregate.totalReturnPct,
       dailyActiveReturnMeanBps:mean(active)*10000,
       informationRatio:Math.sqrt(variance(active))>0?mean(active)/Math.sqrt(variance(active))*Math.sqrt(input.periodsPerYear):null,
@@ -560,6 +567,7 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
     benchmark:{symbol:benchmark.symbol,currency,performance:benchmarkAggregate},
     candidateSelectionCounts:candidates.map(c=>({candidateId:c.id,outerFoldsSelected:outerFolds.filter(f=>f.selectedCandidate===c.id).length})),
     dataLineage:{assetCount:assets.length,sessionCount:sessions.length,barCount:assets.reduce((s,a)=>s+a.bars.length,0)+benchmark.bars.length,
+      sourceDatasetIds:[...new Set([...assets.flatMap(a=>a.bars.map(b=>b.sourceDatasetId)),...benchmark.bars.map(b=>b.sourceDatasetId)])].sort(),
       pointInTimeMembershipRequired:true,sourceRecordIdentityValidated:true,currency},
     assumptions:{outer:input.outer,inner:input.inner,periodsPerYear:input.periodsPerYear,
       annualRiskFreeRate:input.annualRiskFreeRate,initialCapital:input.initialCapital,
