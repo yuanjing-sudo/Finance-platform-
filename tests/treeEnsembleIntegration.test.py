@@ -1,0 +1,70 @@
+import importlib.util
+import math
+import os
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+WORKER = Path(__file__).parents[1] / "server" / "ml" / "tree_ensemble_worker.py"
+SPEC = importlib.util.spec_from_file_location("tree_ensemble_worker", WORKER)
+worker = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(worker)
+
+
+class TreeEnsembleIntegrationTests(unittest.TestCase):
+    def test_all_three_models_fit_calibrate_evaluate_and_predict(self):
+        base = datetime(2024, 1, 1, tzinfo=timezone.utc)
+        training = []
+        for i in range(240):
+            asof = base + timedelta(days=i)
+            momentum = math.sin(i * 0.13) + 0.15 * math.cos(i * 0.37)
+            target = 1 if momentum > 0 else 0
+            training.append({
+                "symbol": f"SYM{i % 12}",
+                "asOf": asof.isoformat(),
+                "featureAvailableAt": (asof - timedelta(hours=6)).isoformat(),
+                "labelAvailableAt": (asof + timedelta(days=2)).isoformat(),
+                "target": target,
+                "features": {
+                    "momentum": momentum,
+                    "volatility": abs(math.cos(i * 0.07)),
+                    "sector": ("technology", "healthcare", "industrials")[i % 3],
+                },
+            })
+        cutoff = datetime(2025, 1, 1, tzinfo=timezone.utc)
+        prediction = []
+        for symbol, momentum, volatility, sector in (
+            ("NEXT1", 0.8, 0.2, "technology"),
+            ("NEXT2", -0.7, 0.6, "healthcare"),
+        ):
+            asof = datetime(2025, 1, 2, tzinfo=timezone.utc)
+            prediction.append({
+                "symbol": symbol,
+                "asOf": asof.isoformat(),
+                "featureAvailableAt": (asof - timedelta(days=1)).isoformat(),
+                "features": {"momentum": momentum, "volatility": volatility, "sector": sector},
+            })
+        result = worker.run({
+            "training": training,
+            "prediction": prediction,
+            "trainingCutoff": cutoff.isoformat(),
+            "seed": 17,
+        })
+        self.assertEqual(result["models"], ["random_forest", "xgboost", "catboost"])
+        self.assertEqual(len(result["predictions"]), 2)
+        self.assertGreaterEqual(result["evaluation"]["calibrationObservations"], 30)
+        for model in result["models"]:
+            self.assertIn("raw", result["evaluation"]["metrics"][model])
+            self.assertIn("calibrated", result["evaluation"]["metrics"][model])
+            self.assertIn("calibratedConfidenceIntervals", result["evaluation"]["metrics"][model])
+            for row in result["predictions"]:
+                calibrated = row["models"][model]["calibratedProbability"]
+                self.assertGreaterEqual(calibrated, 0.0)
+                self.assertLessEqual(calibrated, 1.0)
+        self.assertEqual(result["dataLineage"]["trainingRows"], 240)
+        self.assertIn("xgboost", result["runtimeVersions"])
+        self.assertIn("catboost", result["runtimeVersions"])
+
+
+if __name__ == "__main__":
+    unittest.main()
