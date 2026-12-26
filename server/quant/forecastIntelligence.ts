@@ -16,7 +16,7 @@ export interface ForecastObservation {
 const finite = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
 function timeMs(value: string, label: string): number {
   const n = Date.parse(value);
-  if (!Number.isFinite(n) || !/^\\d{4}-\\d\\d-\\d\\dT.*(?:Z|[+-]\\d\\d:\\d\\d)$/i.test(value))
+  if (!Number.isFinite(n) || !/^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/i.test(value))
     throw new Error(label + " must be a timezone-qualified ISO-8601 timestamp.");
   return n;
 }
