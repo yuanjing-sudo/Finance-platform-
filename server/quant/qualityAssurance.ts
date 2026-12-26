@@ -98,12 +98,14 @@ export function runNestedWalkForward(
   const n = candidates[0].returns.length;
   if (!Number.isInteger(n) || n < 160 || candidates.some(c => c.returns.length !== n))
     throw new Error("Candidate return histories must be aligned and contain at least 160 observations.");
+  const referenceTimes = candidates[0].returns.map(r => timestamp(r.time));
   for (const c of candidates) {
     let prior = -Infinity;
-    for (const r of c.returns) {
+    for (const [i, r] of c.returns.entries()) {
       const t = timestamp(r.time);
       if (!Number.isFinite(t) || t <= prior || !isFiniteNumber(r.value) || r.value <= -1)
         throw new Error(`Candidate ${c.id} has invalid, non-chronological or non-finite returns.`);
+      if (t !== referenceTimes[i]) throw new Error('Candidate return streams must share identical normalized timestamps.');
       prior = t;
     }
   }
@@ -241,7 +243,7 @@ export function evaluateModelChallenger(input: {
   featureDriftPsi: number; dataCompleteness: number; independentOosFolds: number;
 }) {
   const n = input.championReturns.length;
-  if (n < 100 || input.challengerReturns.length !== n ||
+  if (n < 100 || n > 10000 || input.challengerReturns.length !== n ||
       [...input.championReturns, ...input.challengerReturns].some(x => !isFiniteNumber(x) || x <= -1) ||
       !Number.isInteger(input.periodsPerYear) || input.periodsPerYear < 1 || input.periodsPerYear > 366 ||
       [input.championMaxDrawdownPct, input.challengerMaxDrawdownPct, input.featureDriftPsi, input.dataCompleteness]
@@ -251,7 +253,7 @@ export function evaluateModelChallenger(input: {
     throw new Error("Invalid paired OOS challenger evaluation inputs.");
   const diff = input.challengerReturns.map((x, i) => x - input.championReturns[i]);
   const meanDiff = average(diff), sdDiff = Math.sqrt(sampleVariance(diff));
-  const tLike = sdDiff > 0 ? meanDiff / (sdDiff / Math.sqrt(n)) : meanDiff > 0 ? Infinity : 0;
+  const tLike = sdDiff > 0 ? meanDiff / (sdDiff / Math.sqrt(n)) : meanDiff > 0 ? null : 0;
   let rngState = 0x6d2b79f5;
   const random = () => { rngState = Math.imul(rngState ^ (rngState >>> 15), rngState | 1); rngState ^= rngState + Math.imul(rngState ^ (rngState >>> 7), rngState | 61); return ((rngState ^ (rngState >>> 14)) >>> 0) / 4294967296; };
   const blockLength = Math.max(1, Math.floor(Math.sqrt(n))), bootstrapMeans: number[] = [];
