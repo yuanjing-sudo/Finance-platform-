@@ -20,7 +20,17 @@ let activeWorkers = 0;
 const MAX_ACTIVE_WORKERS = 2;
 const MAX_INPUT_BYTES = 7_500_000;
 
-export function runTreeEnsembleModels(input: TreeEnsembleRequest): Promise<unknown> {
+export interface TreeEnsembleWalkForwardRequest {
+  mode: 'walk_forward';
+  observations: Array<TreeEnsembleObservation & { permanentId?: string; target: 0 | 1; labelAvailableAt: string }>;
+  evaluationCutoff: string;
+  minimumTrainingDates?: number;
+  testWindowDates?: number;
+  stepDates?: number;
+  maximumFolds?: number;
+  seed?: number;
+}
+export function runTreeEnsembleModels(input: TreeEnsembleRequest | TreeEnsembleWalkForwardRequest): Promise<unknown> {
   return new Promise((resolve, reject) => {
     if (activeWorkers >= MAX_ACTIVE_WORKERS) {
       reject(new Error('Tree-ensemble worker capacity is full; retry after an active research run completes.'));
