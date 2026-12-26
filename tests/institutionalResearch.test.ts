@@ -1,0 +1,66 @@
+import assert from "node:assert/strict";
+import {
+  auditPointInTimeBars, discoverAlphaSignals, optimizeHierarchicalRiskParity,
+  calculateBlackLitterman, evaluateProbabilityCalibration,
+} from "../server/quant/institutionalResearch.ts";
+import { fitGaussianHiddenMarkovModelMultiStart, fitGarch11, fitPeaksOverThresholdEVT } from "../server/quant/frontierModels.ts";
+
+const iso=(day:number)=>new Date(Date.UTC(2024,0,day)).toISOString();
+const pitRows=Array.from({length:3},(_,i)=>({
+  permanentId:"PERM-"+i,symbol:"T"+i,sessionAt:iso(i+1),availableAt:iso(i+1),
+  ingestedAt:iso(i+1),close:100+i,volume:1000,currency:"USD",source:"fixture",sourceRecordId:"record-"+i,
+}));
+const pit=auditPointInTimeBars(pitRows,iso(4));
+assert.equal(pit.eligible,true);
+assert.equal(pit.eligibleObservations,3);
+const late=auditPointInTimeBars([{...pitRows[0],ingestedAt:iso(5)}],iso(4));
+assert.equal(late.eligible,false);
+assert.equal(late.lateObservationCount,1);
+assert.equal(auditPointInTimeBars([{...pitRows[0],...pitRows[0]}],iso(4)).eligible,true);
+
+const signalRows: Array<{decisionAt:string;scoreAvailableAt:string;labelAvailableAt:string;symbol:string;score:number;forwardReturn:number}> = [];
+for(let d=1;d<=20;d++)for(let i=0;i<12;i++){
+  const score=i/12;
+  signalRows.push({decisionAt:iso(d),scoreAvailableAt:iso(d),labelAvailableAt:iso(d+1),symbol:"S"+i,score,forwardReturn:score*.02+(i%3)*.0001});
+}
+const alpha=discoverAlphaSignals({momentum:signalRows},{minimumCrossSection:10,quantileBuckets:3,hacLag:2});
+assert.equal(alpha.signals.length,1);
+assert.equal(alpha.signals[0].crossSections,20);
+assert.ok(alpha.signals[0].meanRankIC>.99);
+assert.ok(alpha.signals[0].benjaminiHochbergQValue>=0&&alpha.signals[0].benjaminiHochbergQValue<=1);
+assert.throws(()=>discoverAlphaSignals({bad:signalRows.map(r=>({...r,labelAvailableAt:r.decisionAt}))}),/look-ahead/);
+
+const rA=Array.from({length:100},(_,i)=>Math.sin(i*.31)*.01+Math.cos(i*.07)*.002);
+const rB=Array.from({length:100},(_,i)=>Math.cos(i*.23)*.008+Math.sin(i*.11)*.001);
+const hrp=optimizeHierarchicalRiskParity([{symbol:"A",returns:rA},{symbol:"B",returns:rB}],{maxWeight:.8});
+assert.ok(Math.abs(hrp.weightSum-1)<1e-8);
+assert.ok(hrp.weights.every(x=>x.weight>=0&&x.weight<=.8+1e-8));
+assert.equal(hrp.componentRiskPct.length,2);
+
+const bl=calculateBlackLitterman([
+  {symbol:"A",marketCapWeight:.6,returns:rA},
+  {symbol:"B",marketCapWeight:.4,returns:rB},
+],[{name:"A relative view",weights:[1,-1],expectedReturn:.02,confidenceVariance:.05}]);
+assert.equal(bl.posteriorExpectedReturns.length,2);
+assert.ok(bl.posteriorExpectedReturns.every(x=>Number.isFinite(x.annualizedPct)));
+assert.ok(Math.abs(bl.illustrativeLongOnlyWeights.reduce((s,x)=>s+(x.weight??0),0)-1)<1e-8);
+
+const predictions=[...Array.from({length:100},(_,i)=>({probability:.25,outcome:(i<25?1:0) as 0|1})),...Array.from({length:100},(_,i)=>({probability:.75,outcome:(i<75?1:0) as 0|1}))];
+const calibration=evaluateProbabilityCalibration(predictions,10);
+assert.ok(calibration.auc>.7);
+assert.ok(calibration.brierScore<.2);
+assert.ok(calibration.expectedCalibrationError<1e-10);
+assert.equal(calibration.reliability.length,10);
+
+const returns=Array.from({length:180},(_,i)=>({time:iso(i+1),return:Math.sin(i*.37)*.012+Math.cos(i*.13)*.004}));
+const hmm=fitGaussianHiddenMarkovModelMultiStart(returns,{states:2,starts:2,maxIterations:40});
+assert.equal(hmm.states.length,2);
+assert.ok(Math.abs(hmm.filteredProbabilities.reduce((s,x)=>s+x,0)-1)<1e-8);
+assert.ok(hmm.nextPeriodProbabilities.every(x=>x>=0&&x<=1));
+const garch=fitGarch11(returns);
+assert.ok(garch.forecastVolatilityNextPeriod>0);
+assert.ok(garch.persistence<.999);
+const evt=fitPeaksOverThresholdEVT(returns,{confidence:.99,thresholdQuantile:.8});
+assert.ok(evt.exceedances>=30);
+assert.ok(Number.isFinite(evt.valueAtRiskLoss));
+console.log("✓ Institutional research extension tests passed.");

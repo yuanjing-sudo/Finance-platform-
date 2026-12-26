@@ -3,18 +3,20 @@ import { readFileSync } from "node:fs";
 import { QUANT_RESEARCH_MODULES, parseWorkbenchPayload } from "../src/lib/quantResearchWorkbench.ts";
 
 const routes = readFileSync("server/routes/quantResearchRoutes.ts", "utf8");
+const institutionalRoutes = readFileSync("server/routes/institutionalResearchRoutes.ts", "utf8");
+const allRoutes = routes + "\n" + institutionalRoutes.replaceAll("institutionalResearchRouter", "quantResearchRouter");
 const app = readFileSync("src/App.tsx", "utf8");
 const component = readFileSync("src/components/QuantResearchView.tsx", "utf8");
 
-assert.equal(QUANT_RESEARCH_MODULES.length, 6, "the workbench must expose all six requested capability groups");
-assert.equal(new Set(QUANT_RESEARCH_MODULES.map(module => module.id)).size, 6);
+assert.equal(QUANT_RESEARCH_MODULES.length, 9, "the workbench must expose the six core capabilities plus data, alpha and frontier groups");
+assert.equal(new Set(QUANT_RESEARCH_MODULES.map(module => module.id)).size, 9);
 for (const module of QUANT_RESEARCH_MODULES) {
   assert.ok(module.operations.length >= 1, `${module.id} must expose at least one executable operation`);
   for (const operation of module.operations) {
     const method = operation.method.toLowerCase();
-    const routePath = operation.endpoint.replace(/^\/api\/research/, "");
+    const routePath = operation.endpoint.replace(/^\/api\/research(?:\/institutional)?/, "");
     const routePattern = new RegExp(`quantResearchRouter\\.${method}\\(['"]${routePath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\{[^/]+\}/g, "[^/]+")}['"]`);
-    assert.match(routes, routePattern, `Workbench operation ${operation.id} must map to a real ${operation.method} route`);
+    assert.match(allRoutes, routePattern, `Workbench operation ${operation.id} must map to a real ${operation.method} route`);
     if (operation.template) {
       const parsed = parseWorkbenchPayload(operation.template);
       assert.equal(parsed.ok, true, `Template for ${operation.id} must be valid JSON`);
@@ -22,6 +24,7 @@ for (const module of QUANT_RESEARCH_MODULES) {
   }
 }
 
+assert.match(institutionalRoutes, /institutionalResearchRouter\.use\(requireAuth, requireRole\(\["admin", "analyst"\]\), expensiveResearchLimit\)/, "institutional routes must enforce auth, analyst/admin RBAC and tenant-scoped rate limits");
 assert.match(routes, /quantResearchRouter\.use\(\(req,res,next\)=>/, "research routes must use the authentication-aware middleware");
 assert.match(routes, /timingSafeEqual/, "cron credentials must be compared in constant time");
 assert.match(routes, /cronPath=req\.path\.replace/, "scheduled monitoring must be isolated from user-authenticated routes");
@@ -76,4 +79,4 @@ assert.equal(invalid.ok, false);
 const oversized = parseWorkbenchPayload(" ".repeat(1_000_001));
 assert.equal(oversized.ok, false);
 
-console.log("✓ Quantitative workbench integration contract passed: six modules, route mapping, authentication, RBAC, JSON templates and async state safety.");
+console.log("✓ Quantitative workbench integration contract passed: nine modules, route mapping, authentication, RBAC, JSON templates and async state safety.");

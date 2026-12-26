@@ -11,13 +11,16 @@ const iconByModule = {
   risk: Gauge,
   registry: ClipboardList,
   multiasset: Boxes,
+  data: Database,
+  alpha: Activity,
+  frontier: Gauge,
 };
 
 function getResultSummary(value: unknown): Array<{ label: string; value: string }> {
   if (!value || typeof value !== "object") return [];
   const root = value as Record<string, unknown>;
   const result = root.result && typeof root.result === "object" ? root.result as Record<string, unknown> : root;
-  const preferred = ["observations", "trainObservations", "testObservations", "incrementalOutOfSampleR2", "netTotalReturnPct", "bootstrapMedianTotalReturnPct", "annualizedVolatilityPct", "historicalVaRPct", "historicalExpectedShortfallPct", "populationStabilityIndex", "commonObservations", "eligible", "highOverlapPairs"];
+  const preferred = ["observations", "trainObservations", "testObservations", "incrementalOutOfSampleR2", "netTotalReturnPct", "bootstrapMedianTotalReturnPct", "annualizedVolatilityPct", "historicalVaRPct", "historicalExpectedShortfallPct", "populationStabilityIndex", "commonObservations", "eligible", "highOverlapPairs", "meanRankIC", "auc", "brierScore", "expectedCalibrationError", "eligiblePct", "foldCount", "annualizedForecastVolatility"];
   const summaries: Array<{ label: string; value: string }> = [];
   for (const key of preferred) {
     const item = result[key];
@@ -37,6 +40,9 @@ export default function QuantResearchView() {
     risk: "advanced-risk",
     registry: "registry-list",
     multiasset: "multiasset-dependence",
+    data: "pit-data-audit",
+    alpha: "alpha-discovery",
+    frontier: "frontier-suite",
   });
   const [payloads, setPayloads] = useState<Record<string, string>>(() => Object.fromEntries(
     QUANT_RESEARCH_MODULES.flatMap(module => module.operations.filter(operation => operation.template).map(operation => [operation.id, operation.template!])),

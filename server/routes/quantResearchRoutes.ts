@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { auditMarketData, runNestedWalkForward, verifySymmetricMatrix, calculateExtremeTailRisk, evaluateModelChallenger } from '../quant/qualityAssurance.ts';
+import { runEndToEndNestedResearch } from '../quant/nestedResearchEngine.ts';
 import { pool } from '../../src/db/index.ts';
 import { runRobustnessGrid, optimizeLongOnlyPortfolio, calculateAdvancedRisk, validateModelManifest, analyzeMultiAssetUniverse, analyzeFactorIndependence, analyzeFactorStructure, runBlockRobustness, optimizeRiskParity, calculatePortfolioStress, calculateFeatureDrift, calculateCrossAssetDependence, validateMonitoringSnapshot } from '../quant/quantitativeExpansion.ts';
 
@@ -30,6 +31,7 @@ import { LIVE_RESEARCH_UNIVERSE } from '../data/liveResearchUniverse.ts';
 export const quantResearchRouter = Router();
 const researchLimit = createDistributedRateLimit({ namespace: 'quant-research', limit: 30, windowSeconds: 60 });
 const treeEnsembleLimit = createDistributedRateLimit({ namespace: 'tree-ensemble', limit: 3, windowSeconds: 600 });
+const nestedResearchLimit = createDistributedRateLimit({ namespace: 'nested-research', limit: 2, windowSeconds: 600, scope: 'tenant', failClosed: true });
 function validModelMonitorCronSecret(req: import('express').Request): boolean {
  const expected=process.env.CRON_SECRET??'',supplied=req.header('X-Cron-Secret')??'';
  if(!expected||!supplied)return false;
@@ -752,6 +754,58 @@ quantResearchRouter.post('/quality/nested-walk-forward', requireRole(['admin','a
   if(!p.success)return res.status(400).json({error:'Invalid nested walk-forward request.',details:p.error.flatten()});
   try{return res.json({result:runNestedWalkForward(p.data.candidates.map(x=>({id:x.id,returns:x.returns.map(r=>({time:r.time,value:r.return}))})),p.data)});}
   catch(e){return res.status(422).json({error:e instanceof Error?e.message:'Nested walk-forward evaluation failed.'});}
+});
+
+
+quantResearchRouter.post('/quality/nested-research', requireRole(['admin','analyst']), nestedResearchLimit, (req,res)=>{
+  const bar=z.object({
+    sessionTime:timestamp,open:z.number().positive().finite(),high:z.number().positive().finite(),
+    low:z.number().positive().finite(),close:z.number().positive().finite(),rawClose:z.number().positive().finite(),volume:z.number().min(0).finite(),
+    currency:z.string().regex(/^[A-Z]{3}$/),adjustmentBasis:z.literal('TOTAL_RETURN_ADJUSTED_OHLC'),
+    adjustmentAsOf:timestamp,openAvailableAt:timestamp,openIngestedAt:timestamp,
+    closeAvailableAt:timestamp,closeIngestedAt:timestamp,
+    source:z.string().min(1).max(120),sourceDatasetId:z.string().min(1).max(240),
+    sourceRecordId:z.string().min(1).max(240)
+  });
+  const membership=z.object({
+    effectiveFrom:timestamp,effectiveTo:timestamp.nullable(),knownAt:timestamp,
+    isMember:z.boolean(),source:z.string().min(1).max(120),sourceRecordId:z.string().min(1).max(240)
+  });
+  const candidate=z.object({
+    id:z.string().min(1).max(80),momentumLookback:z.number().int().min(5).max(252),
+    volatilityLookback:z.number().int().min(5).max(126),topK:z.number().int().min(1).max(20),
+    minimumMomentum:z.number().min(-.95).max(5),maximumWeight:z.number().gt(0).max(1),
+    maximumGrossExposure:z.number().gt(0).max(1),rebalanceEvery:z.number().int().min(1).max(63),
+    minimumAverageDollarVolume:z.number().min(0).max(1e13)
+  });
+  const schema=z.object({
+    sessions:z.array(z.object({openTime:timestamp,closeTime:timestamp})).min(300).max(1000),
+    assets:z.array(z.object({
+      permanentId:z.string().min(1).max(120),symbol:z.string().min(1).max(30),
+      sector:z.string().min(1).max(100),currency:z.string().regex(/^[A-Z]{3}$/),
+      bars:z.array(bar).min(1).max(1000),memberships:z.array(membership).min(1).max(500)
+    })).min(2).max(15),
+    benchmark:z.object({
+      symbol:z.string().min(1).max(30),currency:z.string().regex(/^[A-Z]{3}$/),
+      bars:z.array(bar).min(300).max(1000)
+    }),
+    candidates:z.array(candidate).min(2).max(30),
+    outer:z.object({trainWindow:z.number().int().min(120).max(800),
+      testWindow:z.number().int().min(20).max(500),step:z.number().int().min(20).max(500),
+      purge:z.number().int().min(0).max(252)}),
+    inner:z.object({minimumTrainingObservations:z.number().int().min(60).max(800),
+      validationWindow:z.number().int().min(15).max(250),step:z.number().int().min(15).max(250)}),
+    periodsPerYear:z.number().int().min(1).max(366),
+    annualRiskFreeRate:z.number().gt(-1).max(1),
+    transactionCostBpsPerSide:z.number().min(0).max(500),
+    slippageBpsPerSide:z.number().min(0).max(500),initialCapital:z.number().min(1).max(1e12),
+    maximumParticipationPct:z.number().gt(0).max(50),impactCoefficient:z.number().gt(0).max(3),
+    drawdownPenalty:z.number().min(0).max(10).optional()
+  });
+  const p=schema.safeParse(req.body);
+  if(!p.success)return res.status(400).json({error:'Invalid end-to-end nested research request.',details:p.error.flatten()});
+  try{return res.json({result:runEndToEndNestedResearch(p.data)});}
+  catch(e){return res.status(422).json({error:e instanceof Error?e.message:'End-to-end nested research failed.'});}
 });
 
 quantResearchRouter.post('/quality/matrix-check', requireRole(['admin','analyst']), (req,res)=>{
