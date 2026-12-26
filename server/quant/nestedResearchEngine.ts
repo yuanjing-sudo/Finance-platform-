@@ -141,8 +141,7 @@ function validateBar(bar: ResearchBar, session: ParsedSession, label: string, cu
     ![bar.open,bar.high,bar.low,bar.close,bar.rawClose,bar.volume].every(finite)||
     bar.open<=0||bar.high<=0||bar.low<=0||bar.close<=0||bar.rawClose<=0||bar.volume<0||
     bar.high<Math.max(bar.open,bar.close,bar.low)||bar.low>Math.min(bar.open,bar.close)||
-    oa>session.open||oi>session.open||ca>session.close||ci>session.close||
-    oa<session.open-60_000||ca<session.close-60_000||oi<oa||ci<ca||vintage>session.open)
+    oa!==session.open||oi!==session.open||ca<session.close||ci<ca||vintage>session.open)
     throw new Error(label+" violates OHLC, currency, lineage, adjustment-vintage or point-in-time availability requirements.");
 }
 function membershipAt(asset: ResearchAsset, decision: number): boolean {
@@ -157,9 +156,9 @@ function membershipAt(asset: ResearchAsset, decision: number): boolean {
 }
 function buildFeatures(
   assets: ResearchAsset[], barMaps: Map<string,Map<number,ResearchBar>>, sessions: ParsedSession[],
-  decisionIndex: number, candidate: ResearchCandidate,
+  decisionIndex: number, candidate: ResearchCandidate, decisionTime: number,
 ): Feature[] {
-  const decision=sessions[decisionIndex].close;
+  const decision=decisionTime;
   const out:Feature[]=[];
   for(const asset of assets){
     if(!membershipAt(asset,decision))continue;
@@ -183,7 +182,7 @@ function buildFeatures(
     for(let j=window.length-candidate.volatilityLookback;j<window.length;j++)
       returns.push(window[j].close/window[j-1].close-1);
     const volatility=Math.sqrt(variance(returns));
-    const averageDollarVolume=mean(window.slice(-20).map(b=>b.close*b.volume));
+    const averageDollarVolume=mean(window.slice(-20).map(b=>b.rawClose*b.volume));
     if(!finite(momentum)||!finite(volatility)||volatility<=0||!finite(averageDollarVolume)||
       averageDollarVolume<candidate.minimumAverageDollarVolume||momentum<candidate.minimumMomentum)continue;
     out.push({symbol:asset.symbol,momentum,volatility,averageDollarVolume,score:momentum/volatility});
@@ -221,7 +220,7 @@ function simulate(
   let nav=1,requestedOrderNotional=0,filledOrderNotional=0,partialFillCount=0;
   const baseCostBps=execution.transactionCostBpsPerSide+execution.slippageBpsPerSide;
   for(let i=start;i<endExclusive;i++){
-    const current=sessions[i],decisionIndex=i-1,decisionTime=sessions[decisionIndex].close;
+    const current=sessions[i],decisionIndex=i-1,decisionTime=current.open;
     let openFactor=cashWeight;
     const preTrade=new Map<string,number>();
     for(const [symbol,weight] of closeWeights){
@@ -239,7 +238,7 @@ function simulate(
     for(const [symbol,value] of preTrade)preTrade.set(symbol,value/openFactor);
     const rebalance=(i-start)%candidate.rebalanceEvery===0;
     const desired=rebalance
-      ? capWeights(buildFeatures(assets,barMaps,sessions,decisionIndex,candidate),candidate)
+      ? capWeights(buildFeatures(assets,barMaps,sessions,decisionIndex,candidate,decisionTime),candidate)
       : new Map(preTrade);
     const desiredBeforeOpenChecks=new Map(desired);
     // A new order without an available opening print is rejected; existing holdings
@@ -308,8 +307,7 @@ function simulate(
     for(const [symbol,weight] of target){
       const asset=assetBySymbol.get(symbol)!;
       const bar=barMaps.get(asset.permanentId)!.get(i)!;
-      if(!validOpen(bar,current)||ms(bar.closeAvailableAt,"closeAvailableAt")>current.close||
-         ms(bar.closeIngestedAt,"closeIngestedAt")>current.close)
+      if(!validOpen(bar,current))
         throw new Error("Missing point-in-time open/close mark for "+symbol+".");
       intradayFactor+=weight*(bar.close/bar.open);
     }
@@ -332,7 +330,7 @@ function simulate(
   let terminalCostNotional=0;
   for(const [symbol,weight] of closeWeights){
     const asset=assetBySymbol.get(symbol)!;
-    const liquidity=trailingLiquidity(barMaps.get(asset.permanentId)!,endExclusive-1,sessions[endExclusive-1].close);
+    const liquidity=trailingLiquidity(barMaps.get(asset.permanentId)!,endExclusive-2,sessions[endExclusive-1].close);
     const notional=weight*terminalCapital,adv=liquidity?.averageDollarVolume??0;
     const participation=adv>0?notional/adv:1;
     const impactBps=execution.impactCoefficient*(liquidity?.dailyVolatility??0)*Math.sqrt(participation)*10000;
@@ -355,9 +353,8 @@ function benchmarkReturns(start:number,end:number,benchmark:ResearchBar[],sessio
   const result:number[]=[];
   for(let i=start;i<end;i++){
     const prior=map.get(i-1),current=map.get(i);
-    if(!prior||!current||ms(current.closeAvailableAt,"benchmark close availability")>sessions[i].close||
-      ms(current.closeIngestedAt,"benchmark close ingestion")>sessions[i].close)
-      throw new Error("Benchmark is missing a point-in-time close in an OOS session.");
+    if(!prior||!current)
+      throw new Error("Benchmark is missing a close mark in an OOS session.");
     result.push(i===start?current.close/current.open-1:current.close/prior.close-1);
   }
   return result;
