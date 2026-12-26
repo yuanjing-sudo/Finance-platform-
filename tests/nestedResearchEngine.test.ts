@@ -192,7 +192,7 @@ const marketExperiment=(marketId:string,source:string,shift:number)=>({
   candidateFamilySha256,sourceDatasetIds:[source],
   dailyReturns:Array.from({length:80},(_,i)=>.0004+Math.sin(i*.21+shift)*.004),
   benchmarkDailyReturns:Array.from({length:80},(_,i)=>.0001+Math.cos(i*.17+shift)*.002),
-  periodsPerYear:252
+  periodsPerYear:252,annualRiskFreeRate:.02
 });
 const crossMarket=analyzeIndependentMarketExperiments([
   marketExperiment("MKT_A","dataset-us-1",0),
