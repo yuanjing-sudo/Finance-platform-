@@ -54,11 +54,13 @@ function makeFlatBars(count: number): OHLCVBar[] {
 const flat = buildTechnicalIndicatorReport('FLAT', makeFlatBars(240));
 assert.equal(flat.coverage, 'Full');
 assert.equal(flat.indicators.find(x => x.name === 'RSI 14')?.value, 50);
-assert.equal(flat.indicators.find(x => x.name === 'MFI 14')?.value, 50);
+assert.equal(flat.indicators.find(x => x.name === 'MFI 14')?.value, 'N/A');
+assert.equal(flat.indicators.find(x => x.name === 'MFI 14')?.bias, 'unavailable');
 assert.equal(flat.indicators.find(x => x.name === 'Bollinger %B 20,2')?.value, 0.5);
 assert.equal(flat.indicators.find(x => x.name === 'Donchian 20 position')?.value, 0.5);
 assert.equal(flat.indicators.find(x => x.name === 'Relative volume 1D')?.value, 'N/A');
 assert.equal(flat.indicators.find(x => x.name === '20-session VWAP position')?.value, 'N/A');
+assert.equal(flat.indicators.find(x => x.name === 'Chaikin Money Flow 20')?.bias, 'unavailable');
 assert.ok(flat.indicators.every(x => typeof x.value === 'string' || Number.isFinite(x.value)));
 
 const unsorted = makeBars(60, 0.001);
