@@ -1,7 +1,7 @@
 -- PostgreSQL integration checks for migration 0006 governance invariants.
-INSERT INTO tenants (id) VALUES ('qa-tenant-a'),('qa-tenant-b') ON CONFLICT DO NOTHING;
-INSERT INTO users (id,tenant_id) VALUES
-  ('qa-submitter','qa-tenant-a'),('qa-reviewer','qa-tenant-a'),('qa-other-tenant','qa-tenant-b')
+INSERT INTO tenants (id,slug,name) VALUES ('qa-tenant-a','qa-tenant-a','QA tenant A'),('qa-tenant-b','qa-tenant-b','QA tenant B') ON CONFLICT DO NOTHING;
+INSERT INTO users (id,tenant_id,email,display_name) VALUES
+  ('qa-submitter','qa-tenant-a','qa-submitter@example.invalid','QA Submitter'),('qa-reviewer','qa-tenant-a','qa-reviewer@example.invalid','QA Reviewer'),('qa-other-tenant','qa-tenant-b','qa-other@example.invalid','Other Tenant')
 ON CONFLICT DO NOTHING;
 
 INSERT INTO model_registry_versions (
