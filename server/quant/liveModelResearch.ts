@@ -59,9 +59,16 @@ interface CachedAssessment {
   summary: LiveModelResearchSummary;
   byPermanentId: Map<string, LiveSetupModelSignal>;
 }
-let cachedAssessment: CachedAssessment | null = null;
+const cachedAssessments = new Map<string, CachedAssessment>();
 const inFlightAssessments = new Map<string, Promise<CachedAssessment>>();
-let failedAssessment: { key: string; failedAt: number; reason: string } | null = null;
+const failedAssessments = new Map<string, { failedAt: number; reason: string }>();
+function cacheAssessment(assessment: CachedAssessment) {
+  cachedAssessments.set(assessment.key, assessment);
+  if (cachedAssessments.size > 20) {
+    const oldest = [...cachedAssessments.entries()].sort((a, b) => a[1].createdAt - b[1].createdAt)[0];
+    if (oldest) cachedAssessments.delete(oldest[0]);
+  }
+}
 
 function stableHash(value: unknown): string {
   return crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -296,11 +303,13 @@ export async function applyLiveModelResearch(
     });
     const key = stableHash({ dataKey, validationRunId: latestValidationRun?.id ?? null });
     const apply = (assessment: CachedAssessment) => applySignals(setups, assessment, predictionBuild.permanentIdBySymbol);
-    if (cachedAssessment && cachedAssessment.key === key && Date.now() - cachedAssessment.createdAt < CACHE_TTL_MS) {
+    const cachedAssessment = cachedAssessments.get(key);
+    if (cachedAssessment && Date.now() - cachedAssessment.createdAt < CACHE_TTL_MS) {
       apply(cachedAssessment);
       return cachedAssessment.summary;
     }
-    if (failedAssessment?.key === key && Date.now() - failedAssessment.failedAt < 30 * 60 * 1000) {
+    const failedAssessment = failedAssessments.get(key);
+    if (failedAssessment && Date.now() - failedAssessment.failedAt < 30 * 60 * 1000) {
       const reason = failedAssessment.reason;
       for (const setup of setups) setup.modelSignal = emptySignal('RUNTIME_UNAVAILABLE', reason);
       return {
@@ -317,7 +326,7 @@ export async function applyLiveModelResearch(
       classCounts[0] >= MIN_CLASS_OBSERVATIONS && classCounts[1] >= MIN_CLASS_OBSERVATIONS && prediction.length > 0;
     if (!enoughHistory) {
       const assessment = await calculateAssessment(dataKey, tenantId, setups, training, prediction, evaluatedAt, latestValidationRun);
-      cachedAssessment = assessment;
+      cacheAssessment(assessment);
       apply(assessment);
       return assessment.summary;
     }
@@ -332,13 +341,13 @@ export async function applyLiveModelResearch(
     const run = existingRun ?? calculateAssessment(dataKey, tenantId, setups, training, prediction, evaluatedAt, latestValidationRun);
     if (!existingRun) inFlightAssessments.set(key, run);
     void run.then(assessment => {
-      cachedAssessment = assessment;
-      failedAssessment = null;
+      cacheAssessment(assessment);
+      failedAssessments.delete(key);
       apply(assessment);
       Object.assign(fittingSummary, assessment.summary);
     }).catch(error => {
       const reason = error instanceof Error ? error.message : 'Tree-ensemble model fitting failed.';
-      failedAssessment = { key, failedAt: Date.now(), reason };
+      failedAssessments.set(key, { failedAt: Date.now(), reason });
       Object.assign(fittingSummary, { status: 'RUNTIME_UNAVAILABLE', warning: reason, validatedModels: 0 });
       for (const setup of setups) setup.modelSignal = emptySignal('RUNTIME_UNAVAILABLE', reason);
     }).finally(() => inFlightAssessments.delete(key));
