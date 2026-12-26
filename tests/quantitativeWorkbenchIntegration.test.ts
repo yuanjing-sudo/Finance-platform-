@@ -10,6 +10,7 @@ const component = readFileSync("src/components/QuantResearchView.tsx", "utf8");
 const institutionalEngine = readFileSync("server/quant/institutionalResearch.ts", "utf8");
 const frontierEngine = readFileSync("server/quant/frontierModels.ts", "utf8");
 const nestedEngine = readFileSync("server/quant/nestedResearchEngine.ts", "utf8");
+const multiAssetEngine = readFileSync("server/quant/multiAssetResearch.ts", "utf8");
 const server = readFileSync("server.ts", "utf8");
 
 assert.equal(QUANT_RESEARCH_MODULES.length, 9, "the workbench must expose the six core capabilities plus data, alpha and frontier groups");
@@ -90,6 +91,10 @@ assert.match(frontierEngine, /thresholdSensitivity/);
 assert.match(nestedEngine, /annualizedSortino/);
 assert.match(nestedEngine, /historicalExpectedShortfall95LossPct/);
 assert.match(nestedEngine, /maxDrawdownDurationPeriods/);
+assert.match(multiAssetEngine, /basePerLocal/);
+assert.match(multiAssetEngine, /no forward filling/i);
+assert.match(multiAssetEngine, /meanFXReturnPct/);
+assert.match(institutionalRoutes, /multiasset\/fx-normalize/);
 
 const valid = parseWorkbenchPayload('{"ok":true}');
 assert.equal(valid.ok, true);
