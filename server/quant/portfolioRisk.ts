@@ -70,7 +70,8 @@ export function calculatePortfolioRisk(assets: RiskAssetInput[], config: Portfol
   const annualVol = Math.sqrt(dailyVariance * config.periodsPerYear);
   const portfolioReturns = Array.from({ length: n }, (_, t) => assets.reduce((s, a) => s + a.weight * a.returns[t], 0));
   const losses = portfolioReturns.map(r => -r).sort((a, b) => b - a);
-  const tailCount = Math.max(1, Math.ceil(n * (1 - confidence)));
+  // Avoid rounding an exact 5% tail (e.g. 40 × 0.05) up by one observation.
+  const tailCount = Math.max(1, Math.ceil(n * (1 - confidence) - 1e-12));
   const historicalVaR = -quantile(portfolioReturns, 1 - confidence);
   const historicalCVaR = avg(losses.slice(0, tailCount));
 
@@ -83,7 +84,14 @@ export function calculatePortfolioRisk(assets: RiskAssetInput[], config: Portfol
   const weightedStandaloneVol = w.reduce((s, wi, i) => s + Math.abs(wi) * assetVols[i], 0);
   const marginal = covW.map(v => v / Math.sqrt(dailyVariance));
   const component = w.map((wi, i) => wi * marginal[i] / Math.sqrt(dailyVariance));
-  const correlation = raw.map((row, i) => row.map((v, j) => i === j ? 1 : v / Math.sqrt(raw[i][i] * raw[j][j])));
+  const undefinedCorrelation = variances.some((variance) => variance === 0);
+  // Correlation is undefined if either asset has zero variance. Keep API output finite
+  // and disclose the placeholder rather than leaking NaN/Infinity downstream.
+  const correlation = raw.map((row, i) => row.map((v, j) => {
+    if (i === j) return 1;
+    const denominator = Math.sqrt(raw[i][i] * raw[j][j]);
+    return denominator > 0 ? v / denominator : 0;
+  }));
   const stressResults = (config.stressScenarios ?? []).map(sc => {
     const shock = assets.reduce((s, a) => s + a.weight * (sc.assetShocks[a.symbol] ?? sc.assetShocks[a.symbol.toUpperCase()] ?? 0), 0);
     return { name: sc.name, portfolioReturnPct: shock * 100 };
@@ -93,6 +101,7 @@ export function calculatePortfolioRisk(assets: RiskAssetInput[], config: Portfol
     "EWMA volatility is a univariate portfolio-return recursion; it is not a full EWMA covariance forecast.",
     "Historical VaR/CVaR are sample estimates and can understate tail risk in short or regime-changing histories.",
     "Stress scenarios are deterministic user-supplied shocks, not forecasts.",
+    ...(undefinedCorrelation ? ["Correlation involving a zero-variance asset is undefined; off-diagonal cells involving that asset are represented as 0."] : []),
   ];
   if (n < 60) warnings.push("Fewer than 60 observations: covariance and tail estimates may be unstable.");
   if (gross > 1.5) warnings.push("Gross exposure exceeds 1.5x; leverage amplifies model and estimation risk.");
