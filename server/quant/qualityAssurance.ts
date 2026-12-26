@@ -57,7 +57,7 @@ export function auditMarketData(rows: QAObservation[], decisionAsOf: string) {
       malformedBars++; errors.push(`${label}: invalid OHLCV or adjusted-close relationship.`);
     }
   }
-  const invalidIndexes = new Set(errors.map(e => Number(e.match(/\\[(\\d+)\\]/)?.[1])).filter(Number.isFinite));
+  const invalidIndexes = new Set(errors.map(e => Number(e.match(/\[(\d+)\]/)?.[1])).filter(Number.isFinite));
   if (rows.length < 100) warnings.push("Small sample: data-quality pass does not establish historical coverage.");
   if (rows.some(r => r.volume === 0)) warnings.push("Zero-volume sessions exist; assess halts, stale marks and illiquidity.");
   return {
