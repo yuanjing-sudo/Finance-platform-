@@ -137,7 +137,6 @@ export function calculateArenaWeights(
   const horizonSet=new Set(valid.map(x=>x.horizonDays));
   if(horizonSet.size>1)throw new Error('Calculate weights separately for each forecast horizon; mixed horizons are not comparable.');
   const prevalence=valid.length?valid.filter(x=>x.actualExcessReturnPct>0).length/valid.length:.5;
-  const baselineBrier=prevalence*(1-prevalence);
   const modelStats=ARENA_MODELS.map(model=>{
     const rows=valid.filter(x=>x.modelId===model.id);
     const decay=rows.map(x=>Math.exp(-Math.LN2*((asOfMs-finiteTime(x.realizedAt,'realizedAt'))/DAY_MS)/halfLife));
@@ -185,7 +184,8 @@ export function calculateArenaWeights(
     reason:x.status==='WEIGHTED'?'Positive benchmark-relative OOS skill; its approximate one-sided 90% lower bound is also above zero.':x.status==='INSUFFICIENT_EVIDENCE'?'Not enough matured, decayed OOS evidence to receive a weight.':'Evidence does not establish positive benchmark-relative skill at the configured confidence threshold.',
   }));
   const totalWeight=weights.reduce((s,x)=>s+x.weight,0);
-  const status=eligible.length?'WEIGHTED':valid.length?'NO_VALIDATED_EDGE':'COLD_START';
+  const hasSufficientModelEvidence=modelStats.some(x=>x.rows.length>=minimum&&x.effective>=minimum*.65);
+  const status=eligible.length?'WEIGHTED':hasSufficientModelEvidence?'NO_VALIDATED_EDGE':'COLD_START';
   return {
     asOf,weights,status,totalMaturedObservations:valid.length,effectiveModelCount:eligible.length,
     unallocatedWeight:Number(Math.max(0,1-totalWeight).toFixed(6)),
@@ -212,7 +212,8 @@ export function combineArenaForecasts(
     const unallocatedWeight=Math.max(0,1-allocatedWeight);
     const expected=allocatedWeight>0?contributors.reduce((s,x)=>s+x.weight*x.expectedExcessReturnPct,0):null;
     const probability=allocatedWeight>0?contributors.reduce((s,x)=>s+x.weight*x.probabilityPositive,0)+unallocatedWeight*.5:null;
-    const dispersion=allocatedWeight>0?Math.sqrt(contributors.reduce((s,x)=>s+x.weight*(x.expectedExcessReturnPct-expected!)**2,0)/allocatedWeight):null;
+    const modelMean=allocatedWeight>0?contributors.reduce((s,x)=>s+x.weight*x.expectedExcessReturnPct,0)/allocatedWeight:null;
+    const dispersion=allocatedWeight>0?Math.sqrt(contributors.reduce((s,x)=>s+x.weight*(x.expectedExcessReturnPct-modelMean!)**2,0)/allocatedWeight):null;
     return {instrument,horizonDays:rows[0].horizonDays,expectedExcessReturnPct:expected===null?null:Number(expected.toFixed(6)),probabilityPositive:probability===null?null:Number(clamp(probability,0,1).toFixed(6)),modelDispersionPct:dispersion===null?null:Number(dispersion.toFixed(6)),allocatedWeight:Number(allocatedWeight.toFixed(6)),unallocatedWeight:Number(unallocatedWeight.toFixed(6)),contributors};
   });
   const status=allocation.status==='COLD_START'?'COLD_START':allocation.status==='NO_VALIDATED_EDGE'||instruments.every(x=>x.allocatedWeight===0)?'NO_VALIDATED_EDGE':'ENSEMBLE_AVAILABLE';
