@@ -59,10 +59,12 @@ assert.equal(sparseTail.evtAvailable,false);
 
 const champion=dates(150).map((time,i)=>({time,value:Math.sin(i*.31)*.002}));
 const challenger=champion.map(x=>({...x,value:x.value+.0002}));
-const review=evaluateModelChallenger({championReturns:champion,challengerReturns:challenger,periodsPerYear:252,championMaxDrawdownPct:12,challengerMaxDrawdownPct:12.5,featureDriftPsi:.08,dataCompleteness:.999,independentOosFolds:4});
+const foldWindows=[{start:champion[0].time,end:champion[36].time},{start:champion[37].time,end:champion[73].time},{start:champion[74].time,end:champion[110].time},{start:champion[111].time,end:champion[149].time}];
+const review=evaluateModelChallenger({championReturns:champion,challengerReturns:challenger,periodsPerYear:252,championMaxDrawdownPct:12,challengerMaxDrawdownPct:12.5,featureDriftPsi:.08,dataCompleteness:.999,foldWindows});
 assert.equal(review.eligibleForIndependentReview,true);
 assert.equal(review.decision,"REVIEW_REQUIRED_NOT_PROMOTED");
-const losingReview=evaluateModelChallenger({championReturns:champion,challengerReturns:champion.map(x=>({...x,value:x.value-.0005})),periodsPerYear:252,championMaxDrawdownPct:12,challengerMaxDrawdownPct:12,featureDriftPsi:.08,dataCompleteness:.999,independentOosFolds:4});
+const losingReview=evaluateModelChallenger({championReturns:champion,challengerReturns:champion.map(x=>({...x,value:x.value-.0005})),periodsPerYear:252,championMaxDrawdownPct:12,challengerMaxDrawdownPct:12,featureDriftPsi:.08,dataCompleteness:.999,foldWindows});
 assert.equal(losingReview.eligibleForIndependentReview,false);
-assert.throws(()=>evaluateModelChallenger({championReturns:champion,challengerReturns:challenger.map((x,i)=>i===0?{...x,time:"2022-12-31T00:00:00.000Z"}:x),periodsPerYear:252,championMaxDrawdownPct:12,challengerMaxDrawdownPct:12,featureDriftPsi:.08,dataCompleteness:.999,independentOosFolds:4}));
+assert.throws(()=>evaluateModelChallenger({championReturns:champion,challengerReturns:challenger,periodsPerYear:252,championMaxDrawdownPct:12,challengerMaxDrawdownPct:12,featureDriftPsi:.08,dataCompleteness:.999,foldWindows:[foldWindows[0],foldWindows[0],foldWindows[2],foldWindows[3]]}));
+assert.throws(()=>evaluateModelChallenger({championReturns:champion,challengerReturns:challenger.map((x,i)=>i===0?{...x,time:"2022-12-31T00:00:00.000Z"}:x),periodsPerYear:252,championMaxDrawdownPct:12,challengerMaxDrawdownPct:12,featureDriftPsi:.08,dataCompleteness:.999,foldWindows}));
 console.log("✓ Quantitative quality-assurance tests passed.");
