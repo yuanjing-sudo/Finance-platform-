@@ -24,6 +24,7 @@ import { ingestPITFeatureSnapshots, ingestPITModelLabels, loadPITModelTrainingRo
 import { fetchYahooChart } from '../data/liveMarketService.ts';
 import { LIVE_RESEARCH_UNIVERSE } from '../data/liveResearchUniverse.ts';
 import { runFrontierModelSuite } from '../quant/frontierModels.ts';
+import { ARENA_MODELS, calculateArenaWeights, combineArenaForecasts, type ArenaForecast, type ArenaRealization } from '../quant/modelArena.ts';
 import { reviewFrontierModelResults } from '../engines/geminiService.ts';
 
 export const quantResearchRouter = Router();
@@ -742,4 +743,112 @@ quantResearchRouter.post('/frontier-models/llm-review', frontierReviewLimit, asy
   if(message.includes('GEMINI_API_KEY'))return res.status(503).json({error:'Gemini review is unavailable because GEMINI_API_KEY is not configured server-side.'});
   return res.status(502).json({error:'Gemini review could not be completed. Deterministic model results remain available.',details:message.slice(0,300)});
  }
+});
+
+
+// Alpha Arena: persistent, tenant-scoped OOS forecast ledger and adaptive 16-model ensemble.
+const arenaModelIds = ARENA_MODELS.map(model=>model.id) as [typeof ARENA_MODELS[number]['id'],...typeof ARENA_MODELS[number]['id'][]];
+const arenaForecastSchema = z.object({
+ modelId:z.enum(arenaModelIds), instrument:z.string().regex(/^[A-Z0-9.^_:-]{1,32}$/),
+ horizonDays:z.number().int().min(1).max(365), forecastAt:timestamp,
+ expectedExcessReturnPct:z.number().finite().min(-100).max(500),
+ probabilityPositive:z.number().min(0).max(1),
+});
+const arenaRealizationSchema = z.object({
+ forecastId:z.string().min(1).max(80), actualExcessReturnPct:z.number().finite().min(-100).max(1000), realizedAt:timestamp,
+});
+const arenaConfigSchema = z.object({
+ minimumObservations:z.number().int().min(10).max(500).optional(),
+ priorStrength:z.number().min(1).max(1000).optional(),
+ decayHalfLifeDays:z.number().min(1).max(3650).optional(),
+ maximumModelWeight:z.number().min(.0625).max(1).optional(),
+ probabilitySkillShare:z.number().min(0).max(1).optional(),
+});
+async function loadArenaRealizations(tenantId:string,horizonDays:number,limit=20000):Promise<ArenaRealization[]>{
+ const rows=await pool.query(`SELECT f.model_id AS "modelId",f.instrument,f.horizon_days AS "horizonDays",f.forecast_at AS "forecastAt",
+ f.expected_excess_return_pct AS "expectedExcessReturnPct",f.probability_positive AS "probabilityPositive",
+ r.actual_excess_return_pct AS "actualExcessReturnPct",r.realized_at AS "realizedAt"
+ FROM model_arena_forecasts f JOIN model_arena_realizations r ON r.forecast_id=f.id AND r.tenant_id=f.tenant_id
+ WHERE f.tenant_id=$1 AND f.horizon_days=$2 ORDER BY r.realized_at DESC LIMIT $3`,[tenantId,horizonDays,limit]);
+ return rows.rows.map((row:any)=>({...row,forecastAt:new Date(row.forecastAt).toISOString(),realizedAt:new Date(row.realizedAt).toISOString(),horizonDays:Number(row.horizonDays)}));
+}
+
+quantResearchRouter.get('/model-arena/catalog', (_req,res)=>res.json({models:ARENA_MODELS,modelCount:ARENA_MODELS.length,weighting:'Matured out-of-sample performance only'}));
+
+quantResearchRouter.post('/model-arena/forecasts', async (req:AuthRequest,res)=>{
+ const schema=z.object({forecasts:z.array(arenaForecastSchema).min(1).max(8000)});
+ const p=schema.safeParse(req.body);
+ if(!p.success)return res.status(400).json({error:'Invalid model forecast batch.',details:p.error.flatten()});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const saved:string[]=[];
+  for(const row of p.data.forecasts){
+   const inserted=await client.query(`INSERT INTO model_arena_forecasts
+    (tenant_id,model_id,instrument,horizon_days,forecast_at,expected_excess_return_pct,probability_positive)
+    VALUES ($1,$2,$3,$4,$5,$6,$7)
+    ON CONFLICT (tenant_id,model_id,instrument,horizon_days,forecast_at) DO NOTHING RETURNING id`,
+    [req.auth!.tenantId,row.modelId,row.instrument,row.horizonDays,row.forecastAt,row.expectedExcessReturnPct,row.probabilityPositive]);
+   if(inserted.rows[0]){saved.push(inserted.rows[0].id);continue;}
+   const existing=await client.query(`SELECT id,expected_excess_return_pct,probability_positive FROM model_arena_forecasts
+    WHERE tenant_id=$1 AND model_id=$2 AND instrument=$3 AND horizon_days=$4 AND forecast_at=$5`,
+    [req.auth!.tenantId,row.modelId,row.instrument,row.horizonDays,row.forecastAt]);
+   const prior=existing.rows[0];
+   if(!prior||Number(prior.expected_excess_return_pct)!==row.expectedExcessReturnPct||Number(prior.probability_positive)!==row.probabilityPositive)
+    throw Object.assign(new Error('A forecast with this identity already exists with different values; forecast history is immutable.'),{statusCode:409});
+   saved.push(prior.id);
+  }
+  await client.query('COMMIT');
+  return res.status(201).json({saved:saved.length,forecastIds:saved,duplicateSubmissionsAreIdempotent:true,modelCount:ARENA_MODELS.length});
+ }catch(e){await client.query('ROLLBACK');return res.status((e as any)?.statusCode??503).json({error:e instanceof Error?e.message:'Forecast ledger storage unavailable; no batch was saved.'});}
+ finally{client.release();}
+});
+
+quantResearchRouter.post('/model-arena/realizations', async (req:AuthRequest,res)=>{
+ const schema=z.object({realizations:z.array(arenaRealizationSchema).min(1).max(8000)});
+ const p=schema.safeParse(req.body);
+ if(!p.success)return res.status(400).json({error:'Invalid realization batch.',details:p.error.flatten()});
+ if(new Set(p.data.realizations.map(x=>x.forecastId)).size!==p.data.realizations.length)return res.status(400).json({error:'A realization batch cannot contain duplicate forecast IDs.'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  let inserted=0;
+  for(const row of p.data.realizations){
+   const result=await client.query(`INSERT INTO model_arena_realizations
+    (tenant_id,forecast_id,actual_excess_return_pct,realized_at)
+    SELECT $1,f.id,$3,$4 FROM model_arena_forecasts f
+    WHERE f.id=$2 AND f.tenant_id=$1 AND $4::timestamptz >= f.forecast_at + (f.horizon_days * INTERVAL '12 hours')
+    ON CONFLICT (tenant_id,forecast_id) DO NOTHING RETURNING id`,
+    [req.auth!.tenantId,row.forecastId,row.actualExcessReturnPct,row.realizedAt]);
+   if(!result.rows[0])throw Object.assign(new Error('A forecast was missing, belongs to another tenant, has not matured, or already has an immutable realization.'),{statusCode:409});
+   inserted++;
+  }
+  await client.query('COMMIT');
+  return res.status(201).json({realized:inserted,immutable:true});
+ }catch(e){await client.query('ROLLBACK');return res.status((e as any)?.statusCode??503).json({error:e instanceof Error?e.message:'Realization ledger storage unavailable; no outcomes were recorded.'});}
+ finally{client.release();}
+});
+
+quantResearchRouter.get('/model-arena/dashboard', async (req:AuthRequest,res)=>{
+ const horizon=Number(req.query.horizonDays??20);
+ const parsed=arenaConfigSchema.safeParse({minimumObservations:req.query.minimumObservations===undefined?undefined:Number(req.query.minimumObservations),decayHalfLifeDays:req.query.decayHalfLifeDays===undefined?undefined:Number(req.query.decayHalfLifeDays)});
+ if(!Number.isInteger(horizon)||horizon<1||horizon>365||!parsed.success)return res.status(400).json({error:'Invalid horizon or arena configuration.'});
+ try{
+  const history=await loadArenaRealizations(req.auth!.tenantId,horizon);
+  const allocation=calculateArenaWeights(history,new Date().toISOString(),parsed.data);
+  return res.json({catalog:ARENA_MODELS,allocation});
+ }catch(e){return res.status(503).json({error:e instanceof Error?e.message:'Model Arena dashboard unavailable.'});}
+});
+
+quantResearchRouter.post('/model-arena/ensemble', async (req:AuthRequest,res)=>{
+ const schema=z.object({horizonDays:z.number().int().min(1).max(365),forecasts:z.array(arenaForecastSchema).min(1).max(8000),config:arenaConfigSchema.optional()});
+ const p=schema.safeParse(req.body);
+ if(!p.success)return res.status(400).json({error:'Invalid ensemble request.',details:p.error.flatten()});
+ if(p.data.forecasts.some(x=>x.horizonDays!==p.data.horizonDays))return res.status(400).json({error:'All current forecasts must match the selected horizon.'});
+ try{
+  const history=await loadArenaRealizations(req.auth!.tenantId,p.data.horizonDays);
+  const allocation=calculateArenaWeights(history,new Date().toISOString(),p.data.config);
+  const ensemble=combineArenaForecasts(p.data.forecasts,allocation);
+  return res.json({allocation,ensemble,governance:{weightsLearnedFrom:'Tenant-isolated matured historical out-of-sample forecasts',unvalidatedModelsReceiveZeroWeight:true,maximumModelWeight:p.data.config?.maximumModelWeight??.20,unallocatedWeightIsNotRedistributedToUnvalidatedModels:true,notAnInvestmentRecommendation:true}});
+ }catch(e){return res.status(422).json({error:e instanceof Error?e.message:'Alpha Arena ensemble failed.'});}
 });
