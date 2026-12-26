@@ -561,6 +561,9 @@ def run_walk_forward(payload):
     for row in rows:
         if not isinstance(row, dict):
             raise ValueError("Every archive observation must be an object.")
+        permanent_id = row.get("permanentId")
+        if not isinstance(permanent_id, str) or not permanent_id.strip() or len(permanent_id) > 120:
+            raise ValueError("Every PIT walk-forward observation requires a reconciled permanentId.")
         key = row_key(row)
         if key in seen:
             raise ValueError("Duplicate permanent-security/asOf observation in feature archive.")
