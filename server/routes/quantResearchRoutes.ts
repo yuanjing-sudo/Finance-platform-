@@ -1,5 +1,6 @@
 import { Router } from 'express';
-import { runRobustnessGrid, optimizeLongOnlyPortfolio, calculateAdvancedRisk, validateModelManifest, analyzeMultiAssetUniverse } from '../quant/quantitativeExpansion.ts';
+import { pool } from '../../src/db/index.ts';
+import { runRobustnessGrid, optimizeLongOnlyPortfolio, calculateAdvancedRisk, validateModelManifest, analyzeMultiAssetUniverse, analyzeFactorIndependence } from '../quant/quantitativeExpansion.ts';
 
 import { z } from 'zod';
 import { requireAuth, requireRole, type AuthRequest } from '../../src/middleware/auth.ts';
@@ -632,4 +633,19 @@ quantResearchRouter.post('/multi-asset-analysis', (req,res)=>{
  const schema=z.object({periodsPerYear:z.number().int().min(1).max(366),assets:z.array(z.object({symbol:z.string().min(1).max(30),assetClass:z.enum(['equity','fixed_income','commodity','crypto','fx','real_estate','other']),baseCurrency:z.string().length(3),returns:z.array(z.object({time:timestamp,return:z.number().finite().gt(-1)})).min(30).max(10000)})).min(2).max(40)});
  const p=schema.safeParse(req.body);if(!p.success)return res.status(400).json({error:'Invalid multi-asset request.',details:p.error.flatten()});
  try{return res.json({result:analyzeMultiAssetUniverse(p.data.assets.map(a=>({...a,returns:a.returns.map(r=>({time:r.time,value:r.return}))})),p.data.periodsPerYear)});}catch(e){return res.status(400).json({error:e instanceof Error?e.message:'Multi-asset analysis failed.'});}
+});
+
+quantResearchRouter.post('/factor-independence', (req,res)=>{
+ const schema=z.object({factors:z.array(z.string().min(1).max(60)).min(2).max(12),observations:z.array(z.object({time:timestamp,factors:z.record(z.string(),z.number().finite())})).min(30).max(5000)});
+ const p=schema.safeParse(req.body);if(!p.success)return res.status(400).json({error:'Invalid factor-independence request.',details:p.error.flatten()});
+ try{return res.json({result:analyzeFactorIndependence(p.data.observations,p.data.factors)});}catch(e){return res.status(400).json({error:e instanceof Error?e.message:'Factor independence analysis failed.'});}
+});
+quantResearchRouter.post('/model-registry/register', requireRole(['admin','analyst']), async (req:AuthRequest,res)=>{
+ const schema=z.object({modelId:z.string().min(1).max(120),version:z.string().min(1).max(80),featureSchema:z.string().min(1).max(120),targetDefinition:z.string().min(1).max(120),trainingStart:timestamp,trainingEnd:timestamp,createdAt:timestamp,dataFingerprint:z.string().min(16).max(256),codeRevision:z.string().min(7).max(80),metrics:z.object({auc:z.number().min(0).max(1).optional(),brier:z.number().min(0).max(1).optional(),calibrationError:z.number().min(0).max(1).optional()}),validationFolds:z.number().int().min(0).max(100)});
+ const p=schema.safeParse(req.body);if(!p.success)return res.status(400).json({error:'Invalid model manifest.',details:p.error.flatten()});
+ const result=validateModelManifest(p.data);if(!result.eligible)return res.status(422).json({error:'Model is not eligible for registry review.',result});
+ try{const saved=await pool.query('INSERT INTO model_registry_versions (tenant_id,model_id,model_version,feature_schema,target_definition,training_start,training_end,created_at,data_fingerprint,code_revision,metrics,validation_folds,manifest_json) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,$13::jsonb) RETURNING id,created_at',[req.auth!.tenantId,p.data.modelId,p.data.version,p.data.featureSchema,p.data.targetDefinition,p.data.trainingStart,p.data.trainingEnd,p.data.createdAt,p.data.dataFingerprint,p.data.codeRevision,JSON.stringify(p.data.metrics),p.data.validationFolds,JSON.stringify(p.data)]);return res.status(201).json({result:{...result,record:saved.rows[0],status:'REGISTERED_FOR_REVIEW',promotion:'NOT_AUTOMATIC'}});}catch(e){return res.status(503).json({error:'Model registry storage unavailable; no registration was recorded.'});}
+});
+quantResearchRouter.get('/model-registry', requireRole(['admin','analyst']), async (req:AuthRequest,res)=>{
+ try{const rows=await pool.query('SELECT id,model_id,model_version,feature_schema,target_definition,training_start,training_end,created_at,data_fingerprint,code_revision,metrics,validation_folds FROM model_registry_versions WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 100',[req.auth!.tenantId]);return res.json({items:rows.rows});}catch(e){return res.status(503).json({error:'Model registry storage unavailable.'});}
 });
