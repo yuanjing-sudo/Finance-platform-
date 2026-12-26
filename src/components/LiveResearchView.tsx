@@ -7,7 +7,7 @@ interface ModelMetric {
   brierScore:number|null;baselineBrierScore:number|null;brierUpper95:number|null;calibrationError:number|null;validationReason:string;
 }
 interface ModelSignal {
-  status:'VALIDATED_CONSENSUS'|'LIMITED_VALIDATION'|'NO_MODEL_PASSES_VALIDATION'|'INSUFFICIENT_HISTORY'|'RUNTIME_UNAVAILABLE';
+  status:'VALIDATED_CONSENSUS'|'LIMITED_VALIDATION'|'NO_MODEL_PASSES_VALIDATION'|'INSUFFICIENT_HISTORY'|'RUNTIME_UNAVAILABLE'|'MODEL_FITTING';
   targetDefinitionVersion:string;probabilityOutperformSPY20dPct:number|null;researchRankScore:number|null;
   modelAgreement:'AGREE_OUTPERFORM'|'AGREE_UNDERPERFORM'|'MIXED'|'UNAVAILABLE';probabilityDispersionPp:number|null;validatedModels:number;
   models:Record<'random_forest'|'xgboost'|'catboost',ModelMetric>;
@@ -32,7 +32,7 @@ const money=(n:number)=>'$'+n.toLocaleString('en-US',{maximumFractionDigits:2});
 const pct=(n:number)=>(n>=0?'+':'')+n.toFixed(1)+'%';
 const stateLabel=(s:SetupState)=>s.replaceAll('_',' ').toLowerCase().replace(/\b\w/g,x=>x.toUpperCase());
 const statusLabel=(s:LiveSetup['status'])=>s==='HIGH_PRIORITY_RESEARCH'?'Priority research':s==='WATCH_FOR_CONFIRMATION'?'Watch for confirmation':'Not qualified';
-const modelStatusLabel=(s:ModelSignal['status'])=>s==='VALIDATED_CONSENSUS'?'Validated multi-model consensus':s==='LIMITED_VALIDATION'?'Single model passed':s==='NO_MODEL_PASSES_VALIDATION'?'No model passed validation':s==='INSUFFICIENT_HISTORY'?'Building historical sample':'Model runtime unavailable';
+const modelStatusLabel=(s:ModelSignal['status'])=>s==='VALIDATED_CONSENSUS'?'Validated multi-model consensus':s==='LIMITED_VALIDATION'?'Single model passed':s==='NO_MODEL_PASSES_VALIDATION'?'No model passed validation':s==='INSUFFICIENT_HISTORY'?'Building historical sample':s==='MODEL_FITTING'?'Model evaluation running':'Model runtime unavailable';
 const statusClass=(s:LiveSetup['status'])=>s==='HIGH_PRIORITY_RESEARCH'?'border-emerald-500/40 bg-emerald-500/10 text-emerald-300':s==='WATCH_FOR_CONFIRMATION'?'border-amber-500/40 bg-amber-500/10 text-amber-300':'border-slate-700 bg-slate-800/50 text-slate-400';
 
 export default function LiveResearchView({onSelectTicker}:{onSelectTicker:(ticker:string)=>void}){
@@ -138,6 +138,7 @@ export default function LiveResearchView({onSelectTicker}:{onSelectTicker:(ticke
               </div>
               {active.modelSignal?.status==='NO_MODEL_PASSES_VALIDATION'&&<p className="mt-2 text-[9px] text-amber-200">No model met every discrimination, calibration and date-block uncertainty requirement. Its diagnostic probabilities do not influence candidate ranking.</p>}
               {active.modelSignal?.status==='INSUFFICIENT_HISTORY'&&<p className="mt-2 text-[9px] text-amber-200">The point-in-time archive has not yet accumulated the required training history.</p>}
+              {active.modelSignal?.status==='MODEL_FITTING'&&<p className="mt-2 text-[9px] text-sky-200">Historical validation and model fitting are running in the background. The technical scan remains available while this completes.</p>}
               {active.modelSignal?.status==='RUNTIME_UNAVAILABLE'&&<p className="mt-2 text-[9px] text-amber-200">The optional Python ML runtime or archive is unavailable; technical screening continues independently.</p>}
             </div>
             <div className="border border-slate-700/70 bg-[#090D16] p-3">
