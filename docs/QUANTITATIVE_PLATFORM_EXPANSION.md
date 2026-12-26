@@ -1,0 +1,27 @@
+# Quantitative platform expansion
+
+## New authenticated research endpoints
+
+All endpoints are mounted below `/api/research` and inherit Firebase authentication plus the distributed rate limiter.
+
+- `POST /robustness-grid`: supplied strategy-return stream sensitivity to lookback windows, costs and slippage. This is a sensitivity grid, not a full re-backtest of signals.
+- `POST /factor-independence`: factor correlation and overlap diagnostics. Correlation is not proof of economic independence.
+- `POST /portfolio-optimization`: constrained long-only mean-variance heuristic with per-name caps and common aligned returns. Expected returns are historical estimates; the result is not a forecast.
+- `POST /advanced-risk`: historical VaR / expected shortfall, drawdown, downside deviation, skew and excess kurtosis.
+- `POST /multi-asset-analysis`: cross-asset-class analytics using exact common timestamps and a common reporting currency.
+- `POST /model-registry/validate-manifest`: analyst/admin model-manifest checks.
+- `POST /model-registry/register` and `GET /model-registry`: tenant-scoped append-only registry records; analyst/admin only. Registration is not production promotion.
+
+## Persistence
+
+Apply `sql/migrations/0005_quantitative_platform_governance.sql` after migrations 0001–0004. The model registry is tenant scoped and append only. No automatic production promotion or live trading is performed.
+
+## Research caveats and gates
+
+- Factor correlation is only a first-pass redundancy diagnostic. Evaluate incremental out-of-sample explanatory power, stability, factor definitions, and multiple-testing risk.
+- Robustness grids use caller-supplied realized returns. A full strategy robustness workflow must re-run signal generation and parameter selection independently in each training fold, then score untouched test folds.
+- The optimizer is a deterministic projected-gradient heuristic, not a global optimizer. It uses historical arithmetic mean returns and sample covariance; it is estimation sensitive and currently omits turnover, taxes, market impact and liquidity constraints.
+- Risk statistics are historical, not forecasts; add liquidity, funding, counterparty, options, FX and scenario risk before production use.
+- Multi-asset analytics requires distributions/corporate actions and FX conversion already incorporated into input total returns. Exact timestamp intersection avoids forward filling but can reduce sample size and create non-synchronous-market bias.
+- Model registry registration records provenance and validation metadata; production promotion still requires independent approval, drift monitoring, rollback policy, access review and operational SLOs.
+- No licensed market-data feed, database migration, production connection, external model parity or real-world return validation is claimed by CI.
