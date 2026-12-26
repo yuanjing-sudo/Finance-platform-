@@ -779,6 +779,7 @@ quantResearchRouter.post('/model-arena/forecasts', async (req:AuthRequest,res)=>
  const schema=z.object({forecasts:z.array(arenaForecastSchema).min(1).max(8000)});
  const p=schema.safeParse(req.body);
  if(!p.success)return res.status(400).json({error:'Invalid model forecast batch.',details:p.error.flatten()});
+ if(p.data.forecasts.some(row=>Date.parse(row.forecastAt)>Date.now()))return res.status(400).json({error:'Forecast timestamps cannot be in the future.'});
  const client=await pool.connect();
  try{
   await client.query('BEGIN');
@@ -817,7 +818,7 @@ quantResearchRouter.post('/model-arena/realizations', async (req:AuthRequest,res
    const result=await client.query(`INSERT INTO model_arena_realizations
     (tenant_id,forecast_id,actual_excess_return_pct,realized_at)
     SELECT $1,f.id,$3,$4 FROM model_arena_forecasts f
-    WHERE f.id=$2 AND f.tenant_id=$1 AND $4::timestamptz >= f.forecast_at + (f.horizon_days * INTERVAL '12 hours')
+    WHERE f.id=$2 AND f.tenant_id=$1 AND $4::timestamptz >= f.forecast_at + (f.horizon_days * INTERVAL '1 day')
     ON CONFLICT (tenant_id,forecast_id) DO NOTHING RETURNING id`,
     [req.auth!.tenantId,row.forecastId,row.actualExcessReturnPct,row.realizedAt]);
    if(!result.rows[0])throw Object.assign(new Error('A forecast was missing, belongs to another tenant, has not matured, or already has an immutable realization.'),{statusCode:409});
