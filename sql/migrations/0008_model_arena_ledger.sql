@@ -16,24 +16,24 @@ CREATE TABLE IF NOT EXISTS model_arena_forecasts (
   UNIQUE (tenant_id, model_id, instrument, horizon_days, forecast_at)
 );
 CREATE OR REPLACE FUNCTION reject_model_arena_forecast_mutation()
-RETURNS trigger LANGUAGE plpgsql AS $
+RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'Model Arena forecasts are append-only; UPDATE and DELETE are prohibited.'
     USING ERRCODE = '23514';
-END $;
+END $$;
 DROP TRIGGER IF EXISTS model_arena_forecast_immutable_trg ON model_arena_forecasts;
 CREATE TRIGGER model_arena_forecast_immutable_trg
   BEFORE UPDATE OR DELETE ON model_arena_forecasts
   FOR EACH ROW EXECUTE FUNCTION reject_model_arena_forecast_mutation();
 
 CREATE OR REPLACE FUNCTION enforce_model_arena_forecast_time()
-RETURNS trigger LANGUAGE plpgsql AS $
+RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF NEW.forecast_at > NOW() THEN
     RAISE EXCEPTION 'Forecast timestamp cannot be in the future.' USING ERRCODE = '23514';
   END IF;
   RETURN NEW;
-END $;
+END $$;
 DROP TRIGGER IF EXISTS model_arena_forecast_time_trg ON model_arena_forecasts;
 CREATE TRIGGER model_arena_forecast_time_trg
   BEFORE INSERT ON model_arena_forecasts
