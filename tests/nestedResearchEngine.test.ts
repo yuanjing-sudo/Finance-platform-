@@ -21,7 +21,7 @@ function makeBars(symbol:string,drift:number,sourcePrefix:string):ResearchBar[]{
     const high=Math.max(open,close)*1.003,low=Math.min(open,close)*.997;
     previous=close;
     return {
-      sessionTime:session.closeTime,open,high,low,close,volume:1_000_000,
+      sessionTime:session.closeTime,open,high,low,close,rawClose:close,volume:1_000_000,
       currency:"USD",adjustmentBasis:"TOTAL_RETURN_ADJUSTED_OHLC",
       adjustmentAsOf:session.openTime,openAvailableAt:session.openTime,openIngestedAt:session.openTime,
       closeAvailableAt:session.closeTime,closeIngestedAt:session.closeTime,
