@@ -39,6 +39,9 @@ BEGIN
   IF NEW.forecast_at > NOW() THEN
     RAISE EXCEPTION 'Forecast timestamp cannot be in the future.' USING ERRCODE = '23514';
   END IF;
+  IF NEW.created_at > NEW.forecast_at + (NEW.horizon_days * INTERVAL '1 day') THEN
+    RAISE EXCEPTION 'Forecast must be recorded before its target horizon matures.' USING ERRCODE = '23514';
+  END IF;
   RETURN NEW;
 END;
 $fn$;
