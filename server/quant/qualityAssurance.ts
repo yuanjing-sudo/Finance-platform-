@@ -41,7 +41,7 @@ export function auditMarketData(rows: QAObservation[], decisionAsOf: string, exp
     const t = timestamp(r.time), available = timestamp(r.availableAt), ingested = timestamp(r.ingestedAt), adjusted = timestamp(r.adjustmentAsOf);
     if (!r.securityId?.trim() || !r.ticker?.trim() || !r.source?.trim() || !r.sourceDatasetId?.trim() || !r.sourceRecordId?.trim() || !/^[A-Z]{3}$/.test(r.currency) || !r.adjustmentBasis)
       errors.push(`${label}: missing permanent ID, ticker, source or ISO currency.`);
-    const sourceKey = `${r.sourceDatasetId}|${r.sourceRecordId}`;
+    const sourceKey = `${r.source}|${r.sourceDatasetId}|${r.sourceRecordId}`;
     const sourceFirstIndex = sourceRecords.get(sourceKey);
     if (sourceFirstIndex !== undefined) { duplicateFirstIndexes.add(sourceFirstIndex); errors.push(`${label}: duplicate vendor source-record identity.`); }
     else sourceRecords.set(sourceKey, i);
@@ -85,7 +85,8 @@ export function auditMarketData(rows: QAObservation[], decisionAsOf: string, exp
     passed: errors.length === 0, observations: rows.length, errors, warnings,
     counts: { pointInTimeViolations, malformedBars, duplicateBars, invalidObservations: invalidIndexes.size, missingExpectedSessions },
     coverage: { validObservationPct: 100 * (rows.length - invalidIndexes.size) / rows.length, expectedSessionCoveragePct: expectedTotal > 0 ? 100 * (expectedTotal - missingExpectedSessions) / expectedTotal : null },
-    expectedSessionsBySecurity, policy: "No forward-fill, silent ticker-based identity joins, non-total-return-adjusted prices, or post-decision availability is permitted."
+    expectedSessionsBySecurity, sourceLineage: { vendors: [...new Set(rows.map(r=>r.source))], datasetIds: [...new Set(rows.map(r=>r.sourceDatasetId))], uniqueSourceRecords: sourceRecords.size },
+    policy: "No forward-fill, silent ticker-based identity joins, non-total-return-adjusted prices, or post-decision availability is permitted."
   };
 }
 
