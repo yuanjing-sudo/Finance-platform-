@@ -28,7 +28,7 @@ assert.ok(sectorWithEtf.metrics.sectorBenchmarkTotalReturnPct!>0);
 assert.ok(sectorWithEtf.equityCurve.every(x=>typeof x.sectorBenchmark==='number'));
 assert.ok(sectorWithEtf.integrity.checks.some(x=>x.includes('Sector ETF benchmark')));
 assert.throws(()=>runUniverseBacktest({scope:'SECTOR',sector:'Energy',assets,benchmarkBars:benchmark}),/No supplied securities/);
-const duplicateSession=bars(140,.0001);duplicateSession[10]={...duplicateSession[10]!,time:duplicateSession[9]!.time+'T12:00:00Z'};
+const duplicateSession=bars(140,.0001);duplicateSession[10]={...duplicateSession[10]!,time:new Date(Date.parse(duplicateSession[9]!.time)+12*60*60*1000).toISOString()};
 assert.throws(()=>runUniverseBacktest({scope:'SECURITY',symbol:'DUP',assets:[{symbol:'DUP',sector:'Technology',bars:duplicateSession}],benchmarkBars:benchmark}),/duplicate-session/);
 // Verify overnight gaps are earned by positions held from the previous close,
 // while the first rebalance occurs at the first next-session open.
