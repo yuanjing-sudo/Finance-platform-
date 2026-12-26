@@ -1,6 +1,6 @@
 import type { OHLCVBar } from '../../src/types/terminal.ts';
 
-export type IndicatorBias = 'bullish' | 'neutral' | 'bearish' | 'non_directional';
+export type IndicatorBias = 'bullish' | 'neutral' | 'bearish' | 'non_directional' | 'unavailable';
 export type IndicatorFamily = 'Trend' | 'Momentum' | 'Volume' | 'Volatility';
 type Assessment = 'Bullish' | 'Bearish' | 'Mixed / Neutral' | 'Insufficient data';
 
@@ -10,12 +10,12 @@ export interface TechnicalIndicatorReading {
 }
 export interface TechnicalFamilySummary {
   family: IndicatorFamily; bullish: number; neutral: number; bearish: number;
-  nonDirectional: number; score: number; assessment: Assessment;
+  nonDirectional: number; unavailable: number; score: number; assessment: Assessment;
 }
 export interface TechnicalIndicatorReport {
   ticker: string; timeframe: '1D'; asOf: string; barCount: number;
   coverage: 'Full' | 'Partial' | 'Insufficient';
-  overall: { bullish: number; neutral: number; bearish: number; nonDirectional: number;
+  overall: { bullish: number; neutral: number; bearish: number; nonDirectional: number; unavailable: number;
     score: number; assessment: Assessment; categoryAgreement: number };
   families: TechnicalFamilySummary[]; indicators: TechnicalIndicatorReading[];
   methodology: string[];
@@ -68,10 +68,10 @@ function rsiSeries(c:number[],p=14):number[] {
 }
 function add(out:TechnicalIndicatorReading[],name:string,family:IndicatorFamily,value:number|string,unit:string,bias:IndicatorBias,explanation:string,rule:string,weight=1){
   const usable=typeof value!=='number'||finite(value);
-  out.push({name,family,value:typeof value==='number'?(usable?round(value):'N/A'):value,unit,bias:usable?bias:'non_directional',weight,explanation:usable?explanation:'Insufficient observations to calculate this reading safely.',rule});
+  out.push({name,family,value:typeof value==='number'?(usable?round(value):'N/A'):value,unit,bias:usable?bias:'unavailable',weight,explanation:usable?explanation:'Insufficient observations to calculate this reading safely.',rule});
 }
 function score(rows:TechnicalIndicatorReading[]):number {
-  const directional=rows.filter(x=>x.bias!=='non_directional');const w=sum(directional.map(x=>x.weight));
+  const directional=rows.filter(x=>x.bias!=='non_directional'&&x.bias!=='unavailable');const w=sum(directional.map(x=>x.weight));
   return w?round(100*sum(directional.map(x=>(x.bias==='bullish'?1:x.bias==='bearish'?-1:0)*x.weight))/w,1):0;
 }
 function assessment(s:number,n:number):Assessment {
@@ -79,7 +79,7 @@ function assessment(s:number,n:number):Assessment {
 }
 function emptyReport(ticker:string,bars:OHLCVBar[]):TechnicalIndicatorReport {
   return {ticker,timeframe:'1D',asOf:last(bars)?.time??'',barCount:bars.length,coverage:'Insufficient',
-    overall:{bullish:0,neutral:0,bearish:0,nonDirectional:0,score:0,assessment:'Insufficient data',categoryAgreement:0},
+    overall:{bullish:0,neutral:0,bearish:0,nonDirectional:0,unavailable:0,score:0,assessment:'Insufficient data',categoryAgreement:0},
     families:FAMILIES.map(family=>({family,bullish:0,neutral:0,bearish:0,nonDirectional:0,score:0,assessment:'Insufficient data'})),
     indicators:[],methodology:['At least 30 valid, chronologically ordered daily OHLCV bars are required.']};
 }
@@ -214,17 +214,17 @@ export function buildTechnicalIndicatorReport(ticker:string,input:OHLCVBar[]):Te
 
   const families=FAMILIES.map(family=>{
     const rows=out.filter(x=>x.family===family);
-    const bullish=rows.filter(x=>x.bias==='bullish').length,neutral=rows.filter(x=>x.bias==='neutral').length,bearish=rows.filter(x=>x.bias==='bearish').length,nonDirectional=rows.filter(x=>x.bias==='non_directional').length;
-    const s=score(rows);return {family,bullish,neutral,bearish,nonDirectional,score:s,assessment:assessment(s,rows.filter(x=>x.bias!=='non_directional').length)};
+    const bullish=rows.filter(x=>x.bias==='bullish').length,neutral=rows.filter(x=>x.bias==='neutral').length,bearish=rows.filter(x=>x.bias==='bearish').length,nonDirectional=rows.filter(x=>x.bias==='non_directional').length,unavailable=rows.filter(x=>x.bias==='unavailable').length;
+    const s=score(rows);return {family,bullish,neutral,bearish,nonDirectional,unavailable,score:s,assessment:assessment(s,rows.filter(x=>x.bias!=='non_directional'&&x.bias!=='unavailable').length)};
   });
-  const bullish=out.filter(x=>x.bias==='bullish').length,neutral=out.filter(x=>x.bias==='neutral').length,bearish=out.filter(x=>x.bias==='bearish').length,nonDirectional=out.filter(x=>x.bias==='non_directional').length;
+  const bullish=out.filter(x=>x.bias==='bullish').length,neutral=out.filter(x=>x.bias==='neutral').length,bearish=out.filter(x=>x.bias==='bearish').length,nonDirectional=out.filter(x=>x.bias==='non_directional').length,unavailable=out.filter(x=>x.bias==='unavailable').length;
   const active=families.filter(x=>x.assessment!=='Insufficient data');
   const overallScore=active.length?round(mean(active.map(x=>x.score)),1):0;
   const positive=active.filter(x=>x.score>0).length,negative=active.filter(x=>x.score<0).length;
   const agreement=active.length?round(100*Math.max(positive,negative)/active.length,1):0;
   const overallAssessment=active.length<3?'Insufficient data':assessment(overallScore,active.length);
   return {ticker,timeframe:'1D',asOf:last(b).time,barCount:n,coverage:n>=200?'Full':'Partial',
-    overall:{bullish,neutral,bearish,nonDirectional,score:overallScore,assessment:overallAssessment,categoryAgreement:agreement},
+    overall:{bullish,neutral,bearish,nonDirectional,unavailable,score:overallScore,assessment:overallAssessment,categoryAgreement:agreement},
     families,indicators:out,methodology:[
       'Bars are validated and sorted chronologically. Every observation sharing a duplicate timestamp is excluded to avoid order-dependent selection.',
       'All readings use daily OHLCV observations. The endpoint does not imply intraday or weekly signals.',
