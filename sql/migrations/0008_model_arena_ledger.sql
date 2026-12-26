@@ -28,7 +28,6 @@ CREATE TABLE IF NOT EXISTS model_arena_realizations (
   realized_at TIMESTAMPTZ NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (tenant_id, forecast_id),
-  CHECK (realized_at <= NOW())
 );
 CREATE INDEX IF NOT EXISTS model_arena_realizations_tenant_realized_idx
   ON model_arena_realizations (tenant_id, realized_at DESC);
@@ -55,6 +54,9 @@ BEGIN
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Forecast does not exist in this tenant.'
       USING ERRCODE = '23503';
+  END IF;
+  IF NEW.realized_at > NOW() THEN
+    RAISE EXCEPTION 'Realization timestamp cannot be in the future.' USING ERRCODE = '23514';
   END IF;
   IF NEW.realized_at <= forecast_record.forecast_at
      OR NEW.realized_at < forecast_record.forecast_at + (forecast_record.horizon_days * INTERVAL '12 hours') THEN
