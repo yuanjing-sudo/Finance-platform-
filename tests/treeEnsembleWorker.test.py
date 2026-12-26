@@ -90,6 +90,7 @@ class WorkerValidationTests(unittest.TestCase):
     def test_temporal_folds_are_disjoint_and_label_purged(self):
         rows = self.sample(180)
         folds = worker.build_purged_temporal_folds(rows, n_splits=3)
+        self.assertEqual(len(folds), 3)
         seen_validation = set()
         for fold in folds:
             start = fold["validationStart"]
@@ -100,6 +101,7 @@ class WorkerValidationTests(unittest.TestCase):
                 key = worker.row_key(row)
                 self.assertNotIn(key, seen_validation)
                 seen_validation.add(key)
+        self.assertEqual(len(seen_validation), 108)
 
     def test_normalizes_symbol_case_and_timestamp_identity(self):
         rows = self.sample()
