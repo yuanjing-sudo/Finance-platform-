@@ -144,9 +144,13 @@ export function calculateLiquidityRisk(
       ],
     };
   });
+  if (items.some(x => ![x.advMultiple,x.estimatedLiquidationDays,x.estimatedOneWayCostBps,x.estimatedOneWayCost,x.stressedGapLoss].every(finite))) {
+    throw new Error('Liquidity assumptions overflow the supported numeric range.');
+  }
   const grossMarketValue = items.reduce((s, x) => s + x.marketValue, 0);
   const totalEstimatedCost = items.reduce((s, x) => s + x.estimatedOneWayCost, 0);
   const totalGapLoss = items.reduce((s, x) => s + x.stressedGapLoss, 0);
+  if (![grossMarketValue,totalEstimatedCost,totalGapLoss].every(finite)) throw new Error('Portfolio liquidity aggregates overflow the supported numeric range.');
   return {
     positions: items,
     portfolio: {
