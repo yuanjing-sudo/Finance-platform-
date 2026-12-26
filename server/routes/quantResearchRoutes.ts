@@ -703,7 +703,8 @@ quantResearchRouter.post('/quality/data-audit', requireRole(['admin','analyst'])
     securityId:z.string().min(1).max(80),ticker:z.string().min(1).max(20),time:timestamp,
     availableAt:timestamp,ingestedAt:timestamp,open:z.number().positive().finite(),
     high:z.number().positive().finite(),low:z.number().positive().finite(),close:z.number().positive().finite(),
-    adjustedClose:z.number().positive().finite(),volume:z.number().finite().nonnegative(),
+    adjustedClose:z.number().positive().finite(),volume:z.number().finite().nonnegative(),adjustmentAsOf:timestamp,
+    adjustmentBasis:z.enum(['SPLIT_AND_DISTRIBUTION_ADJUSTED','SPLIT_ADJUSTED','UNADJUSTED','UNKNOWN']),
     currency:z.string().regex(/^[A-Z]{3}$/),source:z.string().min(1).max(120)
   });
   const schema=z.object({decisionAsOf:timestamp,sourceName:z.string().min(1).max(120),expectedSessionsBySecurity:z.record(z.string(),z.number().int().min(1).max(100000)).optional(),observations:z.array(bar).min(1).max(100000)});
