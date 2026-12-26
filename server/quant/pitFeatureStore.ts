@@ -321,7 +321,7 @@ export async function getLatestModelValidationRun(input: {
   const result = await pool.query(
     'SELECT id, evaluation_cutoff AS "evaluationCutoff", created_at AS "createdAt", ' +
     'training_fingerprint AS "trainingFingerprint", result_payload AS result ' +
-    'FROM model_validation_runs WHERE tenant_id=$1 AND feature_schema_version=$2 AND target_definition_version=$3 ' +
+    'FROM model_validation_runs WHERE tenant_id=$1 AND model_family=\'TREE_ENSEMBLE\' AND feature_schema_version=$2 AND target_definition_version=$3 ' +
     'ORDER BY created_at DESC LIMIT 1',
     [input.tenantId, input.featureSchemaVersion, input.targetDefinitionVersion],
   );
