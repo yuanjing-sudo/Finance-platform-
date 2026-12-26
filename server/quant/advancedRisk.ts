@@ -6,6 +6,7 @@ export interface RegimeReturnObservation {
 
 export interface LiquidityPositionInput {
   symbol: string;
+  currency: string;
   marketValue: number;
   averageDailyDollarVolume: number;
   dailyVolatilityPct: number;
@@ -105,7 +106,7 @@ export function calculateLiquidityRisk(
     throw new Error("Invalid liquidity-risk configuration.");
   }
   for (const p of positions) {
-    if (!p.symbol.trim() || !finite(p.marketValue) || p.marketValue <= 0 ||
+    if (!p.symbol.trim() || !/^[A-Z]{3}$/.test(p.currency) || !finite(p.marketValue) || p.marketValue <= 0 ||
         !finite(p.averageDailyDollarVolume) || p.averageDailyDollarVolume <= 0 ||
         !finite(p.dailyVolatilityPct) || p.dailyVolatilityPct < 0 || p.dailyVolatilityPct > 100 ||
         !finite(p.quotedSpreadBps) || p.quotedSpreadBps < 0 || p.quotedSpreadBps > 10000 ||
@@ -114,6 +115,8 @@ export function calculateLiquidityRisk(
       throw new Error("Liquidity positions require positive market value/ADV and bounded finite market assumptions.");
     }
   }
+  const currencies = [...new Set(positions.map(p => p.currency))];
+  if (currencies.length !== 1) throw new Error('All liquidity positions must use the same reporting currency.');
   const items = positions.map(p => {
     const participation = p.maxParticipationPct / 100;
     const advShare = p.marketValue / p.averageDailyDollarVolume;
@@ -123,6 +126,7 @@ export function calculateLiquidityRisk(
     const estimatedOneWayCostBps = halfSpreadBps + squareRootImpactBps;
     return {
       symbol: p.symbol,
+      currency: p.currency,
       marketValue: p.marketValue,
       advMultiple: advShare,
       maxParticipationPct: p.maxParticipationPct,
@@ -146,6 +150,7 @@ export function calculateLiquidityRisk(
   return {
     positions: items,
     portfolio: {
+      currency: currencies[0],
       grossMarketValue,
       totalEstimatedOneWayCost,
       estimatedOneWayCostPct: grossMarketValue ? totalEstimatedCost / grossMarketValue * 100 : 0,
