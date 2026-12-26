@@ -20,6 +20,8 @@ assert.equal(auditPointInTimeDataset([pit[0],pit[0]],iso(1)).duplicateKeys,1);
 const times=Array.from({length:220},(_,i)=>iso(i));
 const folds=buildPurgedWalkForwardFolds(times,{trainSize:100,validationSize:30,testSize:30,stepSize:20,purgeBars:2,embargoBars:2});
 assert.ok(folds.folds.length>=3);
+assert.ok(folds.coveragePct<=100);
+assert.ok(folds.uniqueTestBars>0);
 for(const f of folds.folds){
  assert.ok(f.trainEnd<=f.validationStart-2);
  assert.ok(f.validationEnd<=f.testStart-2);
