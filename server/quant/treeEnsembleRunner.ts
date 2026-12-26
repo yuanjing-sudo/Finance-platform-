@@ -11,6 +11,7 @@ export interface TreeEnsembleObservation {
   features: Record<string, number | string | null>;
 }
 export interface TreeEnsembleRequest {
+  mode?: 'live_inference';
   training: TreeEnsembleObservation[];
   prediction: TreeEnsembleObservation[];
   trainingCutoff: string;
@@ -68,7 +69,7 @@ export function runTreeEnsembleModels(input: TreeEnsembleRequest | TreeEnsembleW
       activeWorkers = Math.max(0, activeWorkers - 1);
       if (error) reject(error); else resolve(result);
     };
-    const timeoutMs = 'mode' in input && input.mode === 'walk_forward' ? 600_000 : 240_000;
+    const timeoutMs = 'mode' in input && input.mode === 'walk_forward' ? 600_000 : 'mode' in input && input.mode === 'live_inference' ? 480_000 : 240_000;
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
       finish(new Error('Tree-ensemble worker timed out after ' + Math.round(timeoutMs / 1000) + ' seconds.'));
