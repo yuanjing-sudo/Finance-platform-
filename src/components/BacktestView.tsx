@@ -31,6 +31,7 @@ export default function BacktestView({ history, onResultAdded }: BacktestViewPro
   const [researchScope, setResearchScope] = useState<'SECURITY'|'PORTFOLIO'|'SECTOR'>('SECURITY');
   const [researchTarget, setResearchTarget] = useState('NVDA');
   const [researchSector, setResearchSector] = useState('Information Technology');
+  const [researchWeights, setResearchWeights] = useState('');
   const [universeResult, setUniverseResult] = useState<any>(null);
   const [universeLoading, setUniverseLoading] = useState(false);
   const [universeError, setUniverseError] = useState<string | null>(null);
@@ -40,7 +41,7 @@ export default function BacktestView({ history, onResultAdded }: BacktestViewPro
     setUniverseError(null);
     try {
       const target = researchScope === 'PORTFOLIO'
-        ? { symbols: researchTarget.split(',').map((x) => x.trim().toUpperCase()).filter(Boolean) }
+        ? { symbols: researchTarget.split(',').map((x) => x.trim().toUpperCase()).filter(Boolean), ...(researchWeights.trim() ? { weights: Object.fromEntries(researchWeights.split(',').map((item) => item.split(':').map((x) => x.trim())).filter((parts) => parts.length === 2 && parts[0] && Number.isFinite(Number(parts[1]))).map(([symbol, weight]) => [symbol.toUpperCase(), Number(weight)])) } : {}) }
         : researchScope === 'SECTOR' ? { sector: researchSector } : { symbol: researchTarget.trim().toUpperCase() };
       const res = await authFetch('/api/research/backtest/universe', {
         method: 'POST',
@@ -129,6 +130,7 @@ export default function BacktestView({ history, onResultAdded }: BacktestViewPro
             </select>
           </div>}
         </div>
+        {researchScope === 'PORTFOLIO' && <div><label className="mb-1 block text-[11px] text-slate-400">Optional target weights (ticker:weight, comma-separated; otherwise equal-weight)</label><input value={researchWeights} onChange={(e) => setResearchWeights(e.target.value)} placeholder="NVDA:0.4, AMD:0.3, AVGO:0.3" className="w-full border border-slate-700 bg-[#090D16] px-2.5 py-2 text-xs text-white" /></div>}
         <div className="text-[10px] text-slate-500">Friction and train/test split use the settings in the strategy controls below. Portfolio constituents are equal-weighted by default; sector baskets use equal weights and rebalance every 21 sessions.</div>
         {universeError && <div className="border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">{universeError}</div>}
         {universeResult && <div className="space-y-4">
