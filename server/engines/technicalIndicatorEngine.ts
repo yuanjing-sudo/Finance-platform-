@@ -121,7 +121,8 @@ export function buildTechnicalIndicatorReport(ticker:string,input:OHLCVBar[]):Te
   // Wilder DMI / ADX. +DM and -DM are mutually exclusive and smoothed from a common TR series.
   const tr=trueRangeSeries(b),dmiTr=tr.slice(1),plusDM:number[]=[],minusDM:number[]=[];
   for(let i=1;i<n;i++){const up=h[i]-h[i-1],down=l[i-1]-l[i];plusDM.push(up>down&&up>0?up:0);minusDM.push(down>up&&down>0?down:0);}
-  const atr14Series=wilderSeries(dmiTr,14),dmiAtr=wilderSeries(dmiTr,14),plusSm=wilderSeries(plusDM,14),minusSm=wilderSeries(minusDM,14);
+  // ATR includes the first bar's high-low range; DMI directional movement begins on bar two.
+  const atr14Series=wilderSeries(tr,14),dmiAtr=wilderSeries(dmiTr,14),plusSm=wilderSeries(plusDM,14),minusSm=wilderSeries(minusDM,14);
   const dxSeries=dmiTr.map((_,i)=>{
     if(!finite(dmiAtr[i])||dmiAtr[i]===0)return NaN;
     const p=100*plusSm[i]/dmiAtr[i],m=100*minusSm[i]/dmiAtr[i];
@@ -211,7 +212,7 @@ export function buildTechnicalIndicatorReport(ticker:string,input:OHLCVBar[]):Te
   add(out,'Donchian 20 position','Volatility',donPos,'prior 20-session channel position',px>donHi?'bullish':px<donLo?'bearish':donPos>=0.7?'bullish':donPos<=0.3?'bearish':'neutral',
     px>donHi?'Close broke above the prior 20-session high.':px<donLo?'Close broke below the prior 20-session low.':'Position within the prior 20-session channel.',
     'Close above prior 20-session high bullish breakout; below low bearish breakdown; otherwise channel position.');
-  const atr20=last(wilderSeries(dmiTr,20)),kMid=last(emaSeries(c,20)),kUpper=kMid+2*atr20,kLower=kMid-2*atr20;
+  const atr20=last(wilderSeries(tr,20)),kMid=last(emaSeries(c,20)),kUpper=kMid+2*atr20,kLower=kMid-2*atr20;
   add(out,'Keltner channel position','Volatility',px>kUpper?'Above upper':px<kLower?'Below lower':'Inside channel','position',px>kUpper?'bullish':px<kLower?'bearish':'neutral',
     'EMA20 ± 2×Wilder ATR20 channel position.','Above upper channel positive expansion; below lower negative expansion; inside neutral.');
 
