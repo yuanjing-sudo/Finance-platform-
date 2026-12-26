@@ -36,11 +36,11 @@ const drift=calculateFeatureDrift(Array.from({length:200},(_,i)=>i),Array.from({
 assert.ok(drift.populationStabilityIndex>=0);
 const dep=calculateCrossAssetDependence([{symbol:"EQ",assetClass:"equity",baseCurrency:"USD",returns:rows},{symbol:"FI",assetClass:"fixed_income",baseCurrency:"USD",returns:rows}],252);
 assert.equal(dep.correlationMatrix.length,2);
-console.log("✓ Advanced quantitative expansion v2 tests passed.");
-
 const offsetRows=rows.map(r=>({...r,time:new Date(Date.parse(r.time)+3600000).toISOString().replace("Z","+01:00")}));
 const offsetMulti=analyzeMultiAssetUniverse([
  {symbol:"UTC",assetClass:"equity",baseCurrency:"USD",returns:rows},
  {symbol:"OFFSET",assetClass:"equity",baseCurrency:"USD",returns:offsetRows}
 ],252);
 assert.equal(offsetMulti.commonObservations,120);
+
+console.log("✓ Quantitative expansion tests passed.");
