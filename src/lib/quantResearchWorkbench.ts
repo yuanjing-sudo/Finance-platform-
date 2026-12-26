@@ -247,7 +247,7 @@ export const QUANT_RESEARCH_MODULES: WorkbenchModule[] = [
 ];
 
 export function parseWorkbenchPayload(source: string): { ok: true; value: unknown } | { ok: false; message: string } {
-  if (source.length > 1_000_000) return { ok: false, message: "Request payload exceeds the 1 MB editor limit." };
+  if (source.length > 25 * 1024 * 1024) return { ok: false, message: "Request payload exceeds the 25 MB workbench limit." };
   try {
     return { ok: true, value: JSON.parse(source) as unknown };
   } catch (error) {
