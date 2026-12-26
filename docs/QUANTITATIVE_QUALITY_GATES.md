@@ -73,9 +73,10 @@ The current EVT implementation is a screening estimate, not filtered EVT, a stab
 
 ### Implemented
 - `POST /api/research/model-registry/challenger-review` checks paired OOS returns, drawdown tolerance, PSI drift, data completeness and independent fold count.
-- A passing result is labelled `REVIEW_REQUIRED_NOT_PROMOTED`; the code does not automatically replace a champion.
-- Migration 0006 adds append-only data-quality evidence and model review history, plus a durable drift-alert table.
-- Tenant isolation is applied to persisted governance records by schema.
+- `POST /api/research/model-registry/governance-review` recomputes challenger gates server-side, requires a reviewer different from the registry submitter, and records an immutable canary-review or rejection decision.
+- Drift alerts can be created, deduplicated, listed, acknowledged and resolved through tenant-scoped endpoints.
+- Migration 0006 adds append-only data-quality evidence and model review history, registry submitter provenance, plus a durable drift-alert table.
+- Tenant isolation is applied to persisted governance records by schema and every repository query.
 
 ### Acceptance gates
 - Independent reviewer distinct from the model submitter.
@@ -84,7 +85,7 @@ The current EVT implementation is a screening estimate, not filtered EVT, a stab
 - Canary deployment, monitoring SLOs, rollback artifact and documented kill switch before promotion.
 
 ### Still required
-The new drift-alert table is a persistence foundation. Scheduled evaluation, alert creation/deduplication, acknowledgement workflows, reviewer UI and tested rollback orchestration must be wired and operationally exercised before this is considered a live governance system.
+Scheduled feature/label evaluation and alert creation must be connected to the live model pipeline. The current challenger comparison uses a paired-return mean diagnostic and simple drawdown/PSI gates; it is not HAC-adjusted hypothesis testing or a complete model-risk approval. Reviewer UI, canary deployment and tested rollback orchestration remain operational gates.
 
 ## 6. Production engineering and CI
 
