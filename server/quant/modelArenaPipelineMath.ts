@@ -16,7 +16,7 @@ const DAY=86_400_000;
 const mean=(v:number[])=>v.length?v.reduce((s,x)=>s+x,0)/v.length:0;
 const sd=(v:number[])=>{if(v.length<2)return 0;const m=mean(v);return Math.sqrt(v.reduce((s,x)=>s+(x-m)**2,0)/(v.length-1));};
 const median=(v:number[])=>{const a=[...v].sort((x,y)=>x-y);if(!a.length)return 0;const m=Math.floor(a.length/2);return a.length%2?a[m]:(a[m-1]+a[m])/2;};
-const iso=(date:string)=>date+'T00:00:00.000Z';
+const iso=(date:string)=>date+'T23:59:59.000Z';
 function cleanBars(bars:OHLCVBar[],cutoffDate:string):OHLCVBar[]{
   const seen=new Map<string,OHLCVBar>();
   for(const b of bars){if(!/^\d{4}-\d{2}-\d{2}$/.test(b.time)||b.time>=cutoffDate||!Number.isFinite(b.close)||b.close<=0)continue;seen.set(b.time,b);}
