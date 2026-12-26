@@ -759,7 +759,7 @@ quantResearchRouter.post('/quality/nested-walk-forward', requireRole(['admin','a
 quantResearchRouter.post('/quality/nested-research', requireRole(['admin','analyst']), (req,res)=>{
   const bar=z.object({
     sessionTime:timestamp,open:z.number().positive().finite(),high:z.number().positive().finite(),
-    low:z.number().positive().finite(),close:z.number().positive().finite(),volume:z.number().min(0).finite(),
+    low:z.number().positive().finite(),close:z.number().positive().finite(),rawClose:z.number().positive().finite(),volume:z.number().min(0).finite(),
     currency:z.string().regex(/^[A-Z]{3}$/),adjustmentBasis:z.literal('TOTAL_RETURN_ADJUSTED_OHLC'),
     adjustmentAsOf:timestamp,openAvailableAt:timestamp,openIngestedAt:timestamp,
     closeAvailableAt:timestamp,closeIngestedAt:timestamp,
