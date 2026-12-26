@@ -860,7 +860,7 @@ quantResearchRouter.post('/quality/regime-transfer', requireRole(['admin','analy
   catch(e){return res.status(422).json({error:e instanceof Error?e.message:'Regime-transfer evaluation failed.'});}
 });
 quantResearchRouter.post('/quality/sequential-forecast-drift', requireRole(['admin','analyst']), (req,res)=>{
-  const schema=z.object({observations:forecastRows,evaluatedAt:timestamp,baselineBrier:z.number().min(0).max(1),
+  const schema=z.object({observations:forecastRows,evaluatedAt:timestamp,baselineBrier:z.number().min(0).max(1),baselineLossStdDev:z.number().positive().max(1),
     cusumAllowance:z.number().min(0).max(1),cusumThreshold:z.number().positive().max(100),
     ewmaLambda:z.number().positive().max(1),ewmaThreshold:z.number().positive().max(100)});
   const p=schema.safeParse(req.body);
