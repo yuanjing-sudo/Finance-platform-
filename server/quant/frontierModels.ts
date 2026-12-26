@@ -237,40 +237,46 @@ export function fitGarch11(rows: FrontierObservation[], config: GarchConfig = {}
 export interface EVTConfig { confidence?: number; thresholdQuantile?: number; }
 export function fitPeaksOverThresholdEVT(rows: FrontierObservation[], config: EVTConfig = {}) {
   validateObservations(rows);
-  const confidence = config.confidence ?? .99, thresholdQuantile = config.thresholdQuantile ?? .90;
-  if (!Number.isFinite(confidence) || confidence <= .90 || confidence >= .9999 || !Number.isFinite(thresholdQuantile) || thresholdQuantile < .80 || thresholdQuantile > .97) {
-    throw new Error('EVT requires confidence in (0.90, 0.9999) and threshold quantile in [0.80, 0.97].');
-  }
-  const losses = rows.map(r => -r.return), threshold = quantile(losses, thresholdQuantile);
-  const excesses = losses.filter(v => v > threshold).map(v => v - threshold);
-  if (excesses.length < 30) throw new Error('At least 30 threshold exceedances are required; lower the threshold quantile or provide more history.');
-  const m = mean(excesses), v = variance(excesses);
-  if (v <= EPS || m <= EPS) throw new Error('Tail exceedances have insufficient variation for a stable GPD estimate.');
-  // Method-of-moments GPD estimate; constrain the shape for finite variance and report this explicitly.
-  const shapeRaw = .5 * (1 - (m * m) / v);
-  const shape = clamp(shapeRaw, -.45, .45);
-  const scale = Math.max(m * (1 - shape), EPS);
-  const tailProbability = 1 - confidence, exceedanceRate = excesses.length / losses.length;
-  const ratio = tailProbability / exceedanceRate;
-  if (ratio >= 1) throw new Error('Requested confidence lies below the fitted threshold exceedance probability.');
-  const quantileExcess = Math.abs(shape) < 1e-6 ? -scale * Math.log(ratio) : scale / shape * (Math.pow(ratio, -shape) - 1);
-  const varLoss = threshold + quantileExcess;
-  const expectedShortfall = shape < 1
-    ? (varLoss + (scale + shape * quantileExcess) / (1 - shape))
-    : null;
+  const confidence=config.confidence??.99,thresholdQuantile=config.thresholdQuantile??.90;
+  if(!Number.isFinite(confidence)||confidence<=.90||confidence>=.9999||!Number.isFinite(thresholdQuantile)||thresholdQuantile<.80||thresholdQuantile>.97)
+    throw new Error("EVT requires confidence in (0.90, 0.9999) and threshold quantile in [0.80, 0.97].");
+  const losses=rows.map(r=>-r.return),threshold=quantile(losses,thresholdQuantile),excesses=losses.filter(v=>v>threshold).map(v=>v-threshold);
+  if(excesses.length<30)throw new Error("At least 30 threshold exceedances are required; lower the threshold quantile or provide more history.");
+  const estimate=(u:number,q:number)=>{
+    const xs=losses.filter(v=>v>u).map(v=>v-u);if(xs.length<30)return null;
+    const m=mean(xs),v=variance(xs);if(v<=EPS||m<=EPS)return null;
+    const raw=.5*(1-(m*m)/v),shape=clamp(raw,-.45,.45),scale=Math.max(m*(1-shape),EPS);
+    const ratio=(1-confidence)/(xs.length/losses.length);if(ratio>=1||ratio<=0)return null;
+    const excess=Math.abs(shape)<1e-6?-scale*Math.log(ratio):scale/shape*(Math.pow(ratio,-shape)-1);
+    return {threshold:u,thresholdQuantile:q,exceedances:xs.length,shape,unconstrainedShape:raw,scale,valueAtRiskLoss:u+excess};
+  };
+  const m=mean(excesses),v=variance(excesses);if(v<=EPS||m<=EPS)throw new Error("Tail exceedances have insufficient variation for a stable GPD estimate.");
+  const shapeRaw=.5*(1-(m*m)/v),shape=clamp(shapeRaw,-.45,.45),scale=Math.max(m*(1-shape),EPS);
+  const tailProbability=1-confidence,exceedanceRate=excesses.length/losses.length,ratio=tailProbability/exceedanceRate;
+  if(ratio>=1||ratio<=0)throw new Error("Requested confidence lies below the fitted threshold exceedance probability.");
+  const quantileExcess=Math.abs(shape)<1e-6?-scale*Math.log(ratio):scale/shape*(Math.pow(ratio,-shape)-1);
+  const varLoss=threshold+quantileExcess,expectedShortfall=shape<1?varLoss+(scale+shape*quantileExcess)/(1-shape):null;
+  const sensitivityQuantiles=[Math.max(.80,thresholdQuantile-.05),thresholdQuantile,Math.min(.97,thresholdQuantile+.03)];
+  const thresholdSensitivity=sensitivityQuantiles.filter((q,i,a)=>a.indexOf(q)===i).map(q=>estimate(quantile(losses,q),q)).filter((x):x is NonNullable<typeof x>=>x!==null);
+  const sensitivityVaRs=thresholdSensitivity.map(x=>x.valueAtRiskLoss);
+  const sensitivitySpread=sensitivityVaRs.length>1?Math.max(...sensitivityVaRs)-Math.min(...sensitivityVaRs):null;
+  const empiricalVaR=quantile(losses,confidence);
   return {
-    model: 'Peaks-over-threshold GPD (method of moments)', confidence, thresholdQuantile,
-    lossThreshold: threshold, exceedances: excesses.length, exceedanceRate,
-    shape, scale, valueAtRiskLoss: varLoss, expectedShortfallLoss: expectedShortfall,
-    empiricalValueAtRiskLoss: quantile(losses, confidence),
-    observations: rows.length,
-    diagnostics: {
-      shapeUnconstrained: shapeRaw, shapeWasClamped: shape !== shapeRaw,
-      estimator: 'Method of moments, not maximum likelihood; estimates are sensitive to threshold selection.',
-      thresholdSensitivity: 'Refit at multiple thresholds and require parameter/quantile stability before relying on extrapolation.',
-      tailSupport: shape < 0 ? 'Finite upper endpoint implied by fitted GPD.' : shape > 0 ? 'Heavy-tail extrapolation.' : 'Exponential-tail limit.',
-      warning: 'Expected shortfall is only reported for shape < 1; tail estimates are unstable when exceedance count is small.',
+    model:"Peaks-over-threshold GPD (method of moments)",confidence,thresholdQuantile,lossThreshold:threshold,
+    exceedances:excesses.length,exceedanceRate,shape,scale,valueAtRiskLoss:varLoss,expectedShortfallLoss:expectedShortfall,
+    empiricalValueAtRiskLoss:empiricalVaR,evtMinusEmpiricalVaRPct:(varLoss-empiricalVaR)*100,observations:rows.length,
+    diagnostics:{
+      shapeUnconstrained:shapeRaw,shapeWasClamped:shape!==shapeRaw,
+      estimator:"Method of moments, not maximum likelihood; estimates are sensitive to threshold selection.",
+      thresholdSensitivity,thresholdVaRSpreadPct:sensitivitySpread===null?null:sensitivitySpread*100,
+      thresholdSensitivityWarning:sensitivitySpread!==null&&Math.abs(varLoss)>EPS&&sensitivitySpread/Math.abs(varLoss)>.25,
+      estimatorStability:"Compare exceedance counts, shape and extrapolated quantiles across thresholds; no single threshold is authoritative.",
+      tailSupport:shape<0?"Finite upper endpoint implied by fitted GPD.":shape>0?"Heavy-tail extrapolation.":"Exponential-tail limit.",
+      warning:"Tail estimates are unstable when exceedance count is small; the method-of-moments shape is clamped to keep fitted variance finite."
     },
+    warnings:["Use multiple thresholds and rolling windows; a stable-looking in-sample fit does not establish future tail stability.",
+      "The method-of-moments estimator is less statistically efficient than carefully constrained likelihood alternatives and can be biased in small samples.",
+      "Expected shortfall and VaR extrapolations are diagnostics, not guaranteed loss bounds."]
   };
 }
 
