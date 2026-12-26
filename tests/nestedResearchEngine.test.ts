@@ -91,6 +91,14 @@ const capacityResult=runEndToEndNestedResearch(capacityLimited);
 assert.ok(capacityResult.outOfSample.partialFillCount>0);
 assert.ok((capacityResult.outOfSample.fillRatioPct??100)<100);
 
+// Missing held-position bars are never silently forward-filled.
+const missingHeldBar=structuredClone(input);
+for(const asset of missingHeldBar.assets)asset.bars=asset.bars.filter((_,i)=>i!==200);
+assert.throws(()=>runEndToEndNestedResearch(missingHeldBar),/Missing point-in-time executable open/);
+const invalidRawClose=structuredClone(input);
+invalidRawClose.assets[0].bars[0].rawClose=0;
+assert.throws(()=>runEndToEndNestedResearch(invalidRawClose),/OHLC, currency, lineage/);
+
 // Reject future-available opening prices, duplicate vendor records and invalid portfolio inputs.
 const lateOpen=structuredClone(input);
 lateOpen.assets[0].bars[200].openAvailableAt="2030-01-01T00:00:00.000Z";
