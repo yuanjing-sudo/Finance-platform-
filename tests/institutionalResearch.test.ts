@@ -48,7 +48,7 @@ assert.ok(Math.abs(bl.illustrativeLongOnlyWeights.reduce((s,x)=>s+(x.weight??0),
 const predictions=[...Array.from({length:100},(_,i)=>({probability:.25,outcome:(i<25?1:0) as 0|1})),...Array.from({length:100},(_,i)=>({probability:.75,outcome:(i<75?1:0) as 0|1}))];
 const calibration=evaluateProbabilityCalibration(predictions,10);
 assert.ok(calibration.auc>.7);
-assert.ok(calibration.brierScore<.1);
+assert.ok(calibration.brierScore<.2);
 assert.ok(calibration.expectedCalibrationError<1e-10);
 assert.equal(calibration.reliability.length,10);
 
