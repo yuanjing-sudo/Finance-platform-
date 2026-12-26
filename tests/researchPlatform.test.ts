@@ -48,7 +48,7 @@ assert.equal(regimes.classification.length,90);
 assert.ok(Object.keys(regimes.regimeCounts).length>=2);
 
 const model=evaluateProbabilisticModel(Array.from({length:100},(_,i)=>({probability:i/100,label:(i>=50?1:0) as 0|1})),10);
-assert.ok(model.auc>.99);
+assert.ok(model.auc!==null&&model.auc>.99);
 assert.ok(model.brier<.1);
 assert.equal(model.calibration.length,10);
 
