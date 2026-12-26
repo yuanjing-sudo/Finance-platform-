@@ -337,9 +337,10 @@ export async function applyLiveModelResearch(
       distinctTrainingDates: dates.size, positiveClassPct: classCounts[1] / training.length * 100,
       validatedModels: 0, warning: fittingReason,
     };
-    const existingRun = inFlightAssessments.get(key);
+    const flightKey = stableHash({ tenantId, dataKey });
+    const existingRun = inFlightAssessments.get(flightKey);
     const run = existingRun ?? calculateAssessment(dataKey, tenantId, setups, training, prediction, evaluatedAt, latestValidationRun);
-    if (!existingRun) inFlightAssessments.set(key, run);
+    if (!existingRun) inFlightAssessments.set(flightKey, run);
     void run.then(assessment => {
       cacheAssessment(assessment);
       failedAssessments.delete(key);
@@ -350,7 +351,7 @@ export async function applyLiveModelResearch(
       failedAssessments.set(key, { failedAt: Date.now(), reason });
       Object.assign(fittingSummary, { status: 'RUNTIME_UNAVAILABLE', warning: reason, validatedModels: 0 });
       for (const setup of setups) setup.modelSignal = emptySignal('RUNTIME_UNAVAILABLE', reason);
-    }).finally(() => inFlightAssessments.delete(key));
+    }).finally(() => inFlightAssessments.delete(flightKey));
     for (const setup of setups) setup.modelSignal = emptySignal('MODEL_FITTING', fittingReason);
     return fittingSummary;
   } catch (error) {
