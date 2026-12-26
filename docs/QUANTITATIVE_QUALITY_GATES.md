@@ -88,7 +88,30 @@ The current EVT implementation is a screening estimate, not filtered EVT, a stab
 - Canary deployment, monitoring SLOs, rollback artifact and documented kill switch before promotion.
 
 ### Still required
-Scheduled evaluation of recorded monitoring snapshots and durable alert creation are now connected through a CRON_SECRET-protected job and immutable per-observation ledger. The upstream producer must still compute matured-label AUC/Brier/calibration and feature PSI from valid predictions/features; the scheduler does not invent these measurements. The current challenger comparison uses a paired-return mean diagnostic and simple drawdown/PSI gates; it is not HAC-adjusted hypothesis testing or a complete model-risk approval. Reviewer UI, canary deployment and tested rollback orchestration remain operational gates.
+Scheduled evaluation of recorded monitoring snapshots and durable alert creation are now connected through a CRON_SECRET-protected job and immutable per-observation ledger. The upstream producer must still compute matured-label AUC/Brier/calibration and feature PSI from valid predictions/features; the scheduler does not invent these measurements. The challenger comparison now reports both a paired moving-block bootstrap interval and a fold-aware Newey–West HAC interval with a Bartlett kernel. HAC autocovariances are computed within each declared outer OOS fold and never bridge fold boundaries; the automatic bandwidth is capped by the shortest fold. Per-fold mean differences, positive-observation shares, compounded difference diagnostics and positive-mean-fold share expose heterogeneity that a pooled mean can hide. The HAC interval uses asymptotic normal critical values and remains unreliable with few folds, structural breaks or heavy tails; it is not a finite-sample significance certificate or a complete model-risk approval. The non-inferiority margin and drawdown/PSI gates remain governance heuristics. Reviewer UI, canary deployment and tested rollback orchestration remain operational gates.
+
+### Forecast calibration, regime transfer and sequential deterioration diagnostics
+
+- `POST /api/research/quality/forecast-calibration` evaluates matured binary forecasts using Brier score, log loss, tie-corrected rank AUC, equal-frequency reliability bins, ECE/MCE and a diagnostic logistic calibration intercept/slope.
+- `POST /api/research/quality/regime-transfer` reports the same metrics by caller-supplied regime, compares each regime's Brier/AUC with pooled metrics and identifies the weakest regime by Brier score.
+- `POST /api/research/quality/sequential-forecast-drift` runs one-sided standardized Brier-loss CUSUM, EWMA and Page-Hinkley-style monitoring against an explicit frozen baseline loss mean and standard deviation, with sparse traces and first-signal indices.
+- All three endpoints require prediction availability before the forecast timestamp, strictly chronological forecast timestamps, matured labels and an explicit evaluation cutoff. They reject invalid probabilities, outcomes, timestamps and insufficient samples.
+- The sequential monitors require caller-supplied baseline loss mean, baseline loss standard deviation and thresholds; the standardization scale is not estimated from the evaluation window. No universal thresholds or automatic suspension decisions are embedded.
+
+#### Interpretation and limits
+
+AUC measures ranking, not probability quality. Brier/log loss are proper scoring rules; reliability bins and ECE/MCE are sample- and bin-dependent. Logistic calibration is estimated on the evaluation sample for diagnosis only and is not evidence of out-of-sample recalibration. Regime labels are supplied by the caller and must be constructed from information available at the time; ex-post labels create look-ahead bias. Regime comparisons share pooled observations and are not independent hypothesis tests.
+
+CUSUM, EWMA and Page-Hinkley-style signals are sequential screening alerts, not p-values or proof of structural change. Their false-alarm rates depend on serial dependence, seasonality, class prevalence, label overlap and the baseline population. Thresholds must be calibrated by simulation on the intended data-generating process. No model is automatically retrained, promoted, disabled or rolled back.
+
+### Immutable experiment reproducibility archive
+
+- Successful end-to-end nested-research runs are archived in `quantitative_research_experiments` with the full validated input, complete result, engine version, canonical input SHA-256, candidate-family SHA-256, source dataset IDs, compute-budget evidence, tenant and submitting user.
+- `GET /api/research/quality/experiments` lists the authenticated tenant's recent experiment records; `GET /api/research/quality/experiments/:id` retrieves the full input/result evidence under the same tenant boundary.
+- Migration 0008 creates tenant/time and fingerprint indexes and an append-only trigger using the quantitative audit mutation guard. Repeated identical experiments are retained as separate execution records rather than silently deduplicated.
+- The nested-research endpoint returns success only after the experiment archive insert succeeds; a persistence failure returns an explicit 503 rather than presenting an unarchived run as a completed reproducible experiment.
+
+The archive preserves the submitted input, not the external vendor's historical database itself. Source dataset IDs and input fingerprints provide lineage and integrity evidence but do not independently authenticate vendor data, prevent a vendor from changing a dataset behind an identifier, or guarantee future reproducibility unless the source snapshots remain accessible. Database retention, backup and access-control policies remain operational responsibilities.
 
 ## 6. Production engineering and CI
 
@@ -186,3 +209,10 @@ The nested engine now emits a separate robustness report built from untouched ou
 The engine also exposes aligned outer-OOS daily strategy/benchmark returns, observation close times, candidate-family fingerprint and source dataset IDs. These enable a separate cross-market comparison without pooling unrelated trading calendars or currencies. The exported `analyzeIndependentMarketExperiments` requires at least two independently completed market experiments, the identical candidate-family fingerprint, distinct input fingerprints, unique market IDs and non-overlapping source dataset IDs. It reports each market separately and summarizes sign consistency, median excess return and worst-market excess return. It does not claim to independently authenticate market or vendor independence.
 
 Cross-market comparison is deliberately separate from a single-market run: the engine reports `not_evaluated` until independent panels are supplied. Percentage returns are compared in local currency; FX conversion and cross-market portfolio construction are not implied.
+
+
+## Fold-aware challenger inference
+
+The challenger review now complements its deterministic moving-block bootstrap with a Newey–West heteroskedasticity-and-autocorrelation-consistent (HAC) estimate of the paired daily return-difference mean. The Bartlett kernel uses an automatic bandwidth of floor(4 × (n / 100)^(2/9)), capped at the shortest fold's maximum feasible lag. Autocovariances are accumulated within each declared OOS fold only; the final observation of one fold is never treated as adjacent to the first observation of the next fold. A finite-sample degrees-of-freedom correction is applied to the long-run variance estimate.
+
+The response exposes HAC standard error, z-statistic, asymptotic 95% interval, bandwidth and variance estimate, alongside fold-level mean difference, positive-observation share and compounded difference. These diagnostics are intentionally not an automatic promotion gate. HAC asymptotics can be poor with few independent folds, heavy tails, structural breaks, long memory or an unsuitable bandwidth. The existing moving-block bootstrap is also conditional on the supplied paired returns and does not remove upstream model-selection bias. Independent review and full governance gates remain mandatory.
