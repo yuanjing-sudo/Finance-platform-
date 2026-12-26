@@ -367,6 +367,12 @@ quantResearchRouter.post('/stock-selection/composite-backtest', (req,res) => {
 
 
 // Multi-scope historical backtest: single security, user-defined portfolio, or current-universe sector basket.
+const SECTOR_BENCHMARKS:Record<string,string> = {
+  'Information Technology':'XLK','Communication Services':'XLC','Consumer Discretionary':'XLY',
+  'Consumer Staples':'XLP','Industrials':'XLI','Energy':'XLE','Utilities':'XLU',
+  'Materials':'XLB','Financials':'XLF','Health Care':'XLV',
+};
+
 quantResearchRouter.post('/backtest/universe', async (req,res) => {
   const schema=z.object({
     scope:z.enum(['SECURITY','PORTFOLIO','SECTOR']),
@@ -412,8 +418,10 @@ quantResearchRouter.post('/backtest/universe', async (req,res) => {
   if(!histories.length)return res.status(503).json({error:'No sufficiently long adjusted price histories could be retrieved from the public market-data source.'});
   const benchmark=await fetchYahooChart('SPY','5y').catch(()=>null);
   if(!benchmark||benchmark.bars.length<65)return res.status(503).json({error:'Benchmark history (SPY) is unavailable; benchmark-relative backtest cancelled.'});
+  const sectorBenchmarkSymbol=p.scope==='SECTOR'?SECTOR_BENCHMARKS[p.sector??'']:undefined;
+  const sectorBenchmark=sectorBenchmarkSymbol?await fetchYahooChart(sectorBenchmarkSymbol,'5y').catch(()=>null):null;
   try{
-    const result=runUniverseBacktest({...p,assets:histories,benchmarkBars:benchmark.bars});
-    return res.json({result,data:{source:'Yahoo Finance Chart API',range:'5y',requestedSecurities:unique.length,loadedSecurities:histories.length,missingSymbols:unique.map(x=>x.ticker).filter(t=>!histories.some(h=>h.symbol===t)),benchmark:'SPY',adjustment:'split-and-distribution-adjusted OHLC series',fetchedAt:new Date().toISOString()}});
+    const result=runUniverseBacktest({...p,assets:histories,benchmarkBars:benchmark.bars,...(sectorBenchmark&&sectorBenchmark.bars.length>=65?{sectorBenchmarkBars:sectorBenchmark.bars}:{})});
+    return res.json({result,data:{source:'Yahoo Finance Chart API',range:'5y',requestedSecurities:unique.length,loadedSecurities:histories.length,missingSymbols:unique.map(x=>x.ticker).filter(t=>!histories.some(h=>h.symbol===t)),benchmark:'SPY',sectorBenchmark:sectorBenchmarkSymbol??null,sectorBenchmarkAvailable:Boolean(sectorBenchmark&&sectorBenchmark.bars.length>=65),adjustment:'split-and-distribution-adjusted OHLC series',fetchedAt:new Date().toISOString()}});
   }catch(error){return res.status(400).json({error:error instanceof Error?error.message:'Backtest failed.'});}
 });
