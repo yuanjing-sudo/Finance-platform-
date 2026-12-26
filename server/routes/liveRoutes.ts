@@ -59,6 +59,7 @@ liveRouter.get('/research/live-setups', optionalAuth, async (req:AuthRequest,res
     // Clone before attaching them so one tenant's validation cannot leak to another.
     const response=structuredClone(scan);
     response.modelResearch=await applyLiveModelResearch(response.setups,response.marketRegime,req.auth?.tenantId);
+    if(response.modelResearch.warning)response.warnings.push(response.modelResearch.warning);
     const priority=(s:typeof response.setups[number])=>s.status==='HIGH_PRIORITY_RESEARCH'?0:s.status==='WATCH_FOR_CONFIRMATION'?1:2;
     response.setups.sort((a,b)=>priority(a)-priority(b)||
       (b.modelSignal?.researchRankScore??b.score)-(a.modelSignal?.researchRankScore??a.score)||
