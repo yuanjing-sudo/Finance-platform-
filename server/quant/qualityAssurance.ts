@@ -32,7 +32,7 @@ export function auditMarketData(rows: QAObservation[], decisionAsOf: string, exp
   const cutoff = timestamp(decisionAsOf);
   if (!Number.isFinite(cutoff) || !Array.isArray(rows) || rows.length === 0 || rows.length > 500000)
     throw new Error("A valid decision timestamp and 1–500,000 observations are required.");
-  const errors: string[] = [], warnings: string[] = [], seen = new Map<string, number>(), sourceRecords = new Set<string>(), duplicateFirstIndexes = new Set<number>();
+  const errors: string[] = [], warnings: string[] = [], seen = new Map<string, number>(), sourceRecords = new Map<string, number>(), duplicateFirstIndexes = new Set<number>();
   const lastBySecurity = new Map<string, number>();
   const observedBySecurity = new Map<string, number>();
   let pointInTimeViolations = 0, malformedBars = 0, duplicateBars = 0;
@@ -42,8 +42,9 @@ export function auditMarketData(rows: QAObservation[], decisionAsOf: string, exp
     if (!r.securityId?.trim() || !r.ticker?.trim() || !r.source?.trim() || !r.sourceDatasetId?.trim() || !r.sourceRecordId?.trim() || !/^[A-Z]{3}$/.test(r.currency) || !r.adjustmentBasis)
       errors.push(`${label}: missing permanent ID, ticker, source or ISO currency.`);
     const sourceKey = `${r.sourceDatasetId}|${r.sourceRecordId}`;
-    if (sourceRecords.has(sourceKey)) errors.push(`${label}: duplicate vendor source-record identity.`);
-    sourceRecords.add(sourceKey);
+    const sourceFirstIndex = sourceRecords.get(sourceKey);
+    if (sourceFirstIndex !== undefined) { duplicateFirstIndexes.add(sourceFirstIndex); errors.push(`${label}: duplicate vendor source-record identity.`); }
+    else sourceRecords.set(sourceKey, i);
     const key = `${r.securityId}|${Number.isFinite(t) ? new Date(t).toISOString() : r.time}`;
     const firstSeenIndex = seen.get(key);
     if (firstSeenIndex !== undefined) { duplicateBars++; duplicateFirstIndexes.add(firstSeenIndex); errors.push(`${label}: duplicate security/session key.`); }
