@@ -35,7 +35,7 @@ export function runTreeEnsembleModels(input: TreeEnsembleRequest): Promise<unkno
     }
     activeWorkers += 1;
     const executable = process.env.ML_PYTHON_EXECUTABLE || 'python3';
-    let child;
+    let child: ReturnType<typeof spawn>;
     try {
       child = spawn(executable, [workerPath], {
         stdio: ['pipe', 'pipe', 'pipe'],
