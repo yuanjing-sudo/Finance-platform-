@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
   BarChart3,
+  FlaskConical,
   Bell,
   Briefcase,
   Calendar,
@@ -52,6 +53,7 @@ import CryptoMarketsView from './components/CryptoMarketsView';
 import AuditView from './components/AuditView';
 import PitDataView from './components/PitDataView';
 import GlobalSearchModal from './components/GlobalSearchModal';
+import QuantResearchPlatformView from './components/QuantResearchPlatformView';
 import { authFetch, logOut, signInWithGoogle, subscribeAuth } from './lib/firebase';
 
 interface AuthProfile {
@@ -77,10 +79,12 @@ type ViewKey =
   | 'audit'
   | 'quality'
   | 'apidocs'
-  | 'security';
+  | 'security'
+  | 'quant';
 
 const NAV_ITEMS: Array<{ id: ViewKey; label: string; icon: typeof LayoutDashboard }> = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { id: 'quant', label: 'Quant Research Lab', icon: FlaskConical },
   { id: 'discover', label: 'Discover', icon: Compass },
   { id: 'setups', label: 'Setups & Early Move', icon: Target },
   { id: 'crypto', label: 'Crypto Markets', icon: Coins },
@@ -438,6 +442,7 @@ export default function App() {
             <div className="border border-rose-500/30 bg-rose-500/10 p-4 text-xs text-rose-300">{error}</div>
           ) : (
             <>
+              {view === 'quant' && <QuantResearchPlatformView />}
               {view === 'dashboard' && overview && (
                 <DashboardView data={overview} onSelectTicker={openSecurity} onNavigate={navigateTo} />
               )}

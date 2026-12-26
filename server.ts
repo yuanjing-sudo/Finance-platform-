@@ -17,6 +17,7 @@ import {
   syncLiveEquitiesAndIndices,
 } from './server/data/liveMarketService.ts';
 import { runEventDrivenBacktest } from './server/engines/backtestEngine.ts';
+import { modelDiagnostics, runResearchOrchestrator } from './server/engines/researchPlatformEngine.ts';
 import {
   generateDailyMarketBrief,
   runCopilotQuery,
@@ -199,6 +200,37 @@ function toSummary(s: ReturnType<typeof getSecurityUniverse>[number]) {
     lastUpdated: s.lastUpdated,
   };
 }
+
+
+// ---------- Unified Quantitative Research Platform ----------
+const researchPlatformRateLimit = createDistributedRateLimit({
+  namespace: 'quant-research-platform', limit: 12, windowSeconds: 60,
+  message: 'Research analysis rate limit reached. Retry shortly.',
+});
+const researchDatasetSchema = z.object({
+  datasetId: z.string().min(3).max(120), source: z.string().min(1).max(200),
+  asOf: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), universeAsOf: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  includeDelisted: z.boolean(), benchmark: z.string().max(24).optional(),
+  assets: z.array(z.object({
+    symbol: z.string().min(1).max(24), assetClass: z.enum(['equity','etf','fx','rates','commodity','crypto','option']),
+    currency: z.string().length(3), corporateActionAdjusted: z.boolean(),
+    points: z.array(z.object({date:z.string().regex(/^\d{4}-\d{2}-\d{2}$/),close:z.number().positive().finite(),volume:z.number().nonnegative().finite().optional(),availableAt:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional()}).strict()).min(40).max(10000),
+  }).strict()).min(2).max(250),
+}).strict();
+app.post('/api/research-platform/orchestrate', optionalAuth, researchPlatformRateLimit, (req, res) => {
+  const parsed=researchDatasetSchema.safeParse(req.body);
+  if(!parsed.success)return res.status(400).json({error:'Invalid research dataset contract.',details:parsed.error.flatten()});
+  try{res.json(runResearchOrchestrator(parsed.data));}
+  catch(err){res.status(422).json({error:err instanceof Error?err.message:'Research analysis rejected.'});}
+});
+app.post('/api/research-platform/model-diagnostics', optionalAuth, researchPlatformRateLimit, (req, res) => {
+  const schema=z.object({predictions:z.array(z.number().min(0).max(1).finite()).min(30).max(100000),actuals:z.array(z.union([z.literal(0),z.literal(1)])).min(30).max(100000),referenceFeatures:z.array(z.array(z.number().finite()).min(30).max(100000)).max(500).optional(),currentFeatures:z.array(z.array(z.number().finite()).min(30).max(100000)).max(500).optional()}).strict();
+  const parsed=schema.safeParse(req.body);
+  if(!parsed.success)return res.status(400).json({error:'Invalid model diagnostic payload.',details:parsed.error.flatten()});
+  if(parsed.data.predictions.length!==parsed.data.actuals.length)return res.status(400).json({error:'Prediction and label lengths must match.'});
+  try{res.json(modelDiagnostics(parsed.data));}
+  catch(err){res.status(422).json({error:err instanceof Error?err.message:'Model diagnostics rejected.'});}
+});
 
 // ---------- Securities & Discover ----------
 app.get('/api/setups', (_req, res) => {
