@@ -760,7 +760,7 @@ quantResearchRouter.post('/model-registry/challenger-review', requireRole(['admi
     periodsPerYear:z.number().int().min(1).max(366),
     championMaxDrawdownPct:z.number().min(0).max(100),challengerMaxDrawdownPct:z.number().min(0).max(100),
     featureDriftPsi:z.number().min(0).max(100),dataCompleteness:z.number().min(0).max(1),
-    independentOosFolds:z.number().int().min(0).max(100)
+    foldWindows:z.array(z.object({start:timestamp,end:timestamp})).max(100)
   });
   const p=schema.safeParse(req.body);
   if(!p.success)return res.status(400).json({error:'Invalid challenger-review request.',details:p.error.flatten()});
@@ -779,7 +779,7 @@ quantResearchRouter.post('/model-registry/governance-review', requireRole(['admi
     periodsPerYear:z.number().int().min(1).max(366),
     championMaxDrawdownPct:z.number().min(0).max(100),challengerMaxDrawdownPct:z.number().min(0).max(100),
     featureDriftPsi:z.number().min(0).max(100),dataCompleteness:z.number().min(0).max(1),
-    independentOosFolds:z.number().int().min(0).max(100)
+    foldWindows:z.array(z.object({start:timestamp,end:timestamp})).max(100)
   });
   const p=schema.safeParse(req.body);
   if(!p.success)return res.status(400).json({error:'Invalid governance review.',details:p.error.flatten()});
@@ -794,7 +794,7 @@ quantResearchRouter.post('/model-registry/governance-review', requireRole(['admi
       return res.status(422).json({error:'Challenger did not pass the review gates; approval for canary is blocked.',evaluation});
     const saved=await pool.query(
       'INSERT INTO model_governance_reviews (tenant_id,model_id,model_version,review_status,created_by,reviewed_by,rationale,evidence_json,reviewed_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,NOW()) RETURNING id,review_status,created_at,reviewed_at',
-      [req.auth!.tenantId,p.data.modelId,p.data.version,p.data.status,submitter,req.auth!.userId,p.data.rationale,JSON.stringify({evaluation,periodsPerYear:p.data.periodsPerYear})]
+      [req.auth!.tenantId,p.data.modelId,p.data.version,p.data.status,submitter,req.auth!.userId,p.data.rationale,JSON.stringify({evaluation,periodsPerYear:p.data.periodsPerYear,foldWindows:p.data.foldWindows})]
     );
     return res.status(201).json({review:saved.rows[0],evaluation,promotion:'CANARY_REVIEW_ONLY_NO_AUTOMATIC_DEPLOYMENT'});
   }catch(e){return res.status(503).json({error:'Governance review could not be persisted.'});}
