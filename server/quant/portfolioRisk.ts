@@ -70,7 +70,7 @@ export function calculatePortfolioRisk(assets: RiskAssetInput[], config: Portfol
   const annualVol = Math.sqrt(dailyVariance * config.periodsPerYear);
   const portfolioReturns = Array.from({ length: n }, (_, t) => assets.reduce((s, a) => s + a.weight * a.returns[t], 0));
   const losses = portfolioReturns.map(r => -r).sort((a, b) => b - a);
-  const tailCount = Math.max(1, Math.ceil(n * (1 - confidence)));
+  // Subtract a tiny tolerance so 40 × (1 − 0.95) does not round up from 2.000000000000001 to 3.\n  const tailCount = Math.max(1, Math.ceil(n * (1 - confidence) - 1e-12));
   const historicalVaR = -quantile(portfolioReturns, 1 - confidence);
   const historicalCVaR = avg(losses.slice(0, tailCount));
 
