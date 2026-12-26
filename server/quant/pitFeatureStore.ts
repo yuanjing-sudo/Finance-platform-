@@ -110,15 +110,26 @@ export async function loadPITModelTrainingRows(input: {
 }) {
   if (!isOffsetTime(input.evaluationCutoff) || Date.parse(input.evaluationCutoff) > Date.now()) throw new Error('evaluationCutoff must be a valid timestamp no later than now.');
   const result = await pool.query(
-    'SELECT f.permanent_id AS "permanentId", f.ticker AS symbol, f.observed_at AS "asOf", ' +
-    'f.feature_available_at AS "featureAvailableAt", l.label_available_at AS "labelAvailableAt", ' +
-    "l.target::int AS target, (f.feature_payload - 'referenceClose' - 'referenceBenchmarkClose' - 'referenceBarTime' - 'referenceAdjustmentDate') AS features " +
-    'FROM pit_model_feature_snapshots f JOIN pit_model_labels l ON l.snapshot_id=f.id ' +
-    'WHERE f.feature_schema_version=$1 AND l.target_definition_version=$2 ' +
-    'AND f.observed_at<$3::timestamptz AND f.feature_available_at<=f.observed_at ' +
-    'AND f.ingested_at<=f.observed_at AND l.label_available_at>f.observed_at ' +
-    'AND l.label_available_at<=$3::timestamptz AND l.ingested_at<=$3::timestamptz ' +
-    'ORDER BY f.observed_at DESC,f.permanent_id ASC LIMIT $4',
+    'WITH eligible AS (' +
+    ' SELECT f.permanent_id, f.ticker, f.observed_at, f.feature_available_at, l.label_available_at, ' +
+    ' l.target::int AS target, f.feature_payload, ' +
+    " (f.observed_at AT TIME ZONE 'UTC')::date AS session_date, " +
+    " ROW_NUMBER() OVER (PARTITION BY (f.observed_at AT TIME ZONE 'UTC')::date, COALESCE(f.feature_payload->>'sector','Unknown') " +
+    ' ORDER BY md5(f.permanent_id || f.feature_schema_version)) AS sector_rank ' +
+    ' FROM pit_model_feature_snapshots f JOIN pit_model_labels l ON l.snapshot_id=f.id ' +
+    ' WHERE f.feature_schema_version=$1 AND l.target_definition_version=$2 ' +
+    ' AND f.observed_at<$3::timestamptz AND f.feature_available_at<=f.observed_at ' +
+    ' AND f.ingested_at<=f.observed_at AND l.label_available_at>f.observed_at ' +
+    ' AND l.label_available_at<=$3::timestamptz AND l.ingested_at<=$3::timestamptz' +
+    '), recent_sessions AS (' +
+    ' SELECT session_date FROM (SELECT DISTINCT session_date FROM eligible) sessions ' +
+    ' ORDER BY session_date DESC LIMIT 180' +
+    ') ' +
+    'SELECT e.permanent_id AS "permanentId", e.ticker AS symbol, e.observed_at AS "asOf", ' +
+    'e.feature_available_at AS "featureAvailableAt", e.label_available_at AS "labelAvailableAt", ' +
+    "e.target, (e.feature_payload - 'referenceClose' - 'referenceBenchmarkClose' - 'referenceBarTime' - 'referenceAdjustmentDate') AS features " +
+    'FROM eligible e JOIN recent_sessions s ON s.session_date=e.session_date ' +
+    'WHERE e.sector_rank<=5 ORDER BY e.observed_at ASC,e.permanent_id ASC LIMIT $4',
     [input.featureSchemaVersion, input.targetDefinitionVersion, input.evaluationCutoff, Math.min(10000, Math.max(100, input.limit ?? 10000))],
   );
   return result.rows.map((row: any) => ({
