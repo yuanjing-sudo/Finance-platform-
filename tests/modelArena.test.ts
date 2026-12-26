@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { ARENA_MODELS, calculateArenaWeights, combineArenaForecasts, type ArenaRealization } from '../server/quant/modelArena.ts';
 
+const close=(a:number,b:number,t=1e-8)=>assert.ok(Math.abs(a-b)<=t*Math.max(1,Math.abs(b)),`expected ${b}, got ${a}`);
 const now=Date.now();
 const asOf=new Date(now).toISOString();
 const history:ArenaRealization[]=[];
@@ -26,6 +27,13 @@ assert.equal(allocation.status,'WEIGHTED');
 const good=allocation.weights.find(x=>x.modelId==='xgboost')!;
 const bad=allocation.weights.find(x=>x.modelId==='random_forest')!;
 assert.equal(good.status,'WEIGHTED');
+close(good.brierScore!,0.01);
+close(good.baselineBrierScore!,0.25);
+close(good.brierSkill!,0.96);
+close(good.returnMaePct!,0);
+close(good.returnMaeSkill!,1);
+close(good.compositeSkill!,0.974);
+assert.ok(good.skillLower90!>0);
 assert.ok(good.weight>0&&good.weight<=.2+1e-10);
 assert.equal(bad.status,'UNDERPERFORMING_BASELINE');
 assert.equal(bad.weight,0);
@@ -59,4 +67,8 @@ assert.throws(()=>combineArenaForecasts([
  {modelId:'xgboost',instrument:'AAA',horizonDays:1,forecastAt,expectedExcessReturnPct:4,probabilityPositive:.7},
 ],allocation),/Duplicate/);
 assert.throws(()=>calculateArenaWeights(history.map(x=>({...x,horizonDays:2})).concat(history.slice(0,1)),asOf),/Duplicate|horizons/);
+assert.throws(()=>combineArenaForecasts([
+ {modelId:'xgboost',instrument:'AAA',horizonDays:1,forecastAt,expectedExcessReturnPct:3,probabilityPositive:.8},
+ {modelId:'catboost',instrument:'AAA',horizonDays:1,forecastAt:new Date(now-2000).toISOString(),expectedExcessReturnPct:2,probabilityPositive:.7},
+],allocation),/share the same forecastAt/);
 console.log('Alpha Arena tests passed.');
