@@ -77,6 +77,20 @@ BEGIN
     RAISE EXCEPTION 'Expected fold-evidence constraint to reject mismatched fold data.';
   EXCEPTION WHEN check_violation THEN NULL; END;
 
+  BEGIN
+    INSERT INTO model_registry_versions (tenant_id,model_id,model_version,feature_schema,target_definition,training_start,training_end,created_at,data_fingerprint,code_revision,metrics,validation_folds,manifest_json)
+    VALUES ('quant-governance-test','bad-overlap','1','v1','t1','2024-01-01','2024-06-30','2024-10-01','sha256:'||repeat('7',64),'abcdef1','{"auc":0.6}',3,
+    '{"foldMetrics":[{"evaluationWindowStart":"2024-07-01T00:00:00Z","evaluationWindowEnd":"2024-07-31T00:00:00Z","sampleCount":100,"auc":0.6},{"evaluationWindowStart":"2024-07-15T00:00:00Z","evaluationWindowEnd":"2024-08-31T00:00:00Z","sampleCount":100,"auc":0.6},{"evaluationWindowStart":"2024-09-01T00:00:00Z","evaluationWindowEnd":"2024-09-30T00:00:00Z","sampleCount":100,"auc":0.6}]}');
+    RAISE EXCEPTION 'Expected overlapping validation windows to be rejected.';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+
+  BEGIN
+    INSERT INTO model_registry_versions (tenant_id,model_id,model_version,feature_schema,target_definition,training_start,training_end,created_at,data_fingerprint,code_revision,metrics,validation_folds,manifest_json)
+    VALUES ('quant-governance-test','bad-fold-sample','1','v1','t1','2024-01-01','2024-06-30','2024-10-01','sha256:'||repeat('8',64),'abcdef1','{"auc":0.6}',3,
+    '{"foldMetrics":[{"evaluationWindowStart":"2024-07-01T00:00:00Z","evaluationWindowEnd":"2024-07-31T00:00:00Z","sampleCount":0,"auc":0.6},{"evaluationWindowStart":"2024-08-01T00:00:00Z","evaluationWindowEnd":"2024-08-31T00:00:00Z","sampleCount":100,"auc":0.6},{"evaluationWindowStart":"2024-09-01T00:00:00Z","evaluationWindowEnd":"2024-09-30T00:00:00Z","sampleCount":100,"auc":0.6}]}');
+    RAISE EXCEPTION 'Expected non-positive fold sample counts to be rejected.';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+
   -- Monitoring source fingerprints, metric presence, registered-version FK,
   -- future windows and duplicate source/window records must all fail closed.
   BEGIN
