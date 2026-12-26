@@ -45,7 +45,7 @@ export function normalizeMultiAssetReturnsToBaseCurrency(input:{
   const excluded=new Map<string,{missingFx:number;invalidReturn:number}>();
   for(const asset of input.assets){
     const rows=asset.observations;
-    const assetMap=validateSeries(rows,"Asset "+asset.symbol,evaluation);
+    validateSeries(rows,"Asset "+asset.symbol,evaluation);
     const output=new Map<string,{localReturn:number;fxReturn:number;baseReturn:number;interaction:number}>();
     let missingFx=0,invalidReturn=0;
     const fx=asset.currency===input.baseCurrency?null:fxMaps.get(asset.currency);
@@ -65,7 +65,6 @@ export function normalizeMultiAssetReturnsToBaseCurrency(input:{
       output.set(current.time,{localReturn:current.return,fxReturn,baseReturn,interaction});
     }
     converted.set(asset.symbol,output);excluded.set(asset.symbol,{missingFx,invalidReturn});
-    void assetMap;
   }
   const timeSets=[...converted.values()].map(m=>new Set(m.keys()));
   const common=[...timeSets[0]].filter(time=>timeSets.every(s=>s.has(time))).sort((a,b)=>Date.parse(a)-Date.parse(b));
@@ -79,7 +78,7 @@ export function normalizeMultiAssetReturnsToBaseCurrency(input:{
     meanLocalReturnPct:mean(common.map(t=>converted.get(asset.symbol)!.get(t)!.localReturn))*100,
     meanFXReturnPct:mean(common.map(t=>converted.get(asset.symbol)!.get(t)!.fxReturn))*100,
     meanInteractionPct:mean(common.map(t=>converted.get(asset.symbol)!.get(t)!.interaction))*100,
-    meanBaseCurrencyReturnPct:mean([...converted.get(asset.symbol)!.values()].map(x=>x.baseReturn))*100,
+    meanBaseCurrencyReturnPct:mean(common.map(t=>converted.get(asset.symbol)!.get(t)!.baseReturn))*100,
     excluded:excluded.get(asset.symbol)}));
   return {
     baseCurrency:input.baseCurrency,evaluationAsOf:input.evaluationAsOf,quoteConvention:"basePerLocal = units of base currency for one unit of local currency",
