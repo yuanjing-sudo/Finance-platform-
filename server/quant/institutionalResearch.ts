@@ -19,7 +19,7 @@ export function auditPointInTimeBars(rows:PITBar[],decisionAsOf:string){
   if(!Array.isArray(rows)||rows.length<1||rows.length>100000)throw new Error("Provide 1–100,000 market observations.");
   const cutoff=Date.parse(decisionAsOf);
   if(!finite(cutoff)||!/^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/i.test(decisionAsOf))throw new Error("decisionAsOf must be a timezone-qualified ISO-8601 timestamp.");
-  const errors:string[]=[],warnings:string[]=[],seenSession=new Set<string>(),seenSource=new Set<string>();
+  const errors:string[]=[],warnings:string[]=[],seenSession=new Set<string>(),seenSource=new Set<string>(),lastSessionByAsset=new Map<string,number>();
   const assetStats=new Map<string,{symbol:string;rows:number;eligible:number;firstSession:string|null;lastSession:string|null;late:number;duplicate:number}>();
   let eligible=0,late=0,future=0,duplicates=0,invalid=0;
   for(let i=0;i<rows.length;i++){
@@ -27,12 +27,12 @@ export function auditPointInTimeBars(rows:PITBar[],decisionAsOf:string){
     const rowErrors:string[]=[];
     if(!r.permanentId?.trim()||!r.symbol?.trim()||!r.source?.trim()||!r.sourceRecordId?.trim())rowErrors.push("permanent ID, symbol, source and source-record ID are required");
     if(!/^[A-Z]{3}$/.test(r.currency)||!finite(r.close)||r.close<=0||!finite(r.volume)||r.volume<0)rowErrors.push("invalid currency, close or volume");
-    if(!finite(session)||!finite(available)||!finite(ingested))rowErrors.push("invalid session/availability/ingestion timestamp");
+    if(!finite(session)||!finite(available)||!finite(ingested)||![r.sessionAt,r.availableAt,r.ingestedAt].every(v=>typeof v==="string"&&/^\\d{4}-\\d{2}-\\d{2}T.*(?:Z|[+-]\\d{2}:\\d{2})$/i.test(v)))rowErrors.push("timestamps must be valid timezone-qualified ISO-8601 values");
     if(finite(session)&&session>cutoff){future++;rowErrors.push("session occurs after the decision cutoff");}
     if((finite(available)&&available>cutoff)||(finite(ingested)&&ingested>cutoff)){late++;rowErrors.push("observation was not both available and ingested by the decision cutoff");}
     if(finite(session)&&finite(available)&&available<session)rowErrors.push("availability precedes the observation session");
     if(finite(available)&&finite(ingested)&&ingested<available)rowErrors.push("ingestion precedes source availability");
-    const sk=`${r.permanentId}|${r.sessionAt}`,sourceKey=`${r.source}|${r.sourceRecordId}`;
+    const previousSession=lastSessionByAsset.get(r.permanentId);if(finite(session)&&previousSession!==undefined&&session<=previousSession)rowErrors.push("sessions are not strictly chronological for this permanent ID");if(finite(session))lastSessionByAsset.set(r.permanentId,session);\n    const sk=`${r.permanentId}|${r.sessionAt}`,sourceKey=`${r.source}|${r.sourceRecordId}`;
     if(seenSession.has(sk)){duplicates++;rowErrors.push("duplicate permanent-ID/session pair");}else seenSession.add(sk);
     if(seenSource.has(sourceKey)){duplicates++;rowErrors.push("duplicate provider source-record identity");}else seenSource.add(sourceKey);
     const assetKey=r.permanentId||`INVALID_ROW_${i}`;
