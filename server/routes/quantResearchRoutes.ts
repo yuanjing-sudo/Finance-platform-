@@ -766,3 +766,82 @@ quantResearchRouter.post('/model-registry/challenger-review', requireRole(['admi
   try{return res.json({result:evaluateModelChallenger(p.data)});}
   catch(e){return res.status(422).json({error:e instanceof Error?e.message:'Challenger review failed.'});}
 });
+
+
+// Independent governance decisions and durable drift-alert lifecycle.
+quantResearchRouter.post('/model-registry/governance-review', requireRole(['admin']), async (req:AuthRequest,res)=>{
+  const schema=z.object({
+    modelId:z.string().min(1).max(120),version:z.string().min(1).max(80),
+    status:z.enum(['APPROVED_FOR_CANARY','REJECTED']),rationale:z.string().min(10).max(4000),
+    championReturns:z.array(z.number().finite().gt(-1)).min(100).max(100000),
+    challengerReturns:z.array(z.number().finite().gt(-1)).min(100).max(100000),
+    periodsPerYear:z.number().int().min(1).max(366),
+    championMaxDrawdownPct:z.number().min(0).max(100),challengerMaxDrawdownPct:z.number().min(0).max(100),
+    featureDriftPsi:z.number().min(0).max(100),dataCompleteness:z.number().min(0).max(1),
+    independentOosFolds:z.number().int().min(0).max(100)
+  });
+  const p=schema.safeParse(req.body);
+  if(!p.success)return res.status(400).json({error:'Invalid governance review.',details:p.error.flatten()});
+  try{
+    const found=await pool.query('SELECT registered_by FROM model_registry_versions WHERE tenant_id=$1 AND model_id=$2 AND model_version=$3 LIMIT 1',[req.auth!.tenantId,p.data.modelId,p.data.version]);
+    if(!found.rowCount)return res.status(404).json({error:'Registered model version not found.'});
+    const submitter=found.rows[0].registered_by as string|null;
+    if(!submitter)return res.status(409).json({error:'Legacy model registration has no submitter provenance; re-register a version before independent review.'});
+    if(submitter===req.auth!.userId)return res.status(403).json({error:'The model submitter cannot independently review their own model.'});
+    const evaluation=evaluateModelChallenger(p.data);
+    if(p.data.status==='APPROVED_FOR_CANARY'&&!evaluation.eligibleForIndependentReview)
+      return res.status(422).json({error:'Challenger did not pass the review gates; approval for canary is blocked.',evaluation});
+    const saved=await pool.query(
+      'INSERT INTO model_governance_reviews (tenant_id,model_id,model_version,review_status,created_by,reviewed_by,rationale,evidence_json,reviewed_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,NOW()) RETURNING id,review_status,created_at,reviewed_at',
+      [req.auth!.tenantId,p.data.modelId,p.data.version,p.data.status,submitter,req.auth!.userId,p.data.rationale,JSON.stringify({evaluation,periodsPerYear:p.data.periodsPerYear})]
+    );
+    return res.status(201).json({review:saved.rows[0],evaluation,promotion:'CANARY_REVIEW_ONLY_NO_AUTOMATIC_DEPLOYMENT'});
+  }catch(e){return res.status(503).json({error:'Governance review could not be persisted.'});}
+});
+
+quantResearchRouter.post('/model-registry/drift-alerts', requireRole(['admin','analyst']), async (req:AuthRequest,res)=>{
+  const schema=z.object({
+    modelId:z.string().min(1).max(120),version:z.string().min(1).max(80),
+    metricName:z.string().min(1).max(120),observedValue:z.number().finite(),
+    thresholdValue:z.number().finite(),severity:z.enum(['INFO','WARNING','CRITICAL']),
+    evidence:z.record(z.string(),z.unknown())
+  });
+  const p=schema.safeParse(req.body);
+  if(!p.success)return res.status(400).json({error:'Invalid drift alert.',details:p.error.flatten()});
+  try{
+    const exists=await pool.query('SELECT 1 FROM model_registry_versions WHERE tenant_id=$1 AND model_id=$2 AND model_version=$3 LIMIT 1',[req.auth!.tenantId,p.data.modelId,p.data.version]);
+    if(!exists.rowCount)return res.status(404).json({error:'Registered model version not found.'});
+    const saved=await pool.query(
+      "INSERT INTO model_drift_alerts (tenant_id,model_id,model_version,metric_name,observed_value,threshold_value,severity,evidence_json) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb) ON CONFLICT (tenant_id,model_id,model_version,metric_name) WHERE alert_status IN ('OPEN','ACKNOWLEDGED') DO NOTHING RETURNING id,alert_status,opened_at",
+      [req.auth!.tenantId,p.data.modelId,p.data.version,p.data.metricName,p.data.observedValue,p.data.thresholdValue,p.data.severity,JSON.stringify(p.data.evidence)]
+    );
+    if(saved.rowCount)return res.status(201).json({alert:saved.rows[0],deduplicated:false});
+    const existing=await pool.query("SELECT id,alert_status,opened_at FROM model_drift_alerts WHERE tenant_id=$1 AND model_id=$2 AND model_version=$3 AND metric_name=$4 AND alert_status IN ('OPEN','ACKNOWLEDGED') LIMIT 1",[req.auth!.tenantId,p.data.modelId,p.data.version,p.data.metricName]);
+    return res.status(200).json({alert:existing.rows[0]??null,deduplicated:true});
+  }catch(e){return res.status(503).json({error:'Drift alert storage unavailable.'});}
+});
+
+quantResearchRouter.get('/model-registry/drift-alerts', requireRole(['admin','analyst']), async (req:AuthRequest,res)=>{
+  try{
+    const rows=await pool.query('SELECT id,model_id,model_version,metric_name,observed_value,threshold_value,severity,alert_status,opened_at,acknowledged_by,resolved_at FROM model_drift_alerts WHERE tenant_id=$1 ORDER BY opened_at DESC LIMIT 500',[req.auth!.tenantId]);
+    return res.json({alerts:rows.rows});
+  }catch(e){return res.status(503).json({error:'Drift alert storage unavailable.'});}
+});
+
+quantResearchRouter.post('/model-registry/drift-alerts/:id/acknowledge', requireRole(['admin']), async (req:AuthRequest,res)=>{
+  if(!/^[0-9a-f-]{36}$/i.test(req.params.id))return res.status(400).json({error:'Invalid alert ID.'});
+  try{
+    const saved=await pool.query("UPDATE model_drift_alerts SET alert_status='ACKNOWLEDGED',acknowledged_by=$3 WHERE tenant_id=$1 AND id=$2 AND alert_status='OPEN' RETURNING id,alert_status,acknowledged_by",[req.auth!.tenantId,req.params.id,req.auth!.userId]);
+    if(!saved.rowCount)return res.status(404).json({error:'Open drift alert not found.'});
+    return res.json({alert:saved.rows[0]});
+  }catch(e){return res.status(503).json({error:'Drift alert acknowledgement failed.'});}
+});
+
+quantResearchRouter.post('/model-registry/drift-alerts/:id/resolve', requireRole(['admin']), async (req:AuthRequest,res)=>{
+  if(!/^[0-9a-f-]{36}$/i.test(req.params.id))return res.status(400).json({error:'Invalid alert ID.'});
+  try{
+    const saved=await pool.query("UPDATE model_drift_alerts SET alert_status='RESOLVED',resolved_at=NOW() WHERE tenant_id=$1 AND id=$2 AND alert_status IN ('OPEN','ACKNOWLEDGED') RETURNING id,alert_status,resolved_at",[req.auth!.tenantId,req.params.id]);
+    if(!saved.rowCount)return res.status(404).json({error:'Active drift alert not found.'});
+    return res.json({alert:saved.rows[0]});
+  }catch(e){return res.status(503).json({error:'Drift alert resolution failed.'});}
+});
