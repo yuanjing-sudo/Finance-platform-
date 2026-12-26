@@ -17,28 +17,41 @@ const quantile = (x:number[],p:number) => { const a=[...x].sort((u,v)=>u-v),i=(a
 function assertChronological(times:string[],label:string){let prior=-Infinity;for(const value of times){const t=Date.parse(value);if(!finite(t)||t<=prior)throw new Error(label+" must be valid, unique and strictly chronological.");prior=t;}}
 export function auditPointInTimeBars(rows:PITBar[],decisionAsOf:string){
   if(!Array.isArray(rows)||rows.length<1||rows.length>100000)throw new Error("Provide 1–100,000 market observations.");
-  const cutoff=Date.parse(decisionAsOf);if(!finite(cutoff))throw new Error("decisionAsOf must be a valid timestamp.");
+  const cutoff=Date.parse(decisionAsOf);
+  if(!finite(cutoff)||!/^\\d{4}-\\d\\d-\\d\\dT.*(?:Z|[+-]\\d\\d:\\d\\d)$/i.test(decisionAsOf))throw new Error("decisionAsOf must be a timezone-qualified ISO-8601 timestamp.");
   const errors:string[]=[],warnings:string[]=[],seenSession=new Set<string>(),seenSource=new Set<string>();
-  let eligible=0,late=0,future=0,duplicates=0;
+  const assetStats=new Map<string,{symbol:string;rows:number;eligible:number;firstSession:string|null;lastSession:string|null;late:number;duplicate:number}>();
+  let eligible=0,late=0,future=0,duplicates=0,invalid=0;
   for(let i=0;i<rows.length;i++){
     const r=rows[i],session=Date.parse(r.sessionAt),available=Date.parse(r.availableAt),ingested=Date.parse(r.ingestedAt);
-    if(!r.permanentId?.trim()||!r.symbol?.trim()||!r.source?.trim()||!r.sourceRecordId?.trim())errors.push(`Row ${i}: permanent ID, symbol, source and source-record ID are required.`);
-    if(!/^[A-Z]{3}$/.test(r.currency)||!finite(r.close)||r.close<=0||!finite(r.volume)||r.volume<0)errors.push(`Row ${i}: invalid currency, close or volume.`);
-    if(!finite(session)||!finite(available)||!finite(ingested))errors.push(`Row ${i}: invalid session/availability/ingestion timestamp.`);
-    if(finite(session)&&session>cutoff){future++;errors.push(`Row ${i}: session occurs after the decision cutoff.`);}
-    if(finite(available)&&available>cutoff||finite(ingested)&&ingested>cutoff){late++;errors.push(`Row ${i}: observation was not both available and ingested by the decision cutoff.`);}
-    if(finite(session)&&finite(available)&&available<session)errors.push(`Row ${i}: availability precedes the observation session.`);
-    if(finite(available)&&finite(ingested)&&ingested<available)errors.push(`Row ${i}: ingestion precedes source availability.`);
+    const rowErrors:string[]=[];
+    if(!r.permanentId?.trim()||!r.symbol?.trim()||!r.source?.trim()||!r.sourceRecordId?.trim())rowErrors.push("permanent ID, symbol, source and source-record ID are required");
+    if(!/^[A-Z]{3}$/.test(r.currency)||!finite(r.close)||r.close<=0||!finite(r.volume)||r.volume<0)rowErrors.push("invalid currency, close or volume");
+    if(!finite(session)||!finite(available)||!finite(ingested))rowErrors.push("invalid session/availability/ingestion timestamp");
+    if(finite(session)&&session>cutoff){future++;rowErrors.push("session occurs after the decision cutoff");}
+    if((finite(available)&&available>cutoff)||(finite(ingested)&&ingested>cutoff)){late++;rowErrors.push("observation was not both available and ingested by the decision cutoff");}
+    if(finite(session)&&finite(available)&&available<session)rowErrors.push("availability precedes the observation session");
+    if(finite(available)&&finite(ingested)&&ingested<available)rowErrors.push("ingestion precedes source availability");
     const sk=`${r.permanentId}|${r.sessionAt}`,sourceKey=`${r.source}|${r.sourceRecordId}`;
-    if(seenSession.has(sk)){duplicates++;errors.push(`Row ${i}: duplicate permanent-ID/session pair.`);}else seenSession.add(sk);
-    if(seenSource.has(sourceKey)){duplicates++;errors.push(`Row ${i}: duplicate provider source-record identity.`);}else seenSource.add(sourceKey);
-    if(finite(session)&&finite(available)&&finite(ingested)&&session<=cutoff&&available<=cutoff&&ingested<=cutoff&&r.close>0&&r.volume>=0&&/^[A-Z]{3}$/.test(r.currency))eligible++;
+    if(seenSession.has(sk)){duplicates++;rowErrors.push("duplicate permanent-ID/session pair");}else seenSession.add(sk);
+    if(seenSource.has(sourceKey)){duplicates++;rowErrors.push("duplicate provider source-record identity");}else seenSource.add(sourceKey);
+    const assetKey=r.permanentId||`INVALID_ROW_${i}`;
+    const stat=assetStats.get(assetKey)??{symbol:r.symbol||"UNKNOWN",rows:0,eligible:0,firstSession:null,lastSession:null,late:0,duplicate:0};
+    stat.rows++;if(rowErrors.some(x=>x.includes("decision cutoff")||x.includes("available and ingested")))stat.late++;
+    if(rowErrors.some(x=>x.includes("duplicate")))stat.duplicate++;
+    if(finite(session)){const t=new Date(session).toISOString();if(!stat.firstSession||t<stat.firstSession)stat.firstSession=t;if(!stat.lastSession||t>stat.lastSession)stat.lastSession=t;}
+    if(rowErrors.length===0){eligible++;stat.eligible++;}else{invalid++;for(const issue of rowErrors)errors.push(`Row ${i}: ${issue}.`);}
+    assetStats.set(assetKey,stat);
   }
   if(late)warnings.push(`${late} observations fail the point-in-time availability cutoff.`);
   if(future)warnings.push(`${future} observations are future-dated relative to the decision.`);
   const currencies=[...new Set(rows.map(r=>r.currency))];
   if(currencies.length>1)warnings.push("Mixed currencies detected; no FX conversion has been performed.");
-  return {eligible:errors.length===0,decisionAsOf,observations:rows.length,eligibleObservations:eligible,eligiblePct:eligible/rows.length*100,errorCount:errors.length,duplicateCount:duplicates,lateObservationCount:late,futureObservationCount:future,currencies,errors:errors.slice(0,200),warnings,policy:"Strict as-of eligibility requires session, source availability and ingestion timestamps no later than the decision cutoff. This validator cannot authenticate vendor timestamps or corporate-action vintages."};
+  const perAsset=[...assetStats.entries()].map(([permanentId,s])=>({permanentId,...s,eligiblePct:s.rows?s.eligible/s.rows*100:0})).sort((x,y)=>x.permanentId.localeCompare(y.permanentId));
+  return {eligible:errors.length===0,decisionAsOf,observations:rows.length,eligibleObservations:eligible,eligiblePct:eligible/rows.length*100,
+    invalidObservations:invalid,errorCount:errors.length,duplicateCount:duplicates,lateObservationCount:late,futureObservationCount:future,
+    assetCount:assetStats.size,currencies,perAsset:perAsset.slice(0,500),errors:errors.slice(0,200),warnings,
+    policy:"A row is eligible only when every identity, value, chronology and as-of check passes. This validator cannot authenticate vendor timestamps, reconstruct missing historical universe membership or verify corporate-action adjustment vintages."};
 }
 
 export type AlphaObservation={decisionAt:string;scoreAvailableAt:string;labelAvailableAt:string;symbol:string;score:number;forwardReturn:number};
@@ -48,22 +61,48 @@ function hacMeanT(values:number[],lag:number){const n=values.length,m=mean(value
 function erf(x:number){const sign=x<0?-1:1,z=Math.abs(x),t=1/(1+0.3275911*z),y=1-(((((1.061405429*t-1.453152027)*t)+1.421413741)*t-0.284496736)*t+0.254829592)*t*Math.exp(-z*z);return sign*y;}
 function normalTwoSidedP(t:number|null){return t===null?1:Math.max(0,Math.min(1,1-erf(Math.abs(t)/Math.SQRT2)));}
 function bhAdjust(items:{id:string;p:number}[]){const sorted=[...items].sort((a,b)=>a.p-b.p),out=new Map<string,number>();let running=1;for(let i=sorted.length-1;i>=0;i--){running=Math.min(running,sorted[i].p*sorted.length/(i+1));out.set(sorted[i].id,running);}return out;}
-export function discoverAlphaSignals(signals:Record<string,AlphaObservation[]>,options:{minimumCrossSection?:number;quantileBuckets?:number;hacLag?:number}={}){
+export function discoverAlphaSignals(signals:Record<string,AlphaObservation[]>,options:{minimumCrossSection?:number;quantileBuckets?:number;hacLag?:number;evaluationAsOf?:string}={}){
  const names=Object.keys(signals);if(names.length<1||names.length>100)throw new Error("Provide 1–100 candidate signals.");
  const minimum=options.minimumCrossSection??10,buckets=options.quantileBuckets??5;
+ const evaluationAsOf=options.evaluationAsOf??new Date().toISOString(),evaluationTime=Date.parse(evaluationAsOf);
+ if(!finite(evaluationTime)||!/^\\d{4}-\\d\\d-\\d\\dT.*(?:Z|[+-]\\d\\d:\\d\\d)$/i.test(evaluationAsOf))throw new Error("evaluationAsOf must be a timezone-qualified ISO-8601 timestamp.");
  if(!Number.isInteger(minimum)||minimum<5||minimum>500||!Number.isInteger(buckets)||buckets<2||buckets>10)throw new Error("Invalid cross-section or quantile configuration.");
  const results=names.map(name=>{
   const rows=signals[name];if(!Array.isArray(rows)||rows.length<minimum*3||rows.length>100000)throw new Error(`Signal ${name} has insufficient or excessive observations.`);
   const dates=new Map<string,AlphaObservation[]>(),seen=new Set<string>();
-  for(const r of rows){const d=Date.parse(r.decisionAt),s=Date.parse(r.scoreAvailableAt),l=Date.parse(r.labelAvailableAt);if(!finite(d)||!finite(s)||!finite(l)||s>d||l<=d||l>Date.now()||!r.symbol?.trim()||!finite(r.score)||!finite(r.forwardReturn)||r.forwardReturn<=-1)throw new Error(`Signal ${name} contains invalid or look-ahead observations.`);const key=r.decisionAt+"|"+r.symbol;if(seen.has(key))throw new Error(`Signal ${name} contains duplicate symbol/decision rows.`);seen.add(key);const group=dates.get(r.decisionAt)??[];group.push(r);dates.set(r.decisionAt,group);}
+  for(const r of rows){
+   const d=Date.parse(r.decisionAt),s=Date.parse(r.scoreAvailableAt),l=Date.parse(r.labelAvailableAt);
+   if(!finite(d)||!finite(s)||!finite(l)||s>d||l<=d||l>evaluationTime||!r.symbol?.trim()||!finite(r.score)||!finite(r.forwardReturn)||r.forwardReturn<=-1||r.forwardReturn>10)
+     throw new Error(`Signal ${name} contains invalid, immature or look-ahead observations.`);
+   const key=r.decisionAt+"|"+r.symbol;if(seen.has(key))throw new Error(`Signal ${name} contains duplicate symbol/decision rows.`);seen.add(key);
+   const group=dates.get(r.decisionAt)??[];group.push(r);dates.set(r.decisionAt,group);
+  }
   const ordered=[...dates.entries()].sort((a,b)=>Date.parse(a[0])-Date.parse(b[0])),ics:number[]=[],spreads:number[]=[],coverage:number[]=[];
-  for(const [,group] of ordered){if(group.length<minimum)continue;const scores=group.map(x=>x.score),returns=group.map(x=>x.forwardReturn),ic=corr(ranks(scores),ranks(returns));if(ic===null)continue;ics.push(ic);const sorted=[...group].sort((a,b)=>a.score-b.score),low=sorted.slice(0,Math.max(1,Math.floor(group.length/buckets))),high=sorted.slice(group.length-Math.max(1,Math.floor(group.length/buckets)));spreads.push(mean(high.map(x=>x.forwardReturn))-mean(low.map(x=>x.forwardReturn)));coverage.push(group.length);}
+  for(const [,group] of ordered){
+   if(group.length<minimum)continue;
+   const scores=group.map(x=>x.score),returns=group.map(x=>x.forwardReturn),ic=corr(ranks(scores),ranks(returns));if(ic===null)continue;
+   ics.push(ic);
+   const sorted=[...group].sort((a,b)=>a.score-b.score||a.symbol.localeCompare(b.symbol)),bucketSize=Math.max(1,Math.floor(group.length/buckets));
+   const low=sorted.slice(0,bucketSize),high=sorted.slice(-bucketSize);
+   spreads.push(mean(high.map(x=>x.forwardReturn))-mean(low.map(x=>x.forwardReturn)));coverage.push(group.length);
+  }
   if(ics.length<12)throw new Error(`Signal ${name} has fewer than 12 valid cross-sections.`);
-  const lag=options.hacLag??Math.min(10,Math.floor(4*Math.pow(ics.length/100,2/9))),hac=hacMeanT(ics,Math.max(0,Math.min(lag,ics.length-1))),spread=mean(spreads),spreadVol=Math.sqrt(variance(spreads));
-  return {id:name,crossSections:ics.length,medianNamesPerCrossSection:quantile(coverage,.5),meanRankIC:hac.mean,rankICInformationRatio:spreadVol>0?spread/spreadVol:null,rankICStandardError:hac.standardError,rankICTStatistic:hac.tStatistic,asymptoticPValue:normalTwoSidedP(hac.tStatistic),meanTopMinusBottomReturnPct:spread*100,positiveSpreadSharePct:spreads.filter(x=>x>0).length/spreads.length*100,methodology:"Daily cross-sectional Spearman rank IC; top-minus-bottom equal-weighted quantile spread. HAC t-statistic uses Bartlett weights and a normal asymptotic p-value."};
+  const lag=options.hacLag??Math.min(10,Math.floor(4*Math.pow(ics.length/100,2/9))),hac=hacMeanT(ics,Math.max(0,Math.min(lag,ics.length-1)));
+  const icVol=Math.sqrt(variance(ics)),spread=mean(spreads),spreadVol=Math.sqrt(variance(spreads));
+  return {id:name,crossSections:ics.length,medianNamesPerCrossSection:quantile(coverage,.5),meanRankIC:hac.mean,
+    rankICVolatility:icVol,rankICInformationRatio:icVol>0?hac.mean/icVol:null,
+    meanTopMinusBottomReturnPct:spread*100,topMinusBottomSpreadVolatilityPct:spreadVol*100,
+    positiveSpreadSharePct:spreads.filter(x=>x>0).length/spreads.length*100,
+    rankICStandardError:hac.standardError,rankICTStatistic:hac.tStatistic,asymptoticPValue:normalTwoSidedP(hac.tStatistic),
+    hacLag:hac.lag,methodology:"Daily cross-sectional Spearman rank IC; information ratio is mean daily IC divided by sample standard deviation of daily IC. Equal-weighted top-minus-bottom score buckets use deterministic symbol tie-breaks."};
  });
  const q=bhAdjust(results.map(x=>({id:x.id,p:x.asymptoticPValue})));
- return {signals:results.map(x=>({...x,benjaminiHochbergQValue:q.get(x.id)??1})).sort((a,b)=>(b.meanRankIC??0)-(a.meanRankIC??0)),multipleTesting:{method:"Benjamini-Hochberg",tests:names.length,warning:"FDR adjustment only covers submitted signals; omitted experiments and adaptive search remain uncorrected."},warnings:["Forward labels must be constructed from the declared decision timestamp and actual label-availability time.","Overlapping forward-return labels induce dependence; HAC lag should reflect the horizon and overlap structure.","Rank IC and quantile spreads are descriptive research statistics, not causal effects or forecasts."]};
+ return {evaluationAsOf,signals:results.map(x=>({...x,benjaminiHochbergQValue:q.get(x.id)??1})).sort((a,b)=>b.meanRankIC-a.meanRankIC),
+  multipleTesting:{method:"Benjamini-Hochberg",tests:names.length,warning:"FDR adjustment only covers submitted signals; omitted experiments and adaptive search remain uncorrected."},
+  warnings:["Every score must be available by its decision timestamp and every forward label must be mature by evaluationAsOf.",
+   "Overlapping forward-return labels induce dependence; HAC lag should reflect the horizon and overlap structure.",
+   "Normal asymptotic p-values can be inaccurate for small samples or strong serial dependence; use block bootstrap or a suitable finite-sample reference.",
+   "Rank IC and quantile spreads are descriptive research statistics, not causal effects or forecasts."]};
 }
 
 function matrixFromReturns(assets:{symbol:string;returns:number[]}[]){const n=assets.length,len=assets[0].returns.length;if(n<2||n>40||len<60||assets.some(a=>a.returns.length!==len||a.returns.some(v=>!finite(v)||v<=-1)))throw new Error("Provide 2–40 assets with at least 60 aligned finite simple returns.");const mu=assets.map(a=>mean(a.returns));const cov=assets.map((a,i)=>assets.map((b,j)=>a.returns.reduce((s,x,t)=>s+(x-mu[i])*(b.returns[t]-mu[j]),0)/(len-1)));const sd=mu.map((_,i)=>Math.sqrt(Math.max(cov[i][i],0)));const corrM=cov.map((row,i)=>row.map((v,j)=>sd[i]>0&&sd[j]>0?v/(sd[i]*sd[j]):(i===j?1:null)));return {mu,cov,corrM,sd,len};}
