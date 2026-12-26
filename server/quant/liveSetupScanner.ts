@@ -14,7 +14,7 @@ export interface LiveSetup {
   fundamentals?:{status:'VERIFIED_SEC'|'NOT_AVAILABLE';fiscalPeriod?:string;reportDate?:string;filingDate?:string;availableAt?:string;revenueGrowthYoYPct:number|null;epsGrowthYoYPct:number|null;grossMarginPct:number|null;operatingMarginPct:number|null;freeCashFlowMarginPct:number|null;source:'SEC CompanyFacts'|'Unavailable';sourceRecordId?:string;reason?:string};
   evidence:string[];risks:string[];dataQuality:{status:'LIVE'|'STALE'|'PROVISIONAL_IDENTITY';identity:string;bars:number;asOf:string;fetchedAt:string;fundamentals:'NOT_INCLUDED';catalysts:'NOT_INCLUDED'};
   modelSignal?:{
-    status:'VALIDATED_CONSENSUS'|'LIMITED_VALIDATION'|'NO_MODEL_PASSES_VALIDATION'|'INSUFFICIENT_HISTORY'|'RUNTIME_UNAVAILABLE';
+    status:'VALIDATED_CONSENSUS'|'LIMITED_VALIDATION'|'NO_MODEL_PASSES_VALIDATION'|'INSUFFICIENT_HISTORY'|'RUNTIME_UNAVAILABLE'|'MODEL_FITTING';
     targetDefinitionVersion:string;probabilityOutperformSPY20dPct:number|null;researchRankScore:number|null;
     modelAgreement:'AGREE_OUTPERFORM'|'AGREE_UNDERPERFORM'|'MIXED'|'UNAVAILABLE';
     probabilityDispersionPp:number|null;validatedModels:number;
