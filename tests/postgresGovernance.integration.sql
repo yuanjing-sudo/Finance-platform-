@@ -72,7 +72,7 @@ END $$;
 
 UPDATE model_drift_alerts SET alert_status='ACKNOWLEDGED',acknowledged_by='qa-reviewer'
  WHERE tenant_id='qa-tenant-a' AND model_id='qa-model' AND metric_name='feature_psi' AND alert_status='OPEN';
-UPDATE model_drift_alerts SET alert_status='RESOLVED',resolved_at=NOW()
+UPDATE model_drift_alerts SET alert_status='RESOLVED',resolved_by='qa-reviewer',resolved_at=NOW()
  WHERE tenant_id='qa-tenant-a' AND model_id='qa-model' AND metric_name='feature_psi' AND alert_status='ACKNOWLEDGED';
 
 DO $$
@@ -80,7 +80,7 @@ DECLARE resolved_count INTEGER;
 BEGIN
   SELECT COUNT(*) INTO resolved_count FROM model_drift_alerts
    WHERE tenant_id='qa-tenant-a' AND model_id='qa-model' AND metric_name='feature_psi'
-     AND alert_status='RESOLVED' AND resolved_at IS NOT NULL;
+     AND alert_status='RESOLVED' AND resolved_at IS NOT NULL AND resolved_by='qa-reviewer';
   IF resolved_count <> 1 THEN RAISE EXCEPTION 'drift alert lifecycle failed'; END IF;
 END $$;
 
