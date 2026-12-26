@@ -52,7 +52,7 @@ This new endpoint selects among supplied candidate return streams. It cannot und
 - Record tolerances and solver convergence status in optimizer outputs.
 
 ### Still required
-The Jacobi check is a diagnostic, not a full numerical library. The current mean-variance and risk-parity optimizers still need convergence residuals, objective traces, condition-number guards, turnover-aware constraints and independent solver parity tests.
+The Jacobi check is a diagnostic, not a full numerical library. Mean-variance and risk-parity optimizers now report covariance PSD/conditioning and weight-change or risk-contribution convergence diagnostics. Objective traces, turnover-aware constraints and independent solver parity tests remain outstanding.
 
 ## 4. Risk modelling
 
@@ -113,7 +113,7 @@ All are mounted below `/api/research` and require authentication; quality and go
 - `POST /quality/matrix-check`
 - `POST /quality/extreme-tail-risk`
 - `POST /model-registry/challenger-review`
-- `POST /model-registry/governance-review`
+- `POST /model-registry/governance-review` and `GET /model-registry/:modelId/:version/reviews`
 - `POST /model-registry/drift-alerts` and `GET /model-registry/drift-alerts`
 - `POST /model-registry/drift-alerts/:id/acknowledge` and `POST /model-registry/drift-alerts/:id/resolve`
 
