@@ -288,3 +288,24 @@ export async function materializeDuePITModelLabels() {
   return { targetDefinitionVersion: targetVersion, labelsInserted: result.rowCount ?? 0, horizonTradingSessions: 20,
     target: 'Positive split-and-distribution-adjusted return in excess of SPY over 20 completed sessions.' };
 }
+
+
+export async function listModelValidationRuns(tenantId: string, limit = 20) {
+  const result = await pool.query(
+    'SELECT id,model_family AS "modelFamily",model_version AS "modelVersion",feature_schema_version AS "featureSchemaVersion", ' +
+    'target_definition_version AS "targetDefinitionVersion",evaluation_cutoff AS "evaluationCutoff",created_at AS "createdAt" ' +
+    'FROM model_validation_runs WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT $2',
+    [tenantId, Math.min(50, Math.max(1, Math.floor(limit)))],
+  );
+  return result.rows;
+}
+
+export async function getModelValidationRun(tenantId: string, runId: string) {
+  const result = await pool.query(
+    'SELECT id,model_family AS "modelFamily",model_version AS "modelVersion",feature_schema_version AS "featureSchemaVersion", ' +
+    'target_definition_version AS "targetDefinitionVersion",evaluation_cutoff AS "evaluationCutoff",training_fingerprint AS "trainingFingerprint", ' +
+    'result_payload AS result,"created_at" AS "createdAt" FROM model_validation_runs WHERE tenant_id=$1 AND id=$2 LIMIT 1',
+    [tenantId, runId],
+  );
+  return result.rows[0] ?? null;
+}
