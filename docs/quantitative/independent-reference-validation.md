@@ -104,8 +104,10 @@ npm run lint
 npm run build
 ```
 
+The raw SQL migration runner is wired into `npm run db:migrate` after the Drizzle migration step. It applies numbered files in order, wraps each file in its own transaction, records a SHA-256 checksum in `app_sql_migrations`, skips unchanged applied files and refuses edited migration history. CI runs all seven raw migrations twice against ephemeral PostgreSQL and exercises the model-governance constraints.
+
 Before production use:
-1. Apply migrations 0005–0007 in a staging database and verify all constraints and indexes.
+1. Run `npm run db:migrate` against a staging database and verify all seven SQL migrations, Drizzle migrations, constraints and indexes.
 2. Run the API tests against a real PostgreSQL test database, including tenant-isolation and duplicate-write cases.
 3. Validate all six engines against a second implementation or trusted numerical library on generated and real-world edge cases.
 4. Add property-based tests for singular covariance, near-collinearity, missing timestamps, zero volatility, extreme returns, constrained infeasibility and bootstrap seed boundaries.
