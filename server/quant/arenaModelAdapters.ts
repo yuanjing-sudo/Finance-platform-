@@ -19,6 +19,8 @@ export interface ModelTrainingRow {
   features: Record<string, number>;
   /** Benchmark-relative forward return in percentage points. */
   targetExcessReturnPct: number;
+  /** Timestamp at which the complete forward label became observable. */
+  labelAvailableAt: string;
   /** Optional point-in-time category, e.g. sector or industry. */
   category?: string;
 }
@@ -28,8 +30,9 @@ export interface ModelForecastInput {
   features: Record<string, number>;
   category?: string;
   /** Same-timestamp peers for genuinely cross-sectional ranking. */
-  peerFeatures?: Array<{instrument:string;features:Record<string,number>}>;
+  peerFeatures?: Array<{asOf:string;instrument:string;features:Record<string,number>}>;
 }
+export interface ModelTargetHistoryObservation { asOf:string; labelAvailableAt:string; targetExcessReturnPct:number; }
 export interface ModelForecastOutput {
   modelId: ArenaModelId;
   modelVersion: string;
@@ -67,6 +70,10 @@ const quantile = (x:number[],q:number) => {
   const a=[...x].sort((p,r)=>p-r),p=clamp(q,0,1)*(a.length-1),i=Math.floor(p);
   return a[i]+(a[Math.min(i+1,a.length-1)]-a[i])*(p-i);
 };
+function validateTargetHistory(history:ModelTargetHistoryObservation[],input:ModelForecastInput):void {
+  let previous=-Infinity;
+  for(const row of history){const t=Date.parse(row.asOf),label=Date.parse(row.labelAvailableAt);if(!Number.isFinite(t)||t<=previous||!Number.isFinite(label)||label>=Date.parse(input.asOf)||label<t||!Number.isFinite(row.targetExcessReturnPct))throw new Error('Target history must be strictly chronological, finite and fully matured before the forecast timestamp.');previous=t;}
+}
 function assertRows(rows:ModelTrainingRow[], input:ModelForecastInput, spec:ArenaAdapterSpec):void {
   if(rows.length<spec.minimumRows)throw new Error(spec.id+' requires at least '+spec.minimumRows+' training rows; received '+rows.length+'.');
   const times=rows.map(r=>Date.parse(r.asOf));
@@ -74,12 +81,13 @@ function assertRows(rows:ModelTrainingRow[], input:ModelForecastInput, spec:Aren
   if(new Set(rows.map(r=>r.instrument+'|'+r.asOf)).size!==rows.length)throw new Error('Duplicate instrument/timestamp training rows are not allowed.');
   const forecastTime=Date.parse(input.asOf);
   if(!Number.isFinite(forecastTime)||times.some(t=>t>=forecastTime))throw new Error('Training rows must be strictly earlier than the forecast timestamp.');
+  for(const row of rows){const labelTime=Date.parse(row.labelAvailableAt);if(!Number.isFinite(labelTime)||labelTime>=forecastTime)throw new Error('Every training label must be fully matured and observable before the forecast timestamp.');}
   for(const row of rows) {
     if(!Number.isFinite(row.targetExcessReturnPct)||Math.abs(row.targetExcessReturnPct)>1000)throw new Error('Training target is invalid or outside supported bounds.');
     for(const [k,v] of Object.entries(row.features))if(!k||!Number.isFinite(v))throw new Error('Feature '+k+' must be finite.');
   }
   for(const [k,v] of Object.entries(input.features))if(!k||!Number.isFinite(v))throw new Error('Forecast feature '+k+' must be finite.');
-  if(input.peerFeatures){const ids=input.peerFeatures.map(p=>p.instrument);if(new Set(ids).size!==ids.length||ids.includes(input.instrument))throw new Error('Peer panel must contain unique instruments and exclude the forecast instrument.');for(const peer of input.peerFeatures)for(const [k,v] of Object.entries(peer.features))if(!k||!Number.isFinite(v))throw new Error('Peer feature '+k+' must be finite.');}
+  if(input.peerFeatures){const ids=input.peerFeatures.map(p=>p.instrument);if(new Set(ids).size!==ids.length||ids.includes(input.instrument))throw new Error('Peer panel must contain unique instruments and exclude the forecast instrument.');for(const peer of input.peerFeatures){if(peer.asOf!==input.asOf)throw new Error('Every peer feature row must have the exact forecast timestamp.');for(const [k,v] of Object.entries(peer.features))if(!k||!Number.isFinite(v))throw new Error('Peer feature '+k+' must be finite.');}}
 }
 function featureNames(rows:ModelTrainingRow[], input:ModelForecastInput):string[] {
   const names=[...new Set(rows.flatMap(r=>Object.keys(r.features)).filter(k=>k in input.features))];
@@ -242,7 +250,7 @@ export function fitArenaModel(
   modelId:ArenaModelId,
   rows:ModelTrainingRow[],
   input:ModelForecastInput,
-  options:{seed?:number;targetHistory?:number[];categoryHistory?:string[]}={}
+  options:{seed?:number;targetHistory?:ModelTargetHistoryObservation[];categoryHistory?:string[]}={}
 ):ModelForecastOutput {
   const spec=specs[modelId];assertRows(rows,input,spec);
   const names=featureNames(rows,input);
@@ -324,13 +332,13 @@ export function fitArenaModel(
       const h=options.targetHistory??[];if(h.length<12)throw new Error('ARIMA requires at least 12 chronologically ordered targetHistory observations.');if(h.some(v=>!Number.isFinite(v)))throw new Error('ARIMA target history must be finite.');const m=mean(h),centered=h.map(v=>v-m),lagRows=centered.slice(2).map((_,i)=>[centered[i+1],centered[i]]),targets=centered.slice(2),w=ridge(lagRows,targets,.8),stability=Math.max(1,Math.abs(w[0])+Math.abs(w[1]))/.98,stable=w.map(v=>v/stability);value=clamp(m+stable[0]*centered.at(-1)!+stable[1]*centered.at(-2)!,-15,15);uncertainty=residualStd(targets,lagRows.map(r=>r[0]*stable[0]+r[1]*stable[1]));selected=['lag_1','lag_2'];regularization.l2=.8;regularization.arMean=m;regularization.rawCoefficients=w;regularization.stabilityScaledCoefficients=stable;regularization.stationarityConstraint='sum absolute AR coefficients <= 0.98';break;
     }
     case 'kalman_state_space': {
-      const h=options.targetHistory??[];if(h.length<12)throw new Error('Kalman model requires at least 12 chronological targetHistory observations.');let level=h[0],slope=0,p00=1,p01=0,p11=1,q=.02,r=Math.max(.05,variance(h)*.15);for(const obs of h.slice(1)){const pred=level+slope,pp00=p00+2*p01+p11+q,pp01=p01+p11,pp11=p11+q,innovation=obs-pred,k0=pp00/(pp00+r),k1=pp01/(pp00+r);level=pred+k0*innovation;slope=slope+k1*innovation;p00=(1-k0)*pp00;p01=(1-k0)*pp01;p11=pp11-k1*pp01;}value=clamp(level+slope,-15,15);uncertainty=Math.sqrt(Math.max(.05,p00+2*p01+p11+r));selected=['latent_level','latent_slope'];regularization.processNoise=q;regularization.observationNoise=r;break;
+      const history=options.targetHistory??[];if(history.length<12)throw new Error('Kalman model requires at least 12 chronological targetHistory observations.');validateTargetHistory(history,input);const h=history.map(v=>v.targetExcessReturnPct);let level=h[0],slope=0,p00=1,p01=0,p11=1,q=.02,r=Math.max(.05,variance(h)*.15);for(const obs of h.slice(1)){const pred=level+slope,pp00=p00+2*p01+p11+q,pp01=p01+p11,pp11=p11+q,innovation=obs-pred,k0=pp00/(pp00+r),k1=pp01/(pp00+r);level=pred+k0*innovation;slope=slope+k1*innovation;p00=(1-k0)*pp00;p01=(1-k0)*pp01;p11=pp11-k1*pp01;}value=clamp(level+slope,-15,15);uncertainty=Math.sqrt(Math.max(.05,p00+2*p01+p11+r));selected=['latent_level','latent_slope'];regularization.processNoise=q;regularization.observationNoise=r;break;
     }
     case 'hmm_regime': {
-      const h=options.targetHistory??[];
-      if(h.length<120)throw new Error('HMM requires at least 120 chronological return observations.');
-      if(h.some(v=>!Number.isFinite(v)))throw new Error('HMM target history must be finite.');
-      const end=Date.parse(input.asOf),history=h.map((v,i)=>({time:new Date(end-(h.length-i)*86400000).toISOString(),return:v/100}));
+      const targetHistory=options.targetHistory??[];
+      if(targetHistory.length<120)throw new Error('HMM requires at least 120 chronological return observations.');
+      validateTargetHistory(targetHistory,input);
+      const end=Date.parse(input.asOf),history=targetHistory.map(v=>({time:v.asOf,return:v.targetExcessReturnPct/100}));
       const fitted=fitGaussianHiddenMarkovModelMultiStart(history,{states:2,starts:5,maxIterations:200,annualization:252});
       const states=fitted.states as Array<{meanReturnPerPeriod:number;volatilityPerPeriod:number;nextPeriodProbability:number;filteredProbability:number}>;
       value=states.reduce((s,state)=>s+state.meanReturnPerPeriod*state.nextPeriodProbability,0)*100;
