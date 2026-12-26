@@ -109,7 +109,7 @@ The dashboard may still operate as a live technical screen when PostgreSQL is un
 Migration 0004 is required for the model intelligence endpoints. The live research refresh appends one technical feature snapshot per completed session for CIK-reconciled securities. A separate label-maturation query creates a versioned 20-session security-versus-SPY excess-return label only after all 20 subsequent sessions are present. Feature and label availability/ingestion timestamps are stored separately; do not manually fabricate historical timestamps or overwrite existing source records.
 
 The model endpoints are authenticated under `/api/research`:
-- `POST /model-feature-archive/features` and `POST /model-feature-archive/labels` are restricted to admin/analyst roles for controlled archive ingestion.
+- `POST /model-feature-archive/features` and `POST /model-feature-archive/labels` are restricted to admin roles for controlled archive ingestion.
 - `POST /tree-ensembles/archive-walk-forward` loads one named feature-schema / target-definition pair, runs repeated purged walk-forward comparison and stores a tenant-scoped report.
 - `GET /tree-ensembles/runs` and `GET /tree-ensembles/runs/:id` retrieve the authenticated tenant's run history.
 
