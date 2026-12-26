@@ -523,7 +523,7 @@ quantResearchRouter.post('/tree-ensembles/walk-forward', treeEnsembleLimit, asyn
       .refine(value => Object.keys(value).length > 0 && Object.keys(value).length <= 100),
   });
   const parsed = z.object({
-    observations: z.array(row).min(300).max(10000), ...modelWalkForwardConfig,
+    observations: z.array(row).min(300).max(10000), targetDefinitionVersion: z.string().min(1).max(100), ...modelWalkForwardConfig,
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid multi-period model validation request.', details: parsed.error.flatten() });
   try {
@@ -558,6 +558,7 @@ quantResearchRouter.post('/tree-ensembles/archive-walk-forward', treeEnsembleLim
     });
     const result = await runTreeEnsembleModels({
       mode: 'walk_forward', observations, evaluationCutoff: parsed.data.evaluationCutoff,
+      targetDefinitionVersion: parsed.data.targetDefinitionVersion,
       minimumTrainingDates: parsed.data.minimumTrainingDates, testWindowDates: parsed.data.testWindowDates,
       stepDates: parsed.data.stepDates, maximumFolds: parsed.data.maximumFolds, seed: parsed.data.seed,
     });
