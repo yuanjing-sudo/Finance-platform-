@@ -71,7 +71,7 @@ assert.equal(normalized.asOf, unsorted[59].time);
 assert.ok(normalized.indicators.every(x => typeof x.value === 'string' || Number.isFinite(x.value)));
 
 const malformed = buildTechnicalIndicatorReport('BAD', [
-  ...makeBars(35),
+  ...makeBars(35, 0),
   { ...makeBars(1, 0)[0], time: 'bad-bar', low: 105, high: 100 },
   { ...makeBars(1, 0)[0], time: 'not-a-date' },
 ]);
