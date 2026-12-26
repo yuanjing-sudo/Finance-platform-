@@ -165,7 +165,7 @@ function solveRef(matrix:number[][],rhs:number[]){
 
 // Feature drift: independent PSI and KS checks, including a degenerate reference.
 {
- const reference=Array.from({length:200},(_,i)=>i/10),current=Array.from({length:120},(_,i)=>i/10+5);
+ const reference=Array.from({length:200},(_,i)=>i/10),current=Array.from({length:120},(_,i)=>i/10+30);
  const drift=calculateFeatureDrift(reference,current,10);
  const p=drift.referenceShares,q=drift.currentShares;
  const psi=p.reduce((s,v,i)=>s+(q[i]-v)*Math.log(q[i]/v),0);
