@@ -184,7 +184,7 @@ export function fitGarch11(rows: FrontierObservation[], config: GarchConfig = {}
   };
   let best = { alpha: .08, beta: .88, ...evaluate(.08, .88) };
   // Coarse constrained grid followed by local coordinate refinement.
-  for (let alpha = .02; alpha <= .30; alpha += .02) for (let beta = .50; beta <= .97; beta += .02) {
+  for (let alpha = .01; alpha <= .30; alpha += .01) for (let beta = .00; beta <= .98; beta += .02) {
     if (alpha + beta >= .995) continue;
     const fit = evaluate(alpha, beta);
     if (fit.nll < best.nll) best = { alpha, beta, ...fit };
@@ -207,7 +207,8 @@ export function fitGarch11(rows: FrontierObservation[], config: GarchConfig = {}
   const z2 = z.map(v => v * v);
   const lag1 = z2.length > 2 ? z2.slice(1).reduce((s, v, i) => s + (v - mean(z2)) * (z2[i] - mean(z2)), 0) /
     Math.max(z2.reduce((s, v) => s + (v - mean(z2)) ** 2, 0), EPS) : 0;
-  const parameterCount = 3;
+  const parameterCount = 4; // mean, omega, alpha and beta; the first observation is used for initialization.
+  const likelihoodObservations = rows.length - 1;
   return {
     model: 'GARCH(1,1) Gaussian QMLE', meanReturnPerPeriod: mu,
     omega: best.omega, alpha: best.alpha, beta: best.beta, persistence,
@@ -215,7 +216,7 @@ export function fitGarch11(rows: FrontierObservation[], config: GarchConfig = {}
     forecastVarianceNextPeriod: nextVariance, forecastVolatilityNextPeriod: Math.sqrt(nextVariance),
     annualizedForecastVolatility: Math.sqrt(nextVariance * annualization),
     volatilityHalfLifePeriods: halfLife, negativeLogLikelihood: best.nll,
-    aic: 2 * best.nll + 2 * parameterCount, bic: 2 * best.nll + Math.log(rows.length) * parameterCount,
+    aic: 2 * best.nll + 2 * parameterCount, bic: 2 * best.nll + Math.log(likelihoodObservations) * parameterCount, parameterCount, likelihoodObservations,
     standardizedResidualMean: mean(z), standardizedResidualVariance: variance(z),
     squaredResidualLag1Correlation: lag1, observations: rows.length,
     diagnostics: {
