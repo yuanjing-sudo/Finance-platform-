@@ -41,7 +41,7 @@ function realizedExcessReturn(assetBars:OHLCVBar[],benchmarkBars:OHLCVBar[],fore
   if(exit<0)return null;
   const startAsset=asset.get(dates[entry])!,endAsset=asset.get(dates[exit])!,startBench=benchmark.get(dates[entry])!,endBench=benchmark.get(dates[exit])!;
   const actual=(endAsset/startAsset-1)*100-(endBench/startBench-1)*100;
-  return Number.isFinite(actual)?{actual:Number(actual.toFixed(6)),realizedAt:dates[exit]+'T00:00:00.000Z'}:null;
+  return Number.isFinite(actual)?{actual:Number(actual.toFixed(6)),realizedAt:dates[exit]+'T23:59:59.000Z'}:null;
 }
 async function fetchPriceUniverse():Promise<{benchmarkBars:OHLCVBar[];allSeries:ArenaSeriesInput[];selected:ArenaSeriesInput[];failedSymbols:string[]}>{
   const benchmarkResult=await fetchYahooChart(BENCHMARK,DATA_RANGE);
