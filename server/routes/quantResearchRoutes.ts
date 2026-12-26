@@ -841,7 +841,7 @@ quantResearchRouter.post('/model-registry/drift-alerts/:id/acknowledge', require
 quantResearchRouter.post('/model-registry/drift-alerts/:id/resolve', requireRole(['admin']), async (req:AuthRequest,res)=>{
   if(!/^[0-9a-f-]{36}$/i.test(req.params.id))return res.status(400).json({error:'Invalid alert ID.'});
   try{
-    const saved=await pool.query("UPDATE model_drift_alerts SET alert_status='RESOLVED',resolved_by=$3,resolved_at=NOW() WHERE tenant_id=$1 AND id=$2 AND alert_status IN ('OPEN','ACKNOWLEDGED') RETURNING id,alert_status,resolved_by,resolved_at",[req.auth!.tenantId,req.params.id]);
+    const saved=await pool.query("UPDATE model_drift_alerts SET alert_status='RESOLVED',resolved_by=$3,resolved_at=NOW() WHERE tenant_id=$1 AND id=$2 AND alert_status IN ('OPEN','ACKNOWLEDGED') RETURNING id,alert_status,resolved_by,resolved_at",[req.auth!.tenantId,req.params.id,req.auth!.userId]);
     if(!saved.rowCount)return res.status(404).json({error:'Active drift alert not found.'});
     return res.json({alert:saved.rows[0]});
   }catch(e){return res.status(503).json({error:'Drift alert resolution failed.'});}
