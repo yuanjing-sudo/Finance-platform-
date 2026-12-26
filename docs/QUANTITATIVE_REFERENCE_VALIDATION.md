@@ -19,8 +19,8 @@ and reproduce.
   Sharpe, zero-lag Newey-West Sharpe, drawdown, interpolated historical VaR and
   empirical tail-average CVaR.
 - **Portfolio risk:** Independent sample covariance matrix and quadratic-form
-  portfolio variance; component risk contributions must sum to 100% for a
-  positive-volatility portfolio.
+  portfolio variance; EWMA recursion, historical VaR/CVaR, correlations, stress
+  arithmetic and component risk contributions are checked independently.
 - **Factor econometrics:** Independent two-parameter OLS solution, residual variance,
   R-squared, classical standard error and Bartlett-kernel Newey-West HAC sandwich
   standard error with finite-sample scaling.
