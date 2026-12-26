@@ -672,7 +672,7 @@ quantResearchRouter.get('/model-registry/:modelId/:version/monitoring', requireR
 
 // Advanced v2 endpoints: deeper diagnostics for each of the six research capabilities.
 quantResearchRouter.post('/factor-structure', (req,res)=>{
- const schema=z.object({factors:z.array(z.string().min(1).max(60)).min(2).max(12),observations:z.array(z.object({time:timestamp,target:z.number().finite().gt(-1),factors:z.record(z.string(),z.number().finite())})).min(80).max(5000),trainFraction:z.number().gt(.5).lt(.9).optional(),ridge:z.number().min(0).max(1).optional()});
+ const schema=z.object({factors:z.array(z.string().min(1).max(60)).min(2).max(12),observations:z.array(z.object({time:timestamp,target:z.number().finite().gt(-1),factors:z.record(z.string(),z.number().finite())})).min(80).max(5000),trainFraction:z.number().gt(.5).max(.75).optional(),ridge:z.number().min(0).max(1).optional()});
  const p=schema.safeParse(req.body);if(!p.success)return res.status(400).json({error:'Invalid factor structure request.',details:p.error.flatten()});
  try{return res.json({result:analyzeFactorStructure(p.data.observations,p.data.factors,p.data)});}catch(e){return res.status(400).json({error:e instanceof Error?e.message:'Factor structure failed.'});}
 });
