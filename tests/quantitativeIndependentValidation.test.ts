@@ -120,6 +120,25 @@ function solveRef(matrix:number[][],rhs:number[]){
  assert.equal(metrics.empiricalTailEquivalentObservations,5.05);
 }
 
+// Additional portfolio stress reference: weighted portfolio path, covariance
+// component contributions, scenario arithmetic, and exact fractional ES.
+{
+ const n=101,a=Array.from({length:n},(_,i)=>Math.sin(i*.23)*.011+(i%19===0?-.018:0));
+ const b=Array.from({length:n},(_,i)=>Math.cos(i*.17)*.006+Math.sin(i*.04)*.002);
+ const w=[.65,.35],portfolio=a.map((x,i)=>w[0]*x+w[1]*b[i]);
+ const stress=calculatePortfolioStress([
+  {symbol:"EQ",weight:w[0],returns:a},{symbol:"FI",weight:w[1],returns:b},
+ ],[{name:"risk-off",shocks:{EQ:-.2,FI:-.07}}],252);
+ close(stress.scenarios[0].portfolioReturnPct,(w[0]*-.2+w[1]*-.07)*100);
+ close(stress.historical95ExpectedShortfallPct,-lowerTailRef(portfolio,.05)*100);
+ const va=covarianceRef(a,a),vb=covarianceRef(b,b),cab=covarianceRef(a,b);
+ const portVariance=w[0]*w[0]*va+w[1]*w[1]*vb+2*w[0]*w[1]*cab;
+ const componentA=w[0]*(w[0]*va+w[1]*cab)/portVariance*100;
+ close(stress.componentRisk[0].componentRiskPct,componentA);
+ assert.deepEqual(stress.scenarios[0].unknownShockSymbols,[]);
+ assert.deepEqual(stress.scenarios[0].unmappedSymbols,[]);
+}
+
 // 5) MODEL GOVERNANCE — manifest lineage and monitoring rules are pure and independently testable.
 {
  const manifest={modelId:"alpha-v1",version:"1.0.0",featureSchema:"features-v3",targetDefinition:"next-20d-excess-return",trainingStart:"2024-01-01T00:00:00.000Z",trainingEnd:"2024-08-31T00:00:00.000Z",createdAt:"2024-09-02T00:00:00.000Z",dataFingerprint:"sha256:"+"a".repeat(64),codeRevision:"abcdef1234567890",metrics:{auc:.61,brier:.19,calibrationError:.035},validationFolds:5};
