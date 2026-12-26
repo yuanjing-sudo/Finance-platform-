@@ -70,7 +70,7 @@ const stress = calculatePortfolioStress([
 ], [{ name: "rates-and-growth", shocks: { EQ: -0.2, FI: -0.08, TYPO: -0.5 } }], 252);
 assert.ok(Number.isFinite(stress.historical95ExpectedShortfallPct));
 assert.deepEqual(stress.scenarios[0].unknownShockSymbols, ["TYPO"]);
-assert.ok(stress.concentration.effectiveNumberOfPositions >= 1);
+assert.ok(stress.concentration.effectiveNumberOfPositions !== null && stress.concentration.effectiveNumberOfPositions >= 1);
 
 // Multi-asset diagnostics should expose both 60- and 126-observation rolling
 // correlations, but must not fabricate a shortened window for short histories.
