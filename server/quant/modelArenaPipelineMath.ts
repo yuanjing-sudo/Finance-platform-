@@ -19,7 +19,7 @@ const median=(v:number[])=>{const a=[...v].sort((x,y)=>x-y);if(!a.length)return 
 const iso=(date:string)=>date+'T00:00:00.000Z';
 function cleanBars(bars:OHLCVBar[],cutoffDate:string):OHLCVBar[]{
   const seen=new Map<string,OHLCVBar>();
-  for(const b of bars){if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(b.time)||b.time>=cutoffDate||!Number.isFinite(b.close)||b.close<=0)continue;seen.set(b.time,b);}
+  for(const b of bars){if(!/^\d{4}-\d{2}-\d{2}$/.test(b.time)||b.time>=cutoffDate||!Number.isFinite(b.close)||b.close<=0)continue;seen.set(b.time,b);}
   return [...seen.values()].sort((a,b)=>a.time.localeCompare(b.time));
 }
 function lowerBound(values:number[],target:number):number{let lo=0,hi=values.length;while(lo<hi){const mid=(lo+hi)>>>1;if(values[mid]<target)lo=mid+1;else hi=mid;}return lo;}
