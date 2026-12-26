@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import assert from 'node:assert/strict';
 import { buildLiveTechnicalModelFeatures } from '../server/quant/pitFeatureStore.ts';
 import { buildLiveModelSignals } from '../server/quant/liveModelResearch.ts';
 import type { LiveSetup } from '../server/quant/liveSetupScanner.ts';
@@ -39,55 +39,45 @@ function result(passes:{random_forest:boolean;xgboost:boolean;catboost:boolean},
 const prediction=[{permanentId:'CIK:1',symbol:'AAA',asOf:'2026-12-26T00:00:00.000Z',
   featureAvailableAt:'2026-12-26T00:00:00.000Z',features:{momentum20Pct:8,sector:'Technology'}}];
 
-describe('live model research integration',()=>{
-  it('uses the same compact v2 feature contract and excludes circular technical scores',()=>{
-    const features=buildLiveTechnicalModelFeatures(setup(),'BULL');
-    expect(Object.keys(features).sort()).toEqual([
-      'momentum20Pct','momentum60Pct','relativeStrength20Pct','relativeStrength60Pct','relativeVolume',
-      'averageDollarVolume20d','atrPct','volatilityCompression','distanceSma20Pct','distanceSma50Pct',
-      'breakoutProximityPct','drawdownFromHigh20Pct','sector','marketRegime',
-    ].sort());
-    expect(features).not.toHaveProperty('setupScore');
-    expect(features).not.toHaveProperty('confidence');
-    expect(features).not.toHaveProperty('price');
-  });
+const features=buildLiveTechnicalModelFeatures(setup(),'BULL');
+assert.deepEqual(Object.keys(features).sort(),[
+  'momentum20Pct','momentum60Pct','relativeStrength20Pct','relativeStrength60Pct','relativeVolume',
+  'averageDollarVolume20d','atrPct','volatilityCompression','distanceSma20Pct','distanceSma50Pct',
+  'breakoutProximityPct','drawdownFromHigh20Pct','sector','marketRegime',
+].sort());
+assert.equal('setupScore' in features,false);
+assert.equal('confidence' in features,false);
+assert.equal('price' in features,false);
 
-  it('blends only model families that pass every holdout and uncertainty gate',()=>{
-    const scored=buildLiveModelSignals(
-      result({random_forest:true,xgboost:true,catboost:false},{random_forest:0.7,xgboost:0.6,catboost:0.95}),
-      prediction,new Map([['AAA',80]]),
-    );
-    const signal=scored.byPermanentId.get('CIK:1')!;
-    expect(signal.status).toBe('VALIDATED_CONSENSUS');
-    expect(signal.validatedModels).toBe(2);
-    expect(signal.probabilityOutperformSPY20dPct).toBe(65);
-    expect(signal.probabilityDispersionPp).toBe(10);
-    expect(signal.researchRankScore).toBe(77);
-    expect(signal.models.catboost.validationPassed).toBe(false);
-    expect(signal.models.catboost.calibratedProbabilityPct).toBe(95);
-  });
+const consensus=buildLiveModelSignals(
+  result({random_forest:true,xgboost:true,catboost:false},{random_forest:0.7,xgboost:0.6,catboost:0.95}),
+  prediction,new Map([['AAA',80]]),
+);
+const consensusSignal=consensus.byPermanentId.get('CIK:1')!;
+assert.equal(consensusSignal.status,'VALIDATED_CONSENSUS');
+assert.equal(consensusSignal.validatedModels,2);
+assert.equal(consensusSignal.probabilityOutperformSPY20dPct,65);
+assert.equal(consensusSignal.probabilityDispersionPp,10);
+assert.equal(consensusSignal.researchRankScore,77);
+assert.equal(consensusSignal.models.catboost.validationPassed,false);
+assert.equal(consensusSignal.models.catboost.calibratedProbabilityPct,95);
 
-  it('does not alter the research rank when only one model passes',()=>{
-    const scored=buildLiveModelSignals(
-      result({random_forest:true,xgboost:false,catboost:false},{random_forest:0.7,xgboost:0.9,catboost:0.8}),
-      prediction,new Map([['AAA',80]]),
-    );
-    const signal=scored.byPermanentId.get('CIK:1')!;
-    expect(signal.status).toBe('LIMITED_VALIDATION');
-    expect(signal.probabilityOutperformSPY20dPct).toBe(70);
-    expect(signal.researchRankScore).toBeNull();
-    expect(signal.validatedModels).toBe(1);
-  });
+const single=buildLiveModelSignals(
+  result({random_forest:true,xgboost:false,catboost:false},{random_forest:0.7,xgboost:0.9,catboost:0.8}),
+  prediction,new Map([['AAA',80]]),
+).byPermanentId.get('CIK:1')!;
+assert.equal(single.status,'LIMITED_VALIDATION');
+assert.equal(single.probabilityOutperformSPY20dPct,70);
+assert.equal(single.researchRankScore,null);
+assert.equal(single.validatedModels,1);
 
-  it('withholds consensus and rank when no model beats the validation baseline',()=>{
-    const scored=buildLiveModelSignals(
-      result({random_forest:false,xgboost:false,catboost:false},{random_forest:0.9,xgboost:0.8,catboost:0.7}),
-      prediction,new Map([['AAA',80]]),
-    );
-    const signal=scored.byPermanentId.get('CIK:1')!;
-    expect(signal.status).toBe('NO_MODEL_PASSES_VALIDATION');
-    expect(signal.probabilityOutperformSPY20dPct).toBeNull();
-    expect(signal.researchRankScore).toBeNull();
-    expect(signal.validatedModels).toBe(0);
-  });
-});
+const rejected=buildLiveModelSignals(
+  result({random_forest:false,xgboost:false,catboost:false},{random_forest:0.9,xgboost:0.8,catboost:0.7}),
+  prediction,new Map([['AAA',80]]),
+).byPermanentId.get('CIK:1')!;
+assert.equal(rejected.status,'NO_MODEL_PASSES_VALIDATION');
+assert.equal(rejected.probabilityOutperformSPY20dPct,null);
+assert.equal(rejected.researchRankScore,null);
+assert.equal(rejected.validatedModels,0);
+
+console.log('Live ensemble research integration tests passed.');
