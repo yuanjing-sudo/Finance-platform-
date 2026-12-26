@@ -62,7 +62,7 @@ export function validateModelManifest(m:ModelManifest){
  if(!finite(start)||!finite(end)||!finite(created)||start>=end||created<end)errors.push("Training and creation timestamps are inconsistent.");
  if(!Number.isInteger(m.validationFolds)||m.validationFolds<2)errors.push("At least two out-of-sample validation folds are required for registry eligibility.");
  for(const [k,v] of Object.entries(m.metrics))if(v!==undefined&&(!finite(v)||v<0||v>1))errors.push(`Metric ${k} must be within [0,1].`);
- if(m.metrics.auc!==undefined&&m.metrics.brier!==undefined&&m.metrics.calibrationError!==undefined&&m.metrics.auc<=.5)errors.push("AUC does not exceed chance-level discrimination.");
+ if(m.metrics.auc!==undefined&&m.metrics.auc<=.5)errors.push("AUC does not exceed chance-level discrimination.");
  return {eligible:errors.length===0,errors,canonicalManifest:errors.length?null:JSON.stringify(m),governance:["Immutable model/version and feature/target contracts required.","Persist evaluation cutoff, full fold metrics, package versions, seed schedule and training-data fingerprint before production promotion.","Promotion requires independent review, drift thresholds, rollback version and tenant-scoped access controls."]};
 }
 
@@ -108,9 +108,9 @@ export function analyzeFactorStructure(rows:Array<{time:string;target:number;fac
  const solve=(A:number[][],b:number[])=>{const n=b.length,M=A.map((r,i)=>[...r,b[i]]);for(let k=0;k<n;k++){let p=k;for(let i=k+1;i<n;i++)if(Math.abs(M[i][k])>Math.abs(M[p][k]))p=i;if(Math.abs(M[p][k])<1e-12)throw new Error("Singular factor design; increase ridge regularization or remove redundant factors.");[M[k],M[p]]=[M[p],M[k]];const d=M[k][k];for(let j=k;j<=n;j++)M[k][j]/=d;for(let i=0;i<n;i++)if(i!==k){const q=M[i][k];for(let j=k;j<=n;j++)M[i][j]-=q*M[k][j];}}return M.map(r=>r[n]);};
  const vif=factorNames.map((name,i)=>{const others=z.filter((_,j)=>j!==i),gram=covarianceMatrix(others),cross=others.map(x=>x.reduce((a,v,k)=>a+v*z[i][k],0)/(rows.length-1));for(let j=0;j<gram.length;j++)gram[j][j]+=Math.max(ridge,1e-10);const beta=solve(gram,cross),r2=Math.max(0,Math.min(.999999,beta.reduce((a,v,j)=>a+v*cross[j],0)));return {factor:name,vif:1/(1-r2),rSquaredWithOthers:r2};});
  const trainFraction=opts.trainFraction??.6;
- if(!finite(trainFraction)||trainFraction<.5||trainFraction>=.85)throw new Error("trainFraction must be in [0.5, 0.85).");
- const initialTrain=Math.floor(rows.length*trainFraction),remaining=rows.length-initialTrain,foldCount=Math.min(5,Math.max(3,Math.floor(remaining/20))),foldSize=Math.floor(remaining/foldCount);
- if(initialTrain<40||foldSize<10)throw new Error("Insufficient observations for expanding walk-forward folds.");
+ if(!finite(trainFraction)||trainFraction<.5||trainFraction>.75)throw new Error("trainFraction must be in [0.5, 0.75] so that multiple out-of-sample folds remain.");
+ const initialTrain=Math.floor(rows.length*trainFraction),remaining=rows.length-initialTrain,foldCount=Math.min(5,Math.floor(remaining/10)),foldSize=Math.floor(remaining/foldCount);
+ if(initialTrain<40||foldCount<2||foldSize<10)throw new Error("Insufficient observations for at least two expanding walk-forward folds.");
  const fit=(indices:number[],names:string[])=>{
    const y=indices.map(i=>rows[i].target),ym=mean(y);
    if(names.length===0)return {predict:(_i:number)=>ym};
@@ -179,9 +179,12 @@ export function optimizeRiskParity(assets:OptimizerAsset[],opts:{periodsPerYear:
    w=project(w.map((v,i)=>v*Math.sqrt(target/Math.max(shares[i],1e-14))));
  }
  const pv=cov.map(r=>r.reduce((a,v,j)=>a+v*w[j],0)),varianceP=w.reduce((a,v,i)=>a+v*pv[i],0),risk=Math.sqrt(Math.max(0,varianceP));
- const riskShares=w.map((v,i)=>varianceP?v*pv[i]/varianceP:0),equalWeights=assets.map(()=>1/assets.length),equalVariance=equalWeights.reduce((a,v,i)=>a+v*equalWeights.reduce((q,x,j)=>q+x*cov[i][j],0),0);
+ const riskShares=w.map((v,i)=>varianceP?v*pv[i]/varianceP:0),targetShare=1/assets.length;
+ maxRiskShareError=Math.max(...riskShares.map(x=>Math.abs(x-targetShare)));
+ converged=maxRiskShareError<1e-6;
+ const equalWeights=assets.map(()=>1/assets.length),equalVariance=equalWeights.reduce((a,v,i)=>a+v*equalWeights.reduce((q,x,j)=>q+x*cov[i][j],0),0);
  const hhi=w.reduce((a,x)=>a+x*x,0);
- return {weights:assets.map((a,i)=>({symbol:a.symbol,assetClass:a.assetClass,weight:w[i],riskContributionPct:riskShares[i]*100,cap:caps[i]})),annualizedVolatilityPct:risk*Math.sqrt(opts.periodsPerYear)*100,equalWeightAnnualizedVolatilityPct:Math.sqrt(Math.max(0,equalVariance))*Math.sqrt(opts.periodsPerYear)*100,covarianceShrinkage:opts.shrinkage,riskContributionDispersion:Math.sqrt(variance(riskShares)),maxAbsoluteRiskShareError:maxRiskShareError*100,iterationsUsed,converged,concentration:{herfindahlIndex:hhi,effectiveNumberOfPositions:1/hhi,largestWeight:Math.max(...w)},observations:n,diagnostics:{covarianceEstimator:"sample covariance shrunk toward its diagonal",objective:"equal risk contribution subject to long-only fully-invested weight caps",annualization:opts.periodsPerYear},warnings:[...(converged?[]:["The iterative solver did not reach the 1e-6 maximum risk-share error tolerance; do not treat weights as a converged ERC solution."]), "Risk parity is not return optimization and does not forecast performance.", "No transaction costs, taxes, market impact, turnover, liquidity, currency hedging or liability constraints are modeled.", "Daily/weekly sampling and stale cross-asset marks can materially distort covariance and risk contributions."]};
+ return {weights:assets.map((a,i)=>({symbol:a.symbol,assetClass:a.assetClass,weight:w[i],riskContributionPct:riskShares[i]*100,cap:caps[i]})),annualizedVolatilityPct:risk*Math.sqrt(opts.periodsPerYear)*100,equalWeightAnnualizedVolatilityPct:Math.sqrt(Math.max(0,equalVariance))*Math.sqrt(opts.periodsPerYear)*100,covarianceShrinkage:opts.shrinkage,riskContributionDispersion:Math.sqrt(variance(riskShares)),maxAbsoluteRiskShareError:maxRiskShareError*100,targetRiskSharePct:targetShare*100,iterationsUsed,converged,concentration:{herfindahlIndex:hhi,effectiveNumberOfPositions:1/hhi,largestWeight:Math.max(...w)},observations:n,diagnostics:{covarianceEstimator:"sample covariance shrunk toward its diagonal",objective:"equal risk contribution subject to long-only fully-invested weight caps",annualization:opts.periodsPerYear},warnings:[...(converged?[]:["The iterative solver did not reach the 1e-6 maximum risk-share error tolerance; do not treat weights as a converged ERC solution."]), "Risk parity is not return optimization and does not forecast performance.", "No transaction costs, taxes, market impact, turnover, liquidity, currency hedging or liability constraints are modeled.", "Daily/weekly sampling and stale cross-asset marks can materially distort covariance and risk contributions."]};
 }
 
 /** Parametric Gaussian and empirical historical stress with marginal/component risk. */
