@@ -123,15 +123,35 @@ export function runBlockRobustness(rows:ReturnRow[],opts:{costBps:number;slippag
 
 /** Covariance shrinkage, equal-risk-contribution iterative allocation and portfolio risk contributions. */
 export function optimizeRiskParity(assets:OptimizerAsset[],opts:{periodsPerYear:number;maxWeight:number;shrinkage:number;iterations?:number}){
- if(assets.length<2||assets.length>30||!Number.isInteger(opts.periodsPerYear)||opts.periodsPerYear<1||opts.periodsPerYear>366||!finite(opts.maxWeight)||opts.maxWeight<=0||opts.maxWeight>1||!finite(opts.shrinkage)||opts.shrinkage<0||opts.shrinkage>1)throw new Error("Invalid risk-parity configuration.");
- const n=assets[0].returns.length;if(n<80||assets.some(a=>a.returns.length!==n||a.returns.some(x=>!finite(x)||x<=-1)))throw new Error("Risk parity requires 80+ aligned observations.");
- const cols=assets.map(a=>a.returns),raw=covarianceMatrix(cols),diag=raw.map((r,i)=>r[i]),cov=raw.map((r,i)=>r.map((v,j)=>opts.shrinkage*v+(i===j?opts.shrinkage*0+(1-opts.shrinkage)*diag[i]:0)));
- const caps=assets.map(a=>Math.min(opts.maxWeight,a.weightCap??1));if(caps.some(x=>x<=0)||caps.reduce((s,x)=>s+x,0)<1-1e-9)throw new Error("Weight caps are infeasible.");
- let w=normaliseWeights(diag.map(x=>1/Math.sqrt(Math.max(x,1e-12))));
+ if(assets.length<2||assets.length>30||new Set(assets.map(a=>a.symbol.toUpperCase())).size!==assets.length||!Number.isInteger(opts.periodsPerYear)||opts.periodsPerYear<1||opts.periodsPerYear>366||!finite(opts.maxWeight)||opts.maxWeight<=0||opts.maxWeight>1||!finite(opts.shrinkage)||opts.shrinkage<0||opts.shrinkage>1|| (opts.iterations!==undefined&&(!Number.isInteger(opts.iterations)||opts.iterations<100||opts.iterations>10000)))throw new Error("Invalid risk-parity configuration.");
+ const n=assets[0].returns.length;
+ if(n<80||assets.some(a=>a.returns.length!==n||a.returns.some(x=>!finite(x)||x<=-1)||(a.weightCap!==undefined&&(!finite(a.weightCap)||a.weightCap<=0||a.weightCap>1))))throw new Error("Risk parity requires 80+ aligned finite observations and valid caps.");
+ const cols=assets.map(a=>a.returns),raw=covarianceMatrix(cols),diag=raw.map((r,i)=>r[i]);
+ if(diag.some(x=>x<=1e-12))throw new Error("Zero-variance assets cannot receive a meaningful risk-parity allocation.");
+ const cov=raw.map((r,i)=>r.map((v,j)=>opts.shrinkage*v+(i===j?(1-opts.shrinkage)*diag[i]:0)));
+ const covarianceDiagnostics=verifySymmetricMatrix(cov,1e-8);
+ if(!covarianceDiagnostics.positiveSemidefinite||covarianceDiagnostics.conditionNumber===null)throw new Error("Shrunk covariance matrix is non-PSD or numerically singular; increase shrinkage or repair inputs.");
+ const caps=assets.map(a=>Math.min(opts.maxWeight,a.weightCap??1));
+ if(caps.some(x=>x<=0)||caps.reduce((s,x)=>s+x,0)<1-1e-9)throw new Error("Weight caps are infeasible.");
+ let w=normaliseWeights(diag.map(x=>1/Math.sqrt(x))),iterationsRun=0,convergenceResidualPct=Infinity;
  const project=(v:number[])=>{let x=v.map((z,i)=>Math.max(0,Math.min(caps[i],z)));for(let k=0;k<300;k++){const d=1-x.reduce((s,z)=>s+z,0);if(Math.abs(d)<1e-10)break;const free=x.map((z,i)=>d>0?z<caps[i]-1e-12:z>1e-12),count=free.filter(Boolean).length;if(!count)throw new Error("Infeasible risk-parity caps.");x=x.map((z,i)=>free[i]?Math.max(0,Math.min(caps[i],z+d/count)):z);}return x;};
- for(let k=0;k<(opts.iterations??3000);k++){const marginal=cov.map((r,i)=>r.reduce((s,v,j)=>s+v*w[j],0)),rc=w.map((v,i)=>v*marginal[i]),target=rc.reduce((s,x)=>s+x,0)/assets.length;const next=w.map((v,i)=>v*Math.sqrt(target/Math.max(rc[i],1e-14)));w=project(next);}
- const pv=cov.map((r,i)=>r.reduce((s,v,j)=>s+v*w[j],0)),varianceP=w.reduce((s,v,i)=>s+v*pv[i],0),risk= Math.sqrt(Math.max(0,varianceP));
- return {weights:assets.map((a,i)=>({symbol:a.symbol,weight:w[i],riskContributionPct:varianceP?100*w[i]*pv[i]/varianceP:0,assetClass:a.assetClass})),annualizedVolatilityPct:risk*Math.sqrt(opts.periodsPerYear)*100,covarianceShrinkage:opts.shrinkage,riskContributionDispersion:Math.sqrt(variance(w.map((v,i)=>varianceP?v*pv[i]/varianceP:0))),warning:"Risk parity is a covariance-based allocation, not a return forecast. Estimation error, leverage constraints, liquidity and turnover remain material."};
+ const maxIterations=opts.iterations??3000;
+ for(let k=0;k<maxIterations;k++){
+   const marginal=cov.map(r=>r.reduce((s,v,j)=>s+v*w[j],0)),rc=w.map((v,i)=>v*marginal[i]),target=rc.reduce((s,x)=>s+x,0)/assets.length;
+   const next=project(w.map((v,i)=>v*Math.sqrt(target/Math.max(rc[i],1e-14))));
+   w=next;iterationsRun=k+1;
+   const nextMarginal=cov.map(r=>r.reduce((s,v,j)=>s+v*w[j],0)),nextRc=w.map((v,i)=>v*nextMarginal[i]),total=nextRc.reduce((s,x)=>s+x,0);
+   convergenceResidualPct=total>0?Math.max(...nextRc.map(x=>Math.abs(100*x/total-100/assets.length))):Infinity;
+   if(convergenceResidualPct<.05)break;
+ }
+ const pv=cov.map((r,i)=>r.reduce((s,v,j)=>s+v*w[j],0)),varianceP=w.reduce((s,v,i)=>s+v*pv[i],0),risk=Math.sqrt(Math.max(0,varianceP));
+ return {
+   weights:assets.map((a,i)=>({symbol:a.symbol,weight:w[i],riskContributionPct:varianceP?100*w[i]*pv[i]/varianceP:0,assetClass:a.assetClass})),
+   annualizedVolatilityPct:risk*Math.sqrt(opts.periodsPerYear)*100,covarianceShrinkage:opts.shrinkage,
+   riskContributionDispersion:Math.sqrt(variance(w.map((v,i)=>varianceP?v*pv[i]/varianceP:0))),
+   optimizerDiagnostics:{iterationsRun,convergenceResidualPct,converged:convergenceResidualPct<.05,covarianceMinEigenvalue:covarianceDiagnostics.minEigenvalue,covarianceConditionNumber:covarianceDiagnostics.conditionNumber,weightSumError:Math.abs(w.reduce((s,x)=>s+x,0)-1)},
+   warnings:["Risk parity is a covariance-based allocation, not a return forecast. Estimation error, liquidity and turnover remain material.",...(convergenceResidualPct>=.05?["Equal-risk-contribution residual remains above tolerance; inspect binding caps and do not interpret as converged risk parity."]:[])]
+ };
 }
 
 /** Parametric Gaussian and empirical historical stress with marginal/component risk. */
