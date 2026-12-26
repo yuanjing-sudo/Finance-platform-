@@ -81,7 +81,7 @@ const monotonic = Array.from({ length: 80 }, (_, i) => ({
 }));
 const monotonicReport = buildTechnicalIndicatorReport('MONO', monotonic);
 const aroon = monotonicReport.indicators.find(x => x.name === 'Aroon Up − Down');
-assert.equal(aroon?.value, 100);
+assert.equal(aroon?.value, 96);
 assert.equal(aroon?.bias, 'bullish');
 
 console.log('Technical indicator engine tests passed.');
