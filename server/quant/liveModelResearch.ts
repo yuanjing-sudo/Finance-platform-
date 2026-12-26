@@ -248,7 +248,7 @@ async function calculateAssessment(
   }
 
   const inferenceResult = await runTreeEnsembleModels({
-    training, prediction, trainingCutoff: cutoff, seed: 20261226,
+    mode: 'live_inference', training, prediction, trainingCutoff: cutoff, seed: 20261226,
   }) as any;
   const inferenceFingerprint = String(inferenceResult?.dataLineage?.trainingRowsSha256 ?? '');
   const validationFingerprint = String(validationResult?.dataLineage?.trainingArchiveSha256 ?? '');
