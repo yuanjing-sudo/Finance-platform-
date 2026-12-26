@@ -2,17 +2,21 @@ import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Layers3, Play, RefreshCw, Send, Trophy } from 'lucide-react';
 import { authFetch } from '../lib/firebase';
 
-type ArenaMode='ensemble'|'forecasts'|'realizations';
+type ArenaMode='ensemble'|'forecasts'|'realizations'|'forecast'|'forecast-all';
 const templates:Record<ArenaMode,string>={
  ensemble:JSON.stringify({horizonDays:20,forecasts:[],config:{minimumObservations:30,decayHalfLifeDays:90,maximumModelWeight:0.2,probabilitySkillShare:0.65}},null,2),
  forecasts:JSON.stringify({forecasts:[]},null,2),
  realizations:JSON.stringify({realizations:[]},null,2),
+ forecast:JSON.stringify({modelId:'xgboost',trainingRows:[],input:{asOf:'2026-12-27T00:00:00.000Z',instrument:'AAPL',features:{momentum_20d:1.2,momentum_60d:2.1,quality_score:0.7,volatility_20d:1.8}} ,options:{seed:42,targetHistory:[]}},null,2),
+ 'forecast-all':JSON.stringify({trainingRows:[],input:{asOf:'2026-12-27T00:00:00.000Z',instrument:'AAPL',features:{momentum_20d:1.2,momentum_60d:2.1,quality_score:0.7,volatility_20d:1.8},peerFeatures:[]},options:{seed:42,targetHistory:[]}},null,2),
 };
-const endpoints:Record<ArenaMode,string>={ensemble:'/api/research/model-arena/ensemble',forecasts:'/api/research/model-arena/forecasts',realizations:'/api/research/model-arena/realizations'};
+const endpoints:Record<ArenaMode,string>={ensemble:'/api/research/model-arena/ensemble',forecasts:'/api/research/model-arena/forecasts',realizations:'/api/research/model-arena/realizations',forecast:'/api/research/model-arena/forecast','forecast-all':'/api/research/model-arena/forecast-all'};
 const descriptions:Record<ArenaMode,string>={
  ensemble:'Combine current forecasts using weights learned exclusively from matured out-of-sample outcomes for this tenant and horizon.',
  forecasts:'Append immutable, timestamped model forecasts to the tenant ledger. A repeated identical submission is idempotent; conflicting values are rejected.',
  realizations:'Attach each realized excess return to its original forecast exactly once. Outcomes cannot be edited or deleted after scoring.',
+ forecast:'Run one specialist estimator on matured historical labels and a separate, unlabeled current feature row. The result is not automatically published.',
+ 'forecast-all':'Run all sixteen specialist estimators against the same point-in-time training panel and current feature row. Cross-sectional Rank requires same-timestamp peers; HMM requires at least 120 history observations.',
 };
 function pct(value:number|null|undefined,digits=1){return value===null||value===undefined||!Number.isFinite(value)?'—':(value*100).toFixed(digits)+'%';}
 function score(value:number|null|undefined){return value===null||value===undefined||!Number.isFinite(value)?'—':(value*100).toFixed(1)+'%';}
@@ -56,7 +60,7 @@ export default function ModelArenaView(){
    const raw=await response.text();let data:any;try{data=raw?JSON.parse(raw):{};}catch{data={error:raw};}
    if(!response.ok)throw new Error(data.error||'Arena request failed.');
    setResult(data);
-   setMessage(mode==='forecasts'?'Forecast batch stored. Weights will update only after outcomes mature.':mode==='realizations'?'Realized outcomes recorded. Refresh the arena to recompute model weights.':'Weighted ensemble calculated from available out-of-sample evidence.');
+   setMessage(mode==='forecasts'?'Forecast batch stored. Weights will update only after outcomes mature.':mode==='realizations'?'Realized outcomes recorded. Refresh the arena to recompute model weights.':mode==='forecast'?'Specialist forecast computed. It has not been published to the immutable ledger.':mode==='forecast-all'?'Specialist suite completed. Results have not been published to the immutable ledger.':'Weighted ensemble calculated from available out-of-sample evidence.');
    if(mode!=='ensemble')await loadDashboard();
   }catch(e){setError(e instanceof Error?e.message:'Arena request failed.');}
   finally{setBusy(false);}
@@ -89,11 +93,11 @@ export default function ModelArenaView(){
    <section className="border border-slate-800 bg-[#0D1320]">
     <div className="border-b border-slate-800 px-4 py-3"><h2 className="text-sm font-semibold text-white">Arena operations</h2><p className="mt-0.5 text-[10px] text-slate-500">Append forecasts, score matured outcomes, then run the weighted ensemble.</p></div>
     <div className="p-4">
-     <div className="mb-3 flex flex-wrap gap-1.5">{(['ensemble','forecasts','realizations'] as ArenaMode[]).map(item=><button key={item} onClick={()=>changeMode(item)} className={`border px-2.5 py-1.5 text-[10px] ${mode===item?'border-violet-400/50 bg-violet-500/10 text-violet-200':'border-slate-700 text-slate-400 hover:border-slate-500'}`}>{item==='ensemble'?'Run ensemble':item==='forecasts'?'Submit forecasts':'Record outcomes'}</button>)}</div>
+     <div className="mb-3 flex flex-wrap gap-1.5">{(['ensemble','forecast','forecast-all','forecasts','realizations'] as ArenaMode[]).map(item=><button key={item} onClick={()=>changeMode(item)} className={`border px-2.5 py-1.5 text-[10px] ${mode===item?'border-violet-400/50 bg-violet-500/10 text-violet-200':'border-slate-700 text-slate-400 hover:border-slate-500'}`}>{item==='ensemble'?'Run ensemble':item==='forecast'?'One model':item==='forecast-all'?'All 16 models':item==='forecasts'?'Submit forecasts':'Record outcomes'}</button>)}</div>
      <p className="mb-3 text-[11px] leading-5 text-slate-400">{descriptions[mode]}</p>
      <div className="mb-2 text-[9px] uppercase tracking-wider text-slate-500">{endpoints[mode]} · JSON</div>
      <textarea value={payload} onChange={e=>setPayload(e.target.value)} spellCheck={false} className="min-h-[280px] w-full resize-y border border-slate-800 bg-[#080C14] p-3 font-mono text-[10px] leading-5 text-slate-300 outline-none focus:border-violet-400/60"/>
-     <div className="mt-3 flex flex-wrap gap-2"><button onClick={()=>void execute()} disabled={busy} className="inline-flex items-center gap-2 bg-violet-600 px-3 py-2 text-xs font-semibold text-white hover:bg-violet-500 disabled:opacity-50">{busy?<RefreshCw className="h-3.5 w-3.5 animate-spin"/>:mode==='ensemble'?<Play className="h-3.5 w-3.5"/>:<Send className="h-3.5 w-3.5"/>}{busy?'Processing…':mode==='ensemble'?'Calculate ensemble':mode==='forecasts'?'Store forecasts':'Score outcomes'}</button><button onClick={()=>setPayload(templates[mode])} className="border border-slate-700 px-3 py-2 text-xs text-slate-300">Reset JSON</button></div>
+     <div className="mt-3 flex flex-wrap gap-2"><button onClick={()=>void execute()} disabled={busy} className="inline-flex items-center gap-2 bg-violet-600 px-3 py-2 text-xs font-semibold text-white hover:bg-violet-500 disabled:opacity-50">{busy?<RefreshCw className="h-3.5 w-3.5 animate-spin"/>:mode==='ensemble'?<Play className="h-3.5 w-3.5"/>:<Send className="h-3.5 w-3.5"/>}{busy?'Processing…':mode==='ensemble'?'Calculate ensemble':mode==='forecast'?'Run specialist':mode==='forecast-all'?'Run all 16 models':mode==='forecasts'?'Store forecasts':'Score outcomes'}</button><button onClick={()=>setPayload(templates[mode])} className="border border-slate-700 px-3 py-2 text-xs text-slate-300">Reset JSON</button></div>
      {error&&<div className="mt-3 flex items-start gap-2 border border-rose-500/30 bg-rose-500/5 p-3 text-[11px] text-rose-300"><AlertTriangle className="h-4 w-4 shrink-0"/>{error}</div>}
      {message&&<div className="mt-3 flex items-start gap-2 border border-emerald-500/20 bg-emerald-500/5 p-3 text-[11px] text-emerald-300"><CheckCircle2 className="h-4 w-4 shrink-0"/>{message}</div>}
     </div>
