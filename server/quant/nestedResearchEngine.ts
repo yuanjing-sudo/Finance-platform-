@@ -241,8 +241,10 @@ function simulate(
           ms(candidate.closeIngestedAt,"prior close ingestion")<=current.open&&
           ms(candidate.adjustmentAsOf,"prior adjustment vintage")<=current.open){prior=candidate;break;}
       }
-      if(!prior||!today||!validOpen(today,current))
-        throw new Error("Missing point-in-time prior close or executable open for held position "+symbol+" at "+new Date(current.open).toISOString()+". No stale-price forward fill is permitted.");
+      if(!today||!validOpen(today,current))
+        throw new Error("Missing point-in-time executable open for held position "+symbol+" at "+new Date(current.open).toISOString()+". No stale-price forward fill is permitted.");
+      if(!prior)
+        throw new Error("Missing point-in-time prior close for held position "+symbol+" at "+new Date(current.open).toISOString()+". No stale-price forward fill is permitted.");
       const overnight=today.open/prior.close;
       if(!finite(overnight)||overnight<=0)throw new Error("Invalid overnight price ratio for "+symbol+".");
       const value=weight*overnight;
