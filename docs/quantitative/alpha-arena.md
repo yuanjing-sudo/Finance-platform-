@@ -133,18 +133,19 @@ For every model, only matured historical OOS forecasts are scored.
 3. Baselines: within-model historical prevalence for Brier loss and a zero-return forecast for return MAE.
 4. Skill: `Brier skill = 1 - model Brier / baseline Brier`; `return MAE skill = 1 - model MAE / zero-forecast MAE`.
 5. Composite: default 65% Brier skill and 35% return-MAE skill.
-6. Recency: exponentially decayed observations with a 90-day default half-life.
-7. Reliability: shrinkage factor `effectiveN / (effectiveN + priorStrength)`, with prior strength 60 by default.
-8. Evidence gate: at least 30 matured observations, effective sample size at least 65% of the minimum, positive composite skill and an approximate one-sided 90% lower bound above zero.
-9. Allocation: softmax of reliability-adjusted skill, with a hard 20% maximum per model. Models below the evidence/skill gate receive zero weight.
+6. Cohort construction: forecasts on the same UTC date form one cross-sectional cohort. Cohorts are sorted chronologically, and only dates separated by at least the full forecast horizon are retained for scoring. This prevents daily overlapping 20-day labels from being counted as independent observations.
+7. Recency: exponentially decayed cohort observations. The default half-life is horizon-aware: `max(90 days, 30 × horizonDays)`; the 20-calendar-day automated pipeline therefore uses 600 days.
+8. Reliability: shrinkage factor `effectiveCohortN / (effectiveCohortN + priorStrength)`, with prior strength 60 by default.
+9. Evidence gate: at least 30 non-overlapping forecast-date cohorts, cohort effective sample size at least 65% of the minimum, positive composite skill and a one-sided 90% lower bound above zero.
+10. Allocation: softmax of reliability-adjusted cohort skill, with a hard 20% maximum per model. Models below the evidence/skill gate receive zero weight.
 
-The 90% lower bound uses a weighted per-observation skill dispersion approximation. It is a conservative screening diagnostic, not a formal cluster-robust confidence interval. Cross-sectional observations and overlapping forward labels can be dependent. Use non-overlapping evaluation cohorts, date-clustered bootstrap or HAC-style uncertainty estimation before relying on the weights operationally.
+Brier and return-error metrics are computed on the retained non-overlapping cohorts. Cross-sectional security forecasts are first averaged within each date cohort, so a date with more symbols does not automatically dominate the time-series evidence. The lower bound is based on weighted dispersion across retained cohort scores, rather than treating each security forecast as independent. This is materially safer for overlapping horizons, but it is still an approximate cohort-level interval: adjacent non-overlapping blocks can retain residual dependence, and market-wide common shocks or universe selection can still bias results. A date-block bootstrap/HAC extension and survivorship-free point-in-time universe are still required before treating the weights as validated predictive skill.
 
 If no model passes, the status is `COLD_START` or `NO_VALIDATED_EDGE`; the platform refuses to force a winner. Unallocated weight remains a neutral prior (zero expected excess return and 50% probability), rather than being redistributed to weak models. This prevents one surviving model from silently receiving 100% of the ensemble.
 
 ## Database and governance
 
-Migration `0008_model_arena_ledger.sql` creates tenant-isolated forecast and realization tables, unique forecast identity, fixed model-ID constraints, horizon and numeric bounds, indexes, append-only realization trigger and realization chronology trigger. Forecast ingestion is transactionally idempotent; realization batches are all-or-nothing.
+Migrations `0008_model_arena_ledger.sql` and `0009_model_arena_automation.sql` create the tenant-isolated forecast/outcome ledger, immutable weight snapshots, and operational run history. Forecast ingestion is transactionally idempotent; realization batches are all-or-nothing.
 
 The ledger is a performance record, not a guarantee of unbiased evaluation. Upstream services remain responsible for point-in-time feature lineage, survivorship-bias-free security identity, benchmark consistency, data-vendor corrections, target overlap, and recording every experiment rather than only successful runs.
 
