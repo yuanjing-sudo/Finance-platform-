@@ -40,7 +40,7 @@ The adapter standardizes numeric features using training-row statistics and inte
 All endpoints are authenticated and restricted to admin/analyst roles, with a dedicated rate limit.
 
 - `POST /api/research/model-arena/forecast`: runs one specialist. Required fields: `modelId`, `trainingRows`, and separate unlabeled `input`; optional `options.seed` and timestamped `options.targetHistory` (required by ARIMA, Kalman and HMM).
-- `POST /api/research/model-arena/forecast-all`: runs the complete 16-model roster against the same training rows and forecast input. Every model must satisfy its own minimum data/history requirements.
+- `POST /api/research/model-arena/forecast-all`: evaluates all sixteen specialists independently against the same training rows and forecast input. A model whose prerequisites are missing is returned as `SKIPPED` with its own reason; successful models are not discarded because another specialist needs a longer history or peer panel.
 - Both endpoints return `publishedToArenaLedger: false`. They do not silently submit forecasts to the competition ledger.
 
 The resulting model version, expected excess return, positive probability, predictive standard deviation, 90% interval and model-specific diagnostics can be used by a separately governed adapter publisher to populate the immutable Alpha Arena ledger. That publisher must attach target definition, benchmark, currency, source fingerprint, code revision and horizon.
