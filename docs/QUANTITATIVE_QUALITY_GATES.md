@@ -120,3 +120,10 @@ All are mounted below `/api/research` and require authentication; quality and go
 ## Release policy
 
 A green CI run is necessary but not sufficient. Do not describe the platform as institutional-grade, production-approved, fully accurate or predictive until licensed point-in-time data, full end-to-end nested validation, independent numerical parity, production database integration, security review, restore testing and model governance operations have all passed documented acceptance gates.
+
+
+## Independent challenger and governance workflow
+
+The platform exposes paired champion/challenger review using exactly timestamp-aligned out-of-sample returns, 3–20 chronological non-overlapping fold windows, block-bootstrap evidence and drawdown/data-quality gates. Governance review persists an independent admin decision and rejects self-review by the original model submitter. Approval is explicitly canary-review-only; there is no automatic deployment or promotion.
+
+Extreme-tail EVT is exposed as a diagnostic requiring at least 250 observations and a minimum exceedance count. It remains sensitive to threshold choice and tail sample size and must not be interpreted as a guaranteed loss bound.

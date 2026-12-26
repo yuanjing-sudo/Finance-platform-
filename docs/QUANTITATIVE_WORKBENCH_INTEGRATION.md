@@ -11,8 +11,8 @@ The six quantitative research capabilities are exposed through a single authenti
 | Independent return sources | Factor structure; pairwise factor overlap |
 | Robustness testing | Moving-block bootstrap; cost/window sensitivity grid |
 | Portfolio optimisation | Equal-risk-contribution; constrained mean–variance |
-| Advanced risk modelling | Historical return-series risk; portfolio stress |
-| Model registry and monitoring | Inventory, manifest validation, registration, monitoring snapshots/history, feature drift, drift alerts, data-audit history |
+| Advanced risk modelling | Historical return-series risk; portfolio stress; extreme-tail EVT |
+| Model registry and monitoring | Inventory, manifest validation, registration, monitoring snapshots/history, feature drift, challenger comparison, independent governance review, drift-alert lifecycle, data-audit and review history |
 | Multi-asset infrastructure | Cross-asset dependence; asset-class summary |
 
 Every operation is mapped to a route mounted under `/api/research`. The workbench uses the existing authenticated fetch client. The router applies authentication and distributed rate limiting globally; registry, monitoring and audit actions retain their analyst/admin role requirements.

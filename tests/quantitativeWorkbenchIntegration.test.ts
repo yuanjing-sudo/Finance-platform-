@@ -22,9 +22,43 @@ for (const module of QUANT_RESEARCH_MODULES) {
   }
 }
 
-assert.match(routes, /quantResearchRouter\.use\(requireAuth,\s*researchLimit\)/, "all workbench routes must inherit authentication and rate limiting");
+assert.match(routes, /quantResearchRouter\.use\(\(req,res,next\)=>/, "research routes must use the authentication-aware middleware");
+assert.match(routes, /timingSafeEqual/, "cron credentials must be compared in constant time");
+assert.match(routes, /cronPath=req\.path\.replace/, "scheduled monitoring must be isolated from user-authenticated routes");
+assert.match(routes, /if\(cronPath\)[\s\S]*?return res\.status\(401\)/, "invalid cron credentials must fail closed");
+assert.match(routes, /return requireAuth\(req,res,next\)/, "all non-cron workbench routes must still require user authentication");
 assert.match(routes, /foldMetrics:z\.array/, "model registry must accept persisted per-fold validation evidence");
 assert.match(routes, /validateMonitoringSnapshot/, "monitoring writes must validate model target and temporal lineage before persistence");
+assert.match(routes, /monitoringThresholds:z\.object/, "model versions must persist explicit per-model monitoring thresholds");
+assert.match(routes, /validateMonitoringThresholds/, "scheduled monitoring must reject malformed per-model thresholds");
+assert.match(routes, /model_monitoring_evaluations/, "scheduled monitoring must use the durable idempotency ledger");
+assert.match(routes, /pg_advisory_xact_lock/, "concurrent scheduled runs must serialize per immutable observation");
+assert.match(routes, /ON CONFLICT \(tenant_id,model_id,model_version,metric_name\)/, "active alerts must be deduplicated by tenant/model/version/metric");
+assert.match(routes, /},researchLimit\)/, "cron and user research routes must remain rate limited");
+assert.match(routes, /jobs\/model-drift-monitor/, "scheduled monitoring must expose its cron-only endpoint");
+assert.match(routes, /foldWindows:z\.array\(z\.object\(\{start:timestamp,end:timestamp\}\)\)\.min\(3\)\.max\(20\)/, "challenger/governance review requires multiple non-overlapping OOS folds");
+for (const endpoint of ["/model-registry/governance-review", "/model-registry/drift-alerts/:id/acknowledge", "/model-registry/drift-alerts/:id/resolve"]) {
+  const route = routes.split("\\n").find(line => line.includes(`'${endpoint}'`));
+  assert.ok(route?.includes("requireRole(['admin'])"), `${endpoint} must be admin-only`);
+}
+for (const endpoint of ["/model-registry/challenger-review", "/quality/extreme-tail-risk"]) {
+  const route = routes.split("\\n").find(line => line.includes(`'${endpoint}'`));
+  assert.ok(route?.includes("requireRole(['admin','analyst'])"), `${endpoint} must require analyst/admin role`);
+}
+assert.match(component, /replace\(":id"/, "alert lifecycle actions must resolve the selected alert UUID into the route");
+
+assert.match(routes, /foldWindows:z\.array\(z\.object\(\{start:timestamp,end:timestamp\}\)\)\.min\(3\)\.max\(20\)/, "challenger/governance review requires 3–20 OOS fold windows");
+assert.match(routes, /sampleCount:z\.number\(\)\.int\(\)\.min\(100\)/, "monitoring snapshots must meet the minimum 100-observation sample size");
+assert.match(routes, /const snapshotGate=validateMonitoringSnapshot/, "the scheduled worker must revalidate persisted snapshots before alerting");
+for (const endpoint of ["/model-registry/governance-review", "/model-registry/drift-alerts/:id/acknowledge", "/model-registry/drift-alerts/:id/resolve"]) {
+  const route = routes.split("\\n").find(line => line.includes(`'${endpoint}'`));
+  assert.ok(route?.includes("requireRole(['admin'])"), `${endpoint} must be admin-only`);
+}
+for (const endpoint of ["/model-registry/challenger-review", "/quality/extreme-tail-risk"]) {
+  const route = routes.split("\\n").find(line => line.includes(`'${endpoint}'`));
+  assert.ok(route?.includes("requireRole(['admin','analyst'])"), `${endpoint} must require analyst/admin role`);
+}
+assert.match(component, /replace\(":id"/, "alert lifecycle actions must resolve the selected alert UUID into the route");
 for (const endpoint of ["/model-registry", "/model-registry/register", "/model-registry/monitor", "/model-registry/feature-drift"]) {
   const route = routes.split("\n").find(line => line.includes(`quantResearchRouter.`) && line.includes(`'${endpoint}'`));
   assert.ok(route?.includes("requireRole"), `${endpoint} must enforce analyst/admin role access`);

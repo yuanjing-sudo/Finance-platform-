@@ -1,4 +1,5 @@
 import { verifySymmetricMatrix } from './qualityAssurance.ts';
+import { validateMonitoringThresholds, type ModelMonitoringThresholds } from './modelMonitoring.ts';
 /**
  * Quantitative research expansion: robustness, constrained portfolio construction,
  * tail-risk diagnostics, model governance contracts and multi-asset normalization.
@@ -63,7 +64,7 @@ export function calculateAdvancedRisk(returns:number[],periodsPerYear:number,con
 }
 
 export interface ModelFoldMetrics { windowStart:string; windowEnd:string; auc?:number; brier?:number; calibrationError?:number; }
-export interface ModelManifest { modelId:string; version:string; featureSchema:string; targetDefinition:string; trainingStart:string; trainingEnd:string; createdAt:string; dataFingerprint:string; codeRevision:string; metrics:{auc?:number;brier?:number;calibrationError?:number}; foldMetrics:ModelFoldMetrics[]; validationFolds:number; }
+export interface ModelManifest { modelId:string; version:string; featureSchema:string; targetDefinition:string; trainingStart:string; trainingEnd:string; createdAt:string; dataFingerprint:string; codeRevision:string; metrics:{auc?:number;brier?:number;calibrationError?:number}; foldMetrics:ModelFoldMetrics[]; validationFolds:number; monitoringThresholds?:ModelMonitoringThresholds; }
 export function validateModelManifest(m:ModelManifest,now=Date.now()){
  const errors:string[]=[];
  for(const k of ["modelId","version","featureSchema","targetDefinition","dataFingerprint","codeRevision"] as const)if(typeof m[k]!=="string"||!m[k].trim())errors.push(`Missing ${k}.`);
@@ -73,6 +74,7 @@ export function validateModelManifest(m:ModelManifest,now=Date.now()){
  if(!/^sha256:[a-f0-9]{64}$/i.test(m.dataFingerprint))errors.push("Data fingerprint must be a SHA-256 digest in sha256:<64 hex characters> form.");
  if(!/^[a-f0-9]{7,64}$/i.test(m.codeRevision))errors.push("Code revision must be a 7–64 character hexadecimal Git commit identifier.");
  if(!Number.isInteger(m.validationFolds)||m.validationFolds<3||m.validationFolds>20)errors.push("Three to twenty out-of-sample validation folds are required for registry eligibility.");
+ if(m.monitoringThresholds!==undefined&&!validateMonitoringThresholds(m.monitoringThresholds))errors.push("Monitoring thresholds must contain at least one positive finite, metric-specific threshold within its permitted range.");
  const metrics=m.metrics??{},folds=Array.isArray(m.foldMetrics)?m.foldMetrics:[];
  if(!Object.values(metrics).some(v=>v!==undefined))errors.push("At least one measured aggregate evaluation metric is required.");
  if(folds.length<3||folds.length>20||folds.length!==m.validationFolds)errors.push("Persisted fold metrics must contain 3–20 entries and match validationFolds exactly.");
@@ -107,7 +109,7 @@ export function validateMonitoringSnapshot(model:RegisteredModelLineage,snapshot
  if(finite(start)&&finite(trainingEnd)&&start<trainingEnd)errors.push("Monitoring window overlaps the model training period.");
  if(finite(start)&&finite(created)&&start<created)errors.push("Monitoring window begins before this model version was created.");
  if(finite(end)&&end>now)errors.push("Monitoring window cannot end in the future.");
- if(!Number.isInteger(snapshot.sampleCount)||snapshot.sampleCount<1)errors.push("Monitoring sample count must be a positive integer.");
+ if(!Number.isInteger(snapshot.sampleCount)||snapshot.sampleCount<100)errors.push("Monitoring sample count must be at least 100 observations.");
  if(!/^sha256:[a-f0-9]{64}$/i.test(snapshot.sourceFingerprint))errors.push("Monitoring source fingerprint must be a SHA-256 digest.");
  const metricValues=[snapshot.auc,snapshot.brier,snapshot.calibrationError,snapshot.featureDriftScore];
  if(!metricValues.some(value=>value!==undefined&&value!==null))errors.push("At least one measured performance or drift metric is required.");
