@@ -142,6 +142,18 @@ closeEnough(risk.annualizedVolatilityPct, expectedPortfolioVolPct);
 assert.ok(risk.correlationMatrix.values.flat().every(Number.isFinite));
 assert.equal(risk.correlationMatrix.values[0][2], 0);
 assert.ok(risk.warnings.some(x => x.includes('zero-variance asset')));
+
+const portfolioSeries = a.map((value, i) => 0.5 * value + 0.4 * b[i] + 0.1 * flat[i]);
+const portfolioLosses = portfolioSeries.map(value => -value).sort((x, y) => y - x);
+const tailCount = Math.max(1, Math.ceil(portfolioSeries.length * 0.05));
+const portfolioSorted = [...portfolioSeries].sort((x, y) => x - y);
+closeEnough(risk.historicalVaRPct, -quantile(portfolioSorted, 0.05) * 100);
+closeEnough(risk.historicalCVaRPct, mean(portfolioLosses.slice(0, tailCount)) * 100);
+let ewmaVariance = portfolioVariance;
+for (const value of portfolioSeries) ewmaVariance = 0.94 * ewmaVariance + 0.06 * value * value;
+closeEnough(risk.ewmaAnnualizedVolatilityPct, Math.sqrt(ewmaVariance * 252) * 100);
+closeEnough(risk.correlationMatrix.values[0][1], cov(a, b) / Math.sqrt(cov(a, a) * cov(b, b)));
+
 const componentTotal = risk.assets.reduce((s, asset) => s + asset.componentRiskPct, 0);
 closeEnough(componentTotal, 100, 1e-7);
 const expectedStress = 0.5 * -0.2 + 0.4 * -0.1 + 0.1 * 0;
