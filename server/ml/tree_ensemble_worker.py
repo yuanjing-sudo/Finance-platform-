@@ -590,10 +590,20 @@ def run_walk_forward(payload):
     dates = sorted({parse_time(r["asOf"]).date() for r in rows})
     if len(dates) < minimum_dates + 2 * test_dates:
         raise ValueError("Insufficient distinct dates for the requested independent walk-forward windows.")
-    starts = list(range(minimum_dates, len(dates) - test_dates + 1, step_dates))
+    starts = []
+    for candidate_index in range(minimum_dates, len(dates) - test_dates + 1, step_dates):
+        candidate_start = dates[candidate_index]
+        candidate_cutoff = datetime.combine(candidate_start, datetime.min.time(), tzinfo=timezone.utc)
+        eligible_training_dates = {
+            parse_time(row["asOf"]).date() for row in rows
+            if parse_time(row["asOf"]).date() < candidate_start
+            and parse_time(row["labelAvailableAt"]) < candidate_cutoff
+        }
+        if len(eligible_training_dates) >= minimum_dates:
+            starts.append(candidate_index)
     starts = starts[-max_folds:]
     if len(starts) < 2:
-        raise ValueError("At least two complete non-overlapping out-of-sample folds are required.")
+        raise ValueError("At least two complete non-overlapping out-of-sample folds with the configured minimum number of post-purge training dates are required.")
 
     predictions = {name: [] for name in MODEL_ORDER}
     fold_metrics = {name: [] for name in MODEL_ORDER}
@@ -608,6 +618,8 @@ def run_walk_forward(payload):
         test = [r for r in rows if test_start_day <= parse_time(r["asOf"]).date() < test_end_day]
         if len(train) < 100 or len(test) < 20:
             raise ValueError("Fold " + str(fold_index + 1) + " has insufficient purged training or test observations.")
+        if len({parse_time(r["asOf"]).date() for r in train}) < minimum_dates:
+            raise ValueError("Fold " + str(fold_index + 1) + " falls below minimumTrainingDates after label-availability purging.")
         train_counts = Counter(r["target"] for r in train)
         if min(train_counts.get(0, 0), train_counts.get(1, 0)) < 20:
             raise ValueError("Fold " + str(fold_index + 1) + " requires at least 20 examples of each training class.")
