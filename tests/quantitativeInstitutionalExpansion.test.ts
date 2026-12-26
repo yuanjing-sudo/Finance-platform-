@@ -88,8 +88,8 @@ assert.ok(Number.isFinite(dependence.rollingCorrelations.short[0].rollingCorrela
 const manifest = validateModelManifest({
   modelId: "demo", version: "1.0.0", featureSchema: "v1", targetDefinition: "target-v1",
   trainingStart: "2024-01-01T00:00:00.000Z", trainingEnd: "2024-06-01T00:00:00.000Z",
-  createdAt: "2024-06-02T00:00:00.000Z", dataFingerprint: "sha256:0123456789abcdef",
-  codeRevision: "abcdef1234567", metrics: { auc: 0.5 }, foldMetrics: [{auc:0.55},{auc:0.56},{auc:0.54}], validationFolds: 3,
+  createdAt: "2024-09-01T00:00:00.000Z", dataFingerprint: "sha256:0123456789abcdef",
+  codeRevision: "abcdef1234567", metrics: { auc: 0.5 }, foldMetrics: [{evaluationWindowStart:"2024-06-02T00:00:00.000Z",evaluationWindowEnd:"2024-06-30T00:00:00.000Z",sampleCount:40,auc:0.55},{evaluationWindowStart:"2024-07-01T00:00:00.000Z",evaluationWindowEnd:"2024-07-31T00:00:00.000Z",sampleCount:40,auc:0.56},{evaluationWindowStart:"2024-08-01T00:00:00.000Z",evaluationWindowEnd:"2024-08-31T00:00:00.000Z",sampleCount:40,auc:0.54}], validationFolds: 3,
 });
 assert.equal(manifest.eligible, false);
 assert.ok(manifest.errors.some((x: string) => x.includes("AUC")));
