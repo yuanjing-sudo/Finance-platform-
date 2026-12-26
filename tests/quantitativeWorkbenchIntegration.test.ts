@@ -5,6 +5,7 @@ import { QUANT_RESEARCH_MODULES, parseWorkbenchPayload } from "../src/lib/quantR
 const routes = readFileSync("server/routes/quantResearchRoutes.ts", "utf8");
 const platformRoutes = readFileSync("server/routes/researchPlatformRoutes.ts", "utf8");
 const app = readFileSync("src/App.tsx", "utf8");
+const server = readFileSync("server.ts", "utf8");
 const component = readFileSync("src/components/QuantResearchView.tsx", "utf8");
 
 assert.equal(QUANT_RESEARCH_MODULES.length, 7, "six core modules plus integrated platform suite");
@@ -81,7 +82,7 @@ for (const operation of platformModule.operations) {
 }
 assert.match(platformRoutes, /researchPlatformRouter.use/);
 assert.match(platformRoutes, /runIntegratedResearch/);
-assert.match(app, /researchPlatformRouter/);
+assert.match(server, /researchPlatformRouter/);
 
 const valid = parseWorkbenchPayload('{"ok":true}');
 assert.equal(valid.ok, true);
