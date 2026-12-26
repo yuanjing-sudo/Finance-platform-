@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
-import { Activity, AlertTriangle, ArrowRightLeft, BarChart3, Boxes, CheckCircle2, ClipboardList, Database, Gauge, Play, RefreshCw, ShieldCheck, ChevronRight, FileJson, History, SlidersHorizontal } from 'lucide-react';
+import { Activity, AlertTriangle, ArrowRightLeft, BarChart3, Boxes, CheckCircle2, ClipboardList, Database, Gauge, Play, RefreshCw, ShieldCheck, ChevronRight, FileJson, History, SlidersHorizontal, BrainCircuit } from 'lucide-react';
 import { authFetch } from '../lib/firebase';
 
-type ModuleId = 'returns' | 'robustness' | 'portfolio' | 'risk' | 'registry' | 'multiasset';
+type ModuleId = 'returns' | 'robustness' | 'portfolio' | 'risk' | 'registry' | 'multiasset' | 'frontier';
 type RegistryAction = 'list' | 'validate' | 'register' | 'monitor' | 'feature-drift' | 'history';
 type ModuleSpec = { id: ModuleId; title: string; subtitle: string; endpoint: string; description: string; minimum: string; placeholder: string; };
 const modules: ModuleSpec[] = [
@@ -21,7 +21,7 @@ const registryActions: {id:RegistryAction;label:string;method:'GET'|'POST';endpo
  {id:'feature-drift',label:'Feature drift',method:'POST',endpoint:'/api/research/model-registry/feature-drift',description:'Calculate PSI using reference-derived quantile bins; inspect feature-level causes and label quality before reacting.',placeholder:JSON.stringify({reference:[],current:[],bins:10},null,2)},
  {id:'history',label:'Monitoring history',method:'GET',endpoint:'/api/research/model-registry/{modelId}/{version}/monitoring',description:'Retrieve monitoring snapshots for the model ID and version in the JSON editor.',placeholder:JSON.stringify({modelId:'factor-alpha',version:'1.0.0'},null,2)},
 ];
-const iconMap = { returns: Activity, robustness: ShieldCheck, portfolio: BarChart3, risk: Gauge, registry: ClipboardList, multiasset: Boxes };
+const iconMap = { returns: Activity, robustness: ShieldCheck, portfolio: BarChart3, risk: Gauge, registry: ClipboardList, multiasset: Boxes, frontier: BrainCircuit };
 export default function QuantResearchView() {
   const [active,setActive] = useState<ModuleId>('returns');
   const [registryAction,setRegistryAction] = useState<RegistryAction>('list');
@@ -30,7 +30,7 @@ export default function QuantResearchView() {
   const [results,setResults] = useState<Record<string,unknown>>({});
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState<string|null>(null);
-  const [status,setStatus] = useState<string|null>(null);
+  const [status,setStatus] = useState<string|null>(null);\n  const [llmBusy,setLlmBusy] = useState(false);\n  const [llmReview,setLlmReview] = useState<unknown>(null);
   const spec = useMemo(()=>modules.find(m=>m.id===active)!,[active]);
   const registrySpec = useMemo(()=>registryActions.find(a=>a.id===registryAction)!,[registryAction]);
   const currentKey = active==='registry' ? `registry:${registryAction}` : active;
@@ -64,7 +64,7 @@ export default function QuantResearchView() {
     } catch(e) { setError(e instanceof Error?e.message:'Request failed'); }
     finally { setBusy(false); }
   }
-  function updatePayload(value:string){
+  async function requestGeminiReview(){\n    const output:any=results.frontier;\n    if(!output?.result) { setError('Run the deterministic frontier models first.'); return; }\n    setLlmBusy(true);setError(null);setLlmReview(null);\n    try { const response=await authFetch('/api/research/frontier-models/llm-review',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({modelResults:output.result})}); const raw=await response.text(); let body:any; try{body=raw?JSON.parse(raw):{};}catch{body={error:raw};} if(!response.ok)throw new Error(body.error||'Gemini review failed.'); setLlmReview(body.result); } catch(e){setError(e instanceof Error?e.message:'Gemini review failed.');} finally{setLlmBusy(false);}\n  }\n  function updatePayload(value:string){
     if(active==='registry')setRegistryPayloads(p=>({...p,[registryAction]:value}));
     else setPayloads(p=>({...p,[active]:value}));
   }
@@ -74,10 +74,10 @@ export default function QuantResearchView() {
   }
   return <div className="space-y-5">
     <div className="flex flex-wrap items-start justify-between gap-3">
-      <div><div className="text-[10px] uppercase tracking-[0.2em] text-sky-400">Quantitative research infrastructure</div><h1 className="mt-1 text-xl font-semibold text-white">Institutional Research Workbench</h1><p className="mt-1 max-w-3xl text-xs leading-5 text-slate-400">Six connected research capabilities with explicit methodology, data requirements, authenticated APIs and inspectable outputs. These are research diagnostics, not production investment decisions.</p></div>
+      <div><div className="text-[10px] uppercase tracking-[0.2em] text-sky-400">Quantitative research infrastructure</div><h1 className="mt-1 text-xl font-semibold text-white">Institutional Research Workbench</h1><p className="mt-1 max-w-3xl text-xs leading-5 text-slate-400">Seven connected research capabilities with explicit methodology, data requirements, authenticated APIs and inspectable outputs. These are research diagnostics, not production investment decisions.</p></div>
       <div className="flex items-center gap-2 border border-slate-800 bg-[#0D1320] px-3 py-2 text-[10px] text-slate-400"><Database className="h-3.5 w-3.5 text-sky-400"/> Authenticated research APIs</div>
     </div>
-    <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6">
+    <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-7">
       {modules.map(m=>{const Icon=iconMap[m.id];return <button key={m.id} onClick={()=>{setActive(m.id);setError(null);setStatus(null);}} className={`min-h-[105px] border p-3 text-left transition-colors ${active===m.id?'border-sky-500/60 bg-sky-500/10':'border-slate-800 bg-[#0D1320] hover:border-slate-600'}`}><Icon className={`h-4 w-4 ${active===m.id?'text-sky-300':'text-slate-500'}`}/><div className="mt-3 text-[11px] font-semibold text-slate-100">{m.title}</div><div className="mt-1 text-[10px] leading-4 text-slate-500">{m.subtitle}</div></button>})}
     </div>
     <div className="grid gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
@@ -88,14 +88,14 @@ export default function QuantResearchView() {
           <p className="mb-3 text-xs leading-5 text-slate-400">{currentDescription}</p>
           <div className="mb-3 flex items-start gap-2 border border-sky-500/20 bg-sky-500/5 p-3 text-[10px] leading-5 text-sky-100/80"><SlidersHorizontal className="mt-0.5 h-3.5 w-3.5 shrink-0"/><span><strong>Data requirements:</strong> {spec.minimum}</span></div>
           {currentMethod!=='GET'||(active==='registry'&&registryAction==='history')?<><label className="mb-2 block text-[10px] font-semibold uppercase tracking-wider text-slate-500">Request payload · JSON</label><textarea value={currentPayload} onChange={e=>updatePayload(e.target.value)} spellCheck={false} className="min-h-[340px] w-full resize-y border border-slate-800 bg-[#080C14] p-3 font-mono text-[10px] leading-5 text-slate-300 outline-none focus:border-sky-500/60"/></>:<div className="mb-3 border border-slate-800 bg-[#080C14] p-4 text-xs text-slate-400">No request body required. The server returns only records belonging to the authenticated tenant.</div>}
-          <div className="mt-3 flex flex-wrap items-center gap-2"><button onClick={()=>void execute()} disabled={busy} className="inline-flex items-center gap-2 bg-sky-600 px-3 py-2 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50">{busy?<RefreshCw className="h-3.5 w-3.5 animate-spin"/>:<Play className="h-3.5 w-3.5"/>}{busy?'Running…':currentMethod==='GET'?'Load records':'Run analysis'}</button><button onClick={resetPayload} className="border border-slate-700 px-3 py-2 text-xs text-slate-300 hover:border-slate-500">Reset template</button></div>
+          <div className="mt-3 flex flex-wrap items-center gap-2"><button onClick={()=>void execute()} disabled={busy} className="inline-flex items-center gap-2 bg-sky-600 px-3 py-2 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50">{busy?<RefreshCw className="h-3.5 w-3.5 animate-spin"/>:<Play className="h-3.5 w-3.5"/>}{busy?'Running…':currentMethod==='GET'?'Load records':'Run analysis'}</button><button onClick={resetPayload} className="border border-slate-700 px-3 py-2 text-xs text-slate-300 hover:border-slate-500">Reset template</button>{active==='frontier'&&<button onClick={()=>void requestGeminiReview()} disabled={llmBusy||!results.frontier} className="inline-flex items-center gap-2 border border-violet-500/40 bg-violet-500/10 px-3 py-2 text-xs font-semibold text-violet-200 disabled:opacity-50">{llmBusy?<RefreshCw className="h-3.5 w-3.5 animate-spin"/>:<BrainCircuit className="h-3.5 w-3.5"/>}{llmBusy?'Reviewing…':'Gemini qualitative review'}</button>}</div>
           {error&&<div className="mt-3 flex items-start gap-2 border border-rose-500/30 bg-rose-500/5 p-3 text-xs text-rose-300"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0"/><span>{error}</span></div>}
           {status&&<div className="mt-3 flex items-center gap-2 text-xs text-emerald-300"><CheckCircle2 className="h-4 w-4"/>{status}</div>}
         </div>
       </section>
       <section className="border border-slate-800 bg-[#0D1320]">
         <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3"><div><div className="text-sm font-semibold text-white">Calculation output</div><div className="mt-0.5 text-[10px] text-slate-500">Structured server result · {currentKey}</div></div><div className="flex items-center gap-2 text-slate-500"><FileJson className="h-4 w-4"/><History className="h-4 w-4"/></div></div>
-        <div className="p-4">{results[currentKey]!==undefined?<pre className="max-h-[640px] overflow-auto whitespace-pre-wrap break-words font-mono text-[10px] leading-5 text-slate-300">{JSON.stringify(results[currentKey],null,2)}</pre>:<div className="flex min-h-[300px] flex-col items-center justify-center text-center"><BarChart3 className="h-8 w-8 text-slate-700"/><div className="mt-3 text-xs font-medium text-slate-400">No run result yet</div><p className="mt-1 max-w-xs text-[10px] leading-4 text-slate-600">Supply a complete dataset to inspect estimates, convergence, validation folds and caveats.</p></div>}</div>
+        <div className="p-4">{active==='frontier'&&llmReview!==null&&<div className="mb-4 border border-violet-500/30 bg-violet-500/5 p-3"><div className="mb-2 flex items-center gap-2 text-xs font-semibold text-violet-200"><BrainCircuit className="h-4 w-4"/>Gemini qualitative review</div><pre className="max-h-[360px] overflow-auto whitespace-pre-wrap break-words font-mono text-[10px] leading-5 text-violet-100/80">{JSON.stringify(llmReview,null,2)}</pre></div>}{results[currentKey]!==undefined?<pre className="max-h-[640px] overflow-auto whitespace-pre-wrap break-words font-mono text-[10px] leading-5 text-slate-300">{JSON.stringify(results[currentKey],null,2)}</pre>:<div className="flex min-h-[300px] flex-col items-center justify-center text-center"><BarChart3 className="h-8 w-8 text-slate-700"/><div className="mt-3 text-xs font-medium text-slate-400">No run result yet</div><p className="mt-1 max-w-xs text-[10px] leading-4 text-slate-600">Supply a complete dataset to inspect estimates, convergence, validation folds and caveats.</p></div>}</div>
       </section>
     </div>
     <div className="flex items-start gap-2 border border-amber-500/20 bg-amber-500/5 p-3 text-[10px] leading-5 text-amber-200/80"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0"/>Research outputs are not forecasts or trade instructions. Never interpret missing-data placeholders or synthetic examples as empirical performance. Production use requires point-in-time licensed data, independent math validation, survivorship-bias controls, reproducible research trials, operational monitoring and human governance approval.</div>
