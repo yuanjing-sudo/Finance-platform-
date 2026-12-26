@@ -66,10 +66,12 @@ function pboCscv(matrix:number[][],periods:number,rf:number) {
   }
   return {probabilityOfBacktestOverfitting:logits.filter(x=>x<0).length/logits.length,logitOosRanks:logits,partitions:logits.length,blocks,observationsPerBlock:blockSize,discardedTailObservations:n-usable};
 }
-function dsr(matrix:number[][],periods:number,rf:number) {
+function dsr(entries:[string,number[]][],periods:number,rf:number) {
+  const matrix=entries.map(([,returns])=>returns);
   const n=matrix[0].length,trials=matrix.length;
   const sharpes=matrix.map(x=>sharpe(x,periods,rf));
   const best=Math.max(...sharpes),bestIndex=sharpes.indexOf(best);
+  const selectedCandidateId=entries[bestIndex][0];
   const dailyRf=Math.pow(1+rf,1/periods)-1,x=matrix[bestIndex].map(v=>v-dailyRf);
   const m=mean(x),sd=Math.sqrt(variance(x));
   if(n<30||sd<=EPS)return {bestCandidateSharpeAnnualized:best,expectedMaximumSharpeAnnualized:null,deflatedSharpeProbability:null,skewness:null,kurtosis:null,observations:n,trials,selectedCandidateId,reason:"At least 30 observations and non-zero volatility are required."};
