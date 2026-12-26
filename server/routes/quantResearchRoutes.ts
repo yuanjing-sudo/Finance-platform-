@@ -800,7 +800,7 @@ quantResearchRouter.post('/quality/nested-research', requireRole(['admin','analy
       bars:z.array(bar).min(300).max(1000)
     }),
     candidates:z.array(candidate).min(2).max(30),
-    outer:z.object({trainWindow:z.number().int().min(120).max(1200),
+    outer:z.object({trainWindow:z.number().int().min(120).max(800),
       testWindow:z.number().int().min(20).max(500),step:z.number().int().min(20).max(500),
       purge:z.number().int().min(0).max(252)}),
     inner:z.object({minimumTrainingObservations:z.number().int().min(60).max(800),
