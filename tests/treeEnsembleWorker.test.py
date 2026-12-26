@@ -103,6 +103,28 @@ class WorkerValidationTests(unittest.TestCase):
                 seen_validation.add(key)
         self.assertEqual(len(seen_validation), 108)
 
+    def test_same_utc_session_is_never_split_across_calibration_folds(self):
+        base = datetime(2024, 1, 1, tzinfo=timezone.utc)
+        rows = []
+        for day in range(180):
+            for minute, symbol in ((5, "AAA"), (35, "BBB")):
+                asof = base + timedelta(days=day, minutes=minute)
+                rows.append({
+                    "symbol": symbol, "permanentId": symbol + "-ID", "asOf": asof.isoformat(),
+                    "featureAvailableAt": (asof - timedelta(minutes=1)).isoformat(),
+                    "labelAvailableAt": (asof + timedelta(days=21)).isoformat(),
+                    "target": day % 2,
+                    "features": {"momentum": float(day % 7), "sector": "tech"},
+                })
+        folds = worker.build_purged_temporal_folds(rows, n_splits=3)
+        for fold in folds:
+            fit_days = {worker.parse_time(row["asOf"]).date() for row in fold["fit"]}
+            valid_days = {worker.parse_time(row["asOf"]).date() for row in fold["valid"]}
+            self.assertFalse(fit_days & valid_days)
+            for day in valid_days:
+                symbols = {row["symbol"] for row in fold["valid"] if worker.parse_time(row["asOf"]).date() == day}
+                self.assertEqual(symbols, {"AAA", "BBB"})
+
     def test_normalizes_symbol_case_and_timestamp_identity(self):
         rows = self.sample()
         rows[0]["symbol"] = "same"
