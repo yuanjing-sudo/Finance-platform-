@@ -12,6 +12,23 @@ All endpoints are mounted below `/api/research` and inherit Firebase authenticat
 - `POST /model-registry/validate-manifest`: analyst/admin model-manifest checks.
 - `POST /model-registry/register` and `GET /model-registry`: tenant-scoped append-only registry records; analyst/admin only. Registration is not production promotion.\n- `POST /model-registry/monitor` and `GET /model-registry/:modelId/:version/monitoring`: append-only out-of-sample reliability snapshots (AUC, Brier, calibration error, feature-drift score, sample count and evaluation window).
 
+## Advanced v2 research methods
+
+- Factor structure: VIF diagnostics and incremental chronological holdout R-squared beyond an intercept-only baseline.
+- Robustness: seeded moving-block bootstrap confidence intervals for net log growth under explicit costs and slippage.
+- Portfolio construction: covariance-shrunk equal-risk-contribution allocation with individual caps, alongside the original long-only mean-variance heuristic.
+- Risk: component variance contributions, Gaussian one-period VaR diagnostics and explicit named shock aggregation.
+- Model monitoring: quantile-binned population stability index with small-count smoothing.
+- Multi-asset: synchronized annualized covariance and correlation matrices with high-correlation pair flags.
+
+Additional endpoints:
+- `POST /factor-structure`
+- `POST /robustness-block-bootstrap`
+- `POST /portfolio-risk-parity`
+- `POST /portfolio-stress`
+- `POST /model-registry/feature-drift`
+- `POST /multi-asset-dependence`
+
 ## Persistence
 
 Apply `sql/migrations/0005_quantitative_platform_governance.sql` after migrations 0001–0004. The model registry is tenant scoped and append only. No automatic production promotion or live trading is performed.
@@ -25,3 +42,7 @@ Apply `sql/migrations/0005_quantitative_platform_governance.sql` after migration
 - Multi-asset analytics requires distributions/corporate actions and FX conversion already incorporated into input total returns. Exact timestamp intersection avoids forward filling but can reduce sample size and create non-synchronous-market bias.
 - Model registry registration records provenance and validation metadata; production promotion still requires independent approval, drift monitoring, rollback policy, access review and operational SLOs.
 - No licensed market-data feed, database migration, production connection, external model parity or real-world return validation is claimed by CI.
+
+
+## Advanced-method limitations
+VIF and pairwise correlation are diagnostics, not proof of factor independence. Incremental factor R-squared uses one chronological holdout and must be superseded by nested repeated walk-forward testing before inference. Moving-block bootstrap quantifies uncertainty in supplied returns, not strategy-selection bias. Risk parity uses an estimated covariance matrix and iterative heuristic; convergence and risk contribution dispersion must be inspected. Gaussian VaR is not a tail guarantee. Feature PSI is sensitive to binning and sample size. Cross-asset dependence can be distorted by asynchronous trading calendars and stale marks.
