@@ -24,6 +24,7 @@ export interface TreeEnsembleWalkForwardRequest {
   mode: 'walk_forward';
   observations: Array<TreeEnsembleObservation & { permanentId?: string; target: 0 | 1; labelAvailableAt: string }>;
   evaluationCutoff: string;
+  targetDefinitionVersion: string;
   minimumTrainingDates?: number;
   testWindowDates?: number;
   stepDates?: number;
