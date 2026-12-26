@@ -141,7 +141,7 @@ function solveRef(matrix:number[][],rhs:number[]){
 
 // 5) MODEL GOVERNANCE — manifest lineage and monitoring rules are pure and independently testable.
 {
- const manifest={modelId:"alpha-v1",version:"1.0.0",featureSchema:"features-v3",targetDefinition:"next-20d-excess-return",trainingStart:"2024-01-01T00:00:00.000Z",trainingEnd:"2024-08-31T00:00:00.000Z",createdAt:"2024-09-02T00:00:00.000Z",dataFingerprint:"sha256:"+"a".repeat(64),codeRevision:"abcdef1234567890",metrics:{auc:.61,brier:.19,calibrationError:.035},validationFolds:5};
+ const manifest={modelId:"alpha-v1",version:"1.0.0",featureSchema:"features-v3",targetDefinition:"next-20d-excess-return",trainingStart:"2024-01-01T00:00:00.000Z",trainingEnd:"2024-08-31T00:00:00.000Z",createdAt:"2024-09-02T00:00:00.000Z",dataFingerprint:"sha256:"+"a".repeat(64),codeRevision:"abcdef1234567890",metrics:{auc:.61,brier:.19,calibrationError:.035},foldMetrics:Array.from({length:5},(_,i)=>({auc:.58+i*.01,brier:.2-i*.002,calibrationError:.04-i*.001})),validationFolds:5};
  assert.equal(validateModelManifest(manifest,Date.parse("2025-01-01T00:00:00.000Z")).eligible,true);
  assert.equal(validateModelManifest({...manifest,dataFingerprint:"not-a-real-hash"},Date.parse("2025-01-01T00:00:00.000Z")).eligible,false);
  assert.equal(validateModelManifest({...manifest,metrics:{auc:.5}},Date.parse("2025-01-01T00:00:00.000Z")).eligible,false);
