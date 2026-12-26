@@ -129,7 +129,7 @@ END $$;
 -- Alpha Arena ledger: tenant-scoped forecast identity, append-only outcomes and horizon gates.
 INSERT INTO model_arena_forecasts
  (tenant_id,model_id,model_version,target_definition,benchmark_id,base_currency,source_fingerprint,code_revision,instrument,horizon_days,forecast_at,expected_excess_return_pct,probability_positive)
-VALUES ('quant-governance-test','xgboost','1.0.0','EXCESS_RETURN_V1','SPY','USD','sha256:'||repeat('a',64),'abcdef1234567','AAA',1,NOW()-INTERVAL '3 days',1.5,0.72);
+VALUES ('quant-governance-test','xgboost','1.0.0','EXCESS_RETURN_V1','SPY','USD','sha256:'||repeat('a',64),'abcdef1234567','AAA',1,NOW()-INTERVAL '1 day',1.5,0.72);
 INSERT INTO model_arena_realizations (tenant_id,forecast_id,actual_excess_return_pct,realized_at)
 SELECT 'quant-governance-test',id,1.2,NOW()-INTERVAL '1 day' FROM model_arena_forecasts
 WHERE tenant_id='quant-governance-test' AND model_id='xgboost' AND instrument='AAA';
@@ -160,6 +160,12 @@ BEGIN
   VALUES ('quant-governance-test','xgboost','1.0.0','EXCESS_RETURN_V1','SPY','USD','sha256:'||repeat('a',64),'abcdef1234567','FUTURE',1,NOW()+INTERVAL '1 day',1.5,0.72);
   RAISE EXCEPTION 'Expected future forecast timestamp to be rejected.';
  EXCEPTION WHEN check_violation THEN NULL; END;
+ BEGIN
+  INSERT INTO model_arena_forecasts (tenant_id,model_id,model_version,target_definition,benchmark_id,base_currency,source_fingerprint,code_revision,instrument,horizon_days,forecast_at,expected_excess_return_pct,probability_positive)
+  VALUES ('quant-governance-test','xgboost','1.0.0','EXCESS_RETURN_V1','SPY','USD','sha256:'||repeat('a',64),'abcdef1234567','LATE',1,NOW()-INTERVAL '2 days',1.5,0.72);
+  RAISE EXCEPTION 'Expected retrospective forecast submission to be rejected.';
+ EXCEPTION WHEN check_violation THEN NULL; END;
+
  BEGIN
   INSERT INTO model_arena_realizations (tenant_id,forecast_id,actual_excess_return_pct,realized_at)
   VALUES ('quant-governance-test',forecast_key,1.2,NOW()-INTERVAL '3 days');
