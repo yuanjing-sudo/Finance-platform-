@@ -272,14 +272,14 @@ export function fitArenaModel(
       const cohorts=new Map<string,number[]>();
       rows.forEach((row,i)=>{const group=cohorts.get(row.asOf)??[];group.push(i);cohorts.set(row.asOf,group);});
       const orderedTimes=[...cohorts.keys()].sort((a,b)=>Date.parse(a)-Date.parse(b));
-      const sums=new Map<string,{sum:number;n:number}>(),enc=Array(rows.length).fill(0),globalPrior=mean(y);
+      const sums=new Map<string,{sum:number;n:number}>(),enc=Array(rows.length).fill(0),globalPrior=0,priorStrength=8;
       for(const time of orderedTimes){
         const ids=cohorts.get(time)!;
-        for(const i of ids){const key=rows[i].category??'__MISSING__',s=sums.get(key);enc[i]=s?(s.sum+globalPrior*8)/(s.n+8):globalPrior;}
+        for(const i of ids){const key=rows[i].category??'__MISSING__',s=sums.get(key);enc[i]=s?(s.sum+globalPrior*priorStrength)/(s.n+priorStrength):globalPrior;}
         for(const i of ids){const key=rows[i].category??'__MISSING__',s=sums.get(key)??{sum:0,n:0};s.sum+=y[i];s.n++;sums.set(key,s);}
       }
-      const category=input.category??'__MISSING__',s=sums.get(category),forecastEncoding=s?(s.sum+globalPrior*8)/(s.n+8):globalPrior;
-      const order=rows.map((_,i)=>i).sort((a,b)=>Date.parse(rows[a].asOf)-Date.parse(rows[b].asOf)||rows[a].instrument.localeCompare(rows[b].instrument)),xx=order.map(i=>[...x[i],enc[i]]),yy=order.map(i=>y[i]),zz=[...z,forecastEncoding];const out=gradientBoost(xx,yy,zz,100,.025,2,(options.seed??37)+13,.9,.9);value=out.value;uncertainty=residualStd(yy,yy.map((_,i)=>yy[i]-out.residual[i]));selected=[...selected,'ordered_category_mean'];regularization.orderedPriorStrength=8;regularization.rounds=100;regularization.rowSubsample=.9;regularization.columnSubsample=.9;regularization.categoryHistory='strictly prior rows only';break;
+      const category=input.category??'__MISSING__',s=sums.get(category),forecastPrior=mean(y),forecastEncoding=s?(s.sum+forecastPrior*priorStrength)/(s.n+priorStrength):forecastPrior;
+      const order=rows.map((_,i)=>i).sort((a,b)=>Date.parse(rows[a].asOf)-Date.parse(rows[b].asOf)||rows[a].instrument.localeCompare(rows[b].instrument)),xx=order.map(i=>[...x[i],enc[i]]),yy=order.map(i=>y[i]),zz=[...z,forecastEncoding];const out=gradientBoost(xx,yy,zz,100,.025,2,(options.seed??37)+13,.9,.9);value=out.value;uncertainty=residualStd(yy,yy.map((_,i)=>yy[i]-out.residual[i]));selected=[...selected,'ordered_category_mean'];regularization.orderedPriorStrength=priorStrength;regularization.rounds=100;regularization.rowSubsample=.9;regularization.columnSubsample=.9;regularization.categoryHistory='strictly prior rows only';break;
     }
     case 'ridge_factor': {
       const targetMean=mean(y),centered=y.map(v=>v-targetMean),w=ridge(x,centered,8);value=targetMean+z.reduce((s,v,j)=>s+v*w[j],0);selected=names.filter((_,i)=>Math.abs(w[i])>.05).slice(0,12);uncertainty=residualStd(y,x.map(r=>targetMean+r.reduce((s,v,j)=>s+v*w[j],0)));regularization.l2=8;regularization.intercept='unpenalized target mean';break;
