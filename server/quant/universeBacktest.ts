@@ -82,7 +82,10 @@ export function runUniverseBacktest(input:UniverseBacktestInput){
       weights=next.slice();
     }
     const assetReturns=bars[i].prices.map((p,j)=>p/bars[i-1].prices[j]-1);
-    const portfolioReturn=weights.reduce((sum,w,j)=>sum+w*assetReturns[j],0)-friction;
+    const grossPortfolioReturn=weights.reduce((sum,w,j)=>sum+w*assetReturns[j],0);
+    const portfolioReturn=grossPortfolioReturn-friction;
+    const grossValue=Math.max(1e-12,1+grossPortfolioReturn);
+    weights=weights.map((w,j)=>w*(1+assetReturns[j])/grossValue);
     const benchmarkReturn=bars[i].benchmark/bars[i-1].benchmark-1;
     equity*=1+portfolioReturn;benchEquity*=1+benchmarkReturn;
     peak=Math.max(peak,equity);const dd=equity/peak-1;maxDd=Math.min(maxDd,dd);
