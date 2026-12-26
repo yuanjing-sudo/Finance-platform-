@@ -261,10 +261,16 @@ export function fitArenaModel(
       const out=gradientBoost(x,y,z,100,.025,2);value=out.value;uncertainty=residualStd(y,y.map((_,i)=>y[i]-out.residual[i]));regularization.rounds=100;regularization.learningRate=.025;break;
     }
     case 'catboost': {
-      const order=[...rows.keys()].sort((a,b)=>Date.parse(rows[a].asOf)-Date.parse(rows[b].asOf));
-      const sums=new Map<string,{sum:number;n:number}>();const enc=Array(rows.length).fill(0);
-      for(const i of order){const key=rows[i].category??'__MISSING__',s=sums.get(key)??{sum:0,n:0};enc[i]=s.n?(s.sum+mean(y)*8)/(s.n+8):mean(y);s.sum+=y[i];s.n++;sums.set(key,s);}
-      const category=input.category??'__MISSING__',s=sums.get(category),forecastEncoding=s?(s.sum+mean(y)*8)/(s.n+8):mean(y);
+      const cohorts=new Map<string,number[]>();
+      rows.forEach((row,i)=>{const group=cohorts.get(row.asOf)??[];group.push(i);cohorts.set(row.asOf,group);});
+      const orderedTimes=[...cohorts.keys()].sort((a,b)=>Date.parse(a)-Date.parse(b));
+      const sums=new Map<string,{sum:number;n:number}>(),enc=Array(rows.length).fill(0),globalPrior=mean(y);
+      for(const time of orderedTimes){
+        const ids=cohorts.get(time)!;
+        for(const i of ids){const key=rows[i].category??'__MISSING__',s=sums.get(key);enc[i]=s?(s.sum+globalPrior*8)/(s.n+8):globalPrior;}
+        for(const i of ids){const key=rows[i].category??'__MISSING__',s=sums.get(key)??{sum:0,n:0};s.sum+=y[i];s.n++;sums.set(key,s);}
+      }
+      const category=input.category??'__MISSING__',s=sums.get(category),forecastEncoding=s?(s.sum+globalPrior*8)/(s.n+8):globalPrior;
       const xx=x.map((r,i)=>[...r,enc[i]]),zz=[...z,forecastEncoding];const out=gradientBoost(xx,y,zz,80,.03,2);value=out.value;uncertainty=residualStd(y,y.map((_,i)=>y[i]-out.residual[i]));selected=[...selected,'ordered_category_mean'];regularization.orderedPriorStrength=8;regularization.rounds=80;break;
     }
     case 'ridge_factor': {
@@ -290,6 +296,7 @@ export function fitArenaModel(
       const slope=trainScore.reduce((s,v,i)=>s+(v-scoreMean)*(y[i]-mean(y)),0)/(Math.max(EPS,scoreVar)*(Math.max(1,y.length-1)));
       const peers=input.peerFeatures??[];
       if(peers.length<4)throw new Error('Cross-sectional Rank requires at least four same-timestamp peer securities in peerFeatures.');
+      if(peers.some(peer=>names.some(name=>!Number.isFinite(peer.features[name]))))throw new Error('Every peer must provide every feature used by the cross-sectional rank model.');
       const panel=[{instrument:input.instrument,features:input.features},...peers],currentRanks=names.map(name=>{
         const vals=panel.map(p=>p.features[name]??0),target=input.features[name]??0;
         return (vals.filter(v=>v<target).length+.5*vals.filter(v=>v===target).length)/vals.length-.5;
@@ -318,7 +325,7 @@ export function fitArenaModel(
       const h=options.targetHistory??[];if(h.length<12)throw new Error('Kalman model requires at least 12 chronological targetHistory observations.');let level=h[0],slope=0,p00=1,p01=0,p11=1,q=.02,r=Math.max(.05,variance(h)*.15);for(const obs of h.slice(1)){const pred=level+slope,pp00=p00+2*p01+p11+q,pp01=p01+p11,pp11=p11+q,innovation=obs-pred,k0=pp00/(pp00+r),k1=pp01/(pp00+r);level=pred+k0*innovation;slope=slope+k1*innovation;p00=(1-k0)*pp00;p01=(1-k0)*pp01;p11=pp11-k1*pp01;}value=clamp(level+slope,-15,15);uncertainty=Math.sqrt(Math.max(.05,p00+2*p01+p11+r));selected=['latent_level','latent_slope'];regularization.processNoise=q;regularization.observationNoise=r;break;
     }
     case 'hmm_regime': {
-      const h=options.targetHistory??rows.map(r=>r.targetExcessReturnPct);
+      const h=options.targetHistory??[];
       if(h.length<120)throw new Error('HMM requires at least 120 chronological return observations.');
       if(h.some(v=>!Number.isFinite(v)))throw new Error('HMM target history must be finite.');
       const end=Date.parse(input.asOf),history=h.map((v,i)=>({time:new Date(end-(h.length-i)*86400000).toISOString(),return:v/100}));
