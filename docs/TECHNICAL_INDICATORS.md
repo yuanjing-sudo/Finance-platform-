@@ -50,6 +50,30 @@ extremes are interpreted as context rather than automatic reversals. For
 example, high RSI / Stochastic / Williams %R readings are neutral caution
 states, not automatic sell calls.
 
+## Calculation conventions and data hygiene
+
+Before calculation, bars are checked for finite OHLCV values, positive prices,
+valid high/low containment, and non-negative volume. Duplicate timestamps are
+collapsed deterministically (last supplied observation wins), then bars are
+sorted chronologically. Invalid rows are excluded.
+
+- SMA uses the arithmetic mean of the trailing window.
+- EMA is seeded with the first full-period SMA, then uses alpha = 2/(p+1).
+- RSI and ATR use Wilder's initial arithmetic seed followed by Wilder recursion.
+- DMI uses mutually exclusive +DM / -DM observations, Wilder-smoothed
+  directional movement and true range, then Wilder-smoothed DX for ADX.
+- MACD uses SMA-seeded EMA(12) minus EMA(26), with a 9-period EMA signal.
+- Ichimoku compares price with the cloud spans displaced to the current
+  session (spans calculated 26 sessions earlier).
+- MFI compares each session's typical-price money flow with the preceding
+  session over 14 periods; zero-flow edge cases return a neutral midpoint.
+- Bollinger bands use population standard deviation. Donchian breakout checks
+  the preceding 20 completed bars and excludes the current bar.
+- The rolling 20-session VWAP is a volume-weighted typical-price average; it
+  is distinct from intraday/session VWAP.
+- Undefined zero-range or zero-volume readings return `N/A` and do not cast a
+  directional vote.
+
 ## Limitations and validation
 
 - Readings are calculated from the supplied bars and currently use the daily
