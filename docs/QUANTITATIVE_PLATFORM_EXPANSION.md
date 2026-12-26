@@ -10,7 +10,7 @@ All endpoints are mounted below `/api/research` and inherit Firebase authenticat
 - `POST /advanced-risk`: historical VaR / expected shortfall, drawdown, downside deviation, skew and excess kurtosis.
 - `POST /multi-asset-analysis`: cross-asset-class analytics using exact common timestamps and a common reporting currency.
 - `POST /model-registry/validate-manifest`: analyst/admin model-manifest checks.
-- `POST /model-registry/register` and `GET /model-registry`: tenant-scoped append-only registry records; analyst/admin only. Registration is not production promotion.
+- `POST /model-registry/register` and `GET /model-registry`: tenant-scoped append-only registry records; analyst/admin only. Registration is not production promotion.\n- `POST /model-registry/monitor` and `GET /model-registry/:modelId/:version/monitoring`: append-only out-of-sample reliability snapshots (AUC, Brier, calibration error, feature-drift score, sample count and evaluation window).
 
 ## Persistence
 
