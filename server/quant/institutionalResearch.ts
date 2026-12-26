@@ -32,7 +32,8 @@ export function auditPointInTimeBars(rows:PITBar[],decisionAsOf:string){
     if((finite(available)&&available>cutoff)||(finite(ingested)&&ingested>cutoff)){late++;rowErrors.push("observation was not both available and ingested by the decision cutoff");}
     if(finite(session)&&finite(available)&&available<session)rowErrors.push("availability precedes the observation session");
     if(finite(available)&&finite(ingested)&&ingested<available)rowErrors.push("ingestion precedes source availability");
-    const previousSession=lastSessionByAsset.get(r.permanentId);if(finite(session)&&previousSession!==undefined&&session<=previousSession)rowErrors.push("sessions are not strictly chronological for this permanent ID");if(finite(session))lastSessionByAsset.set(r.permanentId,session);\n    const sk=`${r.permanentId}|${r.sessionAt}`,sourceKey=`${r.source}|${r.sourceRecordId}`;
+    const previousSession=lastSessionByAsset.get(r.permanentId);if(finite(session)&&previousSession!==undefined&&session<=previousSession)rowErrors.push("sessions are not strictly chronological for this permanent ID");if(finite(session))lastSessionByAsset.set(r.permanentId,session);
+    const sk=`${r.permanentId}|${r.sessionAt}`,sourceKey=`${r.source}|${r.sourceRecordId}`;
     if(seenSession.has(sk)){duplicates++;rowErrors.push("duplicate permanent-ID/session pair");}else seenSession.add(sk);
     if(seenSource.has(sourceKey)){duplicates++;rowErrors.push("duplicate provider source-record identity");}else seenSource.add(sourceKey);
     const assetKey=r.permanentId||`INVALID_ROW_${i}`;
