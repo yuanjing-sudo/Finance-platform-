@@ -278,7 +278,8 @@ export function evaluateModelChallenger(input: {
     pairedMeanReturnDifferenceBps: meanDiff * 10000, pairedDifferenceBootstrap95PctIntervalBps: bootstrapInterval.map(x=>x*10000), bootstrapBlockLength: blockLength, bootstrapReplicates: bootstrapMeans.length, nonInferiorityMarginBpsPerObservation: nonInferiorityMargin*10000, pairedTStatisticDiagnostic: tLike,
     sampleCount: n, decision: checks.every(x => x.passed) ? "REVIEW_REQUIRED_NOT_PROMOTED" : "REJECT_OR_REMEDIATE",
     warnings: [
-      "The paired moving-block bootstrap is conditional on supplied returns and does not remove selection bias; its non-inferiority margin is a governance heuristic.",\n      "The paired t-statistic is not HAC-adjusted and is not a significance certificate.",
+      "The paired moving-block bootstrap is conditional on supplied returns and does not remove selection bias; its non-inferiority margin is a governance heuristic.",
+      "The paired t-statistic is not HAC-adjusted and is not a significance certificate.",
       "No automatic champion replacement occurs. Independent validation, governance approval, canary deployment and rollback testing are mandatory."
     ]
   };
