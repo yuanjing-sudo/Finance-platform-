@@ -514,7 +514,7 @@ const modelWalkForwardConfig = {
   maximumFolds: z.number().int().min(2).max(4).optional(),
   seed: z.number().int().min(0).max(2147483647).optional(),
 };
-quantResearchRouter.post('/tree-ensembles/walk-forward', treeEnsembleLimit, async (req,res) => {
+quantResearchRouter.post('/tree-ensembles/walk-forward', requireRole(['admin','analyst']), treeEnsembleLimit, async (req,res) => {
   const row = z.object({
     permanentId: z.string().min(1).max(120),
     symbol: z.string().min(1).max(20), asOf: timestamp, featureAvailableAt: timestamp,
@@ -538,7 +538,7 @@ quantResearchRouter.post('/tree-ensembles/walk-forward', treeEnsembleLimit, asyn
   }
 });
 
-quantResearchRouter.post('/tree-ensembles/archive-walk-forward', treeEnsembleLimit, async (req,res) => {
+quantResearchRouter.post('/tree-ensembles/archive-walk-forward', requireRole(['admin','analyst']), treeEnsembleLimit, async (req,res) => {
   const parsed = z.object({
     featureSchemaVersion: z.string().min(1).max(80),
     targetDefinitionVersion: z.string().min(1).max(100),
