@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {runRobustnessGrid,optimizeLongOnlyPortfolio,calculateAdvancedRisk,validateModelManifest,analyzeMultiAssetUniverse,analyzeFactorIndependence} from "../server/quant/quantitativeExpansion.ts";
+import {runRobustnessGrid,optimizeLongOnlyPortfolio,calculateAdvancedRisk,validateModelManifest,analyzeMultiAssetUniverse,analyzeFactorIndependence,analyzeFactorStructure,runBlockRobustness,optimizeRiskParity,calculatePortfolioStress,calculateFeatureDrift,calculateCrossAssetDependence} from "../server/quant/quantitativeExpansion.ts";
 const rows=Array.from({length:120},(_,i)=>({time:new Date(Date.UTC(2024,0,1+i)).toISOString(),value:Math.sin(i*.2)*.01+.0005}));
 const robust=runRobustnessGrid(rows,{costBps:[2,5],slippageBps:[1],windows:[60,120]});
 assert.equal(robust.combinations,4);
@@ -16,3 +16,19 @@ const factors=analyzeFactorIndependence(rows.map((r,i)=>({time:r.time,factors:{m
 assert.equal(factors.pairs.length,1);
 assert.throws(()=>analyzeMultiAssetUniverse([{symbol:"A",assetClass:"equity",baseCurrency:"USD",returns:rows},{symbol:"B",assetClass:"crypto",baseCurrency:"EUR",returns:rows}],252));
 console.log("✓ Quantitative expansion tests passed.");
+
+const structured=rows.map((r,i)=>({time:r.time,target:r.value*.7+Math.cos(i*.13)*.001,factors:{market:r.value,quality:r.value*.3+Math.sin(i*.11)*.002,lowVol:Math.cos(i*.07)}}));
+const fs=analyzeFactorStructure(structured,["market","quality","lowVol"],{trainFraction:.7,ridge:.001});
+assert.equal(fs.testObservations,36);assert.ok(fs.vif.every(x=>x.vif>=1));
+const block=runBlockRobustness(rows,{costBps:3,slippageBps:2,blockLength:5,replicates:300,seed:42,annualization:252});
+assert.equal(block.replicates,300);assert.equal(block.bootstrap95PctInterval.length,2);
+const rp=optimizeRiskParity([{symbol:"EQ",assetClass:"equity",returns:a},{symbol:"FI",assetClass:"fixed_income",returns:b}],{periodsPerYear:252,maxWeight:.8,shrinkage:.25,iterations:500});
+assert.ok(Math.abs(rp.weights.reduce((s,x)=>s+x.weight,0)-1)<1e-7);
+assert.ok(rp.weights.every(x=>x.weight>=0&&x.weight<=.8+1e-7));
+const stress=calculatePortfolioStress([{symbol:"EQ",weight:.6,returns:a},{symbol:"FI",weight:.4,returns:b}],[{name:"rates-shock",shocks:{EQ:-.1,FI:-.03}}],252);
+assert.ok(Math.abs(stress.scenarios[0].portfolioReturnPct-(-7.2))<1e-8);
+const drift=calculateFeatureDrift(Array.from({length:200},(_,i)=>i),Array.from({length:100},(_,i)=>i+100),10);
+assert.ok(drift.populationStabilityIndex>=0);
+const dep=calculateCrossAssetDependence([{symbol:"EQ",assetClass:"equity",baseCurrency:"USD",returns:rows},{symbol:"FI",assetClass:"fixed_income",baseCurrency:"USD",returns:rows}],252);
+assert.equal(dep.correlationMatrix.length,2);
+console.log("✓ Advanced quantitative expansion v2 tests passed.");
