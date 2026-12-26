@@ -20,10 +20,13 @@ function getResultSummary(value: unknown): Array<{ label: string; value: string 
   if (!value || typeof value !== "object") return [];
   const root = value as Record<string, unknown>;
   const result = root.result && typeof root.result === "object" ? root.result as Record<string, unknown> : root;
-  const preferred = ["observations", "trainObservations", "testObservations", "incrementalOutOfSampleR2", "netTotalReturnPct", "bootstrapMedianTotalReturnPct", "annualizedVolatilityPct", "historicalVaRPct", "historicalExpectedShortfallPct", "populationStabilityIndex", "commonObservations", "eligible", "highOverlapPairs", "meanRankIC", "auc", "brierScore", "expectedCalibrationError", "eligiblePct", "foldCount", "annualizedForecastVolatility", "annualizedSortino", "calmarRatio", "maxDrawdownDurationPeriods", "historicalExpectedShortfall95LossPct", "brierSkillScore", "rankICInformationRatio", "effectiveNumberOfAssets", "diversificationRatio", "convergenceRatePct", "thresholdVaRSpreadPct"];
+  const nested = result.outOfSample && typeof result.outOfSample === "object" ? result.outOfSample as Record<string, unknown> : {};
+  const foldConsistency = result.foldConsistency && typeof result.foldConsistency === "object" ? result.foldConsistency as Record<string, unknown> : {};
+  const summarySource = { ...result, ...nested, ...foldConsistency };
+  const preferred = ["observations", "trainObservations", "testObservations", "incrementalOutOfSampleR2", "netTotalReturnPct", "bootstrapMedianTotalReturnPct", "annualizedVolatilityPct", "historicalVaRPct", "historicalExpectedShortfallPct", "populationStabilityIndex", "commonObservations", "eligible", "highOverlapPairs", "meanRankIC", "auc", "brierScore", "expectedCalibrationError", "eligiblePct", "foldCount", "annualizedForecastVolatility", "annualizedSortino", "calmarRatio", "maxDrawdownDurationPeriods", "historicalExpectedShortfall95LossPct", "brierSkillScore", "rankICInformationRatio", "effectiveNumberOfAssets", "diversificationRatio", "convergenceRatePct", "thresholdVaRSpreadPct", "meanOuterFoldSharpe", "positiveExcessFoldSharePct", "normalizedCandidateSelectionEntropy"];
   const summaries: Array<{ label: string; value: string }> = [];
   for (const key of preferred) {
-    const item = result[key];
+    const item = summarySource[key];
     if (typeof item === "number" && Number.isFinite(item)) summaries.push({ label: key, value: Number(item.toFixed(4)).toString() });
     else if (typeof item === "boolean") summaries.push({ label: key, value: item ? "Yes" : "No" });
     if (summaries.length === 6) break;
