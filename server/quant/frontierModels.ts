@@ -1,0 +1,261 @@
+/**
+ * Frontier model suite.
+ *
+ * Deterministic, dependency-light implementations for:
+ * - Gaussian hidden Markov regime models (Baum-Welch / scaled forward-backward).
+ * - Gaussian QMLE GARCH(1,1) volatility forecasting.
+ * - Peaks-over-threshold generalized Pareto tail extrapolation.
+ *
+ * These are research estimators, not trade instructions. Inputs must be clean,
+ * chronological simple returns. All likelihood calculations are performed on
+ * demeaned returns; volatility and tail outputs are expressed in return units.
+ */
+export type FrontierObservation = { time: string; return: number };
+const EPS = 1e-12;
+const mean = (x: number[]) => x.reduce((s, v) => s + v, 0) / x.length;
+const variance = (x: number[]) => {
+  const m = mean(x);
+  return x.reduce((s, v) => s + (v - m) ** 2, 0) / Math.max(1, x.length - 1);
+};
+const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x));
+const normalPdf = (x: number, mu: number, sigma: number) =>
+  Math.exp(-0.5 * ((x - mu) / sigma) ** 2) / (Math.sqrt(2 * Math.PI) * sigma);
+const quantile = (values: number[], p: number) => {
+  const a = [...values].sort((x, y) => x - y);
+  const at = (a.length - 1) * p, lo = Math.floor(at), hi = Math.ceil(at);
+  return a[lo] + (a[hi] - a[lo]) * (at - lo);
+};
+function validateObservations(rows: FrontierObservation[], minimum = 120) {
+  if (!Array.isArray(rows) || rows.length < minimum || rows.length > 20000) {
+    throw new Error(`Provide ${minimum}–20,000 chronological observations.`);
+  }
+  let previous = -Infinity;
+  for (const row of rows) {
+    const t = Date.parse(row.time);
+    if (!Number.isFinite(t) || t <= previous || !Number.isFinite(row.return) || row.return <= -1 || row.return > 10) {
+      throw new Error('Returns require unique increasing timestamps and finite simple returns in (-100%, 1,000%].');
+    }
+    previous = t;
+  }
+}
+function normalize(values: number[]) {
+  const total = values.reduce((s, v) => s + v, 0);
+  if (!Number.isFinite(total) || total <= EPS) return values.map(() => 1 / values.length);
+  return values.map(v => v / total);
+}
+function logSumExp(values: number[]) {
+  const m = Math.max(...values);
+  return m + Math.log(values.reduce((s, v) => s + Math.exp(v - m), 0) + EPS);
+}
+
+export interface HMMConfig { states?: number; maxIterations?: number; tolerance?: number; }
+export function fitGaussianHiddenMarkovModel(rows: FrontierObservation[], config: HMMConfig = {}) {
+  validateObservations(rows);
+  const k = config.states ?? 3, maxIterations = config.maxIterations ?? 250, tolerance = config.tolerance ?? 1e-7;
+  if (!Number.isInteger(k) || k < 2 || k > 4 || !Number.isInteger(maxIterations) || maxIterations < 10 || maxIterations > 1000 || !Number.isFinite(tolerance) || tolerance <= 0 || tolerance > .01) {
+    throw new Error('HMM configuration requires 2–4 states, 10–1,000 iterations and a positive tolerance.');
+  }
+  const raw = rows.map(r => r.return), center = mean(raw), x = raw.map(v => v - center);
+  const globalVar = Math.max(variance(x), 1e-8);
+  let means = Array.from({ length: k }, (_, i) => quantile(x, (i + .5) / k));
+  let variances = Array.from({ length: k }, () => globalVar);
+  let initial = Array.from({ length: k }, () => 1 / k);
+  let transition = Array.from({ length: k }, (_, i) => Array.from({ length: k }, (_, j) => i === j ? .88 : .12 / (k - 1)));
+  const emission = () => x.map(v => means.map((m, s) => Math.max(normalPdf(v, m, Math.sqrt(Math.max(variances[s], 1e-10))), 1e-300)));
+  let previousLL = -Infinity, logLikelihood = -Infinity, iterations = 0;
+  const runForwardBackward = (emissions: number[][]) => {
+    const n = x.length, alpha = Array.from({ length: n }, () => Array(k).fill(0));
+    const scales = Array(n).fill(0);
+    for (let s = 0; s < k; s++) alpha[0][s] = initial[s] * emissions[0][s];
+    scales[0] = alpha[0].reduce((a: number, b: number) => a + b, 0) || EPS;
+    for (let s = 0; s < k; s++) alpha[0][s] /= scales[0];
+    for (let t = 1; t < n; t++) {
+      for (let j = 0; j < k; j++) {
+        let incoming = 0;
+        for (let i = 0; i < k; i++) incoming += alpha[t - 1][i] * transition[i][j];
+        alpha[t][j] = incoming * emissions[t][j];
+      }
+      scales[t] = alpha[t].reduce((a: number, b: number) => a + b, 0) || EPS;
+      for (let j = 0; j < k; j++) alpha[t][j] /= scales[t];
+    }
+    const beta = Array.from({ length: n }, () => Array(k).fill(1));
+    for (let t = n - 2; t >= 0; t--) {
+      for (let i = 0; i < k; i++) {
+        let value = 0;
+        for (let j = 0; j < k; j++) value += transition[i][j] * emissions[t + 1][j] * beta[t + 1][j];
+        beta[t][i] = value / scales[t + 1];
+      }
+    }
+    const gamma = alpha.map((row, t) => normalize(row.map((v, s) => v * beta[t][s])));
+    const xiSum = Array.from({ length: k }, () => Array(k).fill(0));
+    for (let t = 0; t < n - 1; t++) {
+      const terms: number[][] = Array.from({ length: k }, () => Array(k).fill(0));
+      let total = 0;
+      for (let i = 0; i < k; i++) for (let j = 0; j < k; j++) {
+        terms[i][j] = alpha[t][i] * transition[i][j] * emissions[t + 1][j] * beta[t + 1][j];
+        total += terms[i][j];
+      }
+      if (total > EPS) for (let i = 0; i < k; i++) for (let j = 0; j < k; j++) xiSum[i][j] += terms[i][j] / total;
+    }
+    return { alpha, gamma, xiSum, ll: -scales.reduce((s: number, v: number) => s + Math.log(Math.max(v, EPS)), 0) };
+  };
+  for (iterations = 1; iterations <= maxIterations; iterations++) {
+    const fb = runForwardBackward(emission());
+    logLikelihood = fb.ll;
+    initial = normalize(fb.gamma[0]);
+    for (let i = 0; i < k; i++) {
+      const rowTotal = fb.xiSum[i].reduce((s: number, v: number) => s + v, 0);
+      transition[i] = rowTotal > EPS ? normalize(fb.xiSum[i]) : transition[i];
+      const mass = fb.gamma.reduce((s: number, row: number[]) => s + row[i], 0);
+      const weightedMean = fb.gamma.reduce((s: number, row: number[], t: number) => s + row[i] * x[t], 0) / Math.max(mass, EPS);
+      means[i] = weightedMean;
+      variances[i] = Math.max(fb.gamma.reduce((s: number, row: number[], t: number) => s + row[i] * (x[t] - weightedMean) ** 2, 0) / Math.max(mass, EPS), globalVar * 1e-5);
+    }
+    if (Math.abs(logLikelihood - previousLL) <= tolerance * (1 + Math.abs(previousLL))) break;
+    previousLL = logLikelihood;
+  }
+  const final = runForwardBackward(emission());
+  const order = Array.from({ length: k }, (_, i) => i).sort((a, b) => variances[a] - variances[b]);
+  const remap = new Map(order.map((old, next) => [old, next]));
+  const sortedMeans = order.map(i => means[i] + center), sortedVars = order.map(i => variances[i]);
+  const sortedTransition = order.map(i => order.map(j => transition[i][j]));
+  const filtered = normalize(order.map(i => final.alpha[final.alpha.length - 1][i]));
+  const predicted = normalize(order.map((i, oldIndex) => order.reduce((s, j, newIndex) => s + filtered[newIndex] * transition[i][j], 0)));
+  const states = order.map((old, index) => ({
+    state: index, label: index === 0 ? 'Low volatility' : index === k - 1 ? 'High volatility' : 'Intermediate volatility',
+    meanReturnPerPeriod: sortedMeans[index], volatilityPerPeriod: Math.sqrt(sortedVars[index]),
+    annualizedVolatility: Math.sqrt(sortedVars[index] * 252),
+    persistence: sortedTransition[index][index],
+    expectedDurationPeriods: 1 / Math.max(1 - sortedTransition[index][index], 1e-6),
+    filteredProbability: filtered[index], nextPeriodProbability: predicted[index],
+  }));
+  const parameterCount = (k - 1) + k * (k - 1) + 2 * k;
+  return {
+    model: 'Gaussian HMM', states, transitionMatrix: sortedTransition, filteredProbabilities: filtered,
+    nextPeriodProbabilities: predicted, mostLikelyState: states[filtered.indexOf(Math.max(...filtered))].state,
+    logLikelihood: final.ll, aic: -2 * final.ll + 2 * parameterCount,
+    bic: -2 * final.ll + Math.log(rows.length) * parameterCount, parameterCount,
+    observations: rows.length, iterations: Math.min(iterations, maxIterations), converged: iterations <= maxIterations,
+    lastObservation: rows[rows.length - 1].time,
+    diagnostics: { meanReversion: 'Gaussian emissions; state probabilities are conditional on the supplied sample.', labelOrder: 'States sorted by fitted volatility, not economic identity.', convergenceNote: 'EM can converge to local optima; rerun across initializations before model selection.' },
+  };
+}
+
+export interface GarchConfig { annualization?: number; }
+export function fitGarch11(rows: FrontierObservation[], config: GarchConfig = {}) {
+  validateObservations(rows);
+  const annualization = config.annualization ?? 252;
+  if (!Number.isInteger(annualization) || annualization < 1 || annualization > 366) throw new Error('Annualization must be 1–366.');
+  const raw = rows.map(r => r.return), mu = mean(raw), x = raw.map(v => v - mu), sampleVar = Math.max(variance(x), 1e-10);
+  const evaluate = (alpha: number, beta: number) => {
+    if (alpha < .0001 || beta < 0 || alpha + beta >= .999) return { nll: Infinity, omega: 0, h: [] as number[] };
+    const omega = sampleVar * (1 - alpha - beta);
+    const h = Array(x.length).fill(sampleVar);
+    let nll = 0;
+    for (let t = 1; t < x.length; t++) {
+      h[t] = Math.max(omega + alpha * x[t - 1] ** 2 + beta * h[t - 1], 1e-12);
+      nll += .5 * (Math.log(2 * Math.PI) + Math.log(h[t]) + x[t] ** 2 / h[t]);
+    }
+    return { nll, omega, h };
+  };
+  let best = { alpha: .08, beta: .88, ...evaluate(.08, .88) };
+  // Coarse constrained grid followed by local coordinate refinement.
+  for (let alpha = .02; alpha <= .30; alpha += .02) for (let beta = .50; beta <= .97; beta += .02) {
+    if (alpha + beta >= .995) continue;
+    const fit = evaluate(alpha, beta);
+    if (fit.nll < best.nll) best = { alpha, beta, ...fit };
+  }
+  let stepA = .01, stepB = .01;
+  for (let pass = 0; pass < 8; pass++) {
+    let improved = false;
+    for (const [da, db] of [[stepA,0],[-stepA,0],[0,stepB],[0,-stepB],[stepA,stepB],[-stepA,stepB],[stepA,-stepB],[-stepA,-stepB]]) {
+      const alpha = best.alpha + da, beta = best.beta + db;
+      const fit = evaluate(alpha, beta);
+      if (fit.nll < best.nll) { best = { alpha, beta, ...fit }; improved = true; }
+    }
+    if (!improved) { stepA *= .5; stepB *= .5; }
+  }
+  const lastH = best.h[best.h.length - 1];
+  const nextVariance = best.omega + best.alpha * x[x.length - 1] ** 2 + best.beta * lastH;
+  const persistence = best.alpha + best.beta;
+  const halfLife = persistence > 0 && persistence < 1 ? Math.log(.5) / Math.log(persistence) : null;
+  const z = x.map((v, i) => v / Math.sqrt(best.h[i]));
+  const z2 = z.map(v => v * v);
+  const lag1 = z2.length > 2 ? z2.slice(1).reduce((s, v, i) => s + (v - mean(z2)) * (z2[i] - mean(z2)), 0) /
+    Math.max(z2.reduce((s, v) => s + (v - mean(z2)) ** 2, 0), EPS) : 0;
+  const parameterCount = 3;
+  return {
+    model: 'GARCH(1,1) Gaussian QMLE', meanReturnPerPeriod: mu,
+    omega: best.omega, alpha: best.alpha, beta: best.beta, persistence,
+    longRunVolatilityPerPeriod: Math.sqrt(best.omega / Math.max(1 - persistence, EPS)),
+    forecastVarianceNextPeriod: nextVariance, forecastVolatilityNextPeriod: Math.sqrt(nextVariance),
+    annualizedForecastVolatility: Math.sqrt(nextVariance * annualization),
+    volatilityHalfLifePeriods: halfLife, negativeLogLikelihood: best.nll,
+    aic: 2 * best.nll + 2 * parameterCount, bic: 2 * best.nll + Math.log(rows.length) * parameterCount,
+    standardizedResidualMean: mean(z), standardizedResidualVariance: variance(z),
+    squaredResidualLag1Correlation: lag1, observations: rows.length,
+    diagnostics: {
+      convergence: 'Constrained grid plus local coordinate search; not a global-optimum certificate.',
+      residualCheck: Math.abs(lag1) > .15 ? 'Residual volatility clustering may remain.' : 'No large lag-1 squared-residual correlation detected.',
+      distribution: 'Gaussian QMLE; heavy tails can invalidate Gaussian tail probabilities. Pair with EVT or Student-t likelihood.',
+    },
+  };
+}
+
+export interface EVTConfig { confidence?: number; thresholdQuantile?: number; }
+export function fitPeaksOverThresholdEVT(rows: FrontierObservation[], config: EVTConfig = {}) {
+  validateObservations(rows);
+  const confidence = config.confidence ?? .99, thresholdQuantile = config.thresholdQuantile ?? .90;
+  if (!Number.isFinite(confidence) || confidence <= .90 || confidence >= .9999 || !Number.isFinite(thresholdQuantile) || thresholdQuantile < .80 || thresholdQuantile > .97) {
+    throw new Error('EVT requires confidence in (0.90, 0.9999) and threshold quantile in [0.80, 0.97].');
+  }
+  const losses = rows.map(r => -r.return), threshold = quantile(losses, thresholdQuantile);
+  const excesses = losses.filter(v => v > threshold).map(v => v - threshold);
+  if (excesses.length < 30) throw new Error('At least 30 threshold exceedances are required; lower the threshold quantile or provide more history.');
+  const m = mean(excesses), v = variance(excesses);
+  if (v <= EPS || m <= EPS) throw new Error('Tail exceedances have insufficient variation for a stable GPD estimate.');
+  // Method-of-moments GPD estimate; constrain the shape for finite variance and report this explicitly.
+  const shapeRaw = .5 * (1 - (m * m) / v);
+  const shape = clamp(shapeRaw, -.45, .45);
+  const scale = Math.max(m * (1 - shape), EPS);
+  const tailProbability = 1 - confidence, exceedanceRate = excesses.length / losses.length;
+  const ratio = tailProbability / exceedanceRate;
+  if (ratio >= 1) throw new Error('Requested confidence lies below the fitted threshold exceedance probability.');
+  const quantileExcess = Math.abs(shape) < 1e-6 ? -scale * Math.log(ratio) : scale / shape * (Math.pow(ratio, -shape) - 1);
+  const varLoss = threshold + quantileExcess;
+  const expectedShortfall = shape < 1
+    ? (varLoss + (scale - shape * threshold) / (1 - shape))
+    : null;
+  return {
+    model: 'Peaks-over-threshold GPD (method of moments)', confidence, thresholdQuantile,
+    lossThreshold: threshold, exceedances: excesses.length, exceedanceRate,
+    shape, scale, valueAtRiskLoss: varLoss, expectedShortfallLoss: expectedShortfall,
+    empiricalValueAtRiskLoss: quantile(losses, confidence),
+    observations: rows.length,
+    diagnostics: {
+      shapeUnconstrained: shapeRaw, shapeWasClamped: shape !== shapeRaw,
+      estimator: 'Method of moments, not maximum likelihood; estimates are sensitive to threshold selection.',
+      thresholdSensitivity: 'Refit at multiple thresholds and require parameter/quantile stability before relying on extrapolation.',
+      tailSupport: shape < 0 ? 'Finite upper endpoint implied by fitted GPD.' : shape > 0 ? 'Heavy-tail extrapolation.' : 'Exponential-tail limit.',
+      warning: 'Expected shortfall is only reported for shape < 1; tail estimates are unstable when exceedance count is small.',
+    },
+  };
+}
+
+export function runFrontierModelSuite(rows: FrontierObservation[], config: {
+  hmmStates?: number; garchAnnualization?: number; evtConfidence?: number; evtThresholdQuantile?: number;
+} = {}) {
+  validateObservations(rows);
+  const hmm = fitGaussianHiddenMarkovModel(rows, { states: config.hmmStates });
+  const garch = fitGarch11(rows, { annualization: config.garchAnnualization });
+  const evt = fitPeaksOverThresholdEVT(rows, { confidence: config.evtConfidence, thresholdQuantile: config.evtThresholdQuantile });
+  return {
+    generatedAt: new Date().toISOString(), sample: { observations: rows.length, start: rows[0].time, end: rows[rows.length - 1].time },
+    models: { regime: hmm, volatility: garch, extremeTail: evt },
+    modelGovernance: {
+      status: 'RESEARCH_ONLY_NOT_VALIDATED_FOR_PRODUCTION',
+      requiredBeforePromotion: ['multiple deterministic initializations for HMM', 'rolling out-of-sample log score and regime calibration', 'GARCH residual and distribution diagnostics', 'EVT threshold stability and tail backtesting', 'point-in-time data lineage and transaction-cost-aware decision backtest'],
+      warning: 'Model fit statistics are in-sample diagnostics. They do not establish predictive edge or investment suitability.',
+    },
+  };
+}
