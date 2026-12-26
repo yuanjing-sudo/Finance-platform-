@@ -10,9 +10,9 @@ SPEC.loader.exec_module(worker)
 
 
 class WorkerValidationTests(unittest.TestCase):
-    def prediction(self):
-        return [{"symbol": "NEXT", "asOf": datetime(2024, 5, 1, tzinfo=timezone.utc).isoformat(),
-                 "featureAvailableAt": datetime(2024, 4, 30, tzinfo=timezone.utc).isoformat(),
+    def prediction(self, asof=datetime(2024, 5, 1, tzinfo=timezone.utc)):
+        return [{"symbol": "NEXT", "asOf": asof.isoformat(),
+                 "featureAvailableAt": (asof - timedelta(days=1)).isoformat(),
                  "features": {"momentum": 1.0, "sector": "tech"}}]
 
     def sample(self):
@@ -38,7 +38,7 @@ class WorkerValidationTests(unittest.TestCase):
 
     def test_rejects_unavailable_labels(self):
         rows = self.sample()
-        payload = {"training": rows, "prediction": self.prediction(), "trainingCutoff": datetime(2024, 2, 1, tzinfo=timezone.utc).isoformat()}
+        payload = {"training": rows, "prediction": self.prediction(datetime(2024, 1, 31, tzinfo=timezone.utc)), "trainingCutoff": datetime(2024, 2, 1, tzinfo=timezone.utc).isoformat()}
         with self.assertRaisesRegex(ValueError, "not yet available"):
             worker.validate(payload)
 
