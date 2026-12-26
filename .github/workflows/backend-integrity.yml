@@ -54,6 +54,6 @@ jobs:
         run: python -m pip install --upgrade pip && python -m pip install -r requirements-ml.txt
 
       - name: Fit, calibrate and evaluate all three model families
-        run: python tests/treeEnsembleIntegration.test.py
+        run: python tests/treeEnsembleIntegration.test.py && python tests/treeEnsembleWalkForward.test.py
         env:
           TREE_ENSEMBLE_TEST_FAST: "1"
