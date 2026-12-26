@@ -116,7 +116,6 @@ export function runUniverseBacktest(input:UniverseBacktestInput){
     }
     const intradayReturns=chosen.map((a,j)=>maps[j].get(bars[i].date)!.close/maps[j].get(bars[i].date)!.open-1);
     const intradayGross=openWeights.reduce((sum,w,j)=>sum+w*intradayReturns[j],0);
-    const grossPortfolioReturn=(1+overnightGross)*(1+intradayGross)-1;
     const portfolioReturn=(1+overnightGross)*(1-friction)*(1+intradayGross)-1;
     const intradayValue=Math.max(1e-12,1+intradayGross);
     weights=openWeights.map((w,j)=>w*(1+intradayReturns[j])/intradayValue);
