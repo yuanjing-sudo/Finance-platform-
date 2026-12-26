@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Activity, AlertTriangle, ArrowUpRight, Clock3, RefreshCw, Search, ShieldAlert } from 'lucide-react';
+import { authFetch } from '../lib/firebase';
 
 type SetupState='BASE_FORMATION'|'VOLATILITY_CONTRACTION'|'EARLY_ACCUMULATION'|'BREAKOUT_ATTEMPT'|'CONFIRMED_EXPANSION'|'EXTENDED';
 interface ModelMetric {
@@ -45,7 +46,7 @@ export default function LiveResearchView({onSelectTicker}:{onSelectTicker:(ticke
   const load=useCallback(async(force=false)=>{
     setBusy(true);setError(null);
     try{
-      const res=await fetch('/api/research/live-setups'+(force?'?refresh=1':''));
+      const res=await authFetch('/api/research/live-setups'+(force?'?refresh=1':''));
       const json=await res.json();
       if(!res.ok)throw new Error(json.error??'Unable to load live research scan.');
       setData(json);
