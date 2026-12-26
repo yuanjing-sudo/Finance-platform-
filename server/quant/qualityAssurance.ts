@@ -248,7 +248,7 @@ export function calculateExtremeTailRisk(returns: number[], confidence = .99, mi
 export function evaluateModelChallenger(input: {
   championReturns: { time: string; value: number }[]; challengerReturns: { time: string; value: number }[]; periodsPerYear: number;
   championMaxDrawdownPct: number; challengerMaxDrawdownPct: number;
-  featureDriftPsi: number; dataCompleteness: number; independentOosFolds: number;
+  featureDriftPsi: number; dataCompleteness: number; foldWindows: { start: string; end: string }[];
 }) {
   const n = input.championReturns.length;
   if (n < 100 || n > 10000 || input.challengerReturns.length !== n ||
@@ -256,8 +256,15 @@ export function evaluateModelChallenger(input: {
       [input.championMaxDrawdownPct, input.challengerMaxDrawdownPct, input.featureDriftPsi, input.dataCompleteness]
         .some(x => !isFiniteNumber(x)) || input.championMaxDrawdownPct < 0 || input.challengerMaxDrawdownPct < 0 ||
       input.featureDriftPsi < 0 || input.dataCompleteness < 0 || input.dataCompleteness > 1 ||
-      !Number.isInteger(input.independentOosFolds) || input.independentOosFolds < 0)
+      !Array.isArray(input.foldWindows) || input.foldWindows.length > 100)
     throw new Error("Invalid paired OOS challenger evaluation inputs.");
+  let priorFoldEnd = -Infinity;
+  for (const fold of input.foldWindows) {
+    const start = timestamp(fold.start), end = timestamp(fold.end);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start >= end || start < priorFoldEnd)
+      throw new Error("OOS fold windows must be timezone-qualified, chronological and non-overlapping.");
+    priorFoldEnd = end;
+  }
   let prior = -Infinity;
   for (let i = 0; i < n; i++) {
     const ct = timestamp(input.championReturns[i].time), nt = timestamp(input.challengerReturns[i].time);
@@ -289,12 +296,12 @@ export function evaluateModelChallenger(input: {
     { gate: "drawdown_not_materially_worse", passed: input.challengerMaxDrawdownPct <= input.championMaxDrawdownPct + 1, observed: input.challengerMaxDrawdownPct },
     { gate: "feature_drift_below_high", passed: input.featureDriftPsi < .25, observed: input.featureDriftPsi },
     { gate: "data_completeness_at_least_99pct", passed: input.dataCompleteness >= .99, observed: input.dataCompleteness },
-    { gate: "at_least_three_independent_oos_folds", passed: input.independentOosFolds >= 3, observed: input.independentOosFolds }
+    { gate: "at_least_three_independent_oos_folds", passed: input.foldWindows.length >= 3, observed: input.foldWindows.length }
   ];
   return {
     eligibleForIndependentReview: checks.every(x => x.passed), checks,
     pairedMeanReturnDifferenceBps: meanDiff * 10000, pairedDifferenceBootstrap95PctIntervalBps: bootstrapInterval.map(x=>x*10000), bootstrapBlockLength: blockLength, bootstrapReplicates: bootstrapMeans.length, nonInferiorityMarginBpsPerObservation: nonInferiorityMargin*10000, pairedTStatisticDiagnostic: tLike,
-    sampleCount: n, decision: checks.every(x => x.passed) ? "REVIEW_REQUIRED_NOT_PROMOTED" : "REJECT_OR_REMEDIATE",
+    sampleCount: n, independentOosFolds: input.foldWindows.length, decision: checks.every(x => x.passed) ? "REVIEW_REQUIRED_NOT_PROMOTED" : "REJECT_OR_REMEDIATE",
     warnings: [
       "The paired moving-block bootstrap is conditional on supplied returns and does not remove selection bias; its non-inferiority margin is a governance heuristic.",
       "The paired t-statistic is not HAC-adjusted and is not a significance certificate.",
