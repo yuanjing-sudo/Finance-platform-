@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { calculateSelectionInference } from "./statisticalInference.ts";
 /**
  * End-to-end nested, point-in-time portfolio research engine.
  *
@@ -50,6 +51,7 @@ type SimResult = { returns: number[]; turnover: number[]; costs: number[]; selec
 
 const finite = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
 const MAX_RESEARCH_WORK_UNITS = 25_000_000;
+const INFERENCE_BOOTSTRAP_REPLICATES = 500;
 function canonicalize(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonicalize);
   if (value && typeof value === "object") {
@@ -491,7 +493,13 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
     const winner=candidates.find(c=>c.id===candidateScores[0].candidateId)!;
     const testEnd=testStart+input.outer.testWindow;
     const test=simulate(testStart,testEnd,winner,assets,barMaps,parsed,input);
-    const benchmarkReturnsForFold=benchmarkReturns(testStart,testEnd,[...benchmarkMap.entries()].sort((a,b)=>a[0]-b[0]).map(x=>x[1]),parsed);
+    const benchmarkReturnsForFold=benchmarkReturns(testStart,testEnd,benchmarkBars,parsed);
+    const statisticalInference=calculateSelectionInference({
+      candidateReturns:innerReturnStreams,benchmarkReturns:innerBenchmarkReturns,
+      annualRiskFreeRate:input.annualRiskFreeRate,periodsPerYear:input.periodsPerYear,
+      bootstrapReplicates:INFERENCE_BOOTSTRAP_REPLICATES,
+      seed:Number.parseInt(inputFingerprint.slice(0,8),16)
+    });
     const m=metrics(test.returns,input.periodsPerYear,input.annualRiskFreeRate);
     const bm=metrics(benchmarkReturnsForFold,input.periodsPerYear,input.annualRiskFreeRate);
     const fold={fold:outerFolds.length+1,selectedCandidate:winner.id,
@@ -500,7 +508,7 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
       purgeEnd:input.outer.purge?sessions[testStart-1].closeTime:null,
       testStart:sessions[testStart].openTime,testEnd:sessions[testEnd-1].closeTime,
       innerValidationWindows:innerStarts.map(s=>({start:sessions[s].openTime,end:sessions[s+input.inner.validationWindow-1].closeTime})),
-      candidateRanking:candidateScores,performance:m,benchmark:bm,
+      candidateRanking:candidateScores,statisticalInference,performance:m,benchmark:bm,
       excessTotalReturnPct:m.totalReturnPct-bm.totalReturnPct,
       averageDailyTurnoverPct:mean(test.turnover)*100,totalEstimatedTradingCostPct:test.costs.reduce((s,x)=>s+x,0)*100,
       requestedOrderNotional:test.requestedOrderNotional,filledOrderNotional:test.filledOrderNotional,
@@ -522,7 +530,9 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
   return {
     methodology:"Nested chronological walk-forward. Inner validation selects a fixed candidate per outer fold; features, membership, weights and execution are regenerated from point-in-time OHLCV in every inner and outer simulation.",
     reproducibility:{engineVersion:"nested-research-v2",inputSha256:inputFingerprint,deterministic:true,hashMethod:"SHA-256 over canonical JSON input with recursively sorted object keys; array order preserved."},
-    computeBudget:{estimatedFeatureWindowAssetSessionOperations:estimatedWorkUnits,maximumFeatureWindowAssetSessionOperations:MAX_RESEARCH_WORK_UNITS,maximumFeatureLookback: maxLookback,estimatedOuterFolds,estimatedInnerFolds},
+    computeBudget:{estimatedTotalOperations:estimatedWorkUnits,estimatedFeatureWindowAssetSessionOperations:estimatedFeatureWorkUnits,
+      estimatedBootstrapOperations:estimatedInferenceWorkUnits,maximumOperations:MAX_RESEARCH_WORK_UNITS,
+      bootstrapReplicates:INFERENCE_BOOTSTRAP_REPLICATES,maximumFeatureLookback:maxLookback,estimatedOuterFolds,estimatedInnerFolds},
     foldCount:outerFolds.length,outerFolds,
     outOfSample:{...aggregate,benchmarkTotalReturnPct:benchmarkAggregate.totalReturnPct,
       excessTotalReturnPct:aggregate.totalReturnPct-benchmarkAggregate.totalReturnPct,
