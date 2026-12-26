@@ -69,6 +69,16 @@ assert.ok(result.outOfSample.totalEstimatedTradingCostPct>=0);
 assert.ok(result.outOfSample.fillRatioPct!==null&&result.outOfSample.fillRatioPct<=100.000001);
 assert.ok(result.outerFolds.every(f=>!f.selectedSymbols.some(x=>x.symbol==="FUTURE")));
 assert.equal(result.dataLineage.pointInTimeMembershipRequired,true);
+assert.match(result.reproducibility.inputSha256,/^[a-f0-9]{64}$/);
+assert.equal(result.reproducibility.deterministic,true);
+assert.ok(result.computeBudget.estimatedAssetSessionEvaluations>0);
+const repeated=runEndToEndNestedResearch(structuredClone(input));
+assert.equal(repeated.reproducibility.inputSha256,result.reproducibility.inputSha256);
+assert.equal(repeated.outOfSample.totalReturnPct,result.outOfSample.totalReturnPct);
+const changedInput=structuredClone(input);
+changedInput.candidates[0].minimumMomentum+=.0001;
+const changedResult=runEndToEndNestedResearch(changedInput);
+assert.notEqual(changedResult.reproducibility.inputSha256,result.reproducibility.inputSha256);
 
 // Future observations after the last scored OOS session must not change prior results.
 const lastOosIndex=315+30;
@@ -101,6 +111,12 @@ assert.throws(()=>runEndToEndNestedResearch(duplicateRecord),/Duplicate source r
 const mixedCurrency=structuredClone(input);
 mixedCurrency.assets[0].currency="EUR";
 assert.throws(()=>runEndToEndNestedResearch(mixedCurrency),/share one reporting currency/);
+const excessiveWork=structuredClone(input);
+excessiveWork.assets=Array.from({length:100},(_,i)=>({...structuredClone(input.assets[i%input.assets.length]),permanentId:"BUDGET-"+i,symbol:"BUDGET"+i}));
+excessiveWork.candidates=Array.from({length:30},(_,i)=>({...input.candidates[i%input.candidates.length],id:"budget-"+i}));
+excessiveWork.outer={trainWindow:800,testWindow:20,step:20,purge:0};
+excessiveWork.inner={minimumTrainingObservations:60,validationWindow:15,step:15};
+assert.throws(()=>runEndToEndNestedResearch(excessiveWork),/compute budget/);
 const badPurge=structuredClone(input);
 badPurge.outer.purge=-1;
 assert.throws(()=>runEndToEndNestedResearch(badPurge),/Invalid nested train\/test/);
