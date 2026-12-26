@@ -87,7 +87,7 @@ Identical retries are idempotent. A conflicting forecast with the same model/ins
 }
 ```
 
-The database verifies tenant ownership, uniqueness and a minimum elapsed horizon. Realizations are append-only and cannot be updated or deleted. The outcome must be the same benchmark-relative target that the forecast predicted. Do not score forecasts with a proxy or a different benchmark.
+The database verifies tenant ownership, uniqueness and the full stated calendar-day horizon. Realizations are append-only and cannot be updated or deleted. The outcome must be the same benchmark-relative target that the forecast predicted. Do not score forecasts with a proxy or a different benchmark.
 
 ### Dashboard and adaptive ensemble
 
