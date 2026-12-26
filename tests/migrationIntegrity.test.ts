@@ -7,7 +7,8 @@ const migrations = [
   "0003_live_research_pipeline.sql",
   "0004_model_intelligence_feature_store.sql",
   "0005_quantitative_platform_governance.sql",
-  "0006_quality_governance_and_audit.sql"
+  "0006_quality_governance_and_audit.sql",
+  "0007_model_monitoring_evaluations.sql"
 ];
 for (const file of migrations) {
   const path = `sql/migrations/${file}`;
@@ -34,3 +35,10 @@ assert.match(m6, /registered_by/);
 assert.match(m6, /resolved_by/);
 assert.match(m6, /model_drift_one_open_metric_uq/);
 console.log("✓ Ordered migration and governance integrity checks passed.");
+
+const m7 = readFileSync("sql/migrations/0007_model_monitoring_evaluations.sql", "utf8");
+assert.match(m7, /model_monitoring_evaluations/);
+assert.match(m7, /UNIQUE \(tenant_id, model_id, model_version, observation_id\)/);
+assert.match(m7, /model_monitoring_evaluations_append_only/);
+assert.match(m7, /FOREIGN KEY \(tenant_id, model_id, model_version\)/);
+assert.match(m7, /FOREIGN KEY \(tenant_id, observation_id\)/);

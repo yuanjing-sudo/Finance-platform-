@@ -85,7 +85,7 @@ The current EVT implementation is a screening estimate, not filtered EVT, a stab
 - Canary deployment, monitoring SLOs, rollback artifact and documented kill switch before promotion.
 
 ### Still required
-Scheduled feature/label evaluation and alert creation must be connected to the live model pipeline. The current challenger comparison uses a paired-return mean diagnostic and simple drawdown/PSI gates; it is not HAC-adjusted hypothesis testing or a complete model-risk approval. Reviewer UI, canary deployment and tested rollback orchestration remain operational gates.
+Scheduled evaluation of recorded monitoring snapshots and durable alert creation are now connected through a CRON_SECRET-protected job and immutable per-observation ledger. The upstream producer must still compute matured-label AUC/Brier/calibration and feature PSI from valid predictions/features; the scheduler does not invent these measurements. The current challenger comparison uses a paired-return mean diagnostic and simple drawdown/PSI gates; it is not HAC-adjusted hypothesis testing or a complete model-risk approval. Reviewer UI, canary deployment and tested rollback orchestration remain operational gates.
 
 ## 6. Production engineering and CI
 
@@ -120,3 +120,23 @@ All are mounted below `/api/research` and require authentication; quality and go
 ## Release policy
 
 A green CI run is necessary but not sufficient. Do not describe the platform as institutional-grade, production-approved, fully accurate or predictive until licensed point-in-time data, full end-to-end nested validation, independent numerical parity, production database integration, security review, restore testing and model governance operations have all passed documented acceptance gates.
+
+
+## Automated monitoring follow-through
+
+The separate `MODEL_MONITORING_OPERATIONS.md` runbook now documents the scheduled
+model-drift evaluator. Registry submissions can declare explicit per-model AUC,
+Brier, calibration-error and feature-PSI thresholds. A four-hour GitHub Actions job
+evaluates the latest immutable monitoring snapshot and writes tenant-scoped,
+deduplicated drift alerts with observation IDs and threshold evidence.
+
+This closes the scheduling and alert-generation plumbing gap only. It does not
+replace the upstream matured-label evaluation process, establish that submitted
+metrics are correct, or automate retraining, promotion, rollback or order execution.
+
+
+## Regime-conditioned tail and liquidity risk diagnostics
+
+- `POST /api/research/advanced-risk/regime-conditional` computes empirical one-period VaR and expected shortfall separately for caller-labelled regimes. Sparse regimes are marked unavailable, and disjoint regime samples are not compounded into synthetic paths.
+- `POST /api/research/advanced-risk/liquidity` estimates liquidation days, half-spread cost, square-root impact, one-way implementation cost and user-defined gap loss from explicit ADV, volatility, spread and participation inputs.
+- Both engines expose assumptions and limitations. Regime labels and liquidity inputs are not independently verified; square-root impact is a stylised capacity diagnostic, not calibrated execution-cost analysis.
