@@ -106,7 +106,7 @@ export async function loadPITModelTrainingRows(input: {
     'AND f.observed_at<$3::timestamptz AND f.feature_available_at<=f.observed_at ' +
     'AND f.ingested_at<=f.observed_at AND l.label_available_at>f.observed_at ' +
     'AND l.label_available_at<=$3::timestamptz AND l.ingested_at<=$3::timestamptz ' +
-    'ORDER BY f.observed_at ASC,f.permanent_id ASC LIMIT $4',
+    'ORDER BY f.observed_at DESC,f.permanent_id ASC LIMIT $4',
     [input.featureSchemaVersion, input.targetDefinitionVersion, input.evaluationCutoff, Math.min(10000, Math.max(100, input.limit ?? 10000))],
   );
   return result.rows.map((row: any) => ({
@@ -114,7 +114,7 @@ export async function loadPITModelTrainingRows(input: {
     asOf: new Date(row.asOf).toISOString(), featureAvailableAt: new Date(row.featureAvailableAt).toISOString(),
     labelAvailableAt: new Date(row.labelAvailableAt).toISOString(), target: Number(row.target) as 0 | 1,
     features: row.features as Record<string, number | string | null>,
-  }));
+  })).reverse();
 }
 
 export async function saveModelValidationRun(input: {
