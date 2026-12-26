@@ -11,7 +11,7 @@
 export interface ResearchSession { openTime: string; closeTime: string }
 export interface ResearchBar {
   sessionTime: string;
-  open: number; high: number; low: number; close: number; volume: number;
+  open: number; high: number; low: number; close: number; rawClose: number; volume: number;
   currency: string; adjustmentBasis: "TOTAL_RETURN_ADJUSTED_OHLC";
   adjustmentAsOf: string;
   openAvailableAt: string; openIngestedAt: string;
@@ -124,7 +124,7 @@ function validateBar(bar: ResearchBar, session: ParsedSession, label: string, cu
   const vintage=ms(bar.adjustmentAsOf,label+" adjustmentAsOf"), barTime=ms(bar.sessionTime,label+" sessionTime");
   if(barTime!==session.close||bar.currency!==currency||bar.adjustmentBasis!=="TOTAL_RETURN_ADJUSTED_OHLC"||
     !bar.source.trim()||!bar.sourceDatasetId.trim()||!bar.sourceRecordId.trim()||
-    ![bar.open,bar.high,bar.low,bar.close,bar.volume].every(finite)||
+    ![bar.open,bar.high,bar.low,bar.close,bar.rawClose,bar.volume].every(finite)||
     bar.open<=0||bar.high<=0||bar.low<=0||bar.close<=0||bar.volume<0||
     bar.high<Math.max(bar.open,bar.close,bar.low)||bar.low>Math.min(bar.open,bar.close)||
     oa>session.open||oi>session.open||ca>session.close||ci>session.close||
@@ -190,7 +190,7 @@ function trailingLiquidity(map:Map<number,ResearchBar>,decisionIndex:number,deci
       ms(b.adjustmentAsOf,"adjustmentAsOf")>decisionTime)return null;
     bars.push(b);
   }
-  const adv=mean(bars.map(b=>b.close*b.volume));
+  const adv=mean(bars.map(b=>b.rawClose*b.volume));
   const dailyReturns=bars.slice(1).map((b,i)=>b.close/bars[i].close-1);
   const dailyVolatility=Math.sqrt(variance(dailyReturns));
   return finite(adv)&&adv>0&&finite(dailyVolatility)?{averageDollarVolume:adv,dailyVolatility}:null;
