@@ -8,7 +8,7 @@ const app = readFileSync("src/App.tsx", "utf8");
 const component = readFileSync("src/components/QuantResearchView.tsx", "utf8");
 
 assert.equal(QUANT_RESEARCH_MODULES.length, 7, "six core modules plus integrated platform suite");
-assert.equal(new Set(QUANT_RESEARCH_MODULES.map(module => module.id)).size, 6);
+assert.equal(new Set(QUANT_RESEARCH_MODULES.map(module => module.id)).size, 7);
 for (const module of QUANT_RESEARCH_MODULES.filter(module => module.id !== "platform")) {
   assert.ok(module.operations.length >= 1, `${module.id} must expose at least one executable operation`);
   for (const operation of module.operations) {
