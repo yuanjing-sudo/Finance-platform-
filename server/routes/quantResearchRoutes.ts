@@ -785,7 +785,8 @@ quantResearchRouter.post('/quality/nested-research', requireRole(['admin','analy
     id:z.string().min(1).max(80),momentumLookback:z.number().int().min(5).max(252),
     volatilityLookback:z.number().int().min(5).max(126),topK:z.number().int().min(1).max(20),
     minimumMomentum:z.number().min(-.95).max(5),maximumWeight:z.number().gt(0).max(1),
-    maximumGrossExposure:z.number().gt(0).max(1),rebalanceEvery:z.number().int().min(1).max(63)
+    maximumGrossExposure:z.number().gt(0).max(1),rebalanceEvery:z.number().int().min(1).max(63),
+    minimumAverageDollarVolume:z.number().min(0).max(1e13)
   });
   const schema=z.object({
     sessions:z.array(z.object({openTime:timestamp,closeTime:timestamp})).min(300).max(1000),
@@ -807,7 +808,8 @@ quantResearchRouter.post('/quality/nested-research', requireRole(['admin','analy
     periodsPerYear:z.number().int().min(1).max(366),
     annualRiskFreeRate:z.number().gt(-1).max(1),
     transactionCostBpsPerSide:z.number().min(0).max(500),
-    slippageBpsPerSide:z.number().min(0).max(500),
+    slippageBpsPerSide:z.number().min(0).max(500),initialCapital:z.number().positive().max(1e12),
+    maximumParticipationPct:z.number().gt(0).max(50),impactCoefficient:z.number().gt(0).max(3),
     drawdownPenalty:z.number().min(0).max(10).optional()
   });
   const p=schema.safeParse(req.body);
