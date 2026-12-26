@@ -156,9 +156,9 @@ export function calculateLiquidityRisk(
     portfolio: {
       currency: currencies[0],
       grossMarketValue,
-      totalEstimatedOneWayCost,
+      totalEstimatedOneWayCost: totalEstimatedCost,
       estimatedOneWayCostPct: grossMarketValue ? totalEstimatedCost / grossMarketValue * 100 : 0,
-      totalStressedGapLoss,
+      totalStressedGapLoss: totalGapLoss,
       stressedGapLossPct: grossMarketValue ? totalGapLoss / grossMarketValue * 100 : 0,
       maximumEstimatedLiquidationDays: Math.max(...items.map(x => x.estimatedLiquidationDays)),
       illiquidPositionCount: items.filter(x => x.estimatedLiquidationDays > 5).length,
