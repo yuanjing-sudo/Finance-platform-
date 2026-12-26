@@ -28,6 +28,7 @@ Authenticated calculation endpoints in `quantResearchRouter` are mounted under `
 | `POST /model-feature-archive/features` and `/labels` | Append-only, versioned point-in-time model feature snapshots and separately available forward labels |
 | `POST /tree-ensembles/walk-forward` | Multi-period expanding-window comparison of Random Forest, XGBoost and CatBoost with purged labels, per-fold OOF calibration, date-block bootstrap and Holm-adjusted paired comparisons |
 | `POST /tree-ensembles/archive-walk-forward` | Load the durable PIT feature archive, evaluate all models across independent OOS windows and persist the report in the tenant model-run ledger |
+| `GET /tree-ensembles/runs` and `/runs/:id` | List and retrieve validation reports scoped to the authenticated tenant |
 | `GET /api/research/live-setups` | Live-only technical candidate ranking, fresh setup references, score changes, SEC-filed fundamental context and coverage warnings; `?refresh=1` requests a market refresh |
 | `GET /api/research/archive/:ticker` | Server-side PostgreSQL query for versioned adjusted daily OHLCV bars; supports `limit` and `asOf` query parameters |
 
@@ -224,7 +225,7 @@ The report includes raw and calibrated ROC-AUC, average precision, Brier score, 
 Endpoints:
 - `POST /api/research/tree-ensembles/walk-forward` accepts a labelled dataset for a one-off research run.
 - `POST /api/research/tree-ensembles/archive-walk-forward` loads a named feature schema and target definition from PostgreSQL, runs the same evaluation and writes the result plus its data fingerprint to `model_validation_runs`.
-- `GET /api/research/tree-ensembles/runs` is not implemented; the durable run ledger is currently available to the tenant through the database, not a history UI.
+- `GET /api/research/tree-ensembles/runs` and `/api/research/tree-ensembles/runs/:id` return tenant-scoped validation history and full reports.
 
 ### Live feature archive and label maturation
 
