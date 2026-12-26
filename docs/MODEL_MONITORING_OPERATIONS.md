@@ -33,7 +33,7 @@ triage convention, not a calibrated probability of model failure.
 ## Idempotency and tenant boundaries
 
 The worker processes every tenant independently from rows already scoped by tenant ID.
-Alert insertion uses the existing partial unique index to prevent multiple active alerts
+Composite foreign keys prevent an evaluation row from referencing a different tenant's model or observation. Alert insertion uses the existing partial unique index to prevent multiple active alerts
 for the same tenant/model/version/metric. Evidence stores the exact monitoring-observation
 ID, baseline, threshold, observed value and evaluation timestamp. An observation already
 referenced by an alert is not re-alerted after resolution.
