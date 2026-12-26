@@ -455,8 +455,8 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
   if(input.inner.minimumTrainingObservations<maxLookback+2)throw new Error("Inner training history must exceed every candidate feature lookback.");
   const estimatedOuterFolds=Math.max(0,Math.floor((sessions.length-(input.outer.trainWindow+input.outer.purge+input.outer.testWindow))/input.outer.testWindow)+1);
   const estimatedInnerFolds=Math.max(0,Math.floor((input.outer.trainWindow-input.inner.minimumTrainingObservations-input.inner.validationWindow)/input.inner.step)+1);
-  const estimatedFeatureWorkUnits=estimatedOuterFolds*candidates.length*estimatedInnerFolds*
-    input.inner.validationWindow*assets.length*maxLookback;
+  const estimatedFeatureWorkUnits=estimatedOuterFolds*assets.length*maxLookback*
+    (candidates.length*estimatedInnerFolds*input.inner.validationWindow+input.outer.testWindow);
   const maximumFeatureWorkUnits=100_000_000;
   if(!finite(estimatedFeatureWorkUnits)||estimatedFeatureWorkUnits>maximumFeatureWorkUnits)
     throw new Error("Requested nested research exceeds the compute budget ("+Math.round(estimatedFeatureWorkUnits)+" estimated feature-work units; maximum "+maximumFeatureWorkUnits+"). Reduce assets, candidates, lookback or fold density.");
