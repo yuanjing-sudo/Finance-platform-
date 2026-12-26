@@ -251,6 +251,18 @@ function simulate(
     closeWeights=nextWeights;cashWeight=targetCash/intradayFactor;nav=newNav;
     returns.push(dailyReturn);turnovers.push(turnover);costs.push(costFraction);
   }
+  // Every validation/OOS segment starts from cash. Liquidate at its final close
+  // and charge friction so fold boundaries never imply free portfolio turnover.
+  const grossAtEnd=[...closeWeights.values()].reduce((s,x)=>s+x,0);
+  const liquidationCost=grossAtEnd*costsBps/10000;
+  if(liquidationCost>=1)throw new Error("Terminal liquidation friction consumes the entire portfolio value.");
+  if(returns.length&&liquidationCost>0){
+    const priorNav=nav/(1+returns[returns.length-1]);
+    nav*=1-liquidationCost;
+    returns[returns.length-1]=nav/priorNav-1;
+    turnovers[turnovers.length-1]+=grossAtEnd;
+    costs[costs.length-1]+=liquidationCost;
+  }
   return {returns,turnover:turnovers,costs,selectedCounts};
 }
 function benchmarkReturns(start:number,end:number,benchmark:ResearchBar[],sessions:ParsedSession[]):number[] {
