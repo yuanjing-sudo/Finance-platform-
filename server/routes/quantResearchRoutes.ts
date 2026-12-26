@@ -475,7 +475,7 @@ const pitFeatureInput = z.object({
   features: z.record(z.string().min(1).max(80), z.union([z.number().finite(), z.string().max(120), z.null()]))
     .refine(value => Object.keys(value).length > 0 && Object.keys(value).length <= 100, 'Provide 1–100 feature columns.'),
 });
-quantResearchRouter.post('/model-feature-archive/features', requireRole(['admin','analyst']), async (req,res) => {
+quantResearchRouter.post('/model-feature-archive/features', requireRole(['admin']), async (req,res) => {
   const parsed = z.object({
     featureSchemaVersion: z.string().min(1).max(80), sourceVendor: z.string().min(1).max(120),
     sourceDatasetId: z.string().min(1).max(240), rows: z.array(pitFeatureInput).min(1).max(500),
