@@ -112,12 +112,12 @@ export function buildTechnicalIndicatorReport(ticker: string, bars: OHLCVBar[]):
   const e12=last(emaSeries(c,12)), e21=last(emaSeries(c,21)), e26=last(emaSeries(c,26)), e50=last(emaSeries(c,50));
   const prevSma20=sma(c.slice(0,-5),20);
   add(out,'SMA 20 position','Trend',px-sma20,'price difference',px>sma20?'bullish':px<sma20?'bearish':'neutral',px>sma20?'Price is above its 20-session average.':'Price is at or below its 20-session average.','Bullish: close > SMA20; bearish: close < SMA20.');
-  add(out,'SMA 50 position','Trend',px-sma50,'price difference',px>sma50?'bullish':px<sma50?'bearish':'neutral',px>sma50?'Price is above its 50-session average.':'Price is at or below its 50-session average.','Bullish: close > SMA50; bearish: close < SMA50.');
+  if (n>=50) add(out,'SMA 50 position','Trend',px-sma50,'price difference',px>sma50?'bullish':px<sma50?'bearish':'neutral',px>sma50?'Price is above its 50-session average.':'Price is at or below its 50-session average.','Bullish: close > SMA50; bearish: close < SMA50.');
   if (n>=200) add(out,'SMA 200 position','Trend',px-sma200,'price difference',px>sma200?'bullish':px<sma200?'bearish':'neutral',px>sma200?'Price is above its 200-session average.':'Price is below its 200-session average.','Bullish: close > SMA200; bearish: close < SMA200.');
   add(out,'SMA 20 slope','Trend',sma20-prevSma20,'price difference / 5 sessions',sma20>prevSma20?'bullish':sma20<prevSma20?'bearish':'neutral','Measures whether the short-term average is rising or falling.','Bullish: rising SMA20; bearish: falling SMA20.');
   add(out,'EMA 12 / EMA 26','Trend',e12-e26,'price difference',e12>e26?'bullish':e12<e26?'bearish':'neutral','Fast EMA relative to slow EMA.','Bullish: EMA12 > EMA26; bearish: EMA12 < EMA26.');
   add(out,'EMA 21 position','Trend',px-e21,'price difference',px>e21?'bullish':px<e21?'bearish':'neutral','Price relative to the 21-session exponential average.','Bullish: close > EMA21; bearish: close < EMA21.');
-  add(out,'EMA 50 slope','Trend',e50-last(emaSeries(c.slice(0,-5),50)),'price difference / 5 sessions',e50>last(emaSeries(c.slice(0,-5),50))?'bullish':'bearish','Medium-term EMA slope.','Bullish: rising EMA50; bearish: falling EMA50.');
+  if (n>=55) add(out,'EMA 50 slope','Trend',e50-last(emaSeries(c.slice(0,-5),50)),'price difference / 5 sessions',e50>last(emaSeries(c.slice(0,-5),50))?'bullish':'bearish','Medium-term EMA slope.','Bullish: rising EMA50; bearish: falling EMA50.');
   const macdLine=emaSeries(c,12).map((v,i)=>v-emaSeries(c,26)[i]);
   const signal=last(emaSeries(macdLine,9)), macd=last(macdLine), hist=macd-signal;
   add(out,'MACD histogram','Trend',hist,'price difference',hist>0?'bullish':hist<0?'bearish':'neutral','MACD momentum relative to its signal line.','Bullish: MACD above signal; bearish: below signal.');
@@ -174,7 +174,7 @@ export function buildTechnicalIndicatorReport(ticker: string, bars: OHLCVBar[]):
   add(out,'Bollinger %B 20,2','Volatility',bbPct,'band position',bbPct<0?'bullish':bbPct>1?'bearish':bbPct>=0.5?'bullish':'bearish',bbPct<0?'Below lower band: potential stretched-down condition; wait for reclaim.':bbPct>1?'Above upper band: strong extension or overbought condition.':'Position within Bollinger envelope.','Below 0 / above 1 are outside-band alerts; middle line is 0.5. Context matters.');
   const bbWidth=(bbU-bbL)/sma20*100;
   add(out,'Bollinger bandwidth 20,2','Volatility',bbWidth,'% of middle band','non_directional','Band width measures volatility compression or expansion, not direction.','No directional vote; unusually low width can precede expansion either way.');
-  const donHi=Math.max(...b.slice(-20).map(x=>x.high)),donLo=Math.min(...b.slice(-20).map(x=>x.low)),donPos=(px-donLo)/Math.max(0.0001,donHi-donLo);
+  const donWindow=b.slice(-21,-1),donHi=Math.max(...donWindow.map(x=>x.high)),donLo=Math.min(...donWindow.map(x=>x.low)),donPos=(px-donLo)/Math.max(0.0001,donHi-donLo);
   add(out,'Donchian 20 position','Volatility',donPos,'0–1 channel position',px>=donHi?'bullish':px<=donLo?'bearish':donPos>=0.7?'bullish':donPos<=0.3?'bearish':'neutral','Shows where price sits in its 20-session high-low channel.','Near upper channel bullish pressure; near lower channel bearish pressure; breakout requires a close beyond boundary.');
   const kMid=e21,kUpper=kMid+2*atr14,kLower=kMid-2*atr14;
   add(out,'Keltner channel position','Volatility',px>kUpper?'Above upper':px<kLower?'Below lower':'Inside channel','position',px>kUpper?'bullish':px<kLower?'bearish':'neutral','ATR-based channel location.','Above upper channel bullish expansion; below lower bearish expansion; inside neutral.');
