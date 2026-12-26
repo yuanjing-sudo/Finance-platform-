@@ -85,8 +85,11 @@ def validate(payload):
                 raise ValueError("Categorical feature exceeds 500 distinct values: " + name)
     for row in prediction:
         asof = parse_time(row["asOf"])
-        if parse_time(row["featureAvailableAt"]) > asof or asof > cutoff:
-            raise ValueError("Prediction row contains future or post-cutoff information.")
+        key = (str(row.get("symbol", "")).upper(), row.get("asOf"))
+        if not key[0] or key in seen:
+            raise ValueError("Prediction rows must be unique and cannot overlap training symbol/asOf rows.")
+        if parse_time(row["featureAvailableAt"]) > asof or asof < cutoff:
+            raise ValueError("Prediction timestamp must be at or after trainingCutoff and its features must be available by asOf.")
         if tuple(sorted(row.get("features", {}))) != feature_names:
             raise ValueError("Prediction feature columns must exactly match training columns.")
         for value in row["features"].values():
