@@ -23,7 +23,8 @@ The code cannot manufacture missing historical data, exchange calendars, permane
 ## 2. Statistical validation and selection bias
 
 ### Implemented
-- `POST /api/research/quality/nested-walk-forward` selects among predeclared candidate return streams using training data only, inserts a configurable purge, and scores non-overlapping future test windows.
+- `POST /api/research/quality/nested-walk-forward` remains a legacy diagnostic over precomputed return streams.
+- `POST /api/research/quality/nested-research` runs a full nested portfolio simulation from point-in-time OHLCV and versioned universe membership. Every inner validation and outer test fold independently rebuilds momentum/volatility features, cross-sectional rankings, capped inverse-volatility weights, rebalance decisions, next-session open execution proxies, turnover, transaction costs, slippage and terminal liquidation costs. Inner validation selects a predeclared strategy configuration; only untouched outer folds contribute to final OOS metrics.
 - Fold-level selection, train/test boundaries, costs, slippage and aggregate OOS metrics are reported.
 - The existing platform retains expanding walk-forward evaluation, label-availability purging, multiple-testing corrections and block-bootstrap research.
 
@@ -35,7 +36,7 @@ The code cannot manufacture missing historical data, exchange calendars, permane
 - Results reported net of conservative costs and slippage, with benchmark, cash and delisted assets where relevant.
 
 ### Important boundary
-This new endpoint selects among supplied candidate return streams. It cannot undo look-ahead or full-sample tuning that was used to create those streams. A true end-to-end nested evaluation must regenerate features, signals, portfolio weights and execution from raw point-in-time data inside each fold. That remains a separate gate.
+The new end-to-end endpoint removes the precomputed-return-stream dependency for its supported momentum/volatility long-only strategy family. It still depends on caller-supplied, point-in-time OHLCV, corporate-action-adjusted OHLC and historical membership provenance. Its opening-price execution is a synthetic adjusted-price proxy, not a raw exchange fill; fixed bps friction is not calibrated market impact. It does not yet support shorting, leverage, FX, financing, partial fills, order-book liquidity, intraday signals or arbitrary user-authored strategies. Independent data-vendor provenance and production-scale validation remain external gates.
 
 ## 3. Mathematical and numerical verification
 
@@ -91,12 +92,12 @@ Scheduled evaluation of recorded monitoring snapshots and durable alert creation
 
 ### Implemented
 - CI now runs the new quality tests and static migration-order checks.
-- CI provisions PostgreSQL 16, creates the minimum pre-existing application schema required by the SQL migration chain, applies migrations 0001–0006, and repeats the sequence to test idempotency.
+- CI provisions PostgreSQL 16, creates the minimum pre-existing application schema required by the SQL migration chain, applies migrations 0001–0007, and repeats the sequence to test idempotency.
 - Type-check, backend/data-integrity tests, ML integration and production build remain required CI gates.
 
 ### Deployment requirements
 1. Back up the target PostgreSQL database.
-2. Apply migrations 0001–0006 in order using a migration identity. Migration 0006 is now required for durable data-audit history, submitter provenance, governance reviews and drift-alert lifecycle.
+2. Apply migrations 0001–0006 in order using a migration identity. Migrations 0006–0007 are required for durable data-audit history, submitter provenance, governance reviews, drift-alert lifecycle and the monitoring evaluation ledger.
 3. Verify schema and indexes, then run tenant-isolation and append-only tests.
 4. Configure secrets and monitored vendor user-agent details in the deployment environment.
 5. Run health, restore, load, rate-limit and security tests before production rollout.
@@ -109,7 +110,8 @@ CI's disposable PostgreSQL fixture proves SQL syntax and migration idempotency a
 All are mounted below `/api/research` and require authentication; quality and governance endpoints additionally require analyst/admin roles.
 
 - `POST /quality/data-audit` and `GET /quality/data-audit`
-- `POST /quality/nested-walk-forward`
+- `POST /quality/nested-walk-forward` (legacy precomputed-return diagnostic)
+- `POST /quality/nested-research` (full point-in-time nested portfolio simulation)
 - `POST /quality/matrix-check`
 - `POST /quality/extreme-tail-risk`
 - `POST /model-registry/challenger-review`
@@ -140,3 +142,18 @@ metrics are correct, or automate retraining, promotion, rollback or order execut
 - `POST /api/research/advanced-risk/regime-conditional` computes empirical one-period VaR and expected shortfall separately for caller-labelled regimes. Sparse regimes are marked unavailable, and disjoint regime samples are not compounded into synthetic paths.
 - `POST /api/research/advanced-risk/liquidity` estimates liquidation days, half-spread cost, square-root impact, one-way implementation cost and user-defined gap loss from explicit ADV, volatility, spread and participation inputs.
 - Both engines expose assumptions and limitations. Regime labels and liquidity inputs are not independently verified; square-root impact is a stylised capacity diagnostic, not calibrated execution-cost analysis.
+
+
+## End-to-end nested portfolio research engine
+
+The new `server/quant/nestedResearchEngine.ts` and authenticated `POST /api/research/quality/nested-research` endpoint implement a chronological nested research workflow from raw OHLCV rather than accepting precomputed strategy returns:
+
+1. Validate exchange sessions, permanent IDs, OHLC relationships, currency consistency, adjustment basis/vintage, source lineage, record uniqueness and open/close availability timestamps.
+2. Reconstruct universe membership as known at each decision close; future-known membership revisions are not visible early.
+3. At each decision close, calculate trailing momentum and realized volatility only from complete, available historical bars. Missing observations are never forward-filled.
+4. Rank the point-in-time eligible universe, select the candidate's top-K names, and calculate capped inverse-volatility weights subject to gross and per-name caps.
+5. Execute changes at the next session open proxy, charge explicit one-way turnover friction, mark holdings to close, and charge terminal liquidation costs at each validation/test boundary.
+6. In each outer training window, re-simulate every candidate across multiple inner validation folds. Select using inner net Sharpe penalized by worst inner drawdown. Rebuild the winning candidate from cash in the untouched outer test fold.
+7. Require at least three contiguous, non-overlapping outer test folds. Report fold rankings, selected configuration, benchmark-relative metrics, drawdown, turnover, costs, data lineage and explicit limitations.
+
+The endpoint supports one reporting currency and a predeclared long-only momentum/volatility strategy family. Total-return-adjusted OHLC is used as a synthetic execution-price proxy; real raw-price fills, corporate-action cash ledgers, calibrated market impact, FX, shorting, leverage, funding and intraday execution are not represented. Point-in-time source metadata is validated as supplied, not independently authenticated. The engine is research tooling, not a broker or trade recommendation.
