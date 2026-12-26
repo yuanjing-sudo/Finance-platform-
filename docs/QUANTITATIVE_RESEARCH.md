@@ -25,6 +25,9 @@ Authenticated calculation endpoints in `quantResearchRouter` are mounted under `
 | `POST /stock-selection/rank` | Independent universe rankings by setup score, early-move score and each of the three strategy methods |
 | `POST /stock-selection/validate` | Independent expanding-window walk-forward validation for each method, with training-only parameter selection, execution costs, market-regime slices and out-of-sample hit-rate intervals |
 | `POST /stock-selection/composite-backtest` | Point-in-time 100-point Setup Spotting score, as-of fundamentals/valuation/revisions/guidance/catalysts, historical universe membership and top-N portfolio simulation |
+| `POST /model-feature-archive/features` and `/labels` | Append-only, versioned point-in-time model feature snapshots and separately available forward labels |
+| `POST /tree-ensembles/walk-forward` | Multi-period expanding-window comparison of Random Forest, XGBoost and CatBoost with purged labels, per-fold OOF calibration, date-block bootstrap and Holm-adjusted paired comparisons |
+| `POST /tree-ensembles/archive-walk-forward` | Load the durable PIT feature archive, evaluate all models across independent OOS windows and persist the report in the tenant model-run ledger |
 | `GET /api/research/live-setups` | Live-only technical candidate ranking, fresh setup references, score changes, SEC-filed fundamental context and coverage warnings; `?refresh=1` requests a market refresh |
 | `GET /api/research/archive/:ticker` | Server-side PostgreSQL query for versioned adjusted daily OHLCV bars; supports `limit` and `asOf` query parameters |
 
@@ -201,3 +204,50 @@ The three model families now have differentiated training and evaluation roles r
 - The caller still owns target construction, forward horizon, PIT universe membership, point-in-time features, delisted-security coverage, corporate-action handling and vendor provenance.
 - A single holdout can still be overfit through repeated external experimentation. Preserve a final untouched research period and use independent repeated walk-forward evaluation before drawing conclusions.
 - No universal model winner is selected. Compare each model's calibration, discrimination, uncertainty intervals, stability and performance across genuinely independent periods. The endpoint remains research-only and does not place orders or size positions.
+
+
+## Tree-ensemble model intelligence and live point-in-time feature archive
+
+The three tree families are now compared across repeated, independent out-of-sample periods rather than only one chronological holdout.
+
+### Repeated model comparison
+
+`server/ml/tree_ensemble_worker.py` accepts a `walk_forward` mode. The outer evaluation uses expanding training windows and non-overlapping test windows grouped by UTC calendar date, so securities observed on the same date cannot be split across train/test boundaries. At each fold:
+
+1. Training rows must have both their feature observation and label availability strictly before the test-window start. Labels that mature inside or after the test window are purged from that fold.
+2. Random Forest, XGBoost and CatBoost are independently re-fitted. Each model's probability calibrator is fitted only on earlier purged expanding-window OOF predictions inside that fold's training sample.
+3. The test window is predicted once and its labels are used only for evaluation. No test-window label enters model fitting, calibration or hyperparameter selection.
+4. The process repeats across at least two non-overlapping windows; the latest configured windows are retained when the archive is longer.
+
+The report includes raw and calibrated ROC-AUC, average precision, Brier score, log loss, balanced accuracy and expected calibration error; date-clustered moving-block confidence intervals; per-fold means, dispersion and ranges; and paired date-block bootstrap differences in calibrated Brier score for every model pair. Holm adjustment controls family-wise error across the three pairwise comparisons. A descriptive average metric rank is included, but no model is automatically declared the universal winner.
+
+Endpoints:
+- `POST /api/research/tree-ensembles/walk-forward` accepts a labelled dataset for a one-off research run.
+- `POST /api/research/tree-ensembles/archive-walk-forward` loads a named feature schema and target definition from PostgreSQL, runs the same evaluation and writes the result plus its data fingerprint to `model_validation_runs`.
+- `GET /api/research/tree-ensembles/runs` is not implemented; the durable run ledger is currently available to the tenant through the database, not a history UI.
+
+### Live feature archive and label maturation
+
+Migration `sql/migrations/0004_model_intelligence_feature_store.sql` creates:
+- `pit_model_feature_snapshots`: immutable feature JSON, permanent security ID, ticker, source record, schema version, source vendor, source dataset, feature-availability timestamp, DB-assigned observation timestamp and ingestion timestamp.
+- `pit_model_labels`: separately stored binary outcomes with a versioned target definition, source record, label-availability timestamp and ingestion timestamp.
+- `model_validation_runs`: tenant-scoped, append-only model comparison reports and training fingerprints.
+
+The live research refresh now appends one technical feature snapshot per completed daily security session for securities with reconciled SEC CIK identities. The versioned `live-tech-v1` schema includes momentum, relative strength, relative volume, liquidity, ATR, volatility compression, moving-average distance, breakout proximity, drawdown, scanner score/state, sector, market regime and the reference security / SPY prices and bar date. Provisional ticker-only identities are deliberately excluded. Repeated refreshes for the same source record are idempotent.
+
+A label-maturation routine creates `EXCESS_RETURN_POSITIVE_20D_V1` only after 20 subsequent completed security sessions and a matching SPY observation have been archived. The target is whether the security's split-and-distribution-adjusted return exceeded SPY over that horizon. The routine uses future-vintage adjusted baselines and suppresses labels when a material restatement changed the saved base price, rather than silently mixing incompatible adjusted-price vintages. Labels are not visible to training until their outcome and ingestion timestamps are no later than the requested evaluation cutoff.
+
+Research ingestion endpoints are restricted to admin / analyst roles:
+- `POST /api/research/model-feature-archive/features` appends source-versioned feature snapshots.
+- `POST /api/research/model-feature-archive/labels` appends matured, separately versioned labels.
+- The live scanner itself writes its eligible snapshots during the scheduled refresh; the public route does not accept arbitrary historical observation or ingestion timestamps.
+
+### Operational and statistical boundaries
+
+- Apply migration `0004_model_intelligence_feature_store.sql` after migrations 0001–0003 before using the new durable endpoints. The migration is supplied but has not been applied to a live database by CI.
+- This is a forward-built archive. It does not fabricate historical ingestion timestamps or pretend today's scanner values existed years ago. With a 20-session target and a 120-distinct-date initial training window, a useful first multi-fold model comparison requires at least roughly 140 completed sessions of collected data, plus sufficient positive and negative examples.
+- The initial live feature schema is technical-only. It does not yet include a complete historical point-in-time fundamentals, valuation, estimate-revision, guidance or catalyst feature set. The existing composite backtest archive is a separate research path and does not automatically make those fields available to the ML feature store.
+- Coverage is limited to the current curated live universe and CIK-reconciled names. This is not a complete historical US security master, survivorship-free universe, or licensed institutional dataset. Delisted securities, ticker changes and corporate actions still need independently reconciled coverage.
+- The 20-session relative-return target is a research label, not a probability of profit, and it does not establish a trade recommendation. Model comparisons can be affected by target choice, class imbalance, correlated securities, regime drift, repeated research and limited sample size.
+- Confidence intervals and Holm adjustment quantify specified sampling uncertainty; they do not cure data leakage, omitted variables, survivorship bias, model-selection bias or incomplete data lineage.
+- The Python CI integration fits all three models on deterministic synthetic observations with reduced tree counts. It validates code paths, not predictive efficacy on historical market data. Full production tree configurations and real archived data have not yet been benchmarked.
