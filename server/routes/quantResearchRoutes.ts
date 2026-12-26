@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { createHash } from 'node:crypto';
 import { auditMarketData, runNestedWalkForward, verifySymmetricMatrix, calculateExtremeTailRisk, evaluateModelChallenger } from '../quant/qualityAssurance.ts';
 import { pool } from '../../src/db/index.ts';
 import { runRobustnessGrid, optimizeLongOnlyPortfolio, calculateAdvancedRisk, validateModelManifest, analyzeMultiAssetUniverse, analyzeFactorIndependence, analyzeFactorStructure, runBlockRobustness, optimizeRiskParity, calculatePortfolioStress, calculateFeatureDrift, calculateCrossAssetDependence } from '../quant/quantitativeExpansion.ts';
@@ -794,7 +795,7 @@ quantResearchRouter.post('/model-registry/governance-review', requireRole(['admi
       return res.status(422).json({error:'Challenger did not pass the review gates; approval for canary is blocked.',evaluation});
     const saved=await pool.query(
       'INSERT INTO model_governance_reviews (tenant_id,model_id,model_version,review_status,created_by,reviewed_by,rationale,evidence_json,reviewed_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,NOW()) RETURNING id,review_status,created_at,reviewed_at',
-      [req.auth!.tenantId,p.data.modelId,p.data.version,p.data.status,submitter,req.auth!.userId,p.data.rationale,JSON.stringify({evaluation,periodsPerYear:p.data.periodsPerYear,foldWindows:p.data.foldWindows})]
+      [req.auth!.tenantId,p.data.modelId,p.data.version,p.data.status,submitter,req.auth!.userId,p.data.rationale,JSON.stringify({evaluation,periodsPerYear:p.data.periodsPerYear,foldWindows:p.data.foldWindows,pairedReturnFingerprint:createHash('sha256').update(JSON.stringify({championReturns:p.data.championReturns,challengerReturns:p.data.challengerReturns,foldWindows:p.data.foldWindows})).digest('hex')})]
     );
     return res.status(201).json({review:saved.rows[0],evaluation,promotion:'CANARY_REVIEW_ONLY_NO_AUTOMATIC_DEPLOYMENT'});
   }catch(e){return res.status(503).json({error:'Governance review could not be persisted.'});}
