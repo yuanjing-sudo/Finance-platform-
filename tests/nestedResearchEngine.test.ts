@@ -94,6 +94,17 @@ const futureResult=runEndToEndNestedResearch(futureChanged);
 assert.ok(Math.abs(futureResult.outOfSample.totalReturnPct-result.outOfSample.totalReturnPct)<1e-10);
 assert.deepEqual(futureResult.outerFolds.map(f=>f.selectedCandidate),result.outerFolds.map(f=>f.selectedCandidate));
 
+// A later-known constituent removal must not rewrite historical membership.
+const futureMembershipRevision=structuredClone(input);
+futureMembershipRevision.assets[0].memberships.push({
+  effectiveFrom:sessionDates[0].openTime,effectiveTo:null,
+  knownAt:"2026-01-01T00:00:00.000Z",isMember:false,
+  source:"later-revision",sourceRecordId:"later-membership-revision"
+});
+const revisedMembershipResult=runEndToEndNestedResearch(futureMembershipRevision);
+assert.equal(revisedMembershipResult.outOfSample.totalReturnPct,result.outOfSample.totalReturnPct);
+assert.deepEqual(revisedMembershipResult.outerFolds.map(f=>f.selectedCandidate),result.outerFolds.map(f=>f.selectedCandidate));
+
 // Capacity constraints create partial fills rather than silently assuming unlimited liquidity.
 const capacityLimited=structuredClone(input);
 capacityLimited.initialCapital=1e10;capacityLimited.maximumParticipationPct=1;
