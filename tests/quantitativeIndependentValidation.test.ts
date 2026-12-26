@@ -120,6 +120,10 @@ function solveRef(matrix:number[][],rhs:number[]){
  assert.ok(w.every(x=>x>=0&&x<=.65+1e-8));
  close(result.objectiveValue,expectedObjective,1e-7);
  close(result.expectedReturnPct,mu.reduce((sum,value,i)=>sum+w[i]*value,0)*periods*100);
+ const estimatedVariance=w.reduce((sum,value,i)=>sum+value*cov[i].reduce((q,v,j)=>q+v*w[j],0),0);
+ close(result.annualizedVolatilityPct,Math.sqrt(estimatedVariance)*Math.sqrt(periods)*100);
+ const equalVariance=[1/3,1/3,1/3].reduce((sum,value,i)=>sum+value*cov[i].reduce((q,v,j)=>q+v/3,0),0);
+ close(result.equalWeightAnnualizedVolatilityPct,Math.sqrt(equalVariance)*Math.sqrt(periods)*100);
  close(result.riskContributions.reduce((sum,x)=>sum+x.componentRiskPct,0),100,1e-6);
  assert.ok(result.converged);
 }
