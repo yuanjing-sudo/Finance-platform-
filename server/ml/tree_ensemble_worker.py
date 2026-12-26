@@ -402,7 +402,7 @@ def run(payload):
     import catboost
 
     training, prediction, cutoff, seed, feature_names, feature_types = validate(payload)
-    ordered = sorted(training, key=lambda r: (parse_time(r["asOf"]), r["symbol"].upper()))
+    ordered = sorted(training, key=lambda r: (parse_time(r["asOf"]), row_key(r)[0]))
     # The holdout boundary is a UTC session date. Never split securities from
     # one trading session merely because their DB ingestion timestamps differ.
     unique_dates = sorted({parse_time(r["asOf"]).date() for r in ordered})
@@ -479,7 +479,7 @@ def run(payload):
             }
         results.append({"permanentId": row.get("permanentId"), "symbol": row["symbol"].upper(), "asOf": row["asOf"], "models": models})
 
-    fingerprint_payload = json.dumps(training, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    fingerprint_payload = json.dumps(ordered, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     prediction_fingerprint_payload = json.dumps(prediction, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     fingerprint = hashlib.sha256(fingerprint_payload).hexdigest()
     prediction_fingerprint = hashlib.sha256(prediction_fingerprint_payload).hexdigest()
