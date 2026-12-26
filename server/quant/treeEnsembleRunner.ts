@@ -67,10 +67,11 @@ export function runTreeEnsembleModels(input: TreeEnsembleRequest | TreeEnsembleW
       activeWorkers = Math.max(0, activeWorkers - 1);
       if (error) reject(error); else resolve(result);
     };
+    const timeoutMs = 'mode' in input && input.mode === 'walk_forward' ? 600_000 : 240_000;
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
-      finish(new Error('Tree-ensemble worker timed out after 240 seconds.'));
-    }, 240_000);
+      finish(new Error('Tree-ensemble worker timed out after ' + Math.round(timeoutMs / 1000) + ' seconds.'));
+    }, timeoutMs);
     if (!child.stdout || !child.stderr || !child.stdin) {
       child.kill('SIGKILL');
       finish(new Error('Python worker did not expose the expected input/output streams.'));
