@@ -114,8 +114,8 @@ export async function loadPITModelTrainingRows(input: {
     ' SELECT f.permanent_id, f.ticker, f.observed_at, f.feature_available_at, l.label_available_at, ' +
     ' l.target::int AS target, f.feature_payload, ' +
     " (f.observed_at AT TIME ZONE 'UTC')::date AS session_date, " +
-    " ROW_NUMBER() OVER (PARTITION BY (f.observed_at AT TIME ZONE 'UTC')::date, COALESCE(f.feature_payload->>'sector','Unknown') " +
-    ' ORDER BY md5(f.permanent_id || f.feature_schema_version)) AS sector_rank ' +
+    " ROW_NUMBER() OVER (PARTITION BY (f.observed_at AT TIME ZONE 'UTC')::date " +
+    " ORDER BY md5(f.permanent_id || (f.observed_at AT TIME ZONE 'UTC')::date::text)) AS session_rank " +
     ' FROM pit_model_feature_snapshots f JOIN pit_model_labels l ON l.snapshot_id=f.id ' +
     ' WHERE f.feature_schema_version=$1 AND l.target_definition_version=$2 ' +
     ' AND f.observed_at<$3::timestamptz AND f.feature_available_at<=f.observed_at ' +
@@ -129,7 +129,7 @@ export async function loadPITModelTrainingRows(input: {
     'e.feature_available_at AS "featureAvailableAt", e.label_available_at AS "labelAvailableAt", ' +
     "e.target, (e.feature_payload - 'referenceClose' - 'referenceBenchmarkClose' - 'referenceBarTime' - 'referenceAdjustmentDate') AS features " +
     'FROM eligible e JOIN recent_sessions s ON s.session_date=e.session_date ' +
-    'WHERE e.sector_rank<=5 ORDER BY e.observed_at ASC,e.permanent_id ASC LIMIT $4',
+    'WHERE e.session_rank<=55 ORDER BY e.observed_at ASC,e.permanent_id ASC LIMIT $4',
     [input.featureSchemaVersion, input.targetDefinitionVersion, input.evaluationCutoff, Math.min(10000, Math.max(100, input.limit ?? 10000))],
   );
   return result.rows.map((row: any) => ({
@@ -137,7 +137,7 @@ export async function loadPITModelTrainingRows(input: {
     asOf: new Date(row.asOf).toISOString(), featureAvailableAt: new Date(row.featureAvailableAt).toISOString(),
     labelAvailableAt: new Date(row.labelAvailableAt).toISOString(), target: Number(row.target) as 0 | 1,
     features: row.features as Record<string, number | string | null>,
-  })).reverse();
+  }));
 }
 
 export async function saveModelValidationRun(input: {
