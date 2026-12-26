@@ -68,6 +68,7 @@ export function runUniverseBacktest(input:UniverseBacktestInput){
   const dates=benchmark.map(b=>day(b.time)).filter(d=>maps.every(m=>m.has(d))&&(!sectorBenchmarkMap||sectorBenchmarkMap.has(d)));
   if(dates.length<65)throw new Error('Selected assets do not have at least 65 common benchmark-aligned sessions.');
   const bars=dates.map(d=>({date:d,benchmark:benchmarkMap.get(d)!.close,sectorBenchmark:sectorBenchmarkMap?.get(d)?.close??null,prices:maps.map(m=>m.get(d)!.close)}));
+  if(input.weights){const supplied=new Set(Object.keys(input.weights).map(x=>x.toUpperCase()));if(chosen.some(a=>!supplied.has(a.symbol.toUpperCase()))||[...supplied].some(s=>!chosen.some(a=>a.symbol.toUpperCase()===s)))throw new Error('Custom weights must specify every selected constituent exactly once.');}
   const baseWeights=chosen.map(a=>input.weights?.[a.symbol]??input.weights?.[a.symbol.toUpperCase()]??(input.scope==='SECURITY'?1:1/chosen.length));
   if(baseWeights.some(x=>!finite(x)||x<0)||baseWeights.reduce((a,b)=>a+b,0)<=0)throw new Error('Portfolio weights must be finite, non-negative and have positive total weight.');
   const weightSum=baseWeights.reduce((a,b)=>a+b,0),target=baseWeights.map(x=>x/weightSum);
