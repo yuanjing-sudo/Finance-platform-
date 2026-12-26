@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS quantitative_data_quality_runs (
   warning_count INTEGER NOT NULL CHECK (warning_count >= 0),
   valid_observation_pct DOUBLE PRECISION NOT NULL CHECK (valid_observation_pct >= 0 AND valid_observation_pct <= 100),
   report_json JSONB NOT NULL CHECK (jsonb_typeof(report_json) = 'object'),
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS quant_data_quality_tenant_time_idx
   ON quantitative_data_quality_runs (tenant_id, decision_as_of DESC);
