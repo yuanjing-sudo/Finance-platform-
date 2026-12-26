@@ -6,6 +6,7 @@ import { calculatePortfolioRisk } from '../server/quant/portfolioRisk.ts';
 import { runHacFactorRegression } from '../server/engines/factorEconometricsEngine.ts';
 import { runBayesianLinearRegression } from '../server/quant/bayesianRegression.ts';
 import { runBlockBootstrapMonteCarlo } from '../server/quant/monteCarlo.ts';
+import { computeStrategyDiagnostics, rankCrossSectionalResearch } from '../server/quant/strategyResearch.ts';
 
 const closeEnough = (actual: number, expected: number, tolerance = 1e-8) =>
   assert.ok(Math.abs(actual - expected) <= tolerance, `expected ${actual} to be within ${tolerance} of ${expected}`);
@@ -293,4 +294,76 @@ closeEnough(bootstrap.maxDrawdownQuantilesPct.p50, quantile(maxDrawdowns, 0.5));
 closeEnough(bootstrap.probabilityPositivePct, terminalValues.filter(value => value > 1).length / bootstrapConfig.paths * 100);
 closeEnough(bootstrap.probabilityDrawdownPct, drawdownHits / bootstrapConfig.paths * 100);
 
-console.log('Independent quantitative reference-parity checks passed (technical indicators, performance analytics, portfolio covariance/risk, OLS/Newey-West HAC, Bayesian regression and block-bootstrap Monte Carlo).');
+
+  
+// Independent strategy-diagnostic formula check. This deliberately documents
+// the module's simple-average RSI / ATR conventions separately from the
+// Wilder-smoothed technical-indicator page.
+const strategyBars = Array.from({ length: 90 }, (_, i) => {
+  const close = 80 + i * 0.24 + Math.sin(i * 0.31) * 1.7;
+  const previous = i === 0 ? close - 0.2 : 80 + (i - 1) * 0.24 + Math.sin((i - 1) * 0.31) * 1.7;
+  const open = previous;
+  return {
+    time: new Date(Date.UTC(2025, 0, 1 + i)).toISOString().slice(0, 10),
+    open,
+    high: Math.max(open, close) + 0.9 + (i % 3) * 0.1,
+    low: Math.min(open, close) - 0.7 - (i % 4) * 0.08,
+    close,
+    volume: 20_000 + (i % 9) * 1_300,
+  };
+});
+const strategy = computeStrategyDiagnostics('STRAT', strategyBars);
+const strategyCloses = strategyBars.map(x => x.close);
+const strategyVolumes = strategyBars.map(x => x.volume);
+const strategyLast = strategyBars.at(-1)!;
+const strategyReturns = strategyCloses.slice(1).map((value, i) => value / strategyCloses[i] - 1);
+const strategyGains = strategyCloses.slice(-14).map((value, i) => value - strategyCloses[strategyCloses.length - 14 + i - 1]).filter(x => x > 0);
+const strategyLosses = strategyCloses.slice(-14).map((value, i) => value - strategyCloses[strategyCloses.length - 14 + i - 1]).filter(x => x < 0).map(x => -x);
+const simpleAvgGain = strategyGains.reduce((s, x) => s + x, 0) / 14;
+const simpleAvgLoss = strategyLosses.reduce((s, x) => s + x, 0) / 14;
+const strategyRsi = simpleAvgLoss === 0 ? 100 : 100 - 100 / (1 + simpleAvgGain / simpleAvgLoss);
+const strategyTr = strategyBars.slice(-14).map((bar, i) => {
+  const index = strategyBars.length - 14 + i;
+  const priorClose = strategyBars[index - 1].close;
+  return Math.max(bar.high - bar.low, Math.abs(bar.high - priorClose), Math.abs(bar.low - priorClose));
+});
+const strategyAtr = mean(strategyTr);
+const strategyVol = Math.sqrt(sampleVariance(strategyReturns.slice(-20))) * Math.sqrt(252) * 100;
+const strategyMean20 = mean(strategyCloses.slice(-20));
+const strategyStd20 = Math.sqrt(sampleVariance(strategyCloses.slice(-20)));
+const strategyZ = (strategyLast.close - strategyMean20) / strategyStd20;
+const strategyAvgVol = mean(strategyVolumes.slice(-21, -1));
+const strategyRelVol = strategyLast.volume / strategyAvgVol;
+const strategyPriorHigh = Math.max(...strategyBars.slice(-21, -1).map(x => x.high));
+closeEnough(strategy.momentum20Pct, (strategyLast.close / strategyCloses.at(-21)! - 1) * 100);
+closeEnough(strategy.momentum60Pct, (strategyLast.close / strategyCloses.at(-61)! - 1) * 100);
+closeEnough(strategy.rsi14, strategyRsi);
+closeEnough(strategy.atr14Pct, strategyAtr / strategyLast.close * 100);
+closeEnough(strategy.realizedVol20AnnualPct, strategyVol);
+closeEnough(strategy.bollingerZScore, strategyZ);
+closeEnough(strategy.relativeVolume20, strategyRelVol);
+closeEnough(strategy.breakoutScore, Math.max(-100, Math.min(100, (strategyLast.close / strategyPriorHigh - 1) * 500 + (strategyRelVol - 1) * 22 + (strategyLast.close > strategyPriorHigh ? 20 : 0))));
+  
+const rankRows = Array.from({ length: 7 }, (_, i) => ({
+  ...strategy,
+  symbol: `R${i}`,
+  momentum20Pct: -4 + i * 1.7,
+  momentum60Pct: -8 + i * 2.2,
+  relativeVolume20: 0.7 + i * 0.13,
+  realizedVol20AnnualPct: 18 + i * 2.5,
+  drawdownFromHigh60Pct: -22 + i * 1.2,
+}));
+const ranked = rankCrossSectionalResearch(rankRows);
+const sampleSd = (values: number[]) => Math.sqrt(sampleVariance(values));
+const rankKeys = ['momentum20Pct', 'momentum60Pct', 'relativeVolume20', 'realizedVol20AnnualPct', 'drawdownFromHigh60Pct'] as const;
+const rankWeights = [0.35, 0.3, 0.2, -0.1, -0.05];
+const rankMean = rankKeys.map(key => mean(rankRows.map(row => row[key])));
+const rankSd = rankKeys.map(key => sampleSd(rankRows.map(row => row[key])));
+const independentRanks = rankRows.map(row => ({
+  symbol: row.symbol,
+  score: rankKeys.reduce((sum, key, i) => sum + rankWeights[i] * (row[key] - rankMean[i]) / rankSd[i], 0),
+})).sort((a, b) => b.score - a.score);
+assert.deepEqual(ranked.map(row => row.symbol), independentRanks.map(row => row.symbol));
+for (let i = 0; i < ranked.length; i++) closeEnough(ranked[i].compositeZScore, independentRanks[i].score);
+
+console.log('Independent quantitative reference-parity checks passed (technical indicators, strategy diagnostics/ranking, performance analytics, portfolio risk, OLS/Newey-West HAC, Bayesian regression and block-bootstrap Monte Carlo).');
