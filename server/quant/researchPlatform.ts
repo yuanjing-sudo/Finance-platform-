@@ -100,7 +100,8 @@ export function buildPurgedWalkForwardFolds(times:string[],cfg:WalkForwardConfig
     testStart+=stepSize;
   }
   if(!folds.length)throw new Error("Insufficient observations for one complete purged walk-forward fold.");
-  return {folds,observations:times.length,unusedLeadingBars:0,unusedGapBars:folds.reduce((s,f)=>s+f.purgedBars+f.embargoBars,0),coveragePct:folds.reduce((s,f)=>s+(f.testEnd-f.testStart),0)/times.length*100,policy:"Expanding train; validation and test windows are chronological; explicit purge precedes validation and embargo separates validation from test.",warnings:["Overlapping test windows may occur when stepSize is smaller than testSize; aggregate inference must account for dependence.","This splitter does not purge event labels with variable horizons; callers must set gaps conservatively or supply an event-aware splitter."]};
+  const tested=new Set<number>();for(const fold of folds)for(let i=fold.testStart;i<fold.testEnd;i++)tested.add(i);
+  return {folds,observations:times.length,uniqueTestBars:tested.size,foldGapBarsTotal:folds.reduce((s,f)=>s+f.purgedBars+f.embargoBars,0),coveragePct:tested.size/times.length*100,policy:"Expanding train; validation and test windows are chronological; explicit purge precedes validation and embargo separates validation from test.",warnings:["Overlapping test windows may occur when stepSize is smaller than testSize; aggregate inference must account for dependence.","This splitter does not purge event labels with variable horizons; callers must set gaps conservatively or supply an event-aware splitter."]};
 }
 
 export type AlphaObservation={time:string;symbol:string;signal:number;forwardReturn:number};
