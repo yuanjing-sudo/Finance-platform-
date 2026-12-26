@@ -275,7 +275,7 @@ function simulate(
       const liquidity=trailingLiquidity(barMaps.get(asset.permanentId)!,decisionIndex,decisionTime);
       const adv=liquidity?.averageDollarVolume??0;
       const maxNotional=adv*execution.maximumParticipationPct/100;
-      const maxWeight=capitalAtOpen>0?maxNotional/capitalAtOpen:0;
+      const maxWeight=capitalAtOpen>0?Math.min(1,maxNotional/capitalAtOpen):0;
       let fill=0;
       if(delta<0)fill=-Math.min(-delta,maxWeight);
       else{
@@ -488,14 +488,14 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
     const winner=candidates.find(c=>c.id===candidateScores[0].candidateId)!;
     const testEnd=testStart+input.outer.testWindow;
     const startingCapital=input.initialCapital*oosCapitalMultiplier;
-    if(!finite(startingCapital)||startingCapital<1)throw new Error('Compounded OOS capital is outside the supported execution range.');
+    if(!finite(startingCapital)||startingCapital<=0)throw new Error('Compounded OOS capital is outside the supported execution range.');
     const testExecution={...input,initialCapital:startingCapital};
     const test=simulate(testStart,testEnd,winner,assets,barMaps,parsed,testExecution);
     const benchmarkReturnsForFold=benchmarkReturns(testStart,testEnd,[...benchmarkMap.entries()].sort((a,b)=>a[0]-b[0]).map(x=>x[1]));
     const m=metrics(test.returns,input.periodsPerYear,input.annualRiskFreeRate);
     const bm=metrics(benchmarkReturnsForFold,input.periodsPerYear,input.annualRiskFreeRate);
     const endingCapital=startingCapital*m.endingNav;
-    if(!finite(endingCapital)||endingCapital<1)throw new Error('Compounded OOS ending capital is outside the supported execution range.');
+    if(!finite(endingCapital)||endingCapital<=0)throw new Error('Compounded OOS ending capital is outside the supported execution range.');
     const fold={fold:outerFolds.length+1,selectedCandidate:winner.id,startingCapital,endingCapital,
       trainingStart:sessions[trainStart].closeTime,trainingEnd:sessions[trainEnd-1].closeTime,
       purgeStart:input.outer.purge?sessions[trainEnd].closeTime:null,
