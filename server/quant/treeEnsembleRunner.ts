@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 
 export interface TreeEnsembleObservation {
   symbol: string;
+  permanentId?: string;
   asOf: string;
   featureAvailableAt: string;
   labelAvailableAt?: string;
