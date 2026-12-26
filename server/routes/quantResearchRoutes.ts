@@ -15,6 +15,9 @@ import { computeStrategyDiagnostics, rankCrossSectionalResearch } from '../quant
 import { analyzeStockSelection, rankStockSelectionUniverse } from '../quant/stockSelection.ts';
 import { validateStockSelectionMethods } from '../quant/stockSelectionValidation.ts';
 import { backtestCompositeSetupSelection } from '../quant/compositeSelectionBacktest.ts';
+import { runUniverseBacktest } from '../quant/universeBacktest.ts';
+import { fetchYahooChart } from '../data/liveMarketService.ts';
+import { LIVE_RESEARCH_UNIVERSE } from '../data/liveResearchUniverse.ts';
 
 export const quantResearchRouter = Router();
 const researchLimit = createDistributedRateLimit({ namespace: 'quant-research', limit: 30, windowSeconds: 60 });
@@ -360,4 +363,57 @@ quantResearchRouter.post('/stock-selection/composite-backtest', (req,res) => {
   if(!parsed.success)return res.status(400).json({error:'Invalid composite point-in-time backtest request.',details:parsed.error.flatten()});
   try{return res.json({result:backtestCompositeSetupSelection(parsed.data)});}
   catch(error){return res.status(400).json({error:error instanceof Error?error.message:'Composite backtest failed.'});}
+});
+
+
+// Multi-scope historical backtest: single security, user-defined portfolio, or current-universe sector basket.
+quantResearchRouter.post('/backtest/universe', async (req,res) => {
+  const schema=z.object({
+    scope:z.enum(['SECURITY','PORTFOLIO','SECTOR']),
+    symbol:z.string().min(1).max(12).optional(),
+    symbols:z.array(z.string().regex(/^[A-Z0-9.\-]{1,12}$/)).min(1).max(50).optional(),
+    sector:z.string().min(1).max(80).optional(),
+    weights:z.record(z.string(),z.number().finite().min(0).max(1)).optional(),
+    initialCapital:z.number().positive().max(1e9).optional(),
+    rebalanceEveryBars:z.number().int().min(5).max(252).optional(),
+    transactionCostBpsPerSide:z.number().finite().min(0).max(200).optional(),
+    slippageBpsPerSide:z.number().finite().min(0).max(200).optional(),
+    trainSplitPct:z.number().min(40).max(85).optional(),
+    annualRiskFreeRate:z.number().gt(-1).optional(),
+  });
+  const parsed=schema.safeParse(req.body);
+  if(!parsed.success)return res.status(400).json({error:'Invalid multi-scope backtest request.',details:parsed.error.flatten()});
+  const p=parsed.data;
+  let selected=LIVE_RESEARCH_UNIVERSE;
+  if(p.scope==='SECURITY'){
+    if(!p.symbol)return res.status(400).json({error:'A ticker is required for single-security backtesting.'});
+    selected=LIVE_RESEARCH_UNIVERSE.filter(x=>x.ticker===p.symbol!.toUpperCase());
+    if(!selected.length)selected=[{ticker:p.symbol.toUpperCase(),company:p.symbol.toUpperCase(),sector:'Unclassified'}];
+  } else if(p.scope==='PORTFOLIO'){
+    if(!p.symbols?.length)return res.status(400).json({error:'Select at least one portfolio constituent.'});
+    selected=p.symbols.map(symbol=>LIVE_RESEARCH_UNIVERSE.find(x=>x.ticker===symbol)||{ticker:symbol,company:symbol,sector:'Unclassified'});
+  } else {
+    if(!p.sector)return res.status(400).json({error:'Select a sector.'});
+    selected=LIVE_RESEARCH_UNIVERSE.filter(x=>x.sector.toLowerCase()===p.sector!.toLowerCase());
+    if(!selected.length)return res.status(400).json({error:'No securities found for that sector in the curated research universe.'});
+    if(selected.length>50)return res.status(400).json({error:'Sector exceeds the 50-security request limit; narrow the constituent universe.'});
+  }
+  const unique=[...new Map(selected.map(x=>[x.ticker,x])).values()];
+  const histories: any[]=[];
+  let cursor=0;
+  const workers=Array.from({length:Math.min(5,unique.length)},async()=>{
+    while(cursor<unique.length){
+      const item=unique[cursor++];
+      const result=await fetchYahooChart(item.ticker,'5y').catch(()=>null);
+      if(result&&result.bars.length>=65)histories.push({symbol:item.ticker,sector:item.sector,bars:result.bars});
+    }
+  });
+  await Promise.all(workers);
+  if(!histories.length)return res.status(503).json({error:'No sufficiently long adjusted price histories could be retrieved from the public market-data source.'});
+  const benchmark=await fetchYahooChart('SPY','5y').catch(()=>null);
+  if(!benchmark||benchmark.bars.length<65)return res.status(503).json({error:'Benchmark history (SPY) is unavailable; benchmark-relative backtest cancelled.'});
+  try{
+    const result=runUniverseBacktest({...p,assets:histories,benchmarkBars:benchmark.bars});
+    return res.json({result,data:{source:'Yahoo Finance Chart API',range:'5y',requestedSecurities:unique.length,loadedSecurities:histories.length,missingSymbols:unique.map(x=>x.ticker).filter(t=>!histories.some(h=>h.symbol===t)),benchmark:'SPY',adjustment:'split-and-distribution-adjusted OHLC series',fetchedAt:new Date().toISOString()}});
+  }catch(error){return res.status(400).json({error:error instanceof Error?error.message:'Backtest failed.'});}
 });
