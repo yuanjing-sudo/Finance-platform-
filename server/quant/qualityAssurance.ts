@@ -245,20 +245,28 @@ export function calculateExtremeTailRisk(returns: number[], confidence = .99, mi
 
 /** Conservative challenger gate. It returns review eligibility, never automatic promotion. */
 export function evaluateModelChallenger(input: {
-  championReturns: number[]; challengerReturns: number[]; periodsPerYear: number;
+  championReturns: { time: string; value: number }[]; challengerReturns: { time: string; value: number }[]; periodsPerYear: number;
   championMaxDrawdownPct: number; challengerMaxDrawdownPct: number;
   featureDriftPsi: number; dataCompleteness: number; independentOosFolds: number;
 }) {
   const n = input.championReturns.length;
   if (n < 100 || n > 10000 || input.challengerReturns.length !== n ||
-      [...input.championReturns, ...input.challengerReturns].some(x => !isFiniteNumber(x) || x <= -1) ||
       !Number.isInteger(input.periodsPerYear) || input.periodsPerYear < 1 || input.periodsPerYear > 366 ||
       [input.championMaxDrawdownPct, input.challengerMaxDrawdownPct, input.featureDriftPsi, input.dataCompleteness]
         .some(x => !isFiniteNumber(x)) || input.championMaxDrawdownPct < 0 || input.challengerMaxDrawdownPct < 0 ||
       input.featureDriftPsi < 0 || input.dataCompleteness < 0 || input.dataCompleteness > 1 ||
       !Number.isInteger(input.independentOosFolds) || input.independentOosFolds < 0)
     throw new Error("Invalid paired OOS challenger evaluation inputs.");
-  const diff = input.challengerReturns.map((x, i) => x - input.championReturns[i]);
+  let prior = -Infinity;
+  for (let i = 0; i < n; i++) {
+    const ct = timestamp(input.championReturns[i].time), nt = timestamp(input.challengerReturns[i].time);
+    if (!Number.isFinite(ct) || !Number.isFinite(nt) || ct <= prior || ct !== nt ||
+        !isFiniteNumber(input.championReturns[i].value) || input.championReturns[i].value <= -1 ||
+        !isFiniteNumber(input.challengerReturns[i].value) || input.challengerReturns[i].value <= -1)
+      throw new Error("Champion and challenger returns must be finite, strictly chronological and exactly timestamp-aligned.");
+    prior = ct;
+  }
+  const diff = input.challengerReturns.map((x, i) => x.value - input.championReturns[i].value);
   const meanDiff = average(diff), sdDiff = Math.sqrt(sampleVariance(diff));
   const tLike = sdDiff > 0 ? meanDiff / (sdDiff / Math.sqrt(n)) : meanDiff > 0 ? null : 0;
   let rngState = 0x6d2b79f5;
