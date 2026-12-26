@@ -312,3 +312,18 @@ export async function getModelValidationRun(tenantId: string, runId: string) {
   );
   return result.rows[0] ?? null;
 }
+
+
+/** Latest tenant-scoped repeated walk-forward report for an exact feature/target contract. */
+export async function getLatestModelValidationRun(input: {
+  tenantId: string; featureSchemaVersion: string; targetDefinitionVersion: string;
+}) {
+  const result = await pool.query(
+    'SELECT id, evaluation_cutoff AS "evaluationCutoff", created_at AS "createdAt", ' +
+    'training_fingerprint AS "trainingFingerprint", result_payload AS result ' +
+    'FROM model_validation_runs WHERE tenant_id=$1 AND feature_schema_version=$2 AND target_definition_version=$3 ' +
+    'ORDER BY created_at DESC LIMIT 1',
+    [input.tenantId, input.featureSchemaVersion, input.targetDefinitionVersion],
+  );
+  return result.rows[0] ?? null;
+}
