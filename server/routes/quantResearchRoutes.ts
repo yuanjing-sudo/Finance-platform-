@@ -31,6 +31,18 @@ quantResearchRouter.use(requireAuth, researchLimit);
 
 const timestamp = z.string().datetime({ offset: true });
 const periodicReturn = z.object({ time: timestamp, return: z.number().finite().gt(-1) });
+function alignTimedAssetReturns(assets:Array<{symbol:string;baseCurrency:string;returns:Array<{time:string;return:number}>}>,minimum:number){
+ const currencies=assets.map(a=>a.baseCurrency.toUpperCase());
+ if(currencies.some(c=>c!==currencies[0]))throw new Error('All portfolio return series must be converted to the same base currency before alignment.');
+ const maps=assets.map(asset=>{
+  let previous=-Infinity;const map=new Map<number,number>();
+  for(const point of asset.returns){const time=Date.parse(point.time);if(!Number.isFinite(time)||time<=previous)throw new Error(`Return timestamps for ${asset.symbol} must be unique and strictly chronological.`);previous=time;map.set(time,point.return);}
+  return map;
+ });
+ const common=[...maps[0].keys()].filter(time=>maps.every(map=>map.has(time))).sort((a,b)=>a-b);
+ if(common.length<minimum)throw new Error(`At least ${minimum} exact common timestamps are required across all portfolio assets; missing observations are never forward-filled.`);
+ return {baseCurrency:currencies[0],times:common,assets:assets.map((asset,i)=>({...asset,returns:common.map(time=>maps[i].get(time)!)})),coverage:assets.map((asset,i)=>({symbol:asset.symbol,availableObservations:asset.returns.length,matchedObservations:common.length,coveragePct:common.length/asset.returns.length*100}))};
+}
 const factorObservation = z.object({
   time: timestamp, portfolioReturn: z.number().finite().gt(-1),
   benchmarkReturn: z.number().finite().gt(-1).optional(),
@@ -680,14 +692,14 @@ quantResearchRouter.post('/robustness-block-bootstrap', (req,res)=>{
  try{return res.json({result:runBlockRobustness(p.data.observations.map(x=>({time:x.time,value:x.return})),p.data)});}catch(e){return res.status(400).json({error:e instanceof Error?e.message:'Block bootstrap failed.'});}
 });
 quantResearchRouter.post('/portfolio-risk-parity', (req,res)=>{
- const schema=z.object({assets:z.array(z.object({symbol:z.string().min(1).max(20),assetClass:z.string().min(1).max(40),weightCap:z.number().gt(0).lte(1).optional(),returns:z.array(z.number().finite().gt(-1)).min(80).max(5000)})).min(2).max(30),periodsPerYear:z.number().int().min(1).max(366),maxWeight:z.number().gt(0).lte(1),shrinkage:z.number().min(0).max(1),iterations:z.number().int().min(100).max(10000).optional()});
+ const schema=z.object({assets:z.array(z.object({symbol:z.string().min(1).max(20),assetClass:z.string().min(1).max(40),baseCurrency:z.string().regex(/^[A-Z]{3}$/i),weightCap:z.number().gt(0).lte(1).optional(),returns:z.array(periodicReturn).min(80).max(5000)})).min(2).max(30),periodsPerYear:z.number().int().min(1).max(366),maxWeight:z.number().gt(0).lte(1),shrinkage:z.number().min(0).max(1),iterations:z.number().int().min(100).max(10000).optional()});
  const p=schema.safeParse(req.body);if(!p.success)return res.status(400).json({error:'Invalid risk-parity request.',details:p.error.flatten()});
- try{return res.json({result:optimizeRiskParity(p.data.assets,p.data)});}catch(e){return res.status(400).json({error:e instanceof Error?e.message:'Risk parity failed.'});}
+ try{const aligned=alignTimedAssetReturns(p.data.assets,80);const result=optimizeRiskParity(aligned.assets,p.data);return res.json({result,alignment:{baseCurrency:aligned.baseCurrency,start:new Date(aligned.times[0]).toISOString(),end:new Date(aligned.times.at(-1)!).toISOString(),commonObservations:aligned.times.length,coverage:aligned.coverage}});}catch(e){return res.status(400).json({error:e instanceof Error?e.message:'Risk parity failed.'});}
 });
 quantResearchRouter.post('/portfolio-stress', (req,res)=>{
- const schema=z.object({assets:z.array(z.object({symbol:z.string().min(1).max(20),weight:z.number().min(0).max(1),returns:z.array(z.number().finite().gt(-1)).min(60).max(5000)})).min(1).max(40),scenarios:z.array(z.object({name:z.string().min(1).max(80),shocks:z.record(z.string(),z.number().finite().gt(-1).lt(10))})).max(50),periodsPerYear:z.number().int().min(1).max(366)});
+ const schema=z.object({assets:z.array(z.object({symbol:z.string().min(1).max(20),baseCurrency:z.string().regex(/^[A-Z]{3}$/i),weight:z.number().min(0).max(1),returns:z.array(periodicReturn).min(60).max(5000)})).min(1).max(40),scenarios:z.array(z.object({name:z.string().min(1).max(80),shocks:z.record(z.string(),z.number().finite().gt(-1).lt(10))})).max(50),periodsPerYear:z.number().int().min(1).max(366)});
  const p=schema.safeParse(req.body);if(!p.success)return res.status(400).json({error:'Invalid portfolio stress request.',details:p.error.flatten()});
- try{return res.json({result:calculatePortfolioStress(p.data.assets,p.data.scenarios,p.data.periodsPerYear)});}catch(e){return res.status(400).json({error:e instanceof Error?e.message:'Portfolio stress failed.'});}
+ try{const aligned=alignTimedAssetReturns(p.data.assets,60);const result=calculatePortfolioStress(aligned.assets,p.data.scenarios,p.data.periodsPerYear);return res.json({result,alignment:{baseCurrency:aligned.baseCurrency,start:new Date(aligned.times[0]).toISOString(),end:new Date(aligned.times.at(-1)!).toISOString(),commonObservations:aligned.times.length,coverage:aligned.coverage}});}catch(e){return res.status(400).json({error:e instanceof Error?e.message:'Portfolio stress failed.'});}
 });
 quantResearchRouter.post('/model-registry/feature-drift', requireRole(['admin','analyst']), (req,res)=>{
  const schema=z.object({reference:z.array(z.number().finite()).min(100).max(100000),current:z.array(z.number().finite()).min(50).max(100000),bins:z.number().int().min(4).max(20).optional()});
