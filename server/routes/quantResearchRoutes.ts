@@ -31,7 +31,7 @@ quantResearchRouter.use(requireAuth, researchLimit);
 
 const timestamp = z.string().datetime({ offset: true });
 const periodicReturn = z.object({ time: timestamp, return: z.number().finite().gt(-1) });
-function alignTimedAssetReturns(assets:Array<{symbol:string;baseCurrency:string;returns:Array<{time:string;return:number}>}>,minimum:number){
+function alignTimedAssetReturns<T extends {symbol:string;baseCurrency:string;returns:Array<{time:string;return:number}>}>(assets:T[],minimum:number){
  const currencies=assets.map(a=>a.baseCurrency.toUpperCase());
  if(currencies.some(c=>c!==currencies[0]))throw new Error('All portfolio return series must be converted to the same base currency before alignment.');
  const maps=assets.map(asset=>{
