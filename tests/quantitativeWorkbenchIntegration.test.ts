@@ -7,6 +7,10 @@ const institutionalRoutes = readFileSync("server/routes/institutionalResearchRou
 const allRoutes = routes + "\n" + institutionalRoutes.replaceAll("institutionalResearchRouter", "quantResearchRouter");
 const app = readFileSync("src/App.tsx", "utf8");
 const component = readFileSync("src/components/QuantResearchView.tsx", "utf8");
+const institutionalEngine = readFileSync("server/quant/institutionalResearch.ts", "utf8");
+const frontierEngine = readFileSync("server/quant/frontierModels.ts", "utf8");
+const nestedEngine = readFileSync("server/quant/nestedResearchEngine.ts", "utf8");
+const server = readFileSync("server.ts", "utf8");
 
 assert.equal(QUANT_RESEARCH_MODULES.length, 9, "the workbench must expose the six core capabilities plus data, alpha and frontier groups");
 assert.equal(new Set(QUANT_RESEARCH_MODULES.map(module => module.id)).size, 9);
@@ -71,6 +75,21 @@ assert.match(app, /id:\s*'quant'/, "the workbench must be reachable from desktop
 assert.match(component, /authFetch\(/, "workbench requests must use the authenticated fetch client");
 assert.match(component, /requestId !== sequence\.current/, "stale async responses must not overwrite newer workbench state");
 assert.match(component, /response\.status/, "HTTP failures must remain visible to the user");
+assert.match(component, /Import JSON dataset/, "large point-in-time datasets must be importable without manual JSON pasting");
+assert.match(component, /exportResult/, "research responses must be exportable as reproducible JSON artifacts");
+assert.match(component, /24 MB/, "the UI must expose its bounded dataset import size");
+assert.match(server, /express\.json\(\{ limit: '25mb' \}\)/, "the server parser must accept the bounded research dataset upload size");
+assert.match(institutionalEngine, /eligibleObservations/);
+assert.match(institutionalEngine, /rankICInformationRatio/);
+assert.match(institutionalEngine, /observedRateWilson95/);
+assert.match(institutionalEngine, /O\(n log n\)/);
+assert.match(institutionalEngine, /posteriorViewResidualPct/);
+assert.match(frontierEngine, /effectiveOccupancy/);
+assert.match(frontierEngine, /squaredResidualLjungBoxQ10/);
+assert.match(frontierEngine, /thresholdSensitivity/);
+assert.match(nestedEngine, /annualizedSortino/);
+assert.match(nestedEngine, /historicalExpectedShortfall95LossPct/);
+assert.match(nestedEngine, /maxDrawdownDurationPeriods/);
 
 const valid = parseWorkbenchPayload('{"ok":true}');
 assert.equal(valid.ok, true);
@@ -79,4 +98,4 @@ assert.equal(invalid.ok, false);
 const oversized = parseWorkbenchPayload(" ".repeat(1_000_001));
 assert.equal(oversized.ok, false);
 
-console.log("✓ Quantitative workbench integration contract passed: nine modules, route mapping, authentication, RBAC, JSON templates and async state safety.");
+console.log("✓ Quantitative workbench integration contract passed: nine modules, route mapping, authentication, RBAC, statistical diagnostics, large-dataset interaction and async state safety.");
