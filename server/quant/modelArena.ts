@@ -129,7 +129,7 @@ export function calculateArenaWeights(
     if(!Number.isFinite(row.actualExcessReturnPct)||row.actualExcessReturnPct < -100||row.actualExcessReturnPct>1000)throw new Error('Realized excess return is outside supported bounds.');
     const forecastMs=finiteTime(row.forecastAt,'forecastAt'), realizedMs=finiteTime(row.realizedAt,'realizedAt');
     if(realizedMs<=forecastMs||realizedMs>asOfMs)throw new Error('Realization must occur after its forecast and no later than the scoring asOf timestamp.');
-    if((realizedMs-forecastMs)/DAY_MS < row.horizonDays*.5)throw new Error('A forecast cannot be scored before at least half of its stated horizon has elapsed.');
+    if((realizedMs-forecastMs)/DAY_MS < row.horizonDays)throw new Error('A forecast cannot be scored before at least half of its stated horizon has elapsed.');
     const key=[row.modelId,row.instrument,row.horizonDays,row.forecastAt].join('|');
     if(seen.has(key))throw new Error('Duplicate model/instrument/horizon/forecast timestamp in arena evaluation data.');
     seen.add(key);return true;
