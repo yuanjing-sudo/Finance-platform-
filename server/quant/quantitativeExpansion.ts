@@ -45,7 +45,7 @@ export function optimizeLongOnlyPortfolio(assets:OptimizerAsset[],opts:{periodsP
 }
 
 export function calculateAdvancedRisk(returns:number[],periodsPerYear:number,confidence=.975){
- if(returns.length<60||returns.length>10000||returns.some(x=>!finite(x)||x<=-1)||!Number.isInteger(periodsPerYear)||periodsPerYear<1||periodsPerYear>366||confidence<=.5||confidence>=1)throw new Error("Invalid risk series, annualization or confidence.");
+ if(returns.length<60||returns.length>10000||returns.some(x=>!finite(x)||x<=-1)||!Number.isInteger(periodsPerYear)||periodsPerYear<1||periodsPerYear>366||!finite(confidence)||confidence<=.5||confidence>=1)throw new Error("Invalid risk series, annualization or confidence.");
  const sorted=[...returns].sort((a,b)=>a-b),q=quantile(returns,1-confidence),tail=sorted.filter(x=>x<=q),equity:number[]=[];let nav=1,peak=1,maxDd=0;
  for(const r of returns){nav*=1+r;peak=Math.max(peak,nav);maxDd=Math.min(maxDd,nav/peak-1);equity.push(nav);}
  const m=mean(returns),vol=Math.sqrt(variance(returns)),down=returns.filter(x=>x<0);
@@ -65,7 +65,7 @@ export function validateModelManifest(m:ModelManifest){
 
 export interface MultiAssetSeries { symbol:string; assetClass:"equity"|"fixed_income"|"commodity"|"crypto"|"fx"|"real_estate"|"other"; baseCurrency:string; returns:ReturnRow[]; }
 export function analyzeMultiAssetUniverse(assets:MultiAssetSeries[],periodsPerYear:number){
- if(assets.length<2||assets.length>40||new Set(assets.map(a=>a.symbol.toUpperCase())).size!==assets.length)throw new Error("Provide 2–40 unique multi-asset series.");
+ if(assets.length<2||assets.length>40||new Set(assets.map(a=>a.symbol.toUpperCase())).size!==assets.length||!Number.isInteger(periodsPerYear)||periodsPerYear<1||periodsPerYear>366||assets.some(a=>!/^[A-Z]{3}$/i.test(a.baseCurrency)))throw new Error("Provide 2–40 unique multi-asset series, valid base currencies and annualization.");
  const currency=assets[0].baseCurrency.toUpperCase();if(assets.some(a=>a.baseCurrency.toUpperCase()!==currency))throw new Error("Convert all asset returns to the same base currency before comparison.");
  const maps=assets.map(a=>{validateSeries(a.returns,30);return new Map(a.returns.map(r=>[r.time,r.value]));});
  const common=[...maps[0].keys()].filter(t=>maps.every(m=>m.has(t))).sort();if(common.length<30)throw new Error("At least 30 common timestamps are required; do not forward-fill missing returns.");
