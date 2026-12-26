@@ -216,6 +216,7 @@ export function combineArenaForecasts(
   if(horizons.size!==1)throw new Error('A single ensemble request must use one forecast horizon.');
   const weightMap=new Map(allocation.weights.map(x=>[x.modelId,x.weight]));
   for(const [field,label] of [['targetDefinition','target definition'],['benchmarkId','benchmark'],['baseCurrency','base currency']] as const){if(new Set(forecasts.map(x=>x[field])).size!==1)throw new Error('A single arena run cannot mix '+label+' values.');}
+  for(const model of ARENA_MODELS){const versions=new Set(forecasts.filter(x=>x.modelId===model.id).map(x=>x.modelVersion));if(versions.size>1)throw new Error('A single arena run cannot mix model versions for '+model.id+'.');}
   const instruments=[...new Set(forecasts.map(x=>x.instrument))].map(instrument=>{
     const rows=forecasts.filter(x=>x.instrument===instrument);
     if(new Set(rows.map(x=>x.forecastAt)).size!==1)throw new Error('All model forecasts for an instrument must share the same forecastAt timestamp.');
