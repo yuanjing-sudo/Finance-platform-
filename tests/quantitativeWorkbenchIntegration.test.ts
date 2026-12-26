@@ -3,12 +3,13 @@ import { readFileSync } from "node:fs";
 import { QUANT_RESEARCH_MODULES, parseWorkbenchPayload } from "../src/lib/quantResearchWorkbench.ts";
 
 const routes = readFileSync("server/routes/quantResearchRoutes.ts", "utf8");
+const platformRoutes = readFileSync("server/routes/researchPlatformRoutes.ts", "utf8");
 const app = readFileSync("src/App.tsx", "utf8");
 const component = readFileSync("src/components/QuantResearchView.tsx", "utf8");
 
-assert.equal(QUANT_RESEARCH_MODULES.length, 6, "the workbench must expose all six requested capability groups");
+assert.equal(QUANT_RESEARCH_MODULES.length, 7, "six core modules plus integrated platform suite");
 assert.equal(new Set(QUANT_RESEARCH_MODULES.map(module => module.id)).size, 6);
-for (const module of QUANT_RESEARCH_MODULES) {
+for (const module of QUANT_RESEARCH_MODULES.filter(module => module.id !== "platform")) {
   assert.ok(module.operations.length >= 1, `${module.id} must expose at least one executable operation`);
   for (const operation of module.operations) {
     const method = operation.method.toLowerCase();
@@ -69,6 +70,19 @@ assert.match(component, /authFetch\(/, "workbench requests must use the authenti
 assert.match(component, /requestId !== sequence\.current/, "stale async responses must not overwrite newer workbench state");
 assert.match(component, /response\.status/, "HTTP failures must remain visible to the user");
 
+const platformModule = QUANT_RESEARCH_MODULES.find(module => module.id === "platform");
+assert.ok(platformModule);
+assert.equal(platformModule.operations.length, 9, "platform suite exposes capabilities plus eight research pillars");
+for (const operation of platformModule.operations) {
+  const routePath = operation.endpoint.replace("/api/research-platform", "");
+  assert.ok(platformRoutes.includes("researchPlatformRouter." + operation.method + "("), "Missing platform method for " + operation.id);
+  assert.ok(platformRoutes.includes("'" + routePath + "'"), "Missing platform endpoint for " + operation.id);
+  if (operation.template) assert.equal(parseWorkbenchPayload(operation.template).ok, true);
+}
+assert.match(platformRoutes, /researchPlatformRouter.use/);
+assert.match(platformRoutes, /runIntegratedResearch/);
+assert.match(app, /researchPlatformRouter/);
+
 const valid = parseWorkbenchPayload('{"ok":true}');
 assert.equal(valid.ok, true);
 const invalid = parseWorkbenchPayload('{"ok":');
@@ -76,4 +90,4 @@ assert.equal(invalid.ok, false);
 const oversized = parseWorkbenchPayload(" ".repeat(1_000_001));
 assert.equal(oversized.ok, false);
 
-console.log("✓ Quantitative workbench integration contract passed: six modules, route mapping, authentication, RBAC, JSON templates and async state safety.");
+console.log("✓ Quantitative workbench integration contract passed: seven modules including eight-pillar suite, route mapping, authentication, RBAC, JSON templates and async state safety.");
