@@ -129,42 +129,42 @@ END $$;
 -- Alpha Arena ledger: tenant-scoped forecast identity, append-only outcomes and horizon gates.
 INSERT INTO model_arena_forecasts
  (tenant_id,model_id,instrument,horizon_days,forecast_at,expected_excess_return_pct,probability_positive)
-VALUES
- ('quant-governance-test','xgboost','AAA',1,NOW()-INTERVAL '3 days',1.5,0.72);
+VALUES ('quant-governance-test','xgboost','AAA',1,NOW()-INTERVAL '3 days',1.5,0.72);
 INSERT INTO model_arena_realizations (tenant_id,forecast_id,actual_excess_return_pct,realized_at)
-SELECT 'quant-governance-test',id,1.2,NOW()-INTERVAL '1 day'
-FROM model_arena_forecasts
+SELECT 'quant-governance-test',id,1.2,NOW()-INTERVAL '1 day' FROM model_arena_forecasts
 WHERE tenant_id='quant-governance-test' AND model_id='xgboost' AND instrument='AAA';
 
-DO $
+DO $$
 DECLARE forecast_key TEXT;
 BEGIN
- SELECT id INTO forecast_key FROM model_arena_forecasts
-  WHERE tenant_id='quant-governance-test' AND model_id='xgboost' AND instrument='AAA';
+ SELECT id INTO forecast_key FROM model_arena_forecasts WHERE tenant_id='quant-governance-test' AND model_id='xgboost' AND instrument='AAA';
  BEGIN
-  INSERT INTO model_arena_forecasts
-   (tenant_id,model_id,instrument,horizon_days,forecast_at,expected_excess_return_pct,probability_positive)
+  INSERT INTO model_arena_forecasts (tenant_id,model_id,instrument,horizon_days,forecast_at,expected_excess_return_pct,probability_positive)
   VALUES ('quant-governance-test','not-a-model','AAA',1,NOW()-INTERVAL '3 days',1.5,0.72);
   RAISE EXCEPTION 'Expected unknown model id to be rejected.';
  EXCEPTION WHEN check_violation THEN NULL; END;
-
  BEGIN
-  UPDATE model_arena_realizations SET actual_excess_return_pct=9
-   WHERE tenant_id='quant-governance-test' AND forecast_id=forecast_key;
+  UPDATE model_arena_forecasts SET expected_excess_return_pct=9 WHERE id=forecast_key;
+  RAISE EXCEPTION 'Expected immutable arena forecast update to be rejected.';
+ EXCEPTION WHEN check_violation THEN NULL; END;
+ BEGIN
+  UPDATE model_arena_realizations SET actual_excess_return_pct=9 WHERE tenant_id='quant-governance-test' AND forecast_id=forecast_key;
   RAISE EXCEPTION 'Expected immutable arena realization update to be rejected.';
  EXCEPTION WHEN check_violation THEN NULL; END;
-
  BEGIN
-  DELETE FROM model_arena_realizations
-   WHERE tenant_id='quant-governance-test' AND forecast_id=forecast_key;
+  DELETE FROM model_arena_realizations WHERE tenant_id='quant-governance-test' AND forecast_id=forecast_key;
   RAISE EXCEPTION 'Expected immutable arena realization deletion to be rejected.';
  EXCEPTION WHEN check_violation THEN NULL; END;
-
+ BEGIN
+  INSERT INTO model_arena_forecasts (tenant_id,model_id,instrument,horizon_days,forecast_at,expected_excess_return_pct,probability_positive)
+  VALUES ('quant-governance-test','xgboost','FUTURE',1,NOW()+INTERVAL '1 day',1.5,0.72);
+  RAISE EXCEPTION 'Expected future forecast timestamp to be rejected.';
+ EXCEPTION WHEN check_violation THEN NULL; END;
  BEGIN
   INSERT INTO model_arena_realizations (tenant_id,forecast_id,actual_excess_return_pct,realized_at)
   VALUES ('quant-governance-test',forecast_key,1.2,NOW()-INTERVAL '3 days');
   RAISE EXCEPTION 'Expected premature realization to be rejected.';
  EXCEPTION WHEN check_violation THEN NULL; END;
-END $;
+END $$;
 
 SELECT '✓ Governance and Alpha Arena migrations/database constraints passed.' AS result;
