@@ -36,6 +36,19 @@ const rows = Array.from({length:600},(_,i)=>{
   assert.ok(Number.isFinite(result.negativeLogLikelihood));
   assert.equal(result.parameterCount,4);
   assert.equal(result.likelihoodObservations,rows.length-1);
+  const residuals=rows.map(row=>row.return-rows.reduce((sum,item)=>sum+item.return,0)/rows.length);
+  const residualMean=residuals.reduce((sum,value)=>sum+value,0)/residuals.length;
+  const sampleVariance=residuals.reduce((sum,value)=>sum+(value-residualMean)**2,0)/(residuals.length-1);
+  const conditionalVariance=Array(rows.length).fill(sampleVariance);
+  let referenceNll=0;
+  for(let i=1;i<rows.length;i++){
+    conditionalVariance[i]=result.omega+result.alpha*residuals[i-1]**2+result.beta*conditionalVariance[i-1];
+    referenceNll+=.5*(Math.log(2*Math.PI)+Math.log(conditionalVariance[i])+residuals[i]**2/conditionalVariance[i]);
+  }
+  const referenceNextVariance=result.omega+result.alpha*residuals.at(-1)!**2+result.beta*conditionalVariance.at(-1)!;
+  close(result.negativeLogLikelihood,referenceNll,1e-8);
+  close(result.forecastVarianceNextPeriod,referenceNextVariance,1e-8);
+  close(result.longRunVolatilityPerPeriod,Math.sqrt(result.omega/(1-result.persistence)),1e-8);
 }
 
 // POT EVT: fitted tail risk must not be below its threshold and ES must exceed VaR.
