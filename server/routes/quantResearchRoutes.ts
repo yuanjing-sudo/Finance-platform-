@@ -814,6 +814,16 @@ quantResearchRouter.post('/model-arena/forecast-all', arenaEstimatorLimit, requi
  return res.json({results,modelCount:results.length,successfulCount,skippedCount:results.length-successfulCount,publishedToArenaLedger:false});
 });
 
+quantResearchRouter.get('/model-arena/operations', requireRole(['admin','analyst']), async (req:AuthRequest,res)=>{
+ try{
+  const [runs,snapshot]=await Promise.all([
+   pool.query('SELECT * FROM model_arena_pipeline_runs ORDER BY started_at DESC LIMIT 10'),
+   pool.query("SELECT * FROM model_arena_weight_snapshots WHERE tenant_id=$1 AND horizon_days=20 AND target_definition='EXCESS_RETURN_20_CALENDAR_DAY_V1' AND benchmark_id='SPY' AND base_currency='USD' ORDER BY as_of DESC LIMIT 1",[req.auth!.tenantId])
+  ]);
+  return res.json({runs:runs.rows,latestTenantWeightSnapshot:snapshot.rows[0]??null,schedule:{frequency:'Weekdays after the US regular session close',workflow:'.github/workflows/alpha-arena-refresh.yml'},dataBoundary:'Daily Yahoo Finance price bars; current-universe historical cohort; no point-in-time fundamentals.'});
+ }catch(error){return res.status(503).json({error:error instanceof Error?error.message:'Alpha Arena operations status unavailable.'});}
+});
+
 quantResearchRouter.get('/model-arena/catalog', (_req,res)=>res.json({models:ARENA_MODELS,modelSpecs:ARENA_MODEL_SPECS,modelCount:ARENA_MODELS.length,weighting:'Matured out-of-sample performance only'}));
 
 quantResearchRouter.post('/model-arena/forecasts', async (req:AuthRequest,res)=>{
