@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { auditMarketData, runNestedWalkForward, verifySymmetricMatrix, calculateExtremeTailRisk, evaluateModelChallenger } from '../quant/qualityAssurance.ts';
 import { pool } from '../../src/db/index.ts';
 import { runRobustnessGrid, optimizeLongOnlyPortfolio, calculateAdvancedRisk, validateModelManifest, analyzeMultiAssetUniverse, analyzeFactorIndependence, analyzeFactorStructure, runBlockRobustness, optimizeRiskParity, calculatePortfolioStress, calculateFeatureDrift, calculateCrossAssetDependence } from '../quant/quantitativeExpansion.ts';
 
@@ -692,4 +693,68 @@ quantResearchRouter.post('/multi-asset-dependence', (req,res)=>{
  const schema=z.object({periodsPerYear:z.number().int().min(1).max(366),assets:z.array(z.object({symbol:z.string().min(1).max(30),assetClass:z.enum(['equity','fixed_income','commodity','crypto','fx','real_estate','other']),baseCurrency:z.string().length(3),returns:z.array(periodicReturn).min(30).max(10000)})).min(2).max(40)});
  const p=schema.safeParse(req.body);if(!p.success)return res.status(400).json({error:'Invalid cross-asset dependence request.',details:p.error.flatten()});
  try{return res.json({result:calculateCrossAssetDependence(p.data.assets.map(a=>({...a,returns:a.returns.map(x=>({time:x.time,value:x.return}))})),p.data.periodsPerYear)});}catch(e){return res.status(400).json({error:e instanceof Error?e.message:'Cross-asset dependence failed.'});}
+});
+
+
+// Quality & accuracy gates v1: data provenance, nested selection validation,
+// independent numerical checks, tail diagnostics and conservative model review.
+quantResearchRouter.post('/quality/data-audit', requireRole(['admin','analyst']), (req,res)=>{
+  const bar=z.object({
+    securityId:z.string().min(1).max(80),ticker:z.string().min(1).max(20),time:timestamp,
+    availableAt:timestamp,ingestedAt:timestamp,open:z.number().positive().finite(),
+    high:z.number().positive().finite(),low:z.number().positive().finite(),close:z.number().positive().finite(),
+    adjustedClose:z.number().positive().finite(),volume:z.number().finite().nonnegative(),
+    currency:z.string().regex(/^[A-Z]{3}$/),source:z.string().min(1).max(120)
+  });
+  const schema=z.object({decisionAsOf:timestamp,observations:z.array(bar).min(1).max(100000)});
+  const p=schema.safeParse(req.body);
+  if(!p.success)return res.status(400).json({error:'Invalid point-in-time data-audit request.',details:p.error.flatten()});
+  try{return res.json({result:auditMarketData(p.data.observations,p.data.decisionAsOf)});}
+  catch(e){return res.status(400).json({error:e instanceof Error?e.message:'Data audit failed.'});}
+});
+
+quantResearchRouter.post('/quality/nested-walk-forward', requireRole(['admin','analyst']), (req,res)=>{
+  const candidate=z.object({id:z.string().min(1).max(80),returns:z.array(periodicReturn).min(160).max(10000)});
+  const schema=z.object({
+    candidates:z.array(candidate).min(2).max(30),
+    trainWindow:z.number().int().min(80).max(8000),testWindow:z.number().int().min(10).max(2000),
+    step:z.number().int().min(10).max(2000),purge:z.number().int().min(0).max(1000),
+    periodsPerYear:z.number().int().min(1).max(366),costBps:z.number().min(0).max(500),
+    slippageBps:z.number().min(0).max(500)
+  });
+  const p=schema.safeParse(req.body);
+  if(!p.success)return res.status(400).json({error:'Invalid nested walk-forward request.',details:p.error.flatten()});
+  try{return res.json({result:runNestedWalkForward(p.data.candidates.map(x=>({id:x.id,returns:x.returns.map(r=>({time:r.time,value:r.return}))})),p.data)});}
+  catch(e){return res.status(422).json({error:e instanceof Error?e.message:'Nested walk-forward evaluation failed.'});}
+});
+
+quantResearchRouter.post('/quality/matrix-check', requireRole(['admin','analyst']), (req,res)=>{
+  const schema=z.object({matrix:z.array(z.array(z.number().finite()).min(1).max(50)).min(1).max(50),tolerance:z.number().positive().max(.001).optional()});
+  const p=schema.safeParse(req.body);
+  if(!p.success)return res.status(400).json({error:'Invalid matrix-check request.',details:p.error.flatten()});
+  try{return res.json({result:verifySymmetricMatrix(p.data.matrix,p.data.tolerance)});}
+  catch(e){return res.status(422).json({error:e instanceof Error?e.message:'Matrix verification failed.'});}
+});
+
+quantResearchRouter.post('/quality/extreme-tail-risk', requireRole(['admin','analyst']), (req,res)=>{
+  const schema=z.object({returns:z.array(z.number().finite().gt(-1)).min(250).max(100000),confidence:z.number().min(.95).lt(.999).optional(),minimumExceedances:z.number().int().min(20).max(500).optional()});
+  const p=schema.safeParse(req.body);
+  if(!p.success)return res.status(400).json({error:'Invalid extreme-tail request.',details:p.error.flatten()});
+  try{return res.json({result:calculateExtremeTailRisk(p.data.returns,p.data.confidence,p.data.minimumExceedances)});}
+  catch(e){return res.status(422).json({error:e instanceof Error?e.message:'Extreme-tail calculation failed.'});}
+});
+
+quantResearchRouter.post('/model-registry/challenger-review', requireRole(['admin','analyst']), (req,res)=>{
+  const schema=z.object({
+    championReturns:z.array(z.number().finite().gt(-1)).min(100).max(100000),
+    challengerReturns:z.array(z.number().finite().gt(-1)).min(100).max(100000),
+    periodsPerYear:z.number().int().min(1).max(366),
+    championMaxDrawdownPct:z.number().min(0).max(100),challengerMaxDrawdownPct:z.number().min(0).max(100),
+    featureDriftPsi:z.number().min(0).max(100),dataCompleteness:z.number().min(0).max(1),
+    independentOosFolds:z.number().int().min(0).max(100)
+  });
+  const p=schema.safeParse(req.body);
+  if(!p.success)return res.status(400).json({error:'Invalid challenger-review request.',details:p.error.flatten()});
+  try{return res.json({result:evaluateModelChallenger(p.data)});}
+  catch(e){return res.status(422).json({error:e instanceof Error?e.message:'Challenger review failed.'});}
 });
