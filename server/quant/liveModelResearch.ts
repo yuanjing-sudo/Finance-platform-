@@ -75,7 +75,7 @@ function applySignals(setups: LiveSetup[], assessment: CachedAssessment, permane
   for (const setup of setups) {
     const permanentId = permanentIdBySymbol.get(setup.symbol);
     if (permanentId) setup.modelSignal = assessment.byPermanentId.get(permanentId) ?? emptySignal('NO_MODEL_PASSES_VALIDATION', 'No matching prediction was returned for this permanent security identity.');
-    else setup.modelSignal = emptySignal('INSUFFICIENT_HISTORY', 'A reconciled SEC CIK permanent identifier is required for model inference.');
+    else setup.modelSignal = emptySignal('INSUFFICIENT_HISTORY', isUsRegularSessionOpen(setup.asOf) ? 'Model inference waits for a completed daily session; intraday partial candles are excluded to preserve the training feature contract.' : 'A reconciled SEC CIK permanent identifier is required for model inference.');
   }
 }
 async function buildPredictionRows(setups: LiveSetup[], marketRegime: string, asOf: string) {
