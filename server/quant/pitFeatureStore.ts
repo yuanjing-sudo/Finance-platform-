@@ -272,7 +272,7 @@ export async function materializeDuePITModelLabels() {
      SELECT md5(id || ':' || $1 || ':' || future_time::text),
             id,
             CASE WHEN (future_close/base_close-1) > (future_benchmark_close/base_benchmark_close-1) THEN 1 ELSE 0 END,
-            GREATEST(security_ingested_at,future_benchmark_ingested_at,COALESCE(base_benchmark_ingested_at,security_ingested_at)),
+            GREATEST(security_ingested_at,future_benchmark_ingested_at,COALESCE(base_ingested_at,security_ingested_at),COALESCE(base_benchmark_ingested_at,security_ingested_at)),
             $1,source_vendor,
             id || ':20-session-excess:' || future_time::text,
             statement_timestamp()
