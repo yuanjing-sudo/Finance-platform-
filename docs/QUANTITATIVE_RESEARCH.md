@@ -197,7 +197,7 @@ The three model families now have differentiated training and evaluation roles r
 - Canonical UTC timestamps are used to detect duplicate observations even when input strings use different timezone offsets. Symbols are normalized for identity checks.
 - Numeric/categorical type mixing, booleans, non-finite numbers, unavailable labels, post-cutoff training observations, future features, prediction rows before the cutoff, duplicate train/prediction observations and schema mismatches are rejected.
 - The feature budget is 100 columns, 200 unique values per categorical column and 2,000 combined categorical values. Requests are capped at 10,000 training rows, 500 prediction rows and 7.5 MB serialized input.
-- The authenticated endpoint has a dedicated three-request-per-ten-minute rate limit. At most two Python model workers run concurrently per Node process; each has a 240-second timeout and bounded output. BLAS/OpenMP thread counts are constrained to reduce oversubscription.
+- The authenticated endpoint has a dedicated three-request-per-ten-minute rate limit. At most two Python model workers run concurrently per Node process; the single-holdout worker has a 240-second timeout and the multi-fold walk-forward worker has a 600-second timeout; both have bounded output. BLAS/OpenMP thread counts are constrained to reduce oversubscription.
 - The response carries package versions, training-row SHA-256 fingerprint, feature schema, cutoff, fold diagnostics, model roles and explicit warnings.
 
 **Interpretation and remaining limitations**
@@ -220,7 +220,7 @@ The three tree families are now compared across repeated, independent out-of-sam
 3. The test window is predicted once and its labels are used only for evaluation. No test-window label enters model fitting, calibration or hyperparameter selection.
 4. The process repeats across at least two non-overlapping windows; the latest configured windows are retained when the archive is longer.
 
-The report includes raw and calibrated ROC-AUC, average precision, Brier score, log loss, balanced accuracy and expected calibration error; date-clustered moving-block confidence intervals; per-fold means, dispersion and ranges; and paired date-block bootstrap differences in calibrated Brier score for every model pair. Holm adjustment controls family-wise error across the three pairwise comparisons. A descriptive average metric rank is included, but no model is automatically declared the universal winner.
+The report includes the explicit target-definition version, per-fold random seeds, model hyperparameters and package versions, plus raw and calibrated ROC-AUC, average precision, Brier score, log loss, balanced accuracy and expected calibration error; date-clustered moving-block confidence intervals; per-fold means, dispersion and ranges; and paired date-block bootstrap differences in calibrated Brier score for every model pair. Holm adjustment controls family-wise error across the three pairwise comparisons. A descriptive average metric rank is included, but no model is automatically declared the universal winner.
 
 Endpoints:
 - `POST /api/research/tree-ensembles/walk-forward` accepts a labelled dataset for a one-off research run.
