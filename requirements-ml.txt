@@ -1,0 +1,7 @@
+# Optional model runtime for POST /api/research/tree-ensembles.
+# Install separately from the Node application: python3 -m pip install -r requirements-ml.txt
+numpy>=1.26,<3
+pandas>=2.1,<4
+scikit-learn>=1.4,<2
+xgboost>=2.0,<4
+catboost>=1.2,<2
