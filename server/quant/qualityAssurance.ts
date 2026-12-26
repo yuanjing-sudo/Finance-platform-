@@ -86,7 +86,7 @@ export function auditMarketData(rows: QAObservation[], decisionAsOf: string, exp
     passed: errors.length === 0, observations: rows.length, errors, warnings,
     counts: { pointInTimeViolations, malformedBars, duplicateBars, invalidObservations: invalidIndexes.size, missingExpectedSessions },
     coverage: { validObservationPct: 100 * (rows.length - invalidIndexes.size) / rows.length, expectedSessionCoveragePct: expectedTotal > 0 ? 100 * (expectedTotal - missingExpectedSessions) / expectedTotal : null },
-    expectedSessionsBySecurity, sourceLineage: { vendors: [...new Set(rows.map(r=>r.source))], datasetIds: [...new Set(rows.map(r=>r.sourceDatasetId))], uniqueSourceRecords: sourceRecords.size },
+    expectedSessionsBySecurity, sourceLineage: { vendors: [...new Set(rows.map(r=>r.source))].slice(0,50), vendorCount: new Set(rows.map(r=>r.source)).size, datasetIds: [...new Set(rows.map(r=>r.sourceDatasetId))].slice(0,100), datasetCount: new Set(rows.map(r=>r.sourceDatasetId)).size, uniqueSourceRecords: sourceRecords.size },
     policy: "No forward-fill, silent ticker-based identity joins, non-total-return-adjusted prices, or post-decision availability is permitted."
   };
 }
