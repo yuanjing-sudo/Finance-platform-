@@ -16,10 +16,12 @@ const securities:ArenaSeriesInput[]=Array.from({length:24},(_,asset)=>{
 });
 const panel=buildArenaPanel({securities,benchmarkBars,horizonDays:20,now:new Date('2026-12-26T00:00:00.000Z'),maxCohorts:24});
 assert.equal(panel.availableInstruments,24);
+assert.ok(panel.asOf.endsWith('T23:59:59.000Z'),'daily forecast timestamp must be after the completed close');
 assert.equal(panel.currentInputs.length,24);
 assert.ok(panel.trainingRows.length>=100);
 assert.ok(panel.trainingCohorts>=5);
-assert.ok(panel.trainingRows.every(r=>Date.parse(r.asOf)<Date.parse(panel.asOf)&&Date.parse(r.labelAvailableAt)<Date.parse(panel.asOf)));
+assert.ok(panel.trainingRows.every(r=>Date.parse(r.asOf)<Date.parse(r.labelAvailableAt)&&Date.parse(r.labelAvailableAt)<Date.parse(panel.asOf)));
+assert.ok(panel.trainingRows.every(r=>r.asOf.endsWith('T23:59:59.000Z')&&r.labelAvailableAt.endsWith('T23:59:59.000Z')));
 assert.ok(panel.trainingRows.every(r=>Number.isFinite(r.targetExcessReturnPct)));
 const input=panel.currentInputs[0];
 assert.equal(input.peerFeatures?.length,23);
