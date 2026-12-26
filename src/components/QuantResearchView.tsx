@@ -20,7 +20,7 @@ function getResultSummary(value: unknown): Array<{ label: string; value: string 
   if (!value || typeof value !== "object") return [];
   const root = value as Record<string, unknown>;
   const result = root.result && typeof root.result === "object" ? root.result as Record<string, unknown> : root;
-  const preferred = ["observations", "trainObservations", "testObservations", "incrementalOutOfSampleR2", "netTotalReturnPct", "bootstrapMedianTotalReturnPct", "annualizedVolatilityPct", "historicalVaRPct", "historicalExpectedShortfallPct", "populationStabilityIndex", "commonObservations", "eligible", "highOverlapPairs", "meanRankIC", "auc", "brierScore", "expectedCalibrationError", "eligiblePct", "foldCount", "annualizedForecastVolatility"];
+  const preferred = ["observations", "trainObservations", "testObservations", "incrementalOutOfSampleR2", "netTotalReturnPct", "bootstrapMedianTotalReturnPct", "annualizedVolatilityPct", "historicalVaRPct", "historicalExpectedShortfallPct", "populationStabilityIndex", "commonObservations", "eligible", "highOverlapPairs", "meanRankIC", "auc", "brierScore", "expectedCalibrationError", "eligiblePct", "foldCount", "annualizedForecastVolatility", "annualizedSortino", "calmarRatio", "maxDrawdownDurationPeriods", "historicalExpectedShortfall95LossPct", "brierSkillScore", "rankICInformationRatio", "effectiveNumberOfAssets", "diversificationRatio", "convergenceRatePct", "thresholdVaRSpreadPct"];
   const summaries: Array<{ label: string; value: string }> = [];
   for (const key of preferred) {
     const item = result[key];
