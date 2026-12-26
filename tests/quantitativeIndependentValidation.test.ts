@@ -51,7 +51,8 @@ function solveRef(matrix:number[][],rhs:number[]){
  }
  close(actual.incrementalOutOfSampleR2!,1-fullSse/baseSse);
  assert.equal(actual.foldCount,5);
- assert.equal(actual.testObservations,80);\n  assert.equal(actual.folds[0].purgedTrainingObservations,20);
+ assert.equal(actual.testObservations,80);
+  assert.equal(actual.folds[0].purgedTrainingObservations,20);
  assert.equal(actual.factorIncrementalOosR2.length,2);
  assert.throws(()=>analyzeFactorStructure(rows.slice(0,70),["micro","macro"]));
  assert.throws(()=>analyzeFactorStructure(rows,["micro","macro"],{trainFraction:.9}));
