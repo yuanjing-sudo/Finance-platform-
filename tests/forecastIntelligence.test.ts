@@ -41,7 +41,7 @@ assert.throws(()=>evaluateForecastCalibration({observations:rows.map((r,i)=>i===
 assert.throws(()=>evaluateRegimeTransfer({observations:rows.map(r=>({...r,regime:"one"})),evaluatedAt}));
 assert.throws(()=>evaluateRegimeTransfer({observations:rows,evaluatedAt,minimumRegimeObservations:201}));
 assert.throws(()=>evaluateSequentialForecastDrift({observations:rows,evaluatedAt,baselineBrier:.08,baselineLossStdDev:.15,cusumAllowance:.1,cusumThreshold:0,ewmaLambda:.2,ewmaThreshold:.5}));
-assert.throws(()=>evaluateSequentialForecastDrift({observations:rows,evaluatedAt,baselineBrier:1.1,cusumAllowance:.1,cusumThreshold:4,ewmaLambda:.2,ewmaThreshold:.5}));
+assert.throws(()=>evaluateSequentialForecastDrift({observations:rows,evaluatedAt,baselineBrier:1.1,baselineLossStdDev:.15,cusumAllowance:.1,cusumThreshold:4,ewmaLambda:.2,ewmaThreshold:.5}));
 console.log("✓ Forecast intelligence tests passed.");
 
 assert.throws(()=>evaluateSequentialForecastDrift({observations:rows,evaluatedAt,baselineBrier:.08,baselineLossStdDev:0,cusumAllowance:.1,cusumThreshold:4,ewmaLambda:.2,ewmaThreshold:.5}));
