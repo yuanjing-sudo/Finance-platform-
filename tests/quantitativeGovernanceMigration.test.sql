@@ -1,9 +1,9 @@
 \set ON_ERROR_STOP on
 
--- The SQL migration runner has already applied 0001–0009 transactionally.
+-- The SQL migration runner has already applied 0001–0010 transactionally.
 DO $$ BEGIN
-  IF (SELECT COUNT(*) FROM app_sql_migrations) <> 9 THEN
-    RAISE EXCEPTION 'Expected all nine numbered SQL migrations to be recorded.';
+  IF (SELECT COUNT(*) FROM app_sql_migrations) <> 10 THEN
+    RAISE EXCEPTION 'Expected all ten numbered SQL migrations to be recorded.';
   END IF;
 END $$;
 
@@ -173,6 +173,25 @@ BEGIN
  EXCEPTION WHEN check_violation THEN NULL; END;
 END $$;
 
+
+INSERT INTO model_arena_forecast_diagnostics
+ (tenant_id,forecast_id,model_id,model_version,algorithm,predictive_std_pct,interval_lower_pct,interval_upper_pct,training_rows,feature_count,selected_features,regularization,warnings)
+SELECT tenant_id,id,'xgboost','1.0.0','Governance test model',1.25,-2.0,2.0,120,2,'["momentum_20d","volatility_20d"]'::jsonb,'{"l2":1.0}'::jsonb,'[]'::jsonb
+FROM model_arena_forecasts WHERE tenant_id='quant-governance-test' AND instrument='AAA';
+
+DO $fn$
+DECLARE diagnostic_forecast_key TEXT;
+BEGIN
+ SELECT forecast_id INTO diagnostic_forecast_key FROM model_arena_forecast_diagnostics WHERE tenant_id='quant-governance-test';
+ BEGIN
+  UPDATE model_arena_forecast_diagnostics SET predictive_std_pct=2 WHERE tenant_id='quant-governance-test' AND forecast_id=diagnostic_forecast_key;
+  RAISE EXCEPTION 'Expected immutable model diagnostic update to be rejected.';
+ EXCEPTION WHEN check_violation THEN NULL; END;
+ BEGIN
+  DELETE FROM model_arena_forecast_diagnostics WHERE tenant_id='quant-governance-test' AND forecast_id=diagnostic_forecast_key;
+  RAISE EXCEPTION 'Expected immutable model diagnostic deletion to be rejected.';
+ EXCEPTION WHEN check_violation THEN NULL; END;
+END $fn$;
 
 -- Automation runs are mutable operational state; weight snapshots are immutable evidence.
 INSERT INTO model_arena_pipeline_runs
