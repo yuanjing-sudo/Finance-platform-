@@ -525,7 +525,7 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
       maximumGrossExposure:test.maximumGrossExposure,maximumSingleNameWeight:test.maximumSingleNameWeight,
       maximumSectorExposure:test.maximumSectorExposure,
       selectedSymbols:[...test.selectedCounts.entries()].sort((a,b)=>b[1]-a[1]).slice(0,20).map(([symbol,rebalances])=>({symbol,rebalances})),
-      executionModel:"Next-session open execution proxy; total-return-adjusted OHLC; spread/impact approximated only by explicit per-side bps."
+      executionModel:"Next-session open proxy; total-return-adjusted OHLC; raw-close ADV capacity, partial fills, fixed per-side friction and stylised square-root impact."
     };
     outerFolds.push(fold);allOos.push(...test.returns);allBenchmark.push(...benchmarkReturnsForFold);
     oosCapitalMultiplier=endingCapital/input.initialCapital;
@@ -570,6 +570,7 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
       "This is a deterministic research simulator, not broker execution. Total-return-adjusted OHLC open prices are synthetic proxies; raw fills, split processing and dividend cash ledgers require a corporate-action-aware execution feed.",
       "Partial fills are capped by trailing 20-session average dollar volume participation. Square-root impact is a stylised coefficient model, not calibrated market impact; order-book depth, halts, borrow, funding and taxes remain excluded. Terminal fold liquidation assumes a complete closing execution and may understate capacity risk for illiquid holdings.",
       "Point-in-time membership and vendor lineage are validated as supplied, not independently authenticated. Licensed delisted-security and historical-universe coverage remains a data-vendor responsibility.",
+      "Sector concentration diagnostics use caller-supplied static sector labels; no point-in-time sector taxonomy or sector exposure constraint is applied.",
       "AdjustmentAsOf timestamps are checked, but a single supplied bar version is not a fully versioned corporate-action vintage archive; independent adjusted-series parity and corporate-action cash ledgers remain external requirements.",
       "The candidate grid and strategy family are researcher-specified. Nested validation reduces but does not eliminate data-snooping, regime and model-selection risk.",
       "Only one reporting currency is supported. FX translation, cash yield, financing and corporate-action cash flows are not modelled.",
