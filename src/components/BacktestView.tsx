@@ -28,6 +28,40 @@ export default function BacktestView({ history, onResultAdded }: BacktestViewPro
   const [result, setResult] = useState<BacktestResult | null>(history[0] ?? null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [researchScope, setResearchScope] = useState<'SECURITY'|'PORTFOLIO'|'SECTOR'>('SECURITY');
+  const [researchTarget, setResearchTarget] = useState('NVDA');
+  const [researchSector, setResearchSector] = useState('Information Technology');
+  const [universeResult, setUniverseResult] = useState<any>(null);
+  const [universeLoading, setUniverseLoading] = useState(false);
+  const [universeError, setUniverseError] = useState<string | null>(null);
+
+  async function runUniverseTest() {
+    setUniverseLoading(true);
+    setUniverseError(null);
+    try {
+      const target = researchScope === 'PORTFOLIO'
+        ? { symbols: researchTarget.split(',').map((x) => x.trim().toUpperCase()).filter(Boolean) }
+        : researchScope === 'SECTOR' ? { sector: researchSector } : { symbol: researchTarget.trim().toUpperCase() };
+      const res = await authFetch('/api/research/backtest/universe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          scope: researchScope, ...target, initialCapital: 100000,
+          rebalanceEveryBars: 21,
+          transactionCostBpsPerSide: params.transactionCostBps,
+          slippageBpsPerSide: params.slippageBps,
+          trainSplitPct: params.trainSplitPct,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Multi-scope backtest failed');
+      setUniverseResult(json);
+    } catch (err) {
+      setUniverseError(err instanceof Error ? err.message : 'Multi-scope backtest error');
+    } finally {
+      setUniverseLoading(false);
+    }
+  }
 
   async function runTest() {
     setLoading(true);
@@ -67,6 +101,64 @@ export default function BacktestView({ history, onResultAdded }: BacktestViewPro
           Run Backtest
         </button>
       </div>
+
+      <section className="space-y-4 border border-sky-500/20 bg-[#0F1522] p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-white">Multi-Scope Historical Research Backtest</h2>
+            <p className="mt-1 max-w-3xl text-[11px] leading-relaxed text-slate-400">Run a single-security, custom portfolio, or sector-basket simulation against SPY using up to five years of adjusted daily bars. Includes benchmark-relative performance, friction, scheduled rebalancing, walk-forward split metrics and regime diagnostics.</p>
+          </div>
+          <button onClick={runUniverseTest} disabled={universeLoading} className="flex items-center gap-2 bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50">
+            {universeLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />} Run Research Backtest
+          </button>
+        </div>
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+          <div>
+            <label className="mb-1 block text-[11px] text-slate-400">Backtest scope</label>
+            <select value={researchScope} onChange={(e) => setResearchScope(e.target.value as 'SECURITY'|'PORTFOLIO'|'SECTOR')} className="w-full border border-slate-700 bg-[#090D16] px-2.5 py-2 text-xs text-white">
+              <option value="SECURITY">Individual stock</option><option value="PORTFOLIO">Custom portfolio</option><option value="SECTOR">Entire sector basket</option>
+            </select>
+          </div>
+          {researchScope !== 'SECTOR' ? <div className="md:col-span-2">
+            <label className="mb-1 block text-[11px] text-slate-400">{researchScope === 'SECURITY' ? 'Ticker symbol' : 'Portfolio tickers (comma-separated)'}</label>
+            <input value={researchTarget} onChange={(e) => setResearchTarget(e.target.value)} placeholder={researchScope === 'SECURITY' ? 'NVDA' : 'NVDA, AMD, AVGO, MU'} className="w-full border border-slate-700 bg-[#090D16] px-2.5 py-2 text-xs text-white" />
+          </div> : <div className="md:col-span-2">
+            <label className="mb-1 block text-[11px] text-slate-400">Sector</label>
+            <select value={researchSector} onChange={(e) => setResearchSector(e.target.value)} className="w-full border border-slate-700 bg-[#090D16] px-2.5 py-2 text-xs text-white">
+              {['Information Technology','Communication Services','Consumer Discretionary','Consumer Staples','Industrials','Energy','Utilities','Materials','Financials','Health Care'].map((s) => <option key={s} value={s}>{s}</option>)}
+            </select>
+          </div>}
+        </div>
+        <div className="text-[10px] text-slate-500">Friction and train/test split use the settings in the strategy controls below. Portfolio constituents are equal-weighted by default; sector baskets use equal weights and rebalance every 21 sessions.</div>
+        {universeError && <div className="border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">{universeError}</div>}
+        {universeResult && <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-px bg-slate-800/80 md:grid-cols-4 xl:grid-cols-6">
+            {[
+              ['Total return', universeResult.result.metrics.totalReturnPct],
+              ['SPY return', universeResult.result.metrics.benchmarkTotalReturnPct],
+              ['Excess return', universeResult.result.metrics.excessReturnPct],
+              ['Annualized return', universeResult.result.metrics.annualizedReturnPct],
+              ['Annualized volatility', universeResult.result.metrics.annualizedVolatilityPct],
+              ['Max drawdown', universeResult.result.metrics.maxDrawdownPct],
+              ['Sharpe', universeResult.result.metrics.sharpeRatio],
+              ['Sortino', universeResult.result.metrics.sortinoRatio],
+              ['Calmar', universeResult.result.metrics.calmarRatio],
+              ['Hit rate', universeResult.result.metrics.hitRatePct],
+              ['Profit factor', universeResult.result.metrics.profitFactor],
+              ['Estimated costs', universeResult.result.metrics.estimatedTradingCosts],
+            ].map(([label, value]) => <div key={String(label)} className="bg-[#090D16] p-3">
+              <div className="text-[10px] text-slate-500">{label}</div><div className="mt-1 font-mono text-sm text-white">{value == null ? '—' : Number(value).toFixed(2)}{['Total return','SPY return','Excess return','Annualized return','Annualized volatility','Max drawdown','Hit rate'].includes(String(label)) ? '%' : ''}</div>
+            </div>)}
+          </div>
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <div className="border border-slate-800 p-3"><div className="mb-2 text-xs font-semibold text-white">Equity curve vs SPY · $100,000 initial capital</div><div className="h-56"><ResponsiveContainer width="100%" height="100%"><LineChart data={universeResult.result.equityCurve}><CartesianGrid strokeDasharray="3 3" stroke="#1E293B" /><XAxis dataKey="date" tick={{ fill: '#64748B', fontSize: 9 }} minTickGap={30} /><YAxis tick={{ fill: '#94A3B8', fontSize: 9 }} /><Tooltip contentStyle={{ backgroundColor: '#0F1522', borderColor: '#334155', fontSize: 11 }} /><Line type="monotone" dataKey="equity" stroke="#38BDF8" dot={false} name="Strategy" /><Line type="monotone" dataKey="benchmark" stroke="#64748B" dot={false} name="SPY" /></LineChart></ResponsiveContainer></div></div>
+            <div className="border border-slate-800 p-3"><div className="mb-2 text-xs font-semibold text-white">Out-of-sample & regime diagnostics</div><div className="space-y-2 text-xs text-slate-300"><div>In-sample return: <span className="font-mono text-white">{Number(universeResult.result.metrics.inSample.totalReturnPct).toFixed(2)}%</span> · observations {universeResult.result.metrics.inSample.observations}</div><div>Out-of-sample return: <span className="font-mono text-white">{Number(universeResult.result.metrics.outOfSample.totalReturnPct).toFixed(2)}%</span> · observations {universeResult.result.metrics.outOfSample.observations}</div>{universeResult.result.regimeAnalysis.map((r: any) => <div key={r.regime} className="flex justify-between border-t border-slate-800 pt-2"><span>{r.regime} · {r.observations} sessions</span><span className="font-mono">{r.totalReturnPct.toFixed(2)}% / {r.hitRatePct.toFixed(1)}% positive</span></div>)}</div></div>
+          </div>
+          <div className="overflow-x-auto border border-slate-800"><table className="w-full min-w-[520px] text-left text-xs"><thead><tr className="border-b border-slate-800 text-slate-400"><th className="px-3 py-2">Constituent</th><th className="px-3 py-2">Sector</th><th className="px-3 py-2 text-right">Weight</th><th className="px-3 py-2 text-right">Period return</th></tr></thead><tbody>{universeResult.result.constituentPerformance.map((x: any) => <tr key={x.symbol} className="border-b border-slate-800/60"><td className="px-3 py-2 font-mono text-white">{x.symbol}</td><td className="px-3 py-2 text-slate-400">{x.sector}</td><td className="px-3 py-2 text-right font-mono">{(universeResult.result.universe.find((u: any) => u.symbol === x.symbol)?.weightPct ?? 0).toFixed(1)}%</td><td className="px-3 py-2 text-right font-mono">{x.totalReturnPct.toFixed(2)}%</td></tr>)}</tbody></table></div>
+          <div className="text-[10px] leading-relaxed text-amber-300/80">Data: {universeResult.data.source} · {universeResult.data.range} · {universeResult.data.loadedSecurities}/{universeResult.data.requestedSecurities} histories loaded. This is a current-constituent research backtest, not a survivorship-free sector index. Review the integrity warnings before interpreting results.</div>
+          <ul className="list-disc space-y-1 pl-4 text-[10px] text-slate-400">{universeResult.result.integrity.warnings.map((w: string) => <li key={w}>{w}</li>)}</ul>
+        </div>}
+      </section>
 
       {/* Strategy Builder Controls */}
       <div className="grid grid-cols-2 gap-3 border border-slate-800/80 bg-[#0F1522] p-4 text-xs md:grid-cols-4 xl:grid-cols-6">
