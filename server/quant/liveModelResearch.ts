@@ -96,7 +96,7 @@ async function buildPredictionRows(setups: LiveSetup[], marketRegime: string, as
   }
   return { rows, permanentIdBySymbol };
 }
-function buildSignals(result: any, predictionRows: Array<TreeEnsembleObservation & { permanentId: string }>, technicalScores: Map<string, number>) {
+export function buildLiveModelSignals(result: any, predictionRows: Array<TreeEnsembleObservation & { permanentId: string }>, technicalScores: Map<string, number>) {
   const evaluation = result?.evaluation?.metrics ?? {};
   const predictions = Array.isArray(result?.predictions) ? result.predictions : [];
   const predictionById = new Map<string, any>();
@@ -191,7 +191,7 @@ async function calculateAssessment(
     const result = await runTreeEnsembleModels({
       training, prediction, trainingCutoff: cutoff, seed: 20261226,
     }) as any;
-    const scored = buildSignals(result, prediction, new Map(setups.map(setup => [setup.symbol, setup.score])));
+    const scored = buildLiveModelSignals(result, prediction, new Map(setups.map(setup => [setup.symbol, setup.score])));
     byPermanentId = scored.byPermanentId;
     const status = scored.validatedModels >= 2 ? 'VALIDATED_CONSENSUS'
       : scored.validatedModels === 1 ? 'LIMITED_VALIDATION' : 'NO_MODEL_PASSES_VALIDATION';
