@@ -53,7 +53,7 @@ export async function ingestPITFeatureSnapshots(input: {
       const result = await client.query(
         'INSERT INTO pit_model_feature_snapshots (id,permanent_id,ticker,observed_at,feature_available_at,ingested_at,feature_schema_version,feature_payload,source_vendor,source_dataset_id,source_record_id) ' +
         'SELECT $1,$2,$3,stamp.ts,$4,stamp.ts,$5,$6::jsonb,$7,$8,$9 FROM (SELECT statement_timestamp() AS ts) stamp ' +
-        'WHERE $4::timestamptz <= stamp.ts ON CONFLICT (permanent_id,feature_schema_version,source_vendor,source_record_id) DO NOTHING RETURNING id',
+        'WHERE $4::timestamptz <= stamp.ts ON CONFLICT (permanent_id,feature_schema_version,source_vendor,source_dataset_id,source_record_id) DO NOTHING RETURNING id',
         [crypto.randomUUID(), row.permanentId.trim(), normalizeTicker(row.ticker), row.featureAvailableAt,
           input.featureSchemaVersion, JSON.stringify(row.features), input.sourceVendor, input.sourceDatasetId, row.sourceRecordId],
       );
@@ -61,8 +61,8 @@ export async function ingestPITFeatureSnapshots(input: {
       let snapshotId = result.rows[0]?.id as string | undefined;
       if (!snapshotId) {
         const existing = await client.query(
-          'SELECT id FROM pit_model_feature_snapshots WHERE permanent_id=$1 AND feature_schema_version=$2 AND source_vendor=$3 AND source_record_id=$4 LIMIT 1',
-          [row.permanentId.trim(), input.featureSchemaVersion, input.sourceVendor, row.sourceRecordId],
+          'SELECT id FROM pit_model_feature_snapshots WHERE permanent_id=$1 AND feature_schema_version=$2 AND source_vendor=$3 AND source_dataset_id=$4 AND source_record_id=$5 LIMIT 1',
+          [row.permanentId.trim(), input.featureSchemaVersion, input.sourceVendor, input.sourceDatasetId, row.sourceRecordId],
         );
         snapshotId = existing.rows[0]?.id as string | undefined;
       }
