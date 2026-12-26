@@ -84,7 +84,7 @@ export function normalizeMultiAssetReturnsToBaseCurrency(input:{
   return {
     baseCurrency:input.baseCurrency,evaluationAsOf:input.evaluationAsOf,quoteConvention:"basePerLocal = units of base currency for one unit of local currency",
     commonObservations:common.length,start:common[0],end:common[common.length-1],periodsPerYear:periods,
-    assets:returnsByAsset,alignedReturns:common.map((time,i)=>({time,...Object.fromEntries(returnsByAsset.map(a=>[a.symbol,a.returns[i]]))})),
+    assets:returnsByAsset,alignedReturns:common.map((time,i)=>Object.assign({time},Object.fromEntries(returnsByAsset.map(a=>[a.symbol,a.returns[i]]))) as {time:string;[symbol:string]:string|number}),
     annualizedCovariance:covariance.map(row=>row.map(v=>v*periods)),correlation,assetStatistics,fxDecomposition:contributions,
     diagnostics:{alignment:"Exact timestamp intersection; no forward fill, interpolation or implicit holiday alignment.",
       returnIdentity:"(1 + local return) × (current basePerLocal FX / prior basePerLocal FX) − 1.",
