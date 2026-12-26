@@ -59,7 +59,7 @@ export function calculateRegimeConditionalTailRisk(
     if (sorted.length < minimumRegimeObservations) {
       return {
         regime, observations: sorted.length, status: "INSUFFICIENT_SAMPLE" as const,
-        varAndExpectedShortfall: [], maximumObservedLossPct: Math.max(0, ...sorted) * 100,
+        varAndExpectedShortfall: [], maximumObservedLossPct: sorted.reduce((maximum, loss) => Math.max(maximum, loss), 0) * 100,
       };
     }
     return {
