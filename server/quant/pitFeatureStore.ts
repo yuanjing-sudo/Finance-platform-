@@ -231,13 +231,13 @@ export async function materializeDuePITModelLabels() {
          CROSS JOIN LATERAL (
            SELECT bar_time, close, ingested_at, source_vendor
              FROM (
-               SELECT DISTINCT ON (bar_time) bar_time, close, ingested_at, source_vendor
+               SELECT DISTINCT ON (bar_time) bar_time, close, ingested_at, source_vendor, adjustment_as_of
                  FROM research_price_bars
                 WHERE permanent_id=p.permanent_id
                   AND bar_time>p.base_time
                   AND ingested_at>p.observed_at
                   AND adjustment_basis='SPLIT_AND_DISTRIBUTION_ADJUSTED'
-                ORDER BY bar_time, ingested_at DESC
+                ORDER BY bar_time, ingested_at DESC, adjustment_as_of DESC
              ) ordered_bars
             ORDER BY bar_time
             OFFSET 19 LIMIT 1
@@ -248,7 +248,7 @@ export async function materializeDuePITModelLabels() {
               AND source_vendor=sf.source_vendor
               AND adjustment_basis='SPLIT_AND_DISTRIBUTION_ADJUSTED'
               AND ingested_at<=sf.ingested_at
-            ORDER BY ingested_at DESC LIMIT 1
+            ORDER BY ingested_at DESC, adjustment_as_of DESC LIMIT 1
          ) sb ON TRUE
          LEFT JOIN LATERAL (
            SELECT close, ingested_at FROM research_price_bars
