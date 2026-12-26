@@ -117,7 +117,15 @@ export function buildArenaPanel(input:{
   const cohorts=new Map<string,RawObservation[]>();for(const row of matured){const a=cohorts.get(row.asOf)??[];a.push(row);cohorts.set(row.asOf,a);}
   const validDates=[...cohorts.entries()].filter(([,rows])=>rows.length>=5).map(([date])=>date).sort();
   const max=input.maxCohorts??24;
-  const selectedDates=validDates.length<=max?validDates:Array.from({length:max},(_,i)=>validDates[Math.round(i*(validDates.length-1)/(max-1))]);
+  // Retain the most recent cohorts with at least one full label horizon between them.
+  // This keeps the training panel from presenting overlapping forward labels as
+  // independent cross-sectional training dates.
+  const selectedDatesReverse:string[]=[];
+  for(let i=validDates.length-1;i>=0&&selectedDatesReverse.length<max;i--){
+    const candidate=validDates[i],last=selectedDatesReverse.at(-1);
+    if(!last||Date.parse(iso(last))-Date.parse(iso(candidate))>=input.horizonDays*DAY)selectedDatesReverse.push(candidate);
+  }
+  const selectedDates=selectedDatesReverse.reverse();
   const selectedSet=new Set(selectedDates);
   const trainingRows=matured.filter(r=>selectedSet.has(r.asOf)).map(({asOf,labelAvailableAt,instrument,category,features,targetExcessReturnPct})=>({asOf,labelAvailableAt,instrument,category,features,targetExcessReturnPct}));
   if(trainingRows.length<100||selectedDates.length<5)throw new Error('Point-in-time training panel is too small or lacks independent cross-sectional cohorts.');
