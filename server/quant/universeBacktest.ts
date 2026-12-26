@@ -22,11 +22,11 @@ const finite=(x:number)=>Number.isFinite(x);
 const day=(s:string)=>s.slice(0,10);
 function validateBars(bars:UniverseBacktestBar[],label:string){
   if(bars.length<65||bars.length>5000)throw new Error(label+' must contain 65–5,000 daily observations.');
-  let prior=-Infinity;
+  let prior=-Infinity;const seenSessions=new Set<string>();
   for(const b of bars){
-    const t=Date.parse(b.time);
-    if(!Number.isFinite(t)||t<=prior||![b.open,b.high,b.low,b.close,b.volume].every(finite)||b.open<=0||b.high<=0||b.low<=0||b.close<=0||b.volume<0||b.high<Math.max(b.open,b.close,b.low)||b.low>Math.min(b.open,b.close))throw new Error(label+' has invalid or non-chronological OHLCV data.');
-    prior=t;
+    const t=Date.parse(b.time),session=day(b.time);
+    if(!Number.isFinite(t)||t<=prior||seenSessions.has(session)||![b.open,b.high,b.low,b.close,b.volume].every(finite)||b.open<=0||b.high<=0||b.low<=0||b.close<=0||b.volume<0||b.high<Math.max(b.open,b.close,b.low)||b.low>Math.min(b.open,b.close))throw new Error(label+' has invalid, duplicate-session or non-chronological daily OHLCV data.');
+    seenSessions.add(session);prior=t;
   }
 }
 function summarize(values:number[],periodsPerYear=252,riskFree=0){
