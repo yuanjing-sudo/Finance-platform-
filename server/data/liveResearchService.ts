@@ -6,6 +6,7 @@ import { persistLiveResearchArchive } from './researchArchiveService.ts';
 import { querySecFundamentalContexts } from './secFundamentalsIngestion.ts';
 import { scoreLiveSetup, type LiveSetup, type ScanBar } from '../quant/liveSetupScanner.ts';
 import { persistLiveTechnicalFeatureSnapshots, materializeDuePITModelLabels } from '../quant/pitFeatureStore.ts';
+import { applyLiveModelResearch, LIVE_MODEL_FEATURE_SCHEMA, LIVE_MODEL_TARGET, type LiveModelResearchSummary } from '../quant/liveModelResearch.ts';
 
 const CACHE_TTL_MS=14*60_000;
 const FEED_REFRESH_COOLDOWN_MS=60_000;
@@ -19,7 +20,8 @@ export interface LiveSetupScan {
   generatedAt:string;marketAsOf:string;source:string;marketRegime:'BULL'|'BEAR'|'SIDEWAYS'|'UNAVAILABLE';
   coverage:{universe:number;live:number;fresh:number;qualified:number;provisionalIdentity:number;fundamentalsVerified:number};
   archive:{available:boolean;priceRowsUpserted:number;signalRowsUpserted:number;reason?:string};
-  modelArchive:{featureSnapshotsInserted:number;eligiblePermanentIds:number;labelsInserted:number;targetDefinitionVersion:string;reason?:string};
+  modelArchive:{featureSchemaVersion:string;featureSnapshotsInserted:number;eligiblePermanentIds:number;labelsInserted:number;targetDefinitionVersion:string;reason?:string};
+  modelResearch:LiveModelResearchSummary;
   setups:LiveSetup[];
   warnings:string[];
 }
@@ -70,8 +72,9 @@ export async function getLiveSetupScan(force=false,refreshFeeds=true):Promise<Li
     for(const setup of candidates)setup.fundamentals=fundamentalContexts[setup.symbol];
     const archive=await persistLiveResearchArchive({barsBySymbol,setups:candidates,fetchedAt});
     let modelArchive:LiveSetupScan['modelArchive']={
+      featureSchemaVersion:LIVE_MODEL_FEATURE_SCHEMA,
       featureSnapshotsInserted:0,eligiblePermanentIds:0,labelsInserted:0,
-      targetDefinitionVersion:'EXCESS_RETURN_POSITIVE_20D_V1',
+      targetDefinitionVersion:LIVE_MODEL_TARGET,
     };
     if(archive.available&&benchmark.length){
       try{
@@ -91,6 +94,7 @@ export async function getLiveSetupScan(force=false,refreshFeeds=true):Promise<Li
     }else{
       modelArchive={...modelArchive,reason:archive.reason??'Price archive persistence is unavailable.'};
     }
+    const modelResearch=await applyLiveModelResearch(candidates,regimeFromBenchmark(benchmark));
     for(const setup of candidates){
       const previous=archive.previousScores[setup.symbol]??priorScores.get(setup.symbol);
       if(previous!==undefined)setup.scoreDelta=setup.score-previous;
@@ -98,7 +102,8 @@ export async function getLiveSetupScan(force=false,refreshFeeds=true):Promise<Li
     }
     const setups=candidates.sort((a,b)=>{
       const rank=(s:LiveSetup)=>s.status==='HIGH_PRIORITY_RESEARCH'?0:s.status==='WATCH_FOR_CONFIRMATION'?1:2;
-      return rank(a)-rank(b)||b.score-a.score||b.metrics.relativeStrength20Pct-a.metrics.relativeStrength20Pct;
+      const researchRank=(s:LiveSetup)=>s.modelSignal?.researchRankScore??s.score;
+      return rank(a)-rank(b)||researchRank(b)-researchRank(a)||b.score-a.score||b.metrics.relativeStrength20Pct-a.metrics.relativeStrength20Pct;
     });
     const status=getLiveStatusSummary();
     const fresh=setups.filter(s=>s.dataQuality.status==='LIVE').length;
@@ -109,6 +114,7 @@ export async function getLiveSetupScan(force=false,refreshFeeds=true):Promise<Li
       coverage:{universe:tickers.length,live:status.liveEquitiesCount,fresh,qualified,provisionalIdentity:setups.filter(s=>s.dataQuality.identity==='PROVISIONAL_TICKER').length,fundamentalsVerified:setups.filter(s=>s.fundamentals?.status==='VERIFIED_SEC').length},
       archive:{available:archive.available,priceRowsUpserted:archive.priceRowsUpserted,signalRowsUpserted:archive.signalRowsUpserted,...(archive.reason?{reason:archive.reason}:{})},
       modelArchive,
+      modelResearch,
       setups,
       warnings:[
         ...(!benchmarkLive?['Live SPY benchmark unavailable; all candidates are suppressed rather than compared with a synthetic index.']:[]),
@@ -119,6 +125,8 @@ export async function getLiveSetupScan(force=false,refreshFeeds=true):Promise<Li
         ...(status.liveEquitiesCount<tickers.length?['Live market coverage is partial; unrefreshed tickers are omitted.']:[]),
         ...(!archive.available?['SQL archive persistence is unavailable: '+(archive.reason??'unknown reason')]:[]),
         ...(modelArchive.reason?['Point-in-time model feature archive: '+modelArchive.reason]:[]),
+        'Model target: probability of positive 20-session excess return versus SPY, not probability of a positive absolute return or profit.',
+        ...(modelResearch.warning?[modelResearch.warning]:[]),
       ],
     };
     cached=scan;cachedAt=Date.now();return scan;
