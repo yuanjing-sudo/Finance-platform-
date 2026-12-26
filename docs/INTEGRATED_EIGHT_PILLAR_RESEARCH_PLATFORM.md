@@ -29,7 +29,7 @@ The splitter requires strictly increasing timestamps and explicit train, validat
 Cross-sectional IC and rank IC are computed per timestamp; the output includes average IC, positive-date share, hit-rate diagnostics and a descriptive t-statistic. The t-statistic is not HAC-adjusted. Researchers must account for overlapping labels, serial dependence, multiple testing, universe membership, delistings, turnover, borrow and execution costs before claiming predictive or tradable alpha.
 
 ### Portfolio risk
-Component variance contributions reconcile to sample portfolio variance. Hedging positions may have negative risk contributions. Inputs must be aligned and weights must sum to one. This generic linear-return decomposition does not model nonlinear options, liquidity, FX, funding or market impact.
+Component variance contributions reconcile to sample portfolio variance. Hedging positions may have negative risk contributions. Each asset supplies an explicit timestamp vector; the engine rejects positional-only or mismatched time alignment. Weights must sum to one. This generic linear-return decomposition does not model nonlinear options, liquidity, FX, funding or market impact.
 
 ### Regimes
 The initial regime engine is deliberately interpretable: rolling realized volatility and compounded trend. It is not represented as a hidden Markov model, a macroeconomic causal model or a forecast. Thresholds are diagnostic conventions and should be calibrated by market and asset class.
