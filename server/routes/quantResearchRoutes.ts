@@ -669,7 +669,7 @@ quantResearchRouter.post('/factor-structure', (req,res)=>{
  try{return res.json({result:analyzeFactorStructure(p.data.observations,p.data.factors,p.data)});}catch(e){return res.status(400).json({error:e instanceof Error?e.message:'Factor structure failed.'});}
 });
 quantResearchRouter.post('/robustness-block-bootstrap', (req,res)=>{
- const schema=z.object({observations:z.array(periodicReturn).min(80).max(10000),costBps:z.number().min(0).max(500),slippageBps:z.number().min(0).max(500),blockLength:z.number().int().min(1).max(500),replicates:z.number().int().min(200).max(10000),seed:z.number().int().min(0).max(2147483647),annualization:z.number().int().min(1).max(366)});
+ const schema=z.object({observations:z.array(periodicReturn).min(80).max(10000),costBps:z.number().min(0).max(500),slippageBps:z.number().min(0).max(500),blockLength:z.number().int().min(1).max(500),replicates:z.number().int().min(200).max(10000),seed:z.number().int().min(0).max(2147483647),annualization:z.number().int().min(1).max(366),turnover:z.array(z.number().finite().min(0).max(10)).min(80).max(10000).optional()});
  const p=schema.safeParse(req.body);if(!p.success)return res.status(400).json({error:'Invalid block bootstrap request.',details:p.error.flatten()});
  try{return res.json({result:runBlockRobustness(p.data.observations.map(x=>({time:x.time,value:x.return})),p.data)});}catch(e){return res.status(400).json({error:e instanceof Error?e.message:'Block bootstrap failed.'});}
 });
