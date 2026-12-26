@@ -6,7 +6,7 @@
  * production-approved automatically.
  */
 export type QAObservation = {
-  securityId: string; ticker: string; time: string; availableAt: string; ingestedAt: string;
+  securityId: string; ticker: string; time: string; availableAt: string; ingestedAt: string; adjustmentAsOf: string;\n  adjustmentBasis: 'SPLIT_AND_DISTRIBUTION_ADJUSTED' | 'SPLIT_ADJUSTED' | 'UNADJUSTED' | 'UNKNOWN';
   open: number; high: number; low: number; close: number; adjustedClose: number;
   volume: number; currency: string; source: string;
 };
@@ -27,28 +27,28 @@ const quantileSorted = (x: number[], p: number) => {
 };
 
 /** Validates OHLCV, permanent-ID, source and point-in-time availability contracts. */
-export function auditMarketData(rows: QAObservation[], decisionAsOf: string) {
+export function auditMarketData(rows: QAObservation[], decisionAsOf: string, expectedSessionsBySecurity: Record<string, number> = {}) {
   const cutoff = timestamp(decisionAsOf);
   if (!Number.isFinite(cutoff) || !Array.isArray(rows) || rows.length === 0 || rows.length > 500000)
     throw new Error("A valid decision timestamp and 1–500,000 observations are required.");
   const errors: string[] = [], warnings: string[] = [], seen = new Set<string>();
-  const lastBySecurity = new Map<string, number>();
+  const lastBySecurity = new Map<string, number>();\n  const observedBySecurity = new Map<string, number>();
   let pointInTimeViolations = 0, malformedBars = 0, duplicateBars = 0;
   for (const [i, r] of rows.entries()) {
     const label = `${r.ticker || "?"}[${i}]`;
-    const t = timestamp(r.time), available = timestamp(r.availableAt), ingested = timestamp(r.ingestedAt);
-    if (!r.securityId?.trim() || !r.ticker?.trim() || !r.source?.trim() || !/^[A-Z]{3}$/.test(r.currency))
+    const t = timestamp(r.time), available = timestamp(r.availableAt), ingested = timestamp(r.ingestedAt), adjusted = timestamp(r.adjustmentAsOf);
+    if (!r.securityId?.trim() || !r.ticker?.trim() || !r.source?.trim() || !/^[A-Z]{3}$/.test(r.currency) || !r.adjustmentBasis)
       errors.push(`${label}: missing permanent ID, ticker, source or ISO currency.`);
     const key = `${r.securityId}| ${r.time}`;
     if (seen.has(key)) { duplicateBars++; errors.push(`${label}: duplicate security/session key.`); }
     seen.add(key);
-    if (![t, available, ingested].every(Number.isFinite) || !Number.isFinite(t) || !Number.isFinite(available) || !Number.isFinite(ingested)) {
+    if (![t, available, ingested, adjusted].every(Number.isFinite)) {
       malformedBars++; errors.push(`${label}: invalid timestamp; use timezone-qualified ISO-8601.`);
     } else {
-      if (available > cutoff || ingested > cutoff) { pointInTimeViolations++; errors.push(`${label}: observation was not both available and ingested by decision time.`); }
+      if (t > cutoff || available > cutoff || ingested > cutoff || adjusted > cutoff || available < t || ingested < available) { pointInTimeViolations++; errors.push(`${label}: bar, availability, ingestion or adjustment vintage violates point-in-time ordering.`); }\n      if (r.adjustmentBasis !== 'SPLIT_AND_DISTRIBUTION_ADJUSTED') errors.push(`${label}: total-return analysis requires split-and-distribution-adjusted prices.`);
       const prior = lastBySecurity.get(r.securityId);
       if (prior !== undefined && t <= prior) errors.push(`${label}: sessions are not strictly chronological for permanent security ID.`);
-      lastBySecurity.set(r.securityId, t);
+      lastBySecurity.set(r.securityId, t);\n      observedBySecurity.set(r.securityId, (observedBySecurity.get(r.securityId) ?? 0) + 1);
     }
     const nums = [r.open, r.high, r.low, r.close, r.adjustedClose, r.volume];
     if (nums.some(x => !isFiniteNumber(x)) || r.open <= 0 || r.high <= 0 || r.low <= 0 ||
@@ -64,7 +64,7 @@ export function auditMarketData(rows: QAObservation[], decisionAsOf: string) {
     passed: errors.length === 0, observations: rows.length, errors, warnings,
     counts: { pointInTimeViolations, malformedBars, duplicateBars },
     coverage: { validObservationPct: 100 * (rows.length - Math.min(rows.length, malformedBars + duplicateBars)) / rows.length },
-    policy: "No forward-fill, silent ticker-based identity joins, or post-decision availability is permitted."
+    expectedSessionsBySecurity, policy: "No forward-fill, silent ticker-based identity joins, non-total-return-adjusted prices, or post-decision availability is permitted."
   };
 }
 
