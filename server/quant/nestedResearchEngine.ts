@@ -478,13 +478,20 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
     for(let v=trainStart+input.inner.minimumTrainingObservations;
         v+input.inner.validationWindow<=trainEnd;v+=input.inner.step)innerStarts.push(v);
     if(innerStarts.length<2)throw new Error("Each outer fold needs at least two inner validation folds; enlarge the outer training window or shorten inner windows.");
+    const innerReturnStreams:Record<string,number[]>={};
+    const benchmarkBars=[...benchmarkMap.entries()].sort((a,b)=>a[0]-b[0]).map(x=>x[1]);
+    const innerBenchmarkReturns=innerStarts.flatMap(vStart=>
+      benchmarkReturns(vStart,vStart+input.inner.validationWindow,benchmarkBars,parsed));
     const candidateScores=candidates.map(candidate=>{
       const foldScores:number[]=[],foldDrawdowns:number[]=[];
+      const candidateReturns:number[]=[];
       for(const vStart of innerStarts){
         const sim=simulate(vStart,vStart+input.inner.validationWindow,candidate,assets,barMaps,parsed,input);
+        candidateReturns.push(...sim.returns);
         const m=metrics(sim.returns,input.periodsPerYear,input.annualRiskFreeRate);
         foldScores.push(m.annualizedSharpe??-10);foldDrawdowns.push(m.maxDrawdownPct);
       }
+      innerReturnStreams[candidate.id]=candidateReturns;
       const meanSharpe=mean(foldScores),worstDrawdownPct=Math.max(...foldDrawdowns);
       return {candidateId:candidate.id,innerFoldCount:innerStarts.length,innerFoldSharpes:foldScores,
         meanInnerSharpe:meanSharpe,worstInnerDrawdownPct:worstDrawdownPct,
