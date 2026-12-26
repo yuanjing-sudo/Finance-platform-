@@ -3,7 +3,7 @@ import { Activity, AlertTriangle, BarChart3, Boxes, CheckCircle2, ClipboardList,
 import { authFetch } from "../lib/firebase";
 import { parseWorkbenchPayload, QUANT_RESEARCH_MODULES, type WorkbenchModuleId, type WorkbenchOperation } from "../lib/quantResearchWorkbench";
 
-type RunRecord = { key: string; endpoint: string; status: number; completedAt: string; result: unknown };
+type RunRecord = { key: string; endpoint: string; method: string; requestPayload: string | null; status: number; completedAt: string; result: unknown };
 const iconByModule = {
   returns: Activity,
   robustness: ShieldCheck,
@@ -108,7 +108,18 @@ export default function QuantResearchView() {
 
   function exportResult() {
     if (!currentResult) return;
-    const blob = new Blob([JSON.stringify(currentResult.result, null, 2)], { type: "application/json" });
+    const artifact = {
+      artifactSchema: "quant-research-run/v1",
+      operationId: currentResult.key,
+      endpoint: currentResult.endpoint,
+      method: currentResult.method,
+      completedAt: currentResult.completedAt,
+      exportedAt: new Date().toISOString(),
+      exactRequestPayload: currentResult.requestPayload,
+      result: currentResult.result,
+      persistence: "CLIENT_EXPORTED_ARTIFACT_ONLY",
+    };
+    const blob = new Blob([JSON.stringify(artifact, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
@@ -173,7 +184,7 @@ export default function QuantResearchView() {
         throw new Error(`HTTP ${response.status}: ${detail}`);
       }
       if (requestId !== sequence.current) return;
-      const record: RunRecord = { key: operation.id, endpoint, status: response.status, completedAt: new Date().toISOString(), result: body };
+      const record: RunRecord = { key: operation.id, endpoint, method: operation.method, requestPayload: typeof options.body === "string" ? options.body : null, status: response.status, completedAt: new Date().toISOString(), result: body };
       setResults(previous => ({ ...previous, [operation.id]: record }));
       setNotice("Completed. The response below is from the authenticated research API; inspect its warnings and methodology fields.");
     } catch (cause) {
@@ -281,6 +292,26 @@ export default function QuantResearchView() {
           </div>
         </section>
       </div>
+
+      {Object.keys(results).length > 0 && (
+        <section className="border border-slate-800 bg-[#0D1320] p-4">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div><h2 className="text-sm font-semibold text-white">Recent research runs</h2><p className="mt-1 text-[10px] text-slate-500">Latest successful response retained per operation in this browser session.</p></div>
+            <button type="button" onClick={() => setResults({})} className="border border-slate-700 px-2 py-1 text-[10px] text-slate-400 hover:border-slate-500">Clear session history</button>
+          </div>
+          <div className="grid gap-2 md:grid-cols-2">
+            {Object.values(results).sort((a,b)=>Date.parse(b.completedAt)-Date.parse(a.completedAt)).slice(0,8).map(record => {
+              const owner = QUANT_RESEARCH_MODULES.find(item => item.operations.some(op => op.id === record.key));
+              const selected = operation.id === record.key;
+              return <button key={record.key} type="button" onClick={() => { if (owner) { setActive(owner.id); setOperationIds(previous => ({ ...previous, [owner.id]: record.key })); setError(null); setNotice(null); } }}
+                className={`flex items-center justify-between gap-3 border px-3 py-2 text-left ${selected ? "border-sky-500/50 bg-sky-500/5" : "border-slate-800 hover:border-slate-600"}`}>
+                <span className="min-w-0"><span className="block truncate text-[11px] font-medium text-slate-200">{record.key}</span><span className="block truncate text-[9px] text-slate-500">{record.endpoint}</span></span>
+                <span className="shrink-0 text-right text-[9px] text-slate-500">HTTP {record.status}<br />{new Date(record.completedAt).toLocaleString()}</span>
+              </button>;
+            })}
+          </div>
+        </section>
+      )}
 
       <div className="flex items-start gap-2 border border-amber-500/20 bg-amber-500/5 p-3 text-[10px] leading-5 text-amber-200/80"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /><span>Research diagnostics are not forecasts or trade instructions. Empty arrays and example identifiers are placeholders, not empirical evidence. Results depend on input quality, point-in-time lineage, adjustment policy, currency conversion and model assumptions. Registry actions are role-restricted and do not automatically promote or deploy a model.</span></div>
     </div>
