@@ -6,12 +6,12 @@ The Frontier Models workbench adds three complementary statistical estimators be
 
 ### 1. Gaussian hidden Markov model (HMM)
 
-- Baum–Welch estimation with scaled forward/backward recursions.
+- Deterministic multi-start Baum–Welch estimation with scaled forward/backward recursions; five seeded initializations are compared and the highest-likelihood candidate is selected.
 - Two to four latent states, state-specific means and variances, and a row-stochastic transition matrix.
 - Filtered state probabilities at the final observation and one-period-ahead state probabilities.
 - Volatility-ordered state labels, expected state duration, log likelihood, AIC and BIC.
 
-The model is a univariate Gaussian-emission HMM. State labels are statistical descriptions, not known economic regimes. EM is initialization-sensitive and can converge to local optima. Compare multiple initializations, state counts, rolling out-of-sample log scores, posterior calibration and transition stability before promotion.
+The model is a univariate Gaussian-emission HMM. State labels are statistical descriptions, not known economic regimes. Multi-start fitting reduces but does not eliminate local-optimum risk. Compare state counts, rolling out-of-sample log scores, posterior calibration and transition stability before promotion.
 
 ### 2. GARCH(1,1) Gaussian QMLE
 
