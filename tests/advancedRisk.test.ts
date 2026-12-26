@@ -25,4 +25,5 @@ assert.equal(liquidity.positions[0].estimatedLiquidationDays, 5);
 assert.ok(liquidity.portfolio.totalEstimatedOneWayCost > 0);
 assert.equal(liquidity.portfolio.totalStressedGapLoss, 120_000);
 assert.throws(() => calculateLiquidityRisk([{symbol:"X",currency:"USD",marketValue:1,averageDailyDollarVolume:0,dailyVolatilityPct:1,quotedSpreadBps:1,maxParticipationPct:10,stressedGapPct:1}]));
+assert.throws(() => calculateLiquidityRisk([{symbol:"Y",currency:"USD",marketValue:1e308,averageDailyDollarVolume:1e-308,dailyVolatilityPct:1,quotedSpreadBps:1,maxParticipationPct:10,stressedGapPct:1}]));
 console.log("Advanced risk tests passed.");
