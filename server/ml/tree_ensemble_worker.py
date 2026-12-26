@@ -176,9 +176,11 @@ def validate(payload):
 
 def build_purged_temporal_folds(rows, n_splits=3, minimum_train_fraction=0.4):
     """Expanding folds grouped by date; purge labels unavailable at validation start."""
-    dates = sorted({parse_time(row["asOf"]) for row in rows})
+    # Group by UTC calendar date, not exact ingestion timestamp: all securities
+    # observed in one session must stay together in the same fold.
+    dates = sorted({parse_time(row["asOf"]).date() for row in rows})
     if len(dates) < 12:
-        raise ValueError("At least 12 distinct observation dates are required for temporal calibration folds.")
+        raise ValueError("At least 12 distinct UTC observation dates are required for temporal calibration folds.")
     first_validation = max(2, int(len(dates) * minimum_train_fraction))
     remaining = len(dates) - first_validation
     if remaining < n_splits:
@@ -186,10 +188,12 @@ def build_purged_temporal_folds(rows, n_splits=3, minimum_train_fraction=0.4):
     boundaries = [first_validation + (remaining * i) // n_splits for i in range(n_splits + 1)]
     folds = []
     for i in range(n_splits):
-        start = dates[boundaries[i]]
-        next_start = dates[boundaries[i + 1]] if i + 1 < n_splits else None
-        fit = [r for r in rows if parse_time(r["asOf"]) < start and parse_time(r["labelAvailableAt"]) < start]
-        valid = [r for r in rows if parse_time(r["asOf"]) >= start and (next_start is None or parse_time(r["asOf"]) < next_start)]
+        start_day = dates[boundaries[i]]
+        start = datetime.combine(start_day, datetime.min.time(), tzinfo=timezone.utc)
+        next_day = dates[boundaries[i + 1]] if i + 1 < n_splits else None
+        next_start = datetime.combine(next_day, datetime.min.time(), tzinfo=timezone.utc) if next_day else None
+        fit = [r for r in rows if parse_time(r["asOf"]).date() < start_day and parse_time(r["labelAvailableAt"]) < start]
+        valid = [r for r in rows if parse_time(r["asOf"]).date() >= start_day and (next_day is None or parse_time(r["asOf"]).date() < next_day)]
         if len(fit) < 20 or len(valid) < 5:
             continue
         counts = Counter(r["target"] for r in fit)
@@ -399,14 +403,17 @@ def run(payload):
 
     training, prediction, cutoff, seed, feature_names, feature_types = validate(payload)
     ordered = sorted(training, key=lambda r: (parse_time(r["asOf"]), r["symbol"].upper()))
-    unique_dates = sorted({parse_time(r["asOf"]) for r in ordered})
+    # The holdout boundary is a UTC session date. Never split securities from
+    # one trading session merely because their DB ingestion timestamps differ.
+    unique_dates = sorted({parse_time(r["asOf"]).date() for r in ordered})
     if len(unique_dates) < 20:
-        raise ValueError("At least 20 distinct training dates are required for a meaningful temporal holdout.")
+        raise ValueError("At least 20 distinct UTC training dates are required for a meaningful temporal holdout.")
     split_index = max(1, min(len(unique_dates) - 1, int(len(unique_dates) * 0.8)))
     holdout_start = unique_dates[split_index]
-    fit_rows = [r for r in ordered if parse_time(r["asOf"]) < holdout_start
-                and parse_time(r["labelAvailableAt"]) < holdout_start]
-    holdout_rows = [r for r in ordered if parse_time(r["asOf"]) >= holdout_start]
+    holdout_cutoff = datetime.combine(holdout_start, datetime.min.time(), tzinfo=timezone.utc)
+    fit_rows = [r for r in ordered if parse_time(r["asOf"]).date() < holdout_start
+                and parse_time(r["labelAvailableAt"]) < holdout_cutoff]
+    holdout_rows = [r for r in ordered if parse_time(r["asOf"]).date() >= holdout_start]
     if len(fit_rows) < 60 or len(holdout_rows) < 20:
         raise ValueError("Insufficient purged chronological holdout observations; provide more history.")
     fit_counts = Counter(r["target"] for r in fit_rows)
