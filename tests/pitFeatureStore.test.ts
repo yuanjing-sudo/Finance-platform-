@@ -5,7 +5,7 @@ const validFeature = {
   permanentId: 'CIK:0000000001',
   ticker: 'TEST',
   featureAvailableAt: '2026-12-26T12:00:00.000Z',
-  sourceRecordId: 'TEST:2026-12-26:live-tech-v1',
+  sourceRecordId: 'TEST:2026-12-26:live-tech-v2',
   features: { momentum20Pct: 4.2, sector: 'Technology', missingValue: null },
 };
 validatePITFeatureInput(validFeature);
