@@ -41,7 +41,7 @@ function regimeRows(dates:string[],benchmark:number[],returns:number[]){
   // synthetic equity curve, which would overstate the meaning of "regime return".
   const labels:string[]=[];
   for(let i=0;i<returns.length;i++){
-    const window=benchmark.slice(Math.max(0,i-49),i+1);
+    const window=benchmark.slice(Math.max(0,i-48),i+2);
     if(window.length<50){labels.push('INSUFFICIENT_HISTORY');continue;}
     const trend=window.at(-1)!/window[0]-1;
     labels.push(trend>0.03?'BULL':trend< -0.03?'BEAR':'SIDEWAYS');
