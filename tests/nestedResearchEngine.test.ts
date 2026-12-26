@@ -73,7 +73,7 @@ assert.equal(result.dataLineage.pointInTimeMembershipRequired,true);
 // Perturbing the first outer test fold must change its OOS result, never its inner candidate ranking.
 const perturbedOuterTest=structuredClone(input);
 for(const asset of perturbedOuterTest.assets){
-  const b=asset.bars[165];b.close*=1.5;b.rawClose*=1.5;
+  const b=asset.bars[165];b.open*=1.5;
   b.high=Math.max(b.open,b.close)*1.003;b.low=Math.min(b.open,b.close)*.997;
 }
 const perturbedTestResult=runEndToEndNestedResearch(perturbedOuterTest);
