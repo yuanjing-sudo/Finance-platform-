@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { pool } from '../../src/db/index.ts';
-import { runRobustnessGrid, optimizeLongOnlyPortfolio, calculateAdvancedRisk, validateModelManifest, analyzeMultiAssetUniverse, analyzeFactorIndependence, analyzeFactorStructure, runBlockRobustness, optimizeRiskParity, calculatePortfolioStress, calculateFeatureDrift, calculateCrossAssetDependence } from '../quant/quantitativeExpansion.ts';
+import { runRobustnessGrid, optimizeLongOnlyPortfolio, calculateAdvancedRisk, validateModelManifest, analyzeMultiAssetUniverse, analyzeFactorIndependence, analyzeFactorStructure, runBlockRobustness, optimizeRiskParity, calculatePortfolioStress, calculateFeatureDrift, calculateCrossAssetDependence, validateMonitoringSnapshot } from '../quant/quantitativeExpansion.ts';
 
 import { z } from 'zod';
 import { requireAuth, requireRole, type AuthRequest } from '../../src/middleware/auth.ts';
@@ -625,7 +625,7 @@ quantResearchRouter.post('/advanced-risk', (req,res)=>{
  try{return res.json({result:calculateAdvancedRisk(p.data.returns,p.data.periodsPerYear,p.data.confidence)});}catch(e){return res.status(400).json({error:e instanceof Error?e.message:'Risk analysis failed.'});}
 });
 quantResearchRouter.post('/model-registry/validate-manifest', requireRole(['admin','analyst']), (req,res)=>{
- const schema=z.object({modelId:z.string().min(1).max(120),version:z.string().min(1).max(80),featureSchema:z.string().min(1).max(120),targetDefinition:z.string().min(1).max(120),trainingStart:timestamp,trainingEnd:timestamp,createdAt:timestamp,dataFingerprint:z.string().min(16).max(256),codeRevision:z.string().min(7).max(80),metrics:z.object({auc:z.number().min(0).max(1).optional(),brier:z.number().min(0).max(1).optional(),calibrationError:z.number().min(0).max(1).optional()}),validationFolds:z.number().int().min(0).max(100)});
+ const schema=z.object({modelId:z.string().min(1).max(120),version:z.string().min(1).max(80),featureSchema:z.string().min(1).max(120),targetDefinition:z.string().min(1).max(120),trainingStart:timestamp,trainingEnd:timestamp,createdAt:timestamp,dataFingerprint:z.string().regex(/^sha256:[a-f0-9]{64}$/i),codeRevision:z.string().regex(/^[a-f0-9]{7,64}$/i),metrics:z.object({auc:z.number().min(0).max(1).optional(),brier:z.number().min(0).max(1).optional(),calibrationError:z.number().min(0).max(1).optional()}),validationFolds:z.number().int().min(3).max(100)});
  const p=schema.safeParse(req.body);if(!p.success)return res.status(400).json({error:'Invalid model manifest.',details:p.error.flatten()});
  return res.json({result:validateModelManifest(p.data),persistence:'Manifest validation only; durable registry persistence and promotion workflow are separate operational gates.'});
 });
@@ -653,16 +653,13 @@ quantResearchRouter.get('/model-registry', requireRole(['admin','analyst']), asy
 quantResearchRouter.post('/model-registry/monitor', requireRole(['admin','analyst']), async (req:AuthRequest,res)=>{
  const schema=z.object({modelId:z.string().min(1).max(120),version:z.string().min(1).max(80),evaluationWindowStart:timestamp,evaluationWindowEnd:timestamp,sampleCount:z.number().int().min(1).max(1000000),auc:z.number().min(0).max(1).nullable().optional(),brier:z.number().min(0).max(1).nullable().optional(),calibrationError:z.number().min(0).max(1).nullable().optional(),featureDriftScore:z.number().min(0).nullable().optional(),labelDefinition:z.string().min(1).max(120),sourceFingerprint:z.string().min(16).max(256)}).refine(x=>x.auc!=null||x.brier!=null||x.calibrationError!=null||x.featureDriftScore!=null,'At least one measured performance or drift metric is required.');
  const p=schema.safeParse(req.body);if(!p.success)return res.status(400).json({error:'Invalid model monitoring observation.',details:p.error.flatten()});
- if(Date.parse(p.data.evaluationWindowStart)>=Date.parse(p.data.evaluationWindowEnd))return res.status(400).json({error:'Monitoring window start must precede end.'});
- try{
- const registered=await pool.query('SELECT target_definition,training_end,created_at FROM model_registry_versions WHERE tenant_id=$1 AND model_id=$2 AND model_version=$3 LIMIT 1',[req.auth!.tenantId,p.data.modelId,p.data.version]);
- if(!registered.rowCount)return res.status(404).json({error:'Registered model version not found.'});
- const model=registered.rows[0];
- if(p.data.labelDefinition!==model.target_definition)return res.status(422).json({error:'Monitoring label definition does not match the immutable registered model target.',registeredTargetDefinition:model.target_definition});
- if(Date.parse(p.data.evaluationWindowStart)<new Date(model.training_end).getTime())return res.status(422).json({error:'Monitoring evaluation window overlaps the model training period; out-of-sample monitoring is required.'});
- if(Date.parse(p.data.evaluationWindowStart)<new Date(model.created_at).getTime())return res.status(422).json({error:'Monitoring evaluation window begins before this immutable model version was created.'});
- if(Date.parse(p.data.evaluationWindowEnd)>Date.now())return res.status(422).json({error:'Monitoring evaluation window cannot end in the future.'});
- const saved=await pool.query('INSERT INTO model_monitoring_observations (tenant_id,model_id,model_version,evaluation_window_start,evaluation_window_end,sample_count,auc,brier,calibration_error,feature_drift_score,label_definition,source_fingerprint) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id,recorded_at',[req.auth!.tenantId,p.data.modelId,p.data.version,p.data.evaluationWindowStart,p.data.evaluationWindowEnd,p.data.sampleCount,p.data.auc??null,p.data.brier??null,p.data.calibrationError??null,p.data.featureDriftScore??null,p.data.labelDefinition,p.data.sourceFingerprint]);
+  try{
+  const registered=await pool.query('SELECT target_definition,training_end,created_at FROM model_registry_versions WHERE tenant_id=$1 AND model_id=$2 AND model_version=$3 LIMIT 1',[req.auth!.tenantId,p.data.modelId,p.data.version]);
+  if(!registered.rowCount)return res.status(404).json({error:'Registered model version not found.'});
+  const model=registered.rows[0];
+  const gate=validateMonitoringSnapshot({targetDefinition:model.target_definition,trainingEnd:new Date(model.training_end).toISOString(),createdAt:new Date(model.created_at).toISOString()},p.data);
+  if(!gate.eligible)return res.status(422).json({error:'Monitoring snapshot failed governance validation.',details:gate.errors});
+  const saved=await pool.query('INSERT INTO model_monitoring_observations (tenant_id,model_id,model_version,evaluation_window_start,evaluation_window_end,sample_count,auc,brier,calibration_error,feature_drift_score,label_definition,source_fingerprint) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id,recorded_at',[req.auth!.tenantId,p.data.modelId,p.data.version,p.data.evaluationWindowStart,p.data.evaluationWindowEnd,p.data.sampleCount,p.data.auc??null,p.data.brier??null,p.data.calibrationError??null,p.data.featureDriftScore??null,p.data.labelDefinition,p.data.sourceFingerprint]);
  return res.status(201).json({result:saved.rows[0],status:'MONITORING_SNAPSHOT_RECORDED',invariants:{targetDefinitionMatched:true,windowAfterTrainingEnd:true,windowNotInFuture:true}});
  }catch(e){if((e as any)?.code==='23505')return res.status(409).json({error:'This monitoring source and evaluation window have already been recorded.'});if((e as any)?.code==='23503')return res.status(422).json({error:'Monitoring snapshot references an unregistered model version.'});return res.status(503).json({error:'Model monitoring storage unavailable; no snapshot was recorded.'});}
 });
@@ -678,7 +675,7 @@ quantResearchRouter.post('/factor-structure', (req,res)=>{
  try{return res.json({result:analyzeFactorStructure(p.data.observations,p.data.factors,p.data)});}catch(e){return res.status(400).json({error:e instanceof Error?e.message:'Factor structure failed.'});}
 });
 quantResearchRouter.post('/robustness-block-bootstrap', (req,res)=>{
- const schema=z.object({observations:z.array(periodicReturn).min(80).max(10000),costBps:z.number().min(0).max(500),slippageBps:z.number().min(0).max(500),blockLength:z.number().int().min(1).max(500),replicates:z.number().int().min(200).max(10000),seed:z.number().int().min(0).max(2147483647),annualization:z.number().int().min(1).max(366),turnover:z.array(z.number().finite().min(0).max(10)).min(80).max(10000).optional()});
+ const schema=z.object({observations:z.array(periodicReturn).min(80).max(10000),costBps:z.number().min(0).max(500),slippageBps:z.number().min(0).max(500),annualRiskFreeRate:z.number().finite().gt(-1).max(1).optional(),blockLength:z.number().int().min(1).max(500),replicates:z.number().int().min(200).max(10000),seed:z.number().int().min(0).max(2147483647),annualization:z.number().int().min(1).max(366),turnover:z.array(z.number().finite().min(0).max(10)).min(80).max(10000).optional()});
  const p=schema.safeParse(req.body);if(!p.success)return res.status(400).json({error:'Invalid block bootstrap request.',details:p.error.flatten()});
  try{return res.json({result:runBlockRobustness(p.data.observations.map(x=>({time:x.time,value:x.return})),p.data)});}catch(e){return res.status(400).json({error:e instanceof Error?e.message:'Block bootstrap failed.'});}
 });
