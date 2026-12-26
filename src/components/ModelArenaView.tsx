@@ -16,7 +16,7 @@ const descriptions:Record<ArenaMode,string>={
  forecasts:'Append immutable, timestamped model forecasts to the tenant ledger. A repeated identical submission is idempotent; conflicting values are rejected.',
  realizations:'Attach each realized excess return to its original forecast exactly once. Outcomes cannot be edited or deleted after scoring.',
  forecast:'Run one specialist estimator on matured historical labels and a separate, unlabeled current feature row. The result is not automatically published.',
- 'forecast-all':'Run all sixteen specialist estimators against the same point-in-time training panel and current feature row. Cross-sectional Rank requires same-timestamp peers; HMM requires at least 120 history observations.',
+ 'forecast-all':'Run all sixteen specialist estimators independently against the same point-in-time training panel and current feature row. Missing peer panels or return histories are reported as model-specific skips, not hidden or treated as predictions.',
 };
 function pct(value:number|null|undefined,digits=1){return value===null||value===undefined||!Number.isFinite(value)?'—':(value*100).toFixed(digits)+'%';}
 function score(value:number|null|undefined){return value===null||value===undefined||!Number.isFinite(value)?'—':(value*100).toFixed(1)+'%';}
