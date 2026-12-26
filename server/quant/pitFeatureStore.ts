@@ -218,6 +218,8 @@ export async function materializeDuePITModelLabels() {
             SELECT 1 FROM pit_model_labels l
              WHERE l.snapshot_id=f.id AND l.target_definition_version=$1
           )
+        ORDER BY f.observed_at ASC
+        LIMIT 5000
      ), future_security AS (
        SELECT p.*,
               sf.bar_time AS future_time, sf.close AS future_close,
@@ -277,8 +279,8 @@ export async function materializeDuePITModelLabels() {
        FROM future_security
       WHERE base_close IS NOT NULL AND future_benchmark_close IS NOT NULL AND base_benchmark_close IS NOT NULL
         AND reference_close>0 AND reference_benchmark_close>0
-        AND abs(base_close/reference_close-1)<=0.005
-        AND abs(base_benchmark_close/reference_benchmark_close-1)<=0.005
+        AND abs(base_close/reference_close-1)<=0.0001
+        AND abs(base_benchmark_close/reference_benchmark_close-1)<=0.0001
         AND GREATEST(security_ingested_at,future_benchmark_ingested_at,COALESCE(base_benchmark_ingested_at,security_ingested_at))>observed_at
         AND GREATEST(security_ingested_at,future_benchmark_ingested_at,COALESCE(base_benchmark_ingested_at,security_ingested_at))<=statement_timestamp()
      ON CONFLICT (snapshot_id,target_definition_version,source_vendor,source_record_id) DO NOTHING
