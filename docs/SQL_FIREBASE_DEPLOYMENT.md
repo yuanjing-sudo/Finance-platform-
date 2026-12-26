@@ -118,3 +118,16 @@ The archive is forward-built, not historically backfilled. With a 20-session tar
 The authenticated live scanner now consumes the same archive for asynchronous Random Forest, XGBoost and CatBoost inference; model inference and automatic validation are restricted to analyst and administrator roles. It requires at least 500 labelled observations, 180 UTC dates and 40 examples of each class. Training loads the latest 180 UTC dates and deterministically caps the sample at 55 securities per date (up to 9,900 rows) to preserve date coverage within the worker limit. It automatically creates or refreshes a tenant-scoped repeated purged walk-forward validation report when none exists or the latest report is older than 14 days. Live probabilities are gated by that report's combined OOS discrimination, calibration, date-block uncertainty and fold-stability metrics; a single passing model is diagnostic only. Both walk-forward validation and live inference run in the background so the technical scanner remains responsive. The blended research rank uses 80% technical score and 20% validated model consensus only within the existing technical-priority bucket. The tenant-specific result is attached after cloning the shared technical scan, preventing cross-tenant leakage. The probability target is positive 20-session excess return versus SPY, not positive absolute return or profit.
 
 The repeated walk-forward model report uses raw/calibrated metrics, fold stability, date-block confidence intervals and Holm-adjusted paired Brier-score comparisons. Neither synthetic CI results nor model integration are evidence of predictive efficacy until a sufficiently large real archive has accumulated and the results have been independently reviewed.
+
+
+### Quantitative governance and scheduled monitoring migrations
+
+Continue the SQL migration sequence after 0004:
+
+5. `sql/migrations/0005_quantitative_platform_governance.sql` — tenant-scoped model registry and immutable OOS monitoring observations.
+6. `sql/migrations/0006_quality_governance_and_audit.sql` — point-in-time quality audit history, independent governance reviews, drift-alert lifecycle and registry submitter provenance.
+7. `sql/migrations/0007_model_monitoring_evaluations.sql` — immutable per-observation monitoring evaluation ledger with composite tenant-consistent foreign keys.
+
+Apply 0001–0007 in numeric order using the dedicated SQL migration identity. CI applies the chain twice against a disposable PostgreSQL 16 database; this does not replace a backup, staging rehearsal, production schema comparison or restore drill.
+
+The `.github/workflows/model-drift-monitor.yml` schedule evaluates all unprocessed monitoring observations every four hours. Model registrations must include explicit `monitoringThresholds` for metrics they intend to alert on. The scheduler evaluates recorded metrics only; the upstream producer must compute matured-label performance and feature-drift measurements. Configure the server-side `CRON_SECRET` and GitHub Actions `APP_URL` / `CRON_SECRET` secrets before activation. The endpoint is cron-credential-only and does not fall back to normal user authentication.
