@@ -39,6 +39,12 @@ The editor includes empty data arrays by design. It does not manufacture synthet
 - Cross-asset results require already-converted total returns and exact common timestamps; non-synchronous trading and stale marks can bias estimates.
 - A green CI run proves tested code paths in CI, not licensed data quality, production database readiness or investment efficacy.
 
+### Registry evidence contract
+
+The manifest editor supplies aggregate metrics plus 3–20 fold-level metric records. Each fold record must include a valid window inside the declared training/evaluation history; windows must be chronological and non-overlapping. AUC must exceed chance at aggregate and median-fold level when supplied. Data and monitoring source fingerprints must use SHA-256 form, and the code revision must be a hexadecimal Git commit identifier.
+
+Monitoring snapshots are checked against the registered target definition and model lineage before persistence: the evaluation window must start after training end and model creation, end by the current time, and contain a positive sample count plus at least one measured metric.
+
 ## Automated integration checks
 
 `tests/quantitativeWorkbenchIntegration.test.ts` verifies all six modules, that each configured operation maps to an existing route and method, that global authentication/rate-limiting and role guards remain present, that example payloads are valid JSON, and that the application mounts the workbench in navigation.

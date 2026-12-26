@@ -26,9 +26,16 @@ const manifest = {
   trainingStart: "2024-01-01T00:00:00.000Z",
   trainingEnd: "2024-09-30T00:00:00.000Z",
   createdAt: "2024-10-02T00:00:00.000Z",
-  dataFingerprint: "replace-with-real-source-fingerprint",
+  dataFingerprint: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   codeRevision: "abcdef1234567",
   metrics: { auc: 0.56, brier: 0.22, calibrationError: 0.04 },
+  foldMetrics: [
+    { windowStart: "2024-01-01T00:00:00.000Z", windowEnd: "2024-02-15T00:00:00.000Z", auc: 0.54, brier: 0.23, calibrationError: 0.05 },
+    { windowStart: "2024-02-16T00:00:00.000Z", windowEnd: "2024-03-31T00:00:00.000Z", auc: 0.55, brier: 0.22, calibrationError: 0.045 },
+    { windowStart: "2024-04-01T00:00:00.000Z", windowEnd: "2024-05-15T00:00:00.000Z", auc: 0.56, brier: 0.22, calibrationError: 0.04 },
+    { windowStart: "2024-05-16T00:00:00.000Z", windowEnd: "2024-06-30T00:00:00.000Z", auc: 0.57, brier: 0.21, calibrationError: 0.038 },
+    { windowStart: "2024-07-01T00:00:00.000Z", windowEnd: "2024-09-30T00:00:00.000Z", auc: 0.58, brier: 0.20, calibrationError: 0.035 },
+  ],
   validationFolds: 5,
 };
 
@@ -71,7 +78,7 @@ export const QUANT_RESEARCH_MODULES: WorkbenchModule[] = [
         method: "POST",
         endpoint: "/api/research/robustness-block-bootstrap",
         description: "Seeded moving-block bootstrap of net log growth and its empirical interval.",
-        requirements: "At least 80 chronological returns; block length no greater than half the sample; 200–10,000 replicates.",
+        requirements: "At least 80 chronological returns; block length no greater than half the sample; 200–10,000 replicates. Cost and slippage are one-way assumptions; the engine subtracts 2×(cost + slippage) per observation.",
         template: json({ observations: [], costBps: 3, slippageBps: 2, blockLength: 5, replicates: 2000, seed: 42, annualization: 252 }),
       },
       {
@@ -97,7 +104,7 @@ export const QUANT_RESEARCH_MODULES: WorkbenchModule[] = [
         method: "POST",
         endpoint: "/api/research/portfolio-risk-parity",
         description: "Covariance-shrunk equal-risk-contribution allocation with weight caps and convergence diagnostics.",
-        requirements: "2–30 assets; at least 80 aligned observations per asset; positive variance for every asset; feasible caps.",
+        requirements: "2–30 assets; at least 80 aligned observations per asset; positive variance for every asset; feasible caps. Shrinkage 0 uses a diagonal covariance target; 1 retains the full sample covariance.",
         template: json({ assets: [{ symbol: "ASSET_A", assetClass: "equity", weightCap: 0.7, returns: [] }, { symbol: "ASSET_B", assetClass: "fixed_income", weightCap: 0.7, returns: [] }], periodsPerYear: 252, maxWeight: 0.7, shrinkage: 0.15, iterations: 3000 }),
       },
       {
@@ -146,8 +153,8 @@ export const QUANT_RESEARCH_MODULES: WorkbenchModule[] = [
       { id: "registry-list", label: "Inventory", method: "GET", endpoint: "/api/research/model-registry", description: "List registered model versions in the authenticated tenant.", requirements: "Requires analyst or admin role." },
       { id: "registry-validate", label: "Validate manifest", method: "POST", endpoint: "/api/research/model-registry/validate-manifest", description: "Validate model metadata and minimum out-of-sample evidence without persisting it.", requirements: "Requires analyst or admin role; use a real immutable data fingerprint and Git revision.", template: json(manifest) },
       { id: "registry-register", label: "Register version", method: "POST", endpoint: "/api/research/model-registry/register", description: "Append an eligible immutable model version for independent review.", requirements: "Requires analyst or admin role; duplicate versions are not a replacement workflow.", template: json(manifest) },
-      { id: "registry-monitor", label: "Record monitoring", method: "POST", endpoint: "/api/research/model-registry/monitor", description: "Append an out-of-sample monitoring observation for an already registered version.", requirements: "Requires analyst or admin role; label definition must match the registered target and source fingerprint must identify the measured data.", template: json({ modelId: manifest.modelId, version: manifest.version, evaluationWindowStart: "2024-10-01T00:00:00.000Z", evaluationWindowEnd: "2024-11-01T00:00:00.000Z", sampleCount: 500, auc: 0.55, brier: 0.22, calibrationError: 0.04, featureDriftScore: 0.08, labelDefinition: manifest.targetDefinition, sourceFingerprint: "replace-with-real-source-fingerprint" }) },
-      { id: "registry-history", label: "Monitoring history", method: "GET", endpoint: "/api/research/model-registry/{modelId}/{version}/monitoring", description: "Retrieve recorded monitoring observations for a model version.", requirements: "Requires analyst or admin role; provide modelId and version in the JSON editor.", template: json({ modelId: manifest.modelId, version: manifest.version }) },
+      { id: "registry-monitor", label: "Record monitoring", method: "POST", endpoint: "/api/research/model-registry/monitor", description: "Append an out-of-sample monitoring observation for an already registered version.", requirements: "Requires analyst or admin role; label definition must match the registered target and source fingerprint must identify the measured data.", template: json({ modelId: manifest.modelId, version: manifest.version, evaluationWindowStart: "2024-10-03T00:00:00.000Z", evaluationWindowEnd: "2024-11-03T00:00:00.000Z", sampleCount: 500, auc: 0.55, brier: 0.22, calibrationError: 0.04, featureDriftScore: 0.08, labelDefinition: manifest.targetDefinition, sourceFingerprint: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }) },
+      { id: "registry-history", label: "Monitoring history", method: "GET", endpoint: "/api/research/model-registry/:modelId/:version/monitoring", description: "Retrieve recorded monitoring observations for a model version.", requirements: "Requires analyst or admin role; provide modelId and version in the JSON editor.", template: json({ modelId: manifest.modelId, version: manifest.version }) },
       { id: "feature-drift", label: "Feature drift", method: "POST", endpoint: "/api/research/model-registry/feature-drift", description: "Compute PSI from reference-derived quantile bins for one feature.", requirements: "Requires analyst or admin role; at least 100 reference and 50 current values.", template: json({ reference: [], current: [], bins: 10 }) },
       { id: "drift-alerts", label: "Drift alerts", method: "GET", endpoint: "/api/research/model-registry/drift-alerts", description: "List tenant-scoped drift alerts and their lifecycle status.", requirements: "Requires analyst or admin role." },
       { id: "data-audit-history", label: "Data audit history", method: "GET", endpoint: "/api/research/quality/data-audit", description: "Retrieve persisted point-in-time data quality audit evidence.", requirements: "Requires analyst or admin role and migration 0006." },

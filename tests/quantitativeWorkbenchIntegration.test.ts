@@ -23,6 +23,8 @@ for (const module of QUANT_RESEARCH_MODULES) {
 }
 
 assert.match(routes, /quantResearchRouter\.use\(requireAuth,\s*researchLimit\)/, "all workbench routes must inherit authentication and rate limiting");
+assert.match(routes, /foldMetrics:z\.array/, "model registry must accept persisted per-fold validation evidence");
+assert.match(routes, /validateMonitoringSnapshot/, "monitoring writes must validate model target and temporal lineage before persistence");
 for (const endpoint of ["/model-registry", "/model-registry/register", "/model-registry/monitor", "/model-registry/feature-drift"]) {
   const route = routes.split("\n").find(line => line.includes(`quantResearchRouter.`) && line.includes(`'${endpoint}'`));
   assert.ok(route?.includes("requireRole"), `${endpoint} must enforce analyst/admin role access`);

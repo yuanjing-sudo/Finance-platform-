@@ -9,6 +9,14 @@ const finite = (x: number) => Number.isFinite(x);
 const mean = (x: number[]) => x.reduce((s,v)=>s+v,0)/x.length;
 const variance = (x:number[]) => { const m=mean(x); return x.length>1?x.reduce((s,v)=>s+(v-m)**2,0)/(x.length-1):0; };
 const quantile = (x:number[],p:number) => { const a=[...x].sort((u,v)=>u-v),i=(a.length-1)*p,l=Math.floor(i),h=Math.ceil(i);return a[l]+(a[h]-a[l])*(i-l); };
+/** Empirical lower-tail mean with fractional boundary-observation weighting. */
+function lowerTailMean(values:number[],tailProbability:number){
+ if(!values.length||!finite(tailProbability)||tailProbability<=0||tailProbability>1)throw new Error("Invalid empirical tail request.");
+ const sorted=[...values].sort((a,b)=>a-b),mass=tailProbability*sorted.length,whole=Math.floor(mass),fraction=mass-whole;
+ let total=0;for(let i=0;i<whole;i++)total+=sorted[i];
+ if(fraction>1e-12&&whole<sorted.length)total+=fraction*sorted[whole];
+ return total/mass;
+}
 function validateSeries(rows:ReturnRow[],min=30){if(!Array.isArray(rows)||rows.length<min)throw new Error(`At least ${min} observations are required.`);let prior=-Infinity;for(const r of rows){const t=Date.parse(r.time);if(!finite(t)||!finite(r.value)||r.value<=-1||t<=prior)throw new Error("Returns must be finite, greater than -100%, unique and strictly chronological.");prior=t;}}
 
 export interface RobustnessConfig { costBps:number[]; slippageBps:number[]; windows:number[]; regimes?:Record<string,string>; }
@@ -48,21 +56,64 @@ export function optimizeLongOnlyPortfolio(assets:OptimizerAsset[],opts:{periodsP
 
 export function calculateAdvancedRisk(returns:number[],periodsPerYear:number,confidence=.975){
  if(returns.length<60||returns.length>10000||returns.some(x=>!finite(x)||x<=-1)||!Number.isInteger(periodsPerYear)||periodsPerYear<1||periodsPerYear>366||!finite(confidence)||confidence<=.5||confidence>=1)throw new Error("Invalid risk series, annualization or confidence.");
- const sorted=[...returns].sort((a,b)=>a-b),q=quantile(returns,1-confidence),tail=sorted.filter(x=>x<=q),equity:number[]=[];let nav=1,peak=1,maxDd=0;
- for(const r of returns){nav*=1+r;peak=Math.max(peak,nav);maxDd=Math.min(maxDd,nav/peak-1);equity.push(nav);}
+ const tailProbability=1-confidence,q=quantile(returns,tailProbability),es=lowerTailMean(returns,tailProbability);let nav=1,peak=1,maxDd=0;
+ for(const r of returns){nav*=1+r;peak=Math.max(peak,nav);maxDd=Math.min(maxDd,nav/peak-1);}
  const m=mean(returns),vol=Math.sqrt(variance(returns)),down=returns.filter(x=>x<0);
- return {observations:returns.length,confidence,annualizedVolatilityPct:vol*Math.sqrt(periodsPerYear)*100,historicalVaRPct:-q*100,historicalExpectedShortfallPct:-(tail.length?mean(tail):q)*100,maximumDrawdownPct:-maxDd*100,downsideDeviationPct:Math.sqrt(down.reduce((s,x)=>s+x*x,0)/returns.length)*Math.sqrt(periodsPerYear)*100,skewness:vol?mean(returns.map(x=>((x-m)/vol)**3)):null,kurtosisExcess:vol?mean(returns.map(x=>((x-m)/vol)**4))-3:null,warnings:["Historical tail metrics are empirical and may materially understate unobserved tail events.","Drawdown is path-dependent; returns must be in chronological order.","No liquidity, counterparty, funding, FX-basis or option convexity risk is inferred from a single return stream."]};
+ return {observations:returns.length,confidence,empiricalTailProbabilityPct:tailProbability*100,empiricalTailEquivalentObservations:tailProbability*returns.length,annualizedVolatilityPct:vol*Math.sqrt(periodsPerYear)*100,historicalVaRPct:-q*100,historicalExpectedShortfallPct:-es*100,maximumDrawdownPct:-maxDd*100,downsideDeviationPct:Math.sqrt(down.reduce((s,x)=>s+x*x,0)/returns.length)*Math.sqrt(periodsPerYear)*100,skewness:vol?mean(returns.map(x=>((x-m)/vol)**3)):null,kurtosisExcess:vol?mean(returns.map(x=>((x-m)/vol)**4))-3:null,warnings:["Historical tail metrics are empirical, not forecasts. Expected shortfall uses fractional weighting when the requested tail contains a non-integer number of observations.","Drawdown is path-dependent; returns must be in chronological order.","No liquidity, counterparty, funding, FX-basis or option convexity risk is inferred from a single return stream."]};
 }
 
-export interface ModelManifest { modelId:string; version:string; featureSchema:string; targetDefinition:string; trainingStart:string; trainingEnd:string; createdAt:string; dataFingerprint:string; codeRevision:string; metrics:{auc?:number;brier?:number;calibrationError?:number}; validationFolds:number; }
-export function validateModelManifest(m:ModelManifest){
- const errors:string[]=[];for(const k of ["modelId","version","featureSchema","targetDefinition","dataFingerprint","codeRevision"] as const)if(!m[k]?.trim())errors.push(`Missing ${k}.`);
+export interface ModelFoldMetrics { windowStart:string; windowEnd:string; auc?:number; brier?:number; calibrationError?:number; }
+export interface ModelManifest { modelId:string; version:string; featureSchema:string; targetDefinition:string; trainingStart:string; trainingEnd:string; createdAt:string; dataFingerprint:string; codeRevision:string; metrics:{auc?:number;brier?:number;calibrationError?:number}; foldMetrics:ModelFoldMetrics[]; validationFolds:number; }
+export function validateModelManifest(m:ModelManifest,now=Date.now()){
+ const errors:string[]=[];
+ for(const k of ["modelId","version","featureSchema","targetDefinition","dataFingerprint","codeRevision"] as const)if(typeof m[k]!=="string"||!m[k].trim())errors.push(`Missing ${k}.`);
  const start=Date.parse(m.trainingStart),end=Date.parse(m.trainingEnd),created=Date.parse(m.createdAt);
  if(!finite(start)||!finite(end)||!finite(created)||start>=end||created<end)errors.push("Training and creation timestamps are inconsistent.");
- if(!Number.isInteger(m.validationFolds)||m.validationFolds<2)errors.push("At least two out-of-sample validation folds are required for registry eligibility.");
- for(const [k,v] of Object.entries(m.metrics))if(v!==undefined&&(!finite(v)||v<0||v>1))errors.push(`Metric ${k} must be within [0,1].`);
- if(m.metrics.auc!==undefined&&m.metrics.brier!==undefined&&m.metrics.calibrationError!==undefined&&m.metrics.auc<=.5)errors.push("AUC does not exceed chance-level discrimination.");
- return {eligible:errors.length===0,errors,canonicalManifest:errors.length?null:JSON.stringify(m),governance:["Immutable model/version and feature/target contracts required.","Persist evaluation cutoff, full fold metrics, package versions, seed schedule and training-data fingerprint before production promotion.","Promotion requires independent review, drift thresholds, rollback version and tenant-scoped access controls."]};
+ if(finite(created)&&created>now)errors.push("Model creation timestamp cannot be in the future.");
+ if(!/^sha256:[a-f0-9]{64}$/i.test(m.dataFingerprint))errors.push("Data fingerprint must be a SHA-256 digest in sha256:<64 hex characters> form.");
+ if(!/^[a-f0-9]{7,64}$/i.test(m.codeRevision))errors.push("Code revision must be a 7–64 character hexadecimal Git commit identifier.");
+ if(!Number.isInteger(m.validationFolds)||m.validationFolds<3||m.validationFolds>20)errors.push("Three to twenty out-of-sample validation folds are required for registry eligibility.");
+ const metrics=m.metrics??{},folds=Array.isArray(m.foldMetrics)?m.foldMetrics:[];
+ if(!Object.values(metrics).some(v=>v!==undefined))errors.push("At least one measured aggregate evaluation metric is required.");
+ if(folds.length<3||folds.length>20||folds.length!==m.validationFolds)errors.push("Persisted fold metrics must contain 3–20 entries and match validationFolds exactly.");
+ for(const [key,value] of Object.entries(metrics))if(value!==undefined&&(!finite(value)||value<0||value>1))errors.push(`Aggregate metric ${key} must be within [0,1].`);
+ let previousFoldEnd=-Infinity;
+ for(let i=0;i<folds.length;i++){
+  const fold=folds[i]??{},foldStart=Date.parse(fold.windowStart),foldEnd=Date.parse(fold.windowEnd);
+  if(!finite(foldStart)||!finite(foldEnd)||foldStart>=foldEnd||foldStart<start||foldEnd>end)errors.push(`Fold ${i+1} has an invalid window or falls outside the model training/evaluation history.`);
+  if(finite(foldStart)&&foldStart<previousFoldEnd)errors.push(`Fold ${i+1} overlaps or precedes the prior validation fold.`);
+  if(finite(foldEnd))previousFoldEnd=foldEnd;
+  if(fold.auc===undefined&&fold.brier===undefined&&fold.calibrationError===undefined)errors.push(`Fold ${i+1} contains no measured metric.`);
+  for(const key of ["auc","brier","calibrationError"] as const){const value=fold[key];if(value!==undefined&&(!finite(value)||value<0||value>1))errors.push(`Fold ${i+1} metric ${key} must be within [0,1].`);}
+ }
+ for(const key of ["auc","brier","calibrationError"] as const)if(metrics[key]!==undefined&&folds.some(fold=>fold[key]===undefined))errors.push(`Every validation fold must include ${key} when it is reported in aggregate metrics.`);
+ const aucFolds=folds.map(fold=>fold.auc).filter((value):value is number=>value!==undefined);
+ if(metrics.auc!==undefined&&metrics.auc<=.5)errors.push("Aggregate AUC does not exceed chance-level discrimination.");
+ if(aucFolds.length>=3&&quantile(aucFolds,.5)<=.5)errors.push("Median out-of-sample fold AUC does not exceed chance-level discrimination.");
+ const summarize=(key:"auc"|"brier"|"calibrationError")=>{const values=folds.map(fold=>fold[key]).filter((value):value is number=>value!==undefined);return {foldCount:values.length,mean:values.length?mean(values):null,median:values.length?quantile(values,.5):null,minimum:values.length?Math.min(...values):null,maximum:values.length?Math.max(...values):null};};
+ const foldMetricSummary={foldCount:folds.length,auc:summarize("auc"),brier:summarize("brier"),calibrationError:summarize("calibrationError"),positiveAucFoldSharePct:aucFolds.length?aucFolds.filter(value=>value>.5).length/aucFolds.length*100:null};
+ return {eligible:errors.length===0,errors,foldMetricSummary,canonicalManifest:errors.length?null:JSON.stringify(m),governance:["Immutable model/version and feature/target contracts required.","At least three persisted fold-level out-of-sample metric records, aggregate metrics and a source-verifiable SHA-256 training-data fingerprint are required.","Persist fold-level metrics, package versions, seed schedule, target/feature contracts and evaluation cutoffs before production promotion.","Promotion requires independent review, drift thresholds, rollback version and tenant-scoped access controls."]};
+}
+
+export interface MonitoringSnapshotInput {labelDefinition:string;evaluationWindowStart:string;evaluationWindowEnd:string;sampleCount:number;sourceFingerprint:string;auc?:number|null;brier?:number|null;calibrationError?:number|null;featureDriftScore?:number|null;}
+export interface RegisteredModelLineage {targetDefinition:string;trainingEnd:string;createdAt:string;}
+/** Validates monitoring observations against the registered model's target and temporal lineage. */
+export function validateMonitoringSnapshot(model:RegisteredModelLineage,snapshot:MonitoringSnapshotInput,now=Date.now()){
+ const errors:string[]=[];
+ const start=Date.parse(snapshot.evaluationWindowStart),end=Date.parse(snapshot.evaluationWindowEnd),trainingEnd=Date.parse(model.trainingEnd),created=Date.parse(model.createdAt);
+ if(!finite(start)||!finite(end)||start>=end)errors.push("Monitoring window timestamps are invalid or reversed.");
+ if(!finite(trainingEnd)||!finite(created))errors.push("Registered model lineage timestamps are invalid.");
+ if(snapshot.labelDefinition!==model.targetDefinition)errors.push("Monitoring label definition does not match the registered target definition.");
+ if(finite(start)&&finite(trainingEnd)&&start<trainingEnd)errors.push("Monitoring window overlaps the model training period.");
+ if(finite(start)&&finite(created)&&start<created)errors.push("Monitoring window begins before this model version was created.");
+ if(finite(end)&&end>now)errors.push("Monitoring window cannot end in the future.");
+ if(!Number.isInteger(snapshot.sampleCount)||snapshot.sampleCount<1)errors.push("Monitoring sample count must be a positive integer.");
+ if(!/^sha256:[a-f0-9]{64}$/i.test(snapshot.sourceFingerprint))errors.push("Monitoring source fingerprint must be a SHA-256 digest.");
+ const metricValues=[snapshot.auc,snapshot.brier,snapshot.calibrationError,snapshot.featureDriftScore];
+ if(!metricValues.some(value=>value!==undefined&&value!==null))errors.push("At least one measured performance or drift metric is required.");
+ for(const [name,value] of [["AUC",snapshot.auc],["Brier",snapshot.brier],["calibration error",snapshot.calibrationError]] as const)if(value!==undefined&&value!==null&&(!finite(value)||value<0||value>1))errors.push(`${name} must be within [0,1].`);
+ if(snapshot.featureDriftScore!==undefined&&snapshot.featureDriftScore!==null&&(!finite(snapshot.featureDriftScore)||snapshot.featureDriftScore<0))errors.push("Feature drift score must be finite and non-negative.");
+ return {eligible:errors.length===0,errors};
 }
 
 export interface MultiAssetSeries { symbol:string; assetClass:"equity"|"fixed_income"|"commodity"|"crypto"|"fx"|"real_estate"|"other"; baseCurrency:string; returns:ReturnRow[]; }
@@ -161,7 +212,7 @@ export function calculatePortfolioStress(assets:Array<{symbol:string;weight:numb
  const cols=assets.map(a=>a.returns),cov=covarianceMatrix(cols),covarianceDiagnostics=verifySymmetricMatrix(cov,1e-8),mu=cols.map(mean),p=Array.from({length:n},(_,t)=>assets.reduce((s,a,i)=>s+a.weight*a.returns[t],0)),m=mean(p),sd=Math.sqrt(variance(p)),z=1.959963984540054,varianceP=assets.reduce((s,a,i)=>s+assets[i].weight*cov[i].reduce((q,v,j)=>q+v*assets[j].weight,0),0);
  if(!covarianceDiagnostics.positiveSemidefinite)throw new Error('Portfolio covariance matrix is not positive semidefinite.');
  const components=assets.map((a,i)=>{const marginal=cov[i].reduce((s,v,j)=>s+v*assets[j].weight,0);return {symbol:a.symbol,weight:a.weight,marginalVariance:marginal,componentVariance:a.weight*marginal,componentRiskPct:varianceP?100*a.weight*marginal/varianceP:0};});
- const stress=scenarios.map(sc=>{const shock=assets.reduce((s,a)=>s+a.weight*(sc.shocks[a.symbol]??0),0);return {name:sc.name,portfolioReturnPct:shock*100,lossPct:-shock*100,unmappedSymbols:assets.filter(a=>sc.shocks[a.symbol]===undefined).map(a=>a.symbol)};});
+ const stress=scenarios.map(sc=>{const shock=assets.reduce((s,a)=>s+a.weight*(sc.shocks[a.symbol]??0),0);return {name:sc.name,portfolioReturnPct:shock*100,lossPct:-shock*100,unmappedSymbols:assets.filter(a=>sc.shocks[a.symbol]===undefined).map(a=>a.symbol),unknownShockSymbols:Object.keys(sc.shocks).filter(symbol=>!assets.some(a=>a.symbol===symbol))};});
  return {observations:n,covarianceDiagnostics:{minEigenvalue:covarianceDiagnostics.minEigenvalue,conditionNumber:covarianceDiagnostics.conditionNumber},annualizedVolatilityPct:sd*Math.sqrt(periodsPerYear)*100,gaussian95OnePeriodVaRPct:(1.644853627*sd-m)*100,gaussian99OnePeriodVaRPct:(2.326347874*sd-m)*100,componentRisk:components,scenarios:stress,portfolioMeanPct:m*100,warnings:["Gaussian VaR assumes a normal one-period distribution and may understate fat tails.","Stress shocks are user-specified instantaneous return shocks; they do not model path, liquidity or cross-market feedback.","Missing scenario shocks are treated as zero and explicitly reported."]};
 }
 
@@ -174,6 +225,13 @@ export function calculateFeatureDrift(reference:number[],current:number[],bins=1
 
 /** Multi-asset covariance/correlation and risk contribution using synchronized total-return series. */
 export function calculateCrossAssetDependence(assets:MultiAssetSeries[],periodsPerYear:number){
- const base=analyzeMultiAssetUniverse(assets,periodsPerYear),maps=assets.map(a=>new Map(a.returns.map(r=>[new Date(r.time).toISOString(),r.value]))),times=[...maps[0].keys()].filter(t=>maps.every(m=>m.has(t))).sort(),cols=maps.map(m=>times.map(t=>m.get(t)!)),cov=covarianceMatrix(cols),sd=cov.map((r,i)=>Math.sqrt(r[i])),corr=cov.map((r,i)=>r.map((v,j)=>sd[i]&&sd[j]?v/(sd[i]*sd[j]):0));
- return {...base,covarianceAnnualized:cov.map(r=>r.map(v=>v*periodsPerYear)),correlationMatrix:corr,highCorrelationPairs:assets.flatMap((a,i)=>assets.slice(i+1).map((b,k)=>({assetA:a.symbol,assetB:b.symbol,correlation:corr[i][i+1+k]}))).filter(x=>Math.abs(x.correlation)>=.7),warning:"Cross-asset correlations are conditional on the common timestamp sample and can rise sharply during crises."};
+ const base=analyzeMultiAssetUniverse(assets,periodsPerYear),maps=assets.map(a=>new Map(a.returns.map(r=>[new Date(r.time).toISOString(),r.value]))),times=[...maps[0].keys()].filter(t=>maps.every(m=>m.has(t))).sort(),cols=maps.map(m=>times.map(t=>m.get(t)!)),cov=covarianceMatrix(cols),sd=cov.map((r,i)=>Math.sqrt(Math.max(0,r[i])));
+ const corr=cov.map((row,i)=>row.map((value,j)=>{const denominator=sd[i]*sd[j];return denominator>1e-14?value/denominator:null;}));
+ const pairs=assets.flatMap((a,i)=>assets.slice(i+1).map((b,k)=>({assetA:a.symbol,assetB:b.symbol,correlation:corr[i][i+1+k]})));
+ const rolling=(window:number)=>times.length<window?[]:assets.flatMap((a,i)=>assets.slice(i+1).map((b,k)=>{
+  const sample=cols.map(column=>column.slice(-window)),matrix=covarianceMatrix([sample[i],sample[i+1+k]]),left=Math.sqrt(Math.max(0,matrix[0][0])),right=Math.sqrt(Math.max(0,matrix[1][1])),denominator=left*right;
+  return {assetA:a.symbol,assetB:b.symbol,observations:window,correlation:denominator>1e-14?matrix[0][1]/denominator:null};
+ }));
+ const undefinedCorrelationPairCount=pairs.filter(x=>x.correlation===null).length;
+ return {...base,covarianceAnnualized:cov.map(row=>row.map(value=>value*periodsPerYear)),correlationMatrix:corr,highCorrelationPairs:pairs.filter(x=>x.correlation!==null&&Math.abs(x.correlation)>=.7),rollingCorrelations:{short:rolling(60),long:rolling(126)},undefinedCorrelationPairCount,warnings:[...base.warnings,"Cross-asset correlations are conditional on the common timestamp sample and can rise sharply during crises.",...(undefinedCorrelationPairCount?["Correlation is undefined for zero-variance assets; those matrix entries are null, not zero."]:[])]};
 }
