@@ -208,7 +208,7 @@ export function buildTechnicalIndicatorReport(ticker:string,input:OHLCVBar[]):Te
   add(out,'Donchian 20 position','Volatility',donPos,'prior 20-session channel position',px>donHi?'bullish':px<donLo?'bearish':donPos>=0.7?'bullish':donPos<=0.3?'bearish':'neutral',
     px>donHi?'Close broke above the prior 20-session high.':px<donLo?'Close broke below the prior 20-session low.':'Position within the prior 20-session channel.',
     'Close above prior 20-session high bullish breakout; below low bearish breakdown; otherwise channel position.');
-  const atr20=last(wilderSeries(tr,20)),kMid=last(emaSeries(c,20)),kUpper=kMid+2*atr20,kLower=kMid-2*atr20;
+  const atr20=last(wilderSeries(dmiTr,20)),kMid=last(emaSeries(c,20)),kUpper=kMid+2*atr20,kLower=kMid-2*atr20;
   add(out,'Keltner channel position','Volatility',px>kUpper?'Above upper':px<kLower?'Below lower':'Inside channel','position',px>kUpper?'bullish':px<kLower?'bearish':'neutral',
     'EMA20 ± 2×Wilder ATR20 channel position.','Above upper channel positive expansion; below lower negative expansion; inside neutral.');
 
