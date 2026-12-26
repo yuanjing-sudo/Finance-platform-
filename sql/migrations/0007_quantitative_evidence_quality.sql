@@ -63,8 +63,11 @@ DECLARE
   fold_sample_count INTEGER;
   prior_fold_end TIMESTAMPTZ;
 BEGIN
-  IF jsonb_typeof(NEW.manifest_json->'foldMetrics') <> 'array'
-     OR jsonb_array_length(NEW.manifest_json->'foldMetrics') <> NEW.validation_folds
+  IF jsonb_typeof(NEW.manifest_json->'foldMetrics') IS DISTINCT FROM 'array' THEN
+    RAISE EXCEPTION 'Model manifest foldMetrics must be a JSON array.'
+      USING ERRCODE = '23514';
+  END IF;
+  IF jsonb_array_length(NEW.manifest_json->'foldMetrics') <> NEW.validation_folds
      OR NEW.validation_folds < 3 THEN
     RAISE EXCEPTION 'Model manifest must contain 3+ fold records matching validation_folds.'
       USING ERRCODE = '23514';
@@ -91,9 +94,9 @@ BEGIN
         USING ERRCODE = '23514';
     END IF;
 
-    IF (fold_record ? 'auc' AND ((fold_record->>'auc')::double precision < 0 OR (fold_record->>'auc')::double precision > 1))
-       OR (fold_record ? 'brier' AND ((fold_record->>'brier')::double precision < 0 OR (fold_record->>'brier')::double precision > 1))
-       OR (fold_record ? 'calibrationError' AND ((fold_record->>'calibrationError')::double precision < 0 OR (fold_record->>'calibrationError')::double precision > 1)) THEN
+    IF (fold_record ? 'auc' AND (jsonb_typeof(fold_record->'auc') <> 'number' OR (fold_record->>'auc')::double precision < 0 OR (fold_record->>'auc')::double precision > 1))
+       OR (fold_record ? 'brier' AND (jsonb_typeof(fold_record->'brier') <> 'number' OR (fold_record->>'brier')::double precision < 0 OR (fold_record->>'brier')::double precision > 1))
+       OR (fold_record ? 'calibrationError' AND (jsonb_typeof(fold_record->'calibrationError') <> 'number' OR (fold_record->>'calibrationError')::double precision < 0 OR (fold_record->>'calibrationError')::double precision > 1)) THEN
       RAISE EXCEPTION 'Fold metrics must be within [0,1].'
         USING ERRCODE = '23514';
     END IF;
