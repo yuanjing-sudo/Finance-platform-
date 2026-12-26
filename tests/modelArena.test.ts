@@ -34,6 +34,7 @@ close(good.returnMaePct!,0);
 close(good.returnMaeSkill!,1);
 close(good.compositeSkill!,0.974);
 assert.ok(good.skillLower90!>0);
+assert.equal(good.modelVersion,'1.0.0');
 assert.ok(good.weight>0&&good.weight<=.2+1e-10);
 assert.equal(bad.status,'UNDERPERFORMING_BASELINE');
 assert.equal(bad.weight,0);
