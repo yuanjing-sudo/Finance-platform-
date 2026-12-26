@@ -26,6 +26,7 @@ import { ingestPITFeatureSnapshots, ingestPITModelLabels, loadPITModelTrainingRo
 import { fetchYahooChart } from '../data/liveMarketService.ts';
 import { LIVE_RESEARCH_UNIVERSE } from '../data/liveResearchUniverse.ts';
 import { evaluateMonitoringSnapshot, type ModelMonitoringThresholds } from '../quant/modelMonitoring.ts';
+import { calculateLiquidityRisk, calculateRegimeConditionalTailRisk } from '../quant/advancedRisk.ts';
 
 export const quantResearchRouter = Router();
 const researchLimit = createDistributedRateLimit({ namespace: 'quant-research', limit: 30, windowSeconds: 60 });
@@ -981,4 +982,33 @@ quantResearchRouter.post('/jobs/model-drift-monitor', async (_req, res) => {
   } catch {
     return res.status(503).json({ error: 'Scheduled model monitoring failed; completed snapshot transactions remain durable and can be safely retried.' });
   }
+});
+
+
+// Regime-conditioned empirical tails and explicit liquidity/capacity diagnostics.
+quantResearchRouter.post('/advanced-risk/regime-conditional', (req,res)=>{
+  const schema=z.object({
+    observations:z.array(z.object({time:timestamp,value:z.number().finite().gt(-1),regime:z.string().min(1).max(80)})).min(60).max(100000),
+    confidenceLevels:z.array(z.number().gt(.5).lt(1)).min(1).max(3).default([.95,.99]),
+    minimumRegimeObservations:z.number().int().min(20).max(1000).default(30)
+  });
+  const p=schema.safeParse(req.body);
+  if(!p.success)return res.status(400).json({error:'Invalid regime-conditioned risk request.',details:p.error.flatten()});
+  try{return res.json({result:calculateRegimeConditionalTailRisk(p.data.observations,p.data.confidenceLevels,p.data.minimumRegimeObservations)});}
+  catch(e){return res.status(400).json({error:e instanceof Error?e.message:'Regime-conditioned risk failed.'});}
+});
+quantResearchRouter.post('/advanced-risk/liquidity', (req,res)=>{
+  const schema=z.object({
+    positions:z.array(z.object({
+      symbol:z.string().min(1).max(30),marketValue:z.number().positive().finite(),
+      averageDailyDollarVolume:z.number().positive().finite(),dailyVolatilityPct:z.number().min(0).max(100),
+      quotedSpreadBps:z.number().min(0).max(10000),maxParticipationPct:z.number().gt(0).max(50),
+      stressedGapPct:z.number().min(0).max(100)
+    })).min(1).max(100),
+    impactCoefficient:z.number().gt(0).max(3).optional()
+  });
+  const p=schema.safeParse(req.body);
+  if(!p.success)return res.status(400).json({error:'Invalid liquidity-risk request.',details:p.error.flatten()});
+  try{return res.json({result:calculateLiquidityRisk(p.data.positions,p.data.impactCoefficient)});}
+  catch(e){return res.status(400).json({error:e instanceof Error?e.message:'Liquidity risk failed.'});}
 });
