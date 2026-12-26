@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
 import { pool } from '../../src/db/index.ts';
+import type { LiveSetup } from './liveSetupScanner.ts';
+import { resolveSecurityPermanentId } from '../data/liveMarketService.ts';
 
 export interface PITFeatureInput {
   permanentId: string; ticker: string; featureAvailableAt: string;
@@ -139,4 +141,149 @@ export async function saveModelValidationRun(input: {
       input.targetDefinitionVersion, input.evaluationCutoff, input.trainingFingerprint, JSON.stringify(input.result)],
   );
   return id;
+}
+
+
+/** Persist live, completed-session scanner features under a versioned schema. */
+export async function persistLiveTechnicalFeatureSnapshots(input: {
+  setups: LiveSetup[]; benchmarkClose: number; marketRegime: string; fetchedAt: string;
+}) {
+  const rows: PITFeatureInput[] = [];
+  const availableAt = new Date(Date.now() - 5000).toISOString();
+  for (const setup of input.setups) {
+    // Do not train on provisional ticker identities; CIK reconciliation is required.
+    if (setup.dataQuality.identity !== 'SEC_CIK' || setup.dataQuality.status !== 'LIVE') continue;
+    const identity = await resolveSecurityPermanentId(setup.symbol);
+    if (identity.identity !== 'SEC_CIK') continue;
+    rows.push({
+      permanentId: identity.permanentId, ticker: setup.symbol,
+      featureAvailableAt: availableAt,
+      sourceRecordId: setup.symbol + ':' + setup.asOf + ':live-tech-v1',
+      features: {
+        momentum20Pct: setup.metrics.momentum20Pct,
+        momentum60Pct: setup.metrics.momentum60Pct,
+        relativeStrength20Pct: setup.metrics.relativeStrength20Pct,
+        relativeStrength60Pct: setup.metrics.relativeStrength60Pct,
+        relativeVolume: setup.metrics.relativeVolume,
+        averageDollarVolume20d: setup.metrics.averageDollarVolume20d,
+        atrPct: setup.metrics.atrPct,
+        volatilityCompression: setup.metrics.volatilityCompression,
+        distanceSma20Pct: setup.metrics.distanceSma20Pct,
+        distanceSma50Pct: setup.metrics.distanceSma50Pct,
+        breakoutProximityPct: setup.metrics.breakoutProximityPct,
+        drawdownFromHigh20Pct: setup.metrics.drawdownFromHigh20Pct,
+        setupScore: setup.score,
+        confidence: setup.confidence,
+        price: setup.price,
+        referenceClose: setup.price,
+        referenceBenchmarkClose: input.benchmarkClose,
+        referenceBarTime: setup.asOf,
+        referenceAdjustmentDate: input.fetchedAt.slice(0, 10),
+        sector: setup.sector,
+        setupState: setup.state,
+        setupType: setup.setup.type,
+        marketRegime: input.marketRegime,
+        identity: setup.dataQuality.identity,
+      },
+    });
+  }
+  if (!rows.length) return { received: 0, inserted: 0, eligiblePermanentIds: 0 };
+  const result = await ingestPITFeatureSnapshots({
+    featureSchemaVersion: 'live-tech-v1',
+    sourceVendor: 'Yahoo Finance Chart API',
+    sourceDatasetId: 'live-research-scanner-v1',
+    rows,
+  });
+  return { ...result, eligiblePermanentIds: rows.length };
+}
+
+/**
+ * Creates labels only after a full 20-session forward window is archived.
+ * Baselines are re-read from the latest adjusted vintage known by the future-bar
+ * ingestion time; labels are skipped if corporate-action restatement changed the
+ * saved baseline materially, avoiding mismatched adjusted-price vintages.
+ */
+export async function materializeDuePITModelLabels() {
+  const targetVersion = 'EXCESS_RETURN_POSITIVE_20D_V1';
+  const result = await pool.query(
+    `WITH pending AS (
+       SELECT f.id, f.permanent_id, f.ticker, f.observed_at, f.feature_payload,
+              (f.feature_payload->>'referenceBarTime')::timestamptz AS base_time,
+              (f.feature_payload->>'referenceClose')::double precision AS reference_close,
+              (f.feature_payload->>'referenceBenchmarkClose')::double precision AS reference_benchmark_close
+         FROM pit_model_feature_snapshots f
+        WHERE f.feature_schema_version='live-tech-v1'
+          AND f.feature_payload ? 'referenceBarTime'
+          AND NOT EXISTS (
+            SELECT 1 FROM pit_model_labels l
+             WHERE l.snapshot_id=f.id AND l.target_definition_version=$1
+          )
+     ), future_security AS (
+       SELECT p.*,
+              sf.bar_time AS future_time, sf.close AS future_close,
+              sf.ingested_at AS security_ingested_at, sf.source_vendor,
+              sb.close AS base_close, sb.ingested_at AS base_ingested_at,
+              fb.close AS future_benchmark_close, fb.ingested_at AS future_benchmark_ingested_at,
+              bb.close AS base_benchmark_close, bb.ingested_at AS base_benchmark_ingested_at
+         FROM pending p
+         CROSS JOIN LATERAL (
+           SELECT bar_time, close, ingested_at, source_vendor
+             FROM (
+               SELECT DISTINCT ON (bar_time) bar_time, close, ingested_at, source_vendor
+                 FROM research_price_bars
+                WHERE permanent_id=p.permanent_id
+                  AND bar_time>p.base_time
+                  AND adjustment_basis='SPLIT_AND_DISTRIBUTION_ADJUSTED'
+                ORDER BY bar_time, ingested_at DESC
+             ) ordered_bars
+            ORDER BY bar_time
+            OFFSET 19 LIMIT 1
+         ) sf
+         LEFT JOIN LATERAL (
+           SELECT close, ingested_at FROM research_price_bars
+            WHERE permanent_id=p.permanent_id AND bar_time=p.base_time
+              AND source_vendor=sf.source_vendor
+              AND adjustment_basis='SPLIT_AND_DISTRIBUTION_ADJUSTED'
+              AND ingested_at<=sf.ingested_at
+            ORDER BY ingested_at DESC LIMIT 1
+         ) sb ON TRUE
+         LEFT JOIN LATERAL (
+           SELECT close, ingested_at FROM research_price_bars
+            WHERE ticker='SPY' AND bar_time=sf.bar_time
+              AND source_vendor=sf.source_vendor
+              AND adjustment_basis='SPLIT_AND_DISTRIBUTION_ADJUSTED'
+              AND ingested_at<=statement_timestamp()
+            ORDER BY ingested_at DESC LIMIT 1
+         ) fb ON TRUE
+         LEFT JOIN LATERAL (
+           SELECT close, ingested_at FROM research_price_bars
+            WHERE ticker='SPY' AND bar_time=p.base_time
+              AND source_vendor=sf.source_vendor
+              AND adjustment_basis='SPLIT_AND_DISTRIBUTION_ADJUSTED'
+              AND ingested_at<=statement_timestamp()
+            ORDER BY ingested_at DESC LIMIT 1
+         ) bb ON TRUE
+     )
+     INSERT INTO pit_model_labels
+       (id,snapshot_id,target,label_available_at,target_definition_version,source_vendor,source_record_id,ingested_at)
+     SELECT md5(id || ':' || $1 || ':' || future_time::text),
+            id,
+            CASE WHEN (future_close/base_close-1) > (future_benchmark_close/base_benchmark_close-1) THEN 1 ELSE 0 END,
+            GREATEST(security_ingested_at,future_benchmark_ingested_at),
+            $1,source_vendor,
+            id || ':20-session-excess:' || future_time::text,
+            statement_timestamp()
+       FROM future_security
+      WHERE base_close IS NOT NULL AND future_benchmark_close IS NOT NULL AND base_benchmark_close IS NOT NULL
+        AND reference_close>0 AND reference_benchmark_close>0
+        AND abs(base_close/reference_close-1)<=0.005
+        AND abs(base_benchmark_close/reference_benchmark_close-1)<=0.005
+        AND GREATEST(security_ingested_at,future_benchmark_ingested_at)>observed_at
+        AND GREATEST(security_ingested_at,future_benchmark_ingested_at)<=statement_timestamp()
+     ON CONFLICT (snapshot_id,target_definition_version,source_vendor,source_record_id) DO NOTHING
+     RETURNING id`,
+    [targetVersion],
+  );
+  return { targetDefinitionVersion: targetVersion, labelsInserted: result.rowCount ?? 0, horizonTradingSessions: 20,
+    target: 'Positive split-and-distribution-adjusted return in excess of SPY over 20 completed sessions.' };
 }
