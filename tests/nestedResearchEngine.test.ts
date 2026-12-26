@@ -44,16 +44,17 @@ const assets=Array.from({length:7},(_,i)=>{
 });
 const benchmark={symbol:"TESTBENCH",currency:"USD",bars:makeBars("BENCH",.00025,"benchmark")};
 const candidates=[
-  {id:"momentum-10",momentumLookback:10,volatilityLookback:10,topK:2,minimumMomentum:-.05,maximumWeight:.6,maximumGrossExposure:.8,rebalanceEvery:5},
-  {id:"momentum-20",momentumLookback:20,volatilityLookback:15,topK:3,minimumMomentum:-.02,maximumWeight:.5,maximumGrossExposure:.9,rebalanceEvery:10},
-  {id:"selective-15",momentumLookback:15,volatilityLookback:12,topK:2,minimumMomentum:.001,maximumWeight:.5,maximumGrossExposure:.7,rebalanceEvery:5}
+  {id:"momentum-10",momentumLookback:10,volatilityLookback:10,topK:2,minimumMomentum:-.05,maximumWeight:.6,maximumGrossExposure:.8,rebalanceEvery:5,minimumAverageDollarVolume:100000},
+  {id:"momentum-20",momentumLookback:20,volatilityLookback:15,topK:3,minimumMomentum:-.02,maximumWeight:.5,maximumGrossExposure:.9,rebalanceEvery:10,minimumAverageDollarVolume:100000},
+  {id:"selective-15",momentumLookback:15,volatilityLookback:12,topK:2,minimumMomentum:.001,maximumWeight:.5,maximumGrossExposure:.7,rebalanceEvery:5,minimumAverageDollarVolume:100000}
 ];
 const input:EndToEndNestedInput={
   sessions:sessionDates,assets,benchmark,candidates,
   outer:{trainWindow:160,testWindow:30,step:30,purge:5},
   inner:{minimumTrainingObservations:60,validationWindow:20,step:20},
   periodsPerYear:252,annualRiskFreeRate:.02,
-  transactionCostBpsPerSide:2,slippageBpsPerSide:1,drawdownPenalty:.25
+  transactionCostBpsPerSide:2,slippageBpsPerSide:1,initialCapital:100000,
+  maximumParticipationPct:10,impactCoefficient:.75,drawdownPenalty:.25
 };
 const result=runEndToEndNestedResearch(input);
 assert.ok(result.foldCount>=3);
@@ -65,6 +66,7 @@ assert.ok(result.outerFolds.every(f=>f.performance.observations===30));
 assert.ok(result.outerFolds.every(f=>f.candidateRanking.every(c=>Number.isFinite(c.selectionScore))));
 assert.ok(result.outOfSample.endingNav>0);
 assert.ok(result.outOfSample.totalEstimatedTradingCostPct>=0);
+assert.ok(result.outOfSample.fillRatioPct!==null&&result.outOfSample.fillRatioPct<=100.000001);
 assert.ok(result.outerFolds.every(f=>!f.selectedSymbols.some(x=>x.symbol==="FUTURE")));
 assert.equal(result.dataLineage.pointInTimeMembershipRequired,true);
 
@@ -81,6 +83,13 @@ for(const asset of futureChanged.assets){
 const futureResult=runEndToEndNestedResearch(futureChanged);
 assert.ok(Math.abs(futureResult.outOfSample.totalReturnPct-result.outOfSample.totalReturnPct)<1e-10);
 assert.deepEqual(futureResult.outerFolds.map(f=>f.selectedCandidate),result.outerFolds.map(f=>f.selectedCandidate));
+
+// Capacity constraints create partial fills rather than silently assuming unlimited liquidity.
+const capacityLimited=structuredClone(input);
+capacityLimited.initialCapital=1e10;capacityLimited.maximumParticipationPct=1;
+const capacityResult=runEndToEndNestedResearch(capacityLimited);
+assert.ok(capacityResult.outOfSample.partialFillCount>0);
+assert.ok((capacityResult.outOfSample.fillRatioPct??100)<100);
 
 // Reject future-available opening prices, duplicate vendor records and invalid portfolio inputs.
 const lateOpen=structuredClone(input);
