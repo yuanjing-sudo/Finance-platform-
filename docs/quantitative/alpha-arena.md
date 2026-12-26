@@ -114,6 +114,7 @@ The automated runner is implemented in `server/quant/modelArenaPipeline.ts`, wit
 - Forecasts are published to every existing tenant's immutable forecast ledger. Retries with identical outputs are idempotent; a same-identity forecast with changed source/output is reported as an immutable conflict and is never overwritten.
 - Due forecasts are reconciled only when both security and SPY prices exist at the forecast date and at/after the full calendar-day horizon. The outcome is the security's simple return minus SPY's simple return. Outcomes are appended once, and the adaptive weighting engine is recalculated per tenant.
 - Each run appends a tenant-specific allocation snapshot to `model_arena_weight_snapshots`. Snapshots are immutable and preserve the exact allocation, sample count, source fingerprint and code revision used at that time.
+- Each automated forecast also stores an immutable specialist diagnostic record: predictive standard deviation, 90% interval, algorithm/version, training-row count, feature count, selected features, regularization settings and warnings. The pending-forecast API and workbench expose these fields for inspection.
 - `GET /api/research/model-arena/operations` exposes recent execution health and the latest tenant allocation snapshot to admin/analyst users.
 
 ### Explicit data and model boundaries
@@ -145,7 +146,7 @@ If no model passes, the status is `COLD_START` or `NO_VALIDATED_EDGE`; the platf
 
 ## Database and governance
 
-Migrations `0008_model_arena_ledger.sql` and `0009_model_arena_automation.sql` create the tenant-isolated forecast/outcome ledger, immutable weight snapshots, and operational run history. Forecast ingestion is transactionally idempotent; realization batches are all-or-nothing.
+Migrations `0008_model_arena_ledger.sql`, `0009_model_arena_automation.sql` and `0010_model_arena_diagnostics.sql` create the tenant-isolated forecast/outcome ledger, immutable weight snapshots, operational run history and per-forecast specialist diagnostics. Forecast ingestion is transactionally idempotent; realization batches are all-or-nothing.
 
 The ledger is a performance record, not a guarantee of unbiased evaluation. Upstream services remain responsible for point-in-time feature lineage, survivorship-bias-free security identity, benchmark consistency, data-vendor corrections, target overlap, and recording every experiment rather than only successful runs.
 
