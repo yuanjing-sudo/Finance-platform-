@@ -238,7 +238,7 @@ The live research refresh now appends one technical feature snapshot per complet
 
 A label-maturation routine creates `EXCESS_RETURN_POSITIVE_20D_V1` only after 20 subsequent completed security sessions and a matching SPY observation have been archived. The target is whether the security's split-and-distribution-adjusted return exceeded SPY over that horizon. The routine uses future-vintage adjusted baselines and suppresses labels when a material restatement changed the saved base price, rather than silently mixing incompatible adjusted-price vintages. Labels are not visible to training until their outcome and ingestion timestamps are no later than the requested evaluation cutoff.
 
-Research ingestion endpoints are restricted to admin / analyst roles:
+Research ingestion endpoints are restricted to admin roles:
 - `POST /api/research/model-feature-archive/features` appends source-versioned feature snapshots.
 - `POST /api/research/model-feature-archive/labels` appends matured, separately versioned labels.
 - The live scanner itself writes its eligible snapshots during the scheduled refresh; the public route does not accept arbitrary historical observation or ingestion timestamps.
