@@ -9,7 +9,9 @@ The independent suite is `tests/quantitativeIndependentValidation.test.ts`. It d
 ## 1. Independent sources of return
 
 The factor-structure engine:
-- requires chronological target/factor observations;
+- requires chronological target/factor observations with explicit feature-availability and label-availability timestamps;
+- rejects labels not yet realized and purges training rows until their labels were available strictly before each out-of-sample fold begins;
+- calculates correlation and VIF diagnostics on the first purged training sample, not on held-out test observations;
 - reports pairwise correlation and VIF as redundancy diagnostics;
 - standardizes features using training-fold statistics only;
 - applies ridge regularization to the standardized design;
@@ -17,7 +19,7 @@ The factor-structure engine:
 - compares the full factor model against an intercept-only baseline;
 - reports aggregate out-of-sample incremental R-squared and conditional leave-one-factor-out contributions.
 
-The independent reference suite separately computes training-fold means and standard deviations, solves the regularized normal equations with a test-only Gauss-Jordan implementation, and reconstructs fold MSE and incremental OOS R-squared. Full-sample VIF is explicitly descriptive and must not be interpreted as causal or out-of-sample evidence.
+The independent reference suite separately computes label-purged training indices, training-fold means and standard deviations, solves the regularized normal equations with a test-only Gauss-Jordan implementation, and reconstructs fold MSE and incremental OOS R-squared. Full-sample VIF is explicitly descriptive and must not be interpreted as causal or out-of-sample evidence.
 
 ## 2. Robustness and path uncertainty
 
@@ -33,14 +35,18 @@ Bootstrap outcomes describe resampled historical paths. They are not calibrated 
 
 ## 3. Portfolio optimisation
 
+The mean-variance engine uses a capped-simplex projection, training-sample expected-return shrinkage, diagonal-target covariance shrinkage and a monotone backtracking projected-gradient solver. It reports numerical convergence rather than silently treating the final iterate as an optimum.
+
 Risk parity uses sample covariance with conventional diagonal-target shrinkage:
 
 `Sigma_shrunk = (1 - lambda) Sigma_sample + lambda diag(Sigma_sample)`
 
 Thus `shrinkage=0` retains the sample covariance and `shrinkage=1` uses the diagonal target. The solver enforces long-only fully-invested weights and asset caps, then reports equal-risk-contribution convergence, maximum risk-share error, component contributions and concentration.
 
-The independent reference suite checks:
-- the diagonal-target solution against inverse-volatility weights;
+The independent reference suite checks both portfolio construction methods:
+- the mean-variance objective against an independently reconstructed expected-return vector and covariance matrix;
+- capped-simplex feasibility and component-risk totals;
+- the diagonal-target risk-parity solution against inverse-volatility weights;
 - raw-covariance component risk using a separately computed covariance matrix;
 - weight sum and convergence reporting;
 - rejection of zero-variance assets.
@@ -77,6 +83,8 @@ Registration is not promotion. Production promotion still requires independent r
 
 The multi-asset engine:
 - validates each return series as chronological and unique;
+- reports exact common-sample coverage and timestamp-gap diagnostics;
+- represents correlation as undefined for zero-variance series rather than fabricating a zero correlation;
 - normalizes timestamps to UTC;
 - uses exact common timestamps only, with no forward-fill;
 - rejects mixed base currencies;
