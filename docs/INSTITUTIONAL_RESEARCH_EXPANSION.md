@@ -126,3 +126,6 @@ The response includes local, FX and interaction return decomposition, common-sam
 
 
 The nested simulator also reports outer-fold consistency: mean and dispersion of fold Sharpe, median/mean/worst fold excess return, positive-excess fold share, median inner-selection score margin and normalized candidate-selection entropy. Each fold records its runner-up candidate and winner margin. These diagnostics help distinguish a stable selection process from a strategy whose winner changes across regimes; they are not confidence intervals and do not remove adaptive model-selection bias.
+
+
+The workbench also retains the latest successful response per operation for the active browser session, lets the user reopen those results, and exports a versioned JSON run artifact containing the exact submitted request payload, endpoint, method, completion/export timestamps and server response. This is a client-side reproducibility convenience only: it is not a signed artifact, immutable audit log or server-side research archive.
