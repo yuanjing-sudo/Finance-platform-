@@ -27,7 +27,6 @@ const sum = (a:number[]) => a.reduce((s,x)=>s+x,0);
 const last = <T,>(a:T[]) => a[a.length-1];
 const round = (x:number,d=3) => Number.isFinite(x) ? Number(x.toFixed(d)) : x;
 const finite = (x:number) => Number.isFinite(x);
-const clamp = (x:number,lo:number,hi:number) => Math.max(lo,Math.min(hi,x));
 function sma(a:number[],p:number):number { return a.length>=p ? mean(a.slice(-p)) : NaN; }
 function rollingMeanSeries(a:number[],p:number):number[] {
   return a.map((_,i)=>i+1>=p?mean(a.slice(i+1-p,i+1)):NaN);
@@ -66,9 +65,6 @@ function rsiSeries(c:number[],p=14):number[] {
     const g=ag[i],l=al[i];if(!finite(g)||!finite(l))continue;
     out[i+1]=l===0?(g===0?50:100):g===0?0:100-100/(1+g/l);
   }return out;
-}
-function rollingExtrema(a:number[],p:number,mode:'max'|'min'):number[] {
-  return a.map((_,i)=>{if(i+1<p)return NaN;const w=a.slice(i+1-p,i+1);return mode==='max'?Math.max(...w):Math.min(...w);});
 }
 function add(out:TechnicalIndicatorReading[],name:string,family:IndicatorFamily,value:number|string,unit:string,bias:IndicatorBias,explanation:string,rule:string,weight=1){
   const usable=typeof value!=='number'||finite(value);
@@ -119,7 +115,7 @@ export function buildTechnicalIndicatorReport(ticker:string,input:OHLCVBar[]):Te
   // Wilder DMI / ADX. +DM and -DM are mutually exclusive and smoothed from a common TR series.
   const tr=trueRangeSeries(b),dmiTr=tr.slice(1),plusDM:number[]=[],minusDM:number[]=[];
   for(let i=1;i<n;i++){const up=h[i]-h[i-1],down=l[i-1]-l[i];plusDM.push(up>down&&up>0?up:0);minusDM.push(down>up&&down>0?down:0);}
-  const atr14Series=wilderSeries(tr,14),dmiAtr=wilderSeries(dmiTr,14),plusSm=wilderSeries(plusDM,14),minusSm=wilderSeries(minusDM,14);
+  const atr14Series=wilderSeries(dmiTr,14),dmiAtr=wilderSeries(dmiTr,14),plusSm=wilderSeries(plusDM,14),minusSm=wilderSeries(minusDM,14);
   const dxSeries=dmiTr.map((_,i)=>{
     if(!finite(dmiAtr[i])||dmiAtr[i]===0)return NaN;
     const p=100*plusSm[i]/dmiAtr[i],m=100*minusSm[i]/dmiAtr[i];
@@ -176,7 +172,7 @@ export function buildTechnicalIndicatorReport(ticker:string,input:OHLCVBar[]):Te
   // Money Flow Index: compare each period's typical-price money flow with prior period.
   let positiveFlow=0,negativeFlow=0;
   for(let i=n-14;i<n;i++){const flow=typical[i]*v[i];if(typical[i]>typical[i-1])positiveFlow+=flow;else if(typical[i]<typical[i-1])negativeFlow+=flow;}
-  const mfi=positiveFlow===0&&negativeFlow===0?50:negativeFlow===0?100:positiveFlow===0?0:100-100/(1+positiveFlow/negativeFlow);
+  const mfi=sum(v.slice(-14))===0?NaN:positiveFlow===0&&negativeFlow===0?50:negativeFlow===0?100:positiveFlow===0?0:100-100/(1+positiveFlow/negativeFlow);
   add(out,'MFI 14','Volume',mfi,'0–100',mfi<20?'neutral':mfi>80?'neutral':mfi>=50?'bullish':'bearish',
     mfi<20?'Oversold money-flow alert.':mfi>80?'Overbought money-flow alert.':mfi>=50?'Positive money-flow balance.':'Negative money-flow balance.',
     '<20 oversold alert; >80 overbought alert; otherwise 50 midpoint.');
@@ -185,7 +181,7 @@ export function buildTechnicalIndicatorReport(ticker:string,input:OHLCVBar[]):Te
   add(out,'OBV 20-session slope','Volume',obvSlope,'volume / session',obvSlope>0?'bullish':obvSlope<0?'bearish':'neutral','Linear-regression slope of cumulative On-Balance Volume over 20 sessions.','Positive slope suggests accumulation; negative slope suggests distribution.');
   let mfv=0,volume20=0;
   for(let i=n-20;i<n;i++){const mult=h[i]===l[i]?0:((c[i]-l[i])-(h[i]-c[i]))/(h[i]-l[i]);mfv+=mult*v[i];volume20+=v[i];}
-  const cmf=volume20?mfv/volume20:0;
+  const cmf=volume20?mfv/volume20:NaN;
   add(out,'Chaikin Money Flow 20','Volume',cmf,'−1 to +1',cmf>0.05?'bullish':cmf< -0.05?'bearish':'neutral','Volume-weighted close-location pressure over 20 sessions.','Above +0.05 bullish; below −0.05 bearish; otherwise neutral.');
   const avgVol=mean(v.slice(-21,-1)),relVol=avgVol>0?last(v)/avgVol:NaN,change= c[n-1]-c[n-2];
   add(out,'Relative volume 1D','Volume',relVol,'× prior 20-session average',relVol>=1.5&&change>0?'bullish':relVol>=1.5&&change<0?'bearish':'neutral',
@@ -198,7 +194,7 @@ export function buildTechnicalIndicatorReport(ticker:string,input:OHLCVBar[]):Te
 
   const atrPct=last(atr14Series)/px*100;
   add(out,'ATR 14','Volatility',last(atr14Series),'price units','non_directional','Wilder ATR measures average true range; it is directionless. ATR% = '+round(atrPct,2)+'% of price.','No directional vote; ATR% allows comparison across different price levels.');
-  const sd=stdDev(c.slice(-20)),bbUpper=sma20+2*sd,bbLower=sma20-2*sd,bbPct=(px-bbLower)/(bbUpper-bbLower);
+  const sd=stdDev(c.slice(-20)),bbUpper=sma20+2*sd,bbLower=sma20-2*sd,bbPct=bbUpper===bbLower?0.5:(px-bbLower)/(bbUpper-bbLower);
   add(out,'Bollinger %B 20,2','Volatility',bbPct,'band position',bbPct<0?'bearish':bbPct>1?'bullish':bbPct>=0.5?'bullish':'bearish',
     bbPct<0?'Below lower band: downside extension, not an automatic buy.':bbPct>1?'Above upper band: upside extension, not an automatic sell.':'Position within the Bollinger envelope.',
     '%B below 0 means below lower band; above 1 means above upper band; 0.5 is the middle band.');
