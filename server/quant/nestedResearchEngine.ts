@@ -530,7 +530,7 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
       executionModel:"Next-session open execution proxy; total-return-adjusted OHLC; spread/impact approximated only by explicit per-side bps."
     };
     outerFolds.push(fold);
-    robustnessFolds.push({fold:fold.fold,selectedCandidate:winner.id,strategyReturns:[...test.returns],benchmarkReturns:[...benchmarkReturnsForFold],candidateRanking:candidateScores});
+    robustnessFolds.push({fold:fold.fold,selectedCandidate:winner.id,strategyReturns:[...test.returns],benchmarkReturns:[...benchmarkReturnsForFold],candidateRanking:candidateScores.map(c=>({candidateId:c.candidateId,selectionScore:c.selectionScore,worstDrawdownPct:c.worstInnerDrawdownPct}))});
     allOos.push(...test.returns);allBenchmark.push(...benchmarkReturnsForFold);
     allOosDates.push(...Array.from({length:test.returns.length},(_,i)=>sessions[testStart+i].closeTime));
     allTurnover.push(...test.turnover);allCosts.push(...test.costs);
