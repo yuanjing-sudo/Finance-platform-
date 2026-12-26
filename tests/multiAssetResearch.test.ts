@@ -16,7 +16,7 @@ assert.equal(result.assets.length,2);
 assert.equal(result.fxDecomposition[0].meanFXReturnPct,0);
 const expected=(1+local[1].return)*(fx[2].basePerLocal/fx[1].basePerLocal)-1;
 assert.ok(Math.abs(result.assets[1].returns[0]-expected)<1e-12);
-assert.ok(Math.abs(result.alignedReturns[0].EUR_A-expected)<1e-12);
+assert.ok(Math.abs(Number(result.alignedReturns[0].EUR_A)-expected)<1e-12);
 assert.equal(result.quoteConvention,"basePerLocal = units of base currency for one unit of local currency");
 assert.ok(result.annualizedCovariance.every(row=>row.every(Number.isFinite)));
 assert.throws(()=>normalizeMultiAssetReturnsToBaseCurrency({...input,fxRates:[]}),/Missing explicit FX series/);
