@@ -1,0 +1,835 @@
+#!/usr/bin/env python3
+"""Point-in-time, leakage-aware tree-ensemble research worker.
+
+No orders, position sizing, or trading recommendations are produced here.
+The caller owns label semantics, data provenance, and the PIT feature contract.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import os
+import sys
+from collections import Counter
+from datetime import datetime, timezone
+
+MODEL_ROLES = {
+    "random_forest": {
+        "bestFor": "Robust nonlinear baseline, interaction discovery, and noisy feature sets.",
+        "advantage": "Bagging decorrelates trees and reduces variance; useful as a stability benchmark.",
+        "watchout": "Can be less effective at smooth extrapolation and may dilute sparse, strong signals.",
+    },
+    "xgboost": {
+        "bestFor": "High-signal tabular numeric features and complex nonlinear interactions.",
+        "advantage": "Regularized gradient boosting captures residual structure with strong shrinkage and subsampling.",
+        "watchout": "Sensitive to tuning, regime drift and repeated research; needs strict temporal validation.",
+    },
+    "catboost": {
+        "bestFor": "Mixed financial data with meaningful sector, industry, event and business categories.",
+        "advantage": "Native categorical processing and ordered boosting avoid large one-hot expansions.",
+        "watchout": "Can be slower; category definitions and rare-category coverage must remain point-in-time.",
+    },
+}
+
+MODEL_ORDER = ("random_forest", "xgboost", "catboost")
+
+
+def parse_time(value: str) -> datetime:
+    if not isinstance(value, str) or not value:
+        raise ValueError("Every timestamp must be a non-empty ISO-8601 string.")
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError("Invalid ISO-8601 timestamp: " + value) from exc
+    if parsed.tzinfo is None:
+        raise ValueError("All model timestamps must include a timezone offset.")
+    return parsed.astimezone(timezone.utc)
+
+
+def row_key(row):
+    symbol = row.get("symbol")
+    permanent_id = row.get("permanentId")
+    if not isinstance(symbol, str) or not symbol.strip() or len(symbol.strip()) > 20:
+        raise ValueError("Every observation requires a non-empty symbol of at most 20 characters.")
+    if permanent_id is not None and (not isinstance(permanent_id, str) or not permanent_id.strip() or len(permanent_id) > 120):
+        raise ValueError("permanentId must be a non-empty string of at most 120 characters.")
+    return ((permanent_id.strip() if permanent_id else symbol.strip().upper()), parse_time(row.get("asOf")).isoformat())
+
+
+def _feature_value_type(value, feature_name):
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise ValueError("Boolean feature values are not accepted: " + feature_name)
+    if isinstance(value, (int, float)):
+        if not math.isfinite(float(value)):
+            raise ValueError("Non-finite feature value rejected: " + feature_name)
+        return "numeric"
+    if isinstance(value, str):
+        if len(value) > 120:
+            raise ValueError("Categorical feature value exceeds 120 characters: " + feature_name)
+        return "categorical"
+    raise ValueError("Features may only be numeric, categorical strings or null: " + feature_name)
+
+
+def validate(payload):
+    if not isinstance(payload, dict):
+        raise ValueError("Request must be a JSON object.")
+    training = payload.get("training")
+    prediction = payload.get("prediction")
+    if not isinstance(training, list) or not isinstance(prediction, list):
+        raise ValueError("training and prediction must be arrays.")
+    if len(training) < 100 or len(training) > 10000:
+        raise ValueError("Provide 100–10,000 labelled training observations.")
+    if len(prediction) < 1 or len(prediction) > 500:
+        raise ValueError("Provide 1–500 prediction observations.")
+    cutoff = parse_time(payload.get("trainingCutoff"))
+    raw_seed = payload.get("seed", 20261226)
+    if isinstance(raw_seed, bool) or not isinstance(raw_seed, int):
+        raise ValueError("seed must be an integer.")
+    seed = raw_seed
+    if seed < 0 or seed > 2147483647:
+        raise ValueError("seed must be between 0 and 2,147,483,647.")
+
+    seen = set()
+    feature_names = None
+    feature_types = {}
+    for row in training:
+        if not isinstance(row, dict):
+            raise ValueError("Each training observation must be an object.")
+        key = row_key(row)
+        if not key[0] or key in seen:
+            raise ValueError("Training rows require unique symbol/asOf observations.")
+        seen.add(key)
+        asof = parse_time(row.get("asOf"))
+        available = parse_time(row.get("featureAvailableAt"))
+        label_available = parse_time(row.get("labelAvailableAt"))
+        if asof > cutoff:
+            raise ValueError("Look-ahead rejected: training observation is after trainingCutoff.")
+        if available > asof:
+            raise ValueError("Look-ahead rejected: a feature became available after its observation timestamp.")
+        if label_available <= asof:
+            raise ValueError("Forward labels must become available after their feature observation timestamp.")
+        if label_available > cutoff:
+            raise ValueError("Training label is not yet available at trainingCutoff.")
+        if isinstance(row.get("target"), bool) or row.get("target") not in (0, 1):
+            raise ValueError("Training target must be binary integer 0 or 1.")
+        features = row.get("features")
+        if not isinstance(features, dict) or not features:
+            raise ValueError("Each row requires a non-empty features object.")
+        if len(features) > 100 or any(not isinstance(k, str) or not k or len(k) > 80 for k in features):
+            raise ValueError("Feature schema must contain 1–100 named columns (maximum 80 characters each).")
+        names = tuple(sorted(features))
+        if feature_names is None:
+            feature_names = names
+        elif names != feature_names:
+            raise ValueError("All rows must use the exact same feature columns.")
+        for name, value in features.items():
+            value_type = _feature_value_type(value, name)
+            if value_type is None:
+                continue
+            previous = feature_types.get(name)
+            if previous is not None and previous != value_type:
+                raise ValueError("Feature column mixes numeric and categorical values: " + name)
+            feature_types[name] = value_type
+
+    if not feature_names:
+        raise ValueError("No model features supplied.")
+    categorical_cardinality_total = 0
+    for name in feature_names:
+        if name not in feature_types:
+            raise ValueError("Feature column is entirely missing: " + name)
+        if feature_types[name] == "categorical":
+            cardinality = len({str(r["features"][name]) for r in training if r["features"].get(name) is not None})
+            if cardinality > 200:
+                raise ValueError("Categorical feature exceeds 200 distinct values: " + name)
+            categorical_cardinality_total += cardinality
+    if categorical_cardinality_total > 2000:
+        raise ValueError("Combined categorical cardinality exceeds the 2,000-category model budget.")
+
+    prediction_seen = set()
+    for row in prediction:
+        if not isinstance(row, dict):
+            raise ValueError("Each prediction observation must be an object.")
+        if "target" in row or "labelAvailableAt" in row:
+            raise ValueError("Prediction rows must not contain target labels or label-availability timestamps.")
+        key = row_key(row)
+        if not key[0] or key in seen or key in prediction_seen:
+            raise ValueError("Prediction rows must be unique and cannot overlap training symbol/asOf observations.")
+        prediction_seen.add(key)
+        asof = parse_time(row.get("asOf"))
+        if asof < cutoff:
+            raise ValueError("Prediction timestamp must be at or after trainingCutoff.")
+        if parse_time(row.get("featureAvailableAt")) > asof:
+            raise ValueError("Prediction feature became available after its asOf timestamp.")
+        features = row.get("features")
+        if not isinstance(features, dict) or tuple(sorted(features)) != feature_names:
+            raise ValueError("Prediction feature columns must exactly match training columns.")
+        for name, value in features.items():
+            value_type = _feature_value_type(value, name)
+            if value_type is not None and value_type != feature_types[name]:
+                raise ValueError("Prediction feature type differs from training schema: " + name)
+
+    return training, prediction, cutoff, seed, list(feature_names), feature_types
+
+
+def build_purged_temporal_folds(rows, n_splits=3, minimum_train_fraction=0.4):
+    """Expanding folds grouped by date; purge labels unavailable at validation start."""
+    # Group by UTC calendar date, not exact ingestion timestamp: all securities
+    # observed in one session must stay together in the same fold.
+    dates = sorted({parse_time(row["asOf"]).date() for row in rows})
+    if len(dates) < 12:
+        raise ValueError("At least 12 distinct UTC observation dates are required for temporal calibration folds.")
+    first_validation = max(2, int(len(dates) * minimum_train_fraction))
+    remaining = len(dates) - first_validation
+    if remaining < n_splits:
+        raise ValueError("Insufficient dates for the requested temporal calibration folds.")
+    boundaries = [first_validation + (remaining * i) // n_splits for i in range(n_splits + 1)]
+    folds = []
+    for i in range(n_splits):
+        start_day = dates[boundaries[i]]
+        start = datetime.combine(start_day, datetime.min.time(), tzinfo=timezone.utc)
+        next_day = dates[boundaries[i + 1]] if i + 1 < n_splits else None
+        next_start = datetime.combine(next_day, datetime.min.time(), tzinfo=timezone.utc) if next_day else None
+        fit = [r for r in rows if parse_time(r["asOf"]).date() < start_day and parse_time(r["labelAvailableAt"]) < start]
+        valid = [r for r in rows if parse_time(r["asOf"]).date() >= start_day and (next_day is None or parse_time(r["asOf"]).date() < next_day)]
+        if len(fit) < 20 or len(valid) < 5:
+            continue
+        counts = Counter(r["target"] for r in fit)
+        if min(counts.get(0, 0), counts.get(1, 0)) < 8:
+            continue
+        if len({r["target"] for r in valid}) < 2:
+            continue
+        folds.append({"fit": fit, "valid": valid, "validationStart": start})
+    if len(folds) < 2:
+        raise ValueError("Insufficient purged chronological folds with both classes; provide more history.")
+    return folds
+
+
+def prepare_frame(rows, feature_names, categorical_names):
+    import numpy as np
+    import pandas as pd
+    data = []
+    for row in rows:
+        values = {}
+        for name in feature_names:
+            value = row["features"].get(name)
+            if name in categorical_names:
+                values[name] = "__MISSING__" if value is None else str(value)
+            else:
+                values[name] = np.nan if value is None else float(value)
+        data.append(values)
+    return pd.DataFrame(data, columns=feature_names)
+
+
+def _make_models(feature_names, categorical_names, y_train, seed):
+    from sklearn.compose import ColumnTransformer
+    from sklearn.ensemble import RandomForestClassifier
+    from sklearn.impute import SimpleImputer
+    from sklearn.pipeline import Pipeline
+    from sklearn.preprocessing import OneHotEncoder
+    from xgboost import XGBClassifier
+    from catboost import CatBoostClassifier
+
+    numeric = [name for name in feature_names if name not in categorical_names]
+    categorical = [name for name in feature_names if name in categorical_names]
+    transformers = []
+    if numeric:
+        transformers.append(("numeric", SimpleImputer(strategy="median", add_indicator=True), numeric))
+    if categorical:
+        cat_pipe = Pipeline([
+            ("imputer", SimpleImputer(strategy="constant", fill_value="__MISSING__")),
+            ("onehot", OneHotEncoder(handle_unknown="ignore", min_frequency=5)),
+        ])
+        transformers.append(("categorical", cat_pipe, categorical))
+    preprocessor = ColumnTransformer(transformers, remainder="drop", sparse_threshold=0.3)
+
+    from sklearn.base import clone
+    fast_mode = os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1"
+    rf = Pipeline([
+        ("preprocess", clone(preprocessor)),
+        ("model", RandomForestClassifier(
+            n_estimators=40 if fast_mode else 600, max_features="sqrt", min_samples_leaf=5,
+            max_depth=12, max_samples=0.85, class_weight="balanced_subsample",
+            bootstrap=True, n_jobs=2, random_state=seed,
+        )),
+    ])
+    xgb = Pipeline([
+        ("preprocess", clone(preprocessor)),
+        ("model", XGBClassifier(
+            n_estimators=50 if fast_mode else 450, max_depth=3, learning_rate=0.025,
+            subsample=0.8, colsample_bytree=0.75, min_child_weight=10,
+            reg_alpha=0.5, reg_lambda=10.0, gamma=0.1, max_delta_step=1,
+            objective="binary:logistic", eval_metric="logloss",
+            tree_method="hist", n_jobs=2, random_state=seed,
+            scale_pos_weight=max(1.0, float((y_train == 0).sum()) / max(1, int((y_train == 1).sum()))),
+        )),
+    ])
+    models = {"random_forest": rf, "xgboost": xgb}
+    # CatBoost deliberately receives original categorical columns without one-hot expansion.
+    cat = CatBoostClassifier(
+        iterations=60 if fast_mode else 600, depth=5, learning_rate=0.025, loss_function="Logloss",
+        eval_metric="AUC", l2_leaf_reg=8.0, random_seed=seed,
+        boosting_type="Ordered", verbose=False, allow_writing_files=False,
+        auto_class_weights="Balanced", thread_count=2, random_strength=0.8,
+    )
+    models["catboost"] = cat
+    return models, numeric, categorical
+
+
+def fit_and_predict(train_rows, test_rows, feature_names, categorical_names, seed):
+    import numpy as np
+    x_train = prepare_frame(train_rows, feature_names, categorical_names)
+    x_test = prepare_frame(test_rows, feature_names, categorical_names)
+    y_train = np.asarray([r["target"] for r in train_rows], dtype=int)
+    models, _, categorical = _make_models(feature_names, categorical_names, y_train, seed)
+    cat_train = x_train.copy()
+    cat_test = x_test.copy()
+    for name in categorical:
+        cat_train[name] = cat_train[name].astype(str)
+        cat_test[name] = cat_test[name].astype(str)
+    predictions = {}
+    for name, model in models.items():
+        if name == "catboost":
+            model.fit(cat_train, y_train, cat_features=categorical)
+            probabilities = model.predict_proba(cat_test)[:, 1]
+        else:
+            model.fit(x_train, y_train)
+            probabilities = model.predict_proba(x_test)[:, 1]
+        predictions[name] = [float(v) for v in probabilities]
+    return predictions
+
+
+def _logit(probabilities):
+    import numpy as np
+    p = np.clip(np.asarray(probabilities, dtype=float), 1e-6, 1 - 1e-6)
+    return np.log(p / (1 - p)).reshape(-1, 1)
+
+
+def fit_calibrators(oof_predictions, oof_labels):
+    from sklearn.linear_model import LogisticRegression
+    import numpy as np
+    labels = np.asarray(oof_labels, dtype=int)
+    if len(labels) < 30 or len(set(labels)) != 2:
+        raise ValueError("At least 30 out-of-fold observations with both classes are required for probability calibration.")
+    calibrators = {}
+    for name, probabilities in oof_predictions.items():
+        calibrator = LogisticRegression(C=1.0, solver="lbfgs", max_iter=1000)
+        calibrator.fit(_logit(probabilities), labels)
+        calibrators[name] = calibrator
+    return calibrators
+
+
+def calibrate(calibrator, probabilities):
+    import numpy as np
+    return [float(v) for v in calibrator.predict_proba(_logit(probabilities))[:, 1]]
+
+
+def metrics(y_true, probabilities):
+    import numpy as np
+    from sklearn.metrics import (roc_auc_score, average_precision_score, brier_score_loss,
+                                 log_loss, balanced_accuracy_score)
+    p = np.clip(np.asarray(probabilities, dtype=float), 1e-7, 1 - 1e-7)
+    y = np.asarray(y_true, dtype=int)
+    predicted = (p >= 0.5).astype(int)
+    bins = np.linspace(0, 1, 11)
+    ece = 0.0
+    for lower, upper in zip(bins[:-1], bins[1:]):
+        mask = (p >= lower) & (p < upper if upper < 1 else p <= upper)
+        if mask.any():
+            ece += float(mask.mean()) * abs(float(y[mask].mean()) - float(p[mask].mean()))
+    return {
+        "observations": int(len(y)),
+        "positiveRatePct": round(float(y.mean() * 100), 4),
+        "rocAuc": round(float(roc_auc_score(y, p)), 6) if len(set(y)) == 2 else None,
+        "averagePrecision": round(float(average_precision_score(y, p)), 6) if len(set(y)) == 2 else None,
+        "brierScore": round(float(brier_score_loss(y, p)), 6),
+        "logLoss": round(float(log_loss(y, p, labels=[0, 1])), 6),
+        "balancedAccuracyAt50Pct": round(float(balanced_accuracy_score(y, predicted)), 6),
+        "expectedCalibrationError10Bins": round(float(ece), 6),
+    }
+
+
+def block_bootstrap_intervals(y_true, probabilities, dates, seed, iterations=300):
+    """Circular moving-block bootstrap over dates, preserving short-range dependence."""
+    import numpy as np
+    y = np.asarray(y_true, dtype=int)
+    p = np.asarray(probabilities, dtype=float)
+    unique_dates = sorted(set(dates))
+    if len(unique_dates) < 8:
+        return {"status": "not_available", "reason": "Fewer than eight distinct holdout dates."}
+    rng = np.random.default_rng(seed)
+    date_to_indices = {}
+    for i, date in enumerate(dates):
+        date_to_indices.setdefault(date, []).append(i)
+    block = max(2, int(math.sqrt(len(unique_dates))))
+    samples = {"rocAuc": [], "brierScore": [], "logLoss": []}
+    for _ in range(iterations):
+        chosen = []
+        while len(chosen) < len(unique_dates):
+            start = int(rng.integers(0, len(unique_dates)))
+            for offset in range(block):
+                chosen.append(unique_dates[(start + offset) % len(unique_dates)])
+                if len(chosen) >= len(unique_dates):
+                    break
+        idx = [j for date in chosen for j in date_to_indices[date]]
+        by, bp = y[idx], p[idx]
+        if len(set(by)) < 2:
+            continue
+        from sklearn.metrics import roc_auc_score, brier_score_loss, log_loss
+        samples["rocAuc"].append(float(roc_auc_score(by, bp)))
+        samples["brierScore"].append(float(brier_score_loss(by, bp)))
+        samples["logLoss"].append(float(log_loss(by, np.clip(bp, 1e-7, 1 - 1e-7), labels=[0, 1])))
+    result = {}
+    for key, values in samples.items():
+        if len(values) < 50:
+            result[key] = None
+        else:
+            result[key] = {
+                "lower95": round(float(np.quantile(values, 0.025)), 6),
+                "upper95": round(float(np.quantile(values, 0.975)), 6),
+                "validBootstrapSamples": len(values),
+            }
+    return {"method": "300-iteration circular moving-block bootstrap clustered by observation date", "blockLengthDates": block, "intervals": result}
+
+
+def run(payload):
+    import numpy as np
+    import sklearn
+    import pandas
+    import xgboost
+    import catboost
+
+    training, prediction, cutoff, seed, feature_names, feature_types = validate(payload)
+    ordered = sorted(training, key=lambda r: (parse_time(r["asOf"]), row_key(r)[0]))
+    # The holdout boundary is a UTC session date. Never split securities from
+    # one trading session merely because their DB ingestion timestamps differ.
+    unique_dates = sorted({parse_time(r["asOf"]).date() for r in ordered})
+    if len(unique_dates) < 20:
+        raise ValueError("At least 20 distinct UTC training dates are required for a meaningful temporal holdout.")
+    split_index = max(1, min(len(unique_dates) - 1, int(len(unique_dates) * 0.8)))
+    holdout_start = unique_dates[split_index]
+    holdout_cutoff = datetime.combine(holdout_start, datetime.min.time(), tzinfo=timezone.utc)
+    fit_rows = [r for r in ordered if parse_time(r["asOf"]).date() < holdout_start
+                and parse_time(r["labelAvailableAt"]) < holdout_cutoff]
+    holdout_rows = [r for r in ordered if parse_time(r["asOf"]).date() >= holdout_start]
+    if len(fit_rows) < 60 or len(holdout_rows) < 20:
+        raise ValueError("Insufficient purged chronological holdout observations; provide more history.")
+    fit_counts = Counter(r["target"] for r in fit_rows)
+    holdout_counts = Counter(r["target"] for r in holdout_rows)
+    if min(fit_counts.get(0, 0), fit_counts.get(1, 0)) < 20:
+        raise ValueError("Purged training sample requires at least 20 examples of each class.")
+    if min(holdout_counts.get(0, 0), holdout_counts.get(1, 0)) < 5:
+        raise ValueError("Chronological holdout requires at least five examples of each class.")
+
+    categorical = [name for name, kind in feature_types.items() if kind == "categorical"]
+    folds = build_purged_temporal_folds(fit_rows, n_splits=3)
+    oof_predictions = {name: [] for name in MODEL_ORDER}
+    oof_labels = []
+    fold_diagnostics = []
+    for fold_index, fold in enumerate(folds):
+        fold_predictions = fit_and_predict(fold["fit"], fold["valid"], feature_names, categorical, seed + fold_index)
+        labels = [r["target"] for r in fold["valid"]]
+        oof_labels.extend(labels)
+        for name in MODEL_ORDER:
+            oof_predictions[name].extend(fold_predictions[name])
+        fold_diagnostics.append({
+            "fold": fold_index + 1,
+            "validationStart": fold["validationStart"].isoformat(),
+            "trainingObservations": len(fold["fit"]),
+            "validationObservations": len(fold["valid"]),
+            "trainingLabelAvailabilityPurged": True,
+        })
+    calibrators = fit_calibrators(oof_predictions, oof_labels)
+
+    holdout_raw = fit_and_predict(fit_rows, holdout_rows, feature_names, categorical, seed + 100)
+    holdout_labels = [r["target"] for r in holdout_rows]
+    holdout_dates = [parse_time(r["asOf"]).date().isoformat() for r in holdout_rows]
+    evaluation = {}
+    oof_evaluation = {name: metrics(oof_labels, oof_predictions[name]) for name in MODEL_ORDER}
+    for name in MODEL_ORDER:
+        calibrated = calibrate(calibrators[name], holdout_raw[name])
+        evaluation[name] = {
+            "raw": metrics(holdout_labels, holdout_raw[name]),
+            "calibrated": metrics(holdout_labels, calibrated),
+            "calibratedConfidenceIntervals": block_bootstrap_intervals(
+                holdout_labels, calibrated, holdout_dates, seed + 1000 + MODEL_ORDER.index(name),
+                iterations=60 if os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1" else 300,
+            ),
+            "calibration": {
+                "method": "logistic sigmoid fitted only on purged expanding-window out-of-fold predictions",
+                "intercept": round(float(calibrators[name].intercept_[0]), 6),
+                "slope": round(float(calibrators[name].coef_[0][0]), 6),
+            },
+        }
+
+    final_counts = Counter(r["target"] for r in training)
+    if min(final_counts.get(0, 0), final_counts.get(1, 0)) < 20:
+        raise ValueError("Final training sample requires at least 20 examples of each class.")
+    final_raw = fit_and_predict(training, prediction, feature_names, categorical, seed + 200)
+    results = []
+    for i, row in enumerate(prediction):
+        models = {}
+        for name in MODEL_ORDER:
+            models[name] = {
+                "rawProbability": round(final_raw[name][i], 6),
+                "calibratedProbability": round(calibrate(calibrators[name], [final_raw[name][i]])[0], 6),
+                "role": MODEL_ROLES[name],
+            }
+        results.append({"permanentId": row.get("permanentId"), "symbol": row["symbol"].upper(), "asOf": row["asOf"], "models": models})
+
+    fingerprint_payload = json.dumps(ordered, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    prediction_fingerprint_payload = json.dumps(prediction, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    fingerprint = hashlib.sha256(fingerprint_payload).hexdigest()
+    prediction_fingerprint = hashlib.sha256(prediction_fingerprint_payload).hexdigest()
+    fast_mode = os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1"
+    return {
+        "modelVersion": "tree-ensembles-2.0.0",
+        "modelConfiguration": {
+            "random_forest": {"nEstimators": 40 if fast_mode else 600, "maxFeatures": "sqrt", "minSamplesLeaf": 5, "maxDepth": 12, "bootstrap": True, "maxSamples": 0.85, "classWeight": "balanced_subsample"},
+            "xgboost": {"nEstimators": 50 if fast_mode else 450, "maxDepth": 3, "learningRate": 0.025, "subsample": 0.8, "columnSubsample": 0.75, "minChildWeight": 10, "l1": 0.5, "l2": 10.0, "gamma": 0.1, "maxDeltaStep": 1},
+            "catboost": {"iterations": 60 if fast_mode else 600, "depth": 5, "learningRate": 0.025, "l2LeafRegularization": 8.0, "boostingType": "Ordered", "classWeights": "Balanced", "nativeCategoricalFeatures": True},
+            "categoricalPreprocessing": {"randomForestAndXGBoost": "one-hot with min_frequency=5 and unknown-category ignore", "catboost": "native categorical features"},
+            "calibration": "logistic sigmoid trained on purged expanding-window out-of-fold predictions",
+            "randomSeed": seed,
+            "seedSchedule": {"oofFoldOffset": "fold index", "holdoutOffset": 100, "finalFitOffset": 200, "bootstrapOffset": "1000 + model index"},
+            "testFastMode": fast_mode,
+        },
+        "models": list(MODEL_ORDER),
+        "modelRoles": MODEL_ROLES,
+        "evaluation": {
+            "method": "chronological 80/20 date holdout; expanding purged temporal OOF calibration; holdout untouched by calibration",
+            "trainingCutoff": cutoff.isoformat(),
+            "holdoutStart": holdout_start.isoformat(),
+            "trainingObservations": len(fit_rows),
+            "holdoutObservations": len(holdout_rows),
+            "calibrationObservations": len(oof_labels),
+            "temporalCalibrationFolds": fold_diagnostics,
+            "outOfFoldCalibrationMetrics": oof_evaluation,
+            "metrics": evaluation,
+        },
+        "predictions": results,
+        "dataLineage": {
+            "trainingRowsSha256": fingerprint,
+            "predictionRowsSha256": prediction_fingerprint,
+            "trainingRows": len(training),
+            "predictionRows": len(prediction),
+            "distinctTrainingDates": len(unique_dates),
+            "featureColumns": feature_names,
+            "categoricalColumns": categorical,
+            "numericColumns": [name for name in feature_names if name not in categorical],
+            "trainingCutoff": cutoff.isoformat(),
+        },
+        "runtimeVersions": {
+            "numpy": np.__version__,
+            "pandas": pandas.__version__,
+            "scikitLearn": sklearn.__version__,
+            "xgboost": xgboost.__version__,
+            "catboost": catboost.__version__,
+        },
+        "warnings": [
+            "Calibrated outputs estimate the caller-defined binary label, not a probability of profit unless that label explicitly represents profit.",
+            "The final chronological holdout is evaluated after calibration fitted only on earlier purged OOF predictions.",
+            "Confidence intervals use date-clustered moving blocks; they do not remove selection bias from repeated experimentation.",
+            "The caller must ensure point-in-time universe membership, delisted securities, corporate actions, feature provenance and label horizon correctness.",
+            "No model is universally superior. Compare calibrated and raw metrics, uncertainty intervals, stability, and independent walk-forward results.",
+            "This endpoint performs research inference only; it does not place orders, size positions or generate personalized investment recommendations.",
+        ],
+    }
+
+
+def run_walk_forward(payload):
+    """Repeated, expanding-window, purged OOS evaluation of all three model families."""
+    import numpy as np
+    from datetime import timedelta
+    if not isinstance(payload, dict):
+        raise ValueError("Walk-forward request must be an object.")
+    rows = payload.get("observations")
+    if not isinstance(rows, list) or len(rows) < 300 or len(rows) > 10000:
+        raise ValueError("Provide 300–10,000 labelled point-in-time feature observations.")
+    cutoff = parse_time(payload.get("evaluationCutoff"))
+    if cutoff > datetime.now(timezone.utc):
+        raise ValueError("evaluationCutoff cannot be in the future.")
+    target_version = payload.get("targetDefinitionVersion")
+    if not isinstance(target_version, str) or not target_version.strip() or len(target_version) > 100:
+        raise ValueError("targetDefinitionVersion must be a non-empty versioned target identifier of at most 100 characters.")
+    minimum_dates = int(payload.get("minimumTrainingDates", 120))
+    test_dates = int(payload.get("testWindowDates", 20))
+    step_dates = int(payload.get("stepDates", test_dates))
+    max_folds = int(payload.get("maximumFolds", 3))
+    seed = int(payload.get("seed", 20261226))
+    if minimum_dates < 60 or minimum_dates > 2000 or test_dates < 10 or test_dates > 126:
+        raise ValueError("Use 60–2,000 minimum training dates after label purging and 10–126 dates per test window.")
+    if step_dates < test_dates or step_dates > 252 or max_folds < 2 or max_folds > 4:
+        raise ValueError("Walk-forward folds must be non-overlapping; use 2–4 folds and stepDates >= testWindowDates.")
+    if seed < 0 or seed > 2147483647:
+        raise ValueError("seed must be between 0 and 2,147,483,647.")
+
+    seen, feature_names, feature_types = set(), None, {}
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError("Every archive observation must be an object.")
+        permanent_id = row.get("permanentId")
+        if not isinstance(permanent_id, str) or not permanent_id.strip() or len(permanent_id) > 120:
+            raise ValueError("Every PIT walk-forward observation requires a reconciled permanentId.")
+        key = row_key(row)
+        if key in seen:
+            raise ValueError("Duplicate permanent-security/asOf observation in feature archive.")
+        seen.add(key)
+        asof = parse_time(row.get("asOf"))
+        available = parse_time(row.get("featureAvailableAt"))
+        label_available = parse_time(row.get("labelAvailableAt"))
+        if available > asof:
+            raise ValueError("Point-in-time violation: feature became available after observation.")
+        if label_available <= asof or label_available > cutoff:
+            raise ValueError("Every evaluated label must become available after its observation and by evaluationCutoff.")
+        if row.get("target") not in (0, 1) or isinstance(row.get("target"), bool):
+            raise ValueError("Every archived outcome must have a binary target.")
+        features = row.get("features")
+        if not isinstance(features, dict) or not features or len(features) > 100:
+            raise ValueError("Each observation requires 1–100 feature columns.")
+        names = tuple(sorted(features))
+        if feature_names is None:
+            feature_names = names
+        elif names != feature_names:
+            raise ValueError("Feature archive contains mixed schemas; select one featureSchemaVersion.")
+        for name, value in features.items():
+            kind = _feature_value_type(value, name)
+            if kind is not None:
+                prior = feature_types.get(name)
+                if prior and prior != kind:
+                    raise ValueError("Feature column mixes numeric and categorical values: " + name)
+                feature_types[name] = kind
+    rows = sorted(rows, key=lambda r: (parse_time(r["asOf"]), row_key(r)[0]))
+    dates = sorted({parse_time(r["asOf"]).date() for r in rows})
+    if len(dates) < minimum_dates + 2 * test_dates:
+        raise ValueError("Insufficient distinct dates for the requested independent walk-forward windows.")
+    starts = []
+    for candidate_index in range(minimum_dates, len(dates) - test_dates + 1, step_dates):
+        candidate_start = dates[candidate_index]
+        candidate_cutoff = datetime.combine(candidate_start, datetime.min.time(), tzinfo=timezone.utc)
+        eligible_training_dates = {
+            parse_time(row["asOf"]).date() for row in rows
+            if parse_time(row["asOf"]).date() < candidate_start
+            and parse_time(row["labelAvailableAt"]) < candidate_cutoff
+        }
+        if len(eligible_training_dates) >= minimum_dates:
+            starts.append(candidate_index)
+    starts = starts[-max_folds:]
+    if len(starts) < 2:
+        raise ValueError("At least two complete non-overlapping out-of-sample folds with the configured minimum number of post-purge training dates are required.")
+
+    predictions = {name: [] for name in MODEL_ORDER}
+    fold_metrics = {name: [] for name in MODEL_ORDER}
+    fold_diagnostics = []
+    model_configuration = None
+    runtime_versions = None
+    for fold_index, start_index in enumerate(starts):
+        test_start_day = dates[start_index]
+        test_end_index = start_index + test_dates
+        test_end_day = dates[test_end_index] if test_end_index < len(dates) else cutoff.date() + timedelta(days=1)
+        test_start = datetime.combine(test_start_day, datetime.min.time(), tzinfo=timezone.utc)
+        test_end = datetime.combine(test_end_day, datetime.min.time(), tzinfo=timezone.utc)
+        train = [r for r in rows if parse_time(r["asOf"]).date() < test_start_day and parse_time(r["labelAvailableAt"]) < test_start]
+        test = [r for r in rows if test_start_day <= parse_time(r["asOf"]).date() < test_end_day]
+        if len(train) < 100 or len(test) < 20:
+            raise ValueError("Fold " + str(fold_index + 1) + " has insufficient purged training or test observations.")
+        if len({parse_time(r["asOf"]).date() for r in train}) < minimum_dates:
+            raise ValueError("Fold " + str(fold_index + 1) + " falls below minimumTrainingDates after label-availability purging.")
+        train_counts = Counter(r["target"] for r in train)
+        if min(train_counts.get(0, 0), train_counts.get(1, 0)) < 20:
+            raise ValueError("Fold " + str(fold_index + 1) + " requires at least 20 examples of each training class.")
+        test_counts = Counter(r["target"] for r in test)
+        if min(test_counts.get(0, 0), test_counts.get(1, 0)) < 2:
+            raise ValueError("Fold " + str(fold_index + 1) + " requires both target classes in its OOS sample.")
+        prediction_rows = []
+        for row in test:
+            prediction_rows.append({k: v for k, v in row.items() if k not in ("target", "labelAvailableAt")})
+        fold_cutoff = (test_start - timedelta(microseconds=1)).isoformat()
+        fold_seed = (seed + fold_index * 1009) % 2147483647
+        fold_result = run({
+            "training": train,
+            "prediction": prediction_rows,
+            "trainingCutoff": fold_cutoff,
+            "seed": fold_seed,
+        })
+        if model_configuration is None:
+            model_configuration = fold_result.get("modelConfiguration")
+            runtime_versions = fold_result.get("runtimeVersions")
+        actual_by_key = {row_key(r): int(r["target"]) for r in test}
+        date_by_key = {row_key(r): parse_time(r["asOf"]).date().isoformat() for r in test}
+        prediction_by_key = {}
+        for prediction in fold_result["predictions"]:
+            key = ((prediction.get("permanentId") or prediction["symbol"]), parse_time(prediction["asOf"]).isoformat())
+            prediction_by_key[key] = prediction
+        if set(prediction_by_key) != set(actual_by_key):
+            raise ValueError("OOS prediction/label alignment failed in fold " + str(fold_index + 1) + ".")
+        labels = []
+        fold_dates = []
+        per_model = {name: [] for name in MODEL_ORDER}
+        for key in sorted(actual_by_key, key=lambda k: (k[1], k[0])):
+            labels.append(actual_by_key[key])
+            fold_dates.append(date_by_key[key])
+            for name in MODEL_ORDER:
+                per_model[name].append(float(prediction_by_key[key]["models"][name]["calibratedProbability"]))
+                predictions[name].append({
+                    "fold": fold_index + 1, "permanentId": key[0],
+                    "asOf": key[1], "target": actual_by_key[key],
+                    "date": date_by_key[key],
+                    "rawProbability": float(prediction_by_key[key]["models"][name]["rawProbability"]),
+                    "calibratedProbability": float(prediction_by_key[key]["models"][name]["calibratedProbability"]),
+                })
+        for name in MODEL_ORDER:
+            fold_metrics[name].append(metrics(labels, per_model[name]))
+        fold_diagnostics.append({
+            "fold": fold_index + 1,
+            "seed": fold_seed,
+            "trainingCutoff": fold_cutoff,
+            "testStart": test_start.isoformat(),
+            "testEndExclusive": test_end.isoformat(),
+            "trainingRowsAfterLabelPurge": len(train),
+            "testRows": len(test),
+            "purgedRows": sum(1 for r in rows if parse_time(r["asOf"]) < test_start and parse_time(r["labelAvailableAt"]) >= test_start),
+            "distinctTrainingDates": len({parse_time(r["asOf"]).date() for r in train}),
+            "labelAvailabilityPurging": True,
+            "calibratorFitOnlyOnEarlierOOF": True,
+        })
+
+    all_rows = {name: predictions[name] for name in MODEL_ORDER}
+    labels = [row["target"] for row in predictions[MODEL_ORDER[0]]]
+    dates_for_metrics = [row["date"] for row in predictions[MODEL_ORDER[0]]]
+    calibrated_metrics = {}
+    confidence = {}
+    raw_metrics = {}
+    for model_index, name in enumerate(MODEL_ORDER):
+        calibrated = [row["calibratedProbability"] for row in all_rows[name]]
+        raw = [row["rawProbability"] for row in all_rows[name]]
+        calibrated_metrics[name] = metrics(labels, calibrated)
+        raw_metrics[name] = metrics(labels, raw)
+        confidence[name] = block_bootstrap_intervals(
+            labels, calibrated, dates_for_metrics, seed + 5000 + model_index,
+            iterations=60 if os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1" else 300,
+        )
+
+    # Paired, date-block bootstrap differences avoid treating same-day securities as IID.
+    unique_dates = sorted(set(dates_for_metrics))
+    date_indices = {d: [i for i, v in enumerate(dates_for_metrics) if v == d] for d in unique_dates}
+    rng = np.random.default_rng(seed + 9000)
+    block_length = max(2, int(math.sqrt(len(unique_dates))))
+    pairwise = []
+    raw_p_values = []
+    for i in range(len(MODEL_ORDER)):
+        for j in range(i + 1, len(MODEL_ORDER)):
+            a, b = MODEL_ORDER[i], MODEL_ORDER[j]
+            pa = np.asarray([r["calibratedProbability"] for r in all_rows[a]], dtype=float)
+            pb = np.asarray([r["calibratedProbability"] for r in all_rows[b]], dtype=float)
+            yy = np.asarray(labels, dtype=int)
+            observed = float(np.mean((pa - yy) ** 2) - np.mean((pb - yy) ** 2))
+            samples = []
+            iterations = 60 if os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1" else 300
+            for _ in range(iterations):
+                chosen = []
+                while len(chosen) < len(unique_dates):
+                    start = int(rng.integers(0, len(unique_dates)))
+                    chosen.extend(unique_dates[(start + k) % len(unique_dates)] for k in range(block_length))
+                idx = [n for d in chosen[:len(unique_dates)] for n in date_indices[d]]
+                samples.append(float(np.mean((pa[idx] - yy[idx]) ** 2) - np.mean((pb[idx] - yy[idx]) ** 2)))
+            lower, upper = float(np.quantile(samples, .025)), float(np.quantile(samples, .975))
+            pvalue = min(1.0, 2 * min(float(np.mean(np.asarray(samples) <= 0)), float(np.mean(np.asarray(samples) >= 0))))
+            raw_p_values.append(pvalue)
+            pairwise.append({"modelA": a, "modelB": b, "metric": "calibratedBrierDifference(A-B; negative favours A)",
+                             "observedDifference": round(observed, 6), "bootstrapCI95": [round(lower, 6), round(upper, 6)],
+                             "rawBootstrapPValue": round(pvalue, 6)})
+    order = np.argsort(raw_p_values) if raw_p_values else []
+    adjusted = [1.0] * len(raw_p_values)
+    running = 0.0
+    for rank, idx in enumerate(order):
+        value = min(1.0, (len(order) - rank) * raw_p_values[int(idx)])
+        running = max(running, value)
+        adjusted[int(idx)] = running
+    for i, row in enumerate(pairwise):
+        row["holmAdjustedPValue"] = round(adjusted[i], 6)
+        row["statisticallyDistinguishableAt5Pct"] = adjusted[i] < 0.05 and not (row["bootstrapCI95"][0] <= 0 <= row["bootstrapCI95"][1])
+
+    stability = {}
+    for name in MODEL_ORDER:
+        stability[name] = {}
+        for metric_name in ("rocAuc", "averagePrecision", "brierScore", "logLoss", "balancedAccuracyAt50Pct", "expectedCalibrationError10Bins"):
+            vals = [m[metric_name] for m in fold_metrics[name] if m[metric_name] is not None]
+            stability[name][metric_name] = {
+                "foldsAvailable": len(vals),
+                "mean": round(float(np.mean(vals)), 6) if vals else None,
+                "standardDeviation": round(float(np.std(vals, ddof=1)), 6) if len(vals) > 1 else None,
+                "minimum": round(float(np.min(vals)), 6) if vals else None,
+                "maximum": round(float(np.max(vals)), 6) if vals else None,
+            }
+
+    metric_directions = {"rocAuc": 1, "averagePrecision": 1, "brierScore": -1, "logLoss": -1,
+                         "balancedAccuracyAt50Pct": 1, "expectedCalibrationError10Bins": -1}
+    ranks = {name: [] for name in MODEL_ORDER}
+    for metric_name, direction in metric_directions.items():
+        values = [(name, calibrated_metrics[name].get(metric_name)) for name in MODEL_ORDER]
+        values = [(name, value) for name, value in values if value is not None]
+        ordered = sorted(values, key=lambda x: x[1], reverse=direction == 1)
+        for rank, (name, _) in enumerate(ordered, 1):
+            ranks[name].append(rank)
+    comparison = []
+    for name in MODEL_ORDER:
+        comparison.append({
+            "model": name, "role": MODEL_ROLES[name],
+            "meanMetricRank": round(float(np.mean(ranks[name])), 4) if ranks[name] else None,
+            "foldStability": stability[name],
+            "overallRawMetrics": raw_metrics[name],
+            "overallCalibratedMetrics": calibrated_metrics[name],
+            "calibratedMetricConfidenceIntervals": confidence[name],
+        })
+    comparison.sort(key=lambda x: (x["meanMetricRank"] if x["meanMetricRank"] is not None else 99, x["model"]))
+    fingerprint = hashlib.sha256(json.dumps(rows, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+    return {
+        "modelVersion": "tree-ensemble-walk-forward-1.0.0",
+        "modelConfiguration": model_configuration,
+        "runtimeVersions": runtime_versions,
+        "comparison": comparison,
+        "pairwiseTests": pairwise,
+        "foldDiagnostics": fold_diagnostics,
+        "evaluation": {
+            "method": "Expanding-window, non-overlapping outer OOS folds; label-availability purge at each fold boundary; each fold independently refits models and OOF calibrators.",
+            "evaluationCutoff": cutoff.isoformat(),
+            "outOfSampleObservations": len(labels),
+            "outOfSampleDates": len(set(dates_for_metrics)),
+            "foldCount": len(fold_diagnostics),
+            "minimumTrainingDatesAfterPurge": minimum_dates,
+            "testWindowDates": test_dates,
+            "stepDates": step_dates,
+            "primaryComparisonMetric": "calibrated Brier score; lower is better, with paired date-block bootstrap and Holm adjustment",
+            "ranking": "Descriptive mean rank across six calibration/discrimination metrics; not a model-selection guarantee.",
+        },
+        "dataLineage": {
+            "observations": len(rows), "distinctDates": len(dates),
+            "targetDefinitionVersion": target_version,
+            "trainingArchiveSha256": fingerprint, "featureColumns": list(feature_names or []),
+            "categoricalColumns": [k for k, v in feature_types.items() if v == "categorical"],
+            "numericColumns": [k for k, v in feature_types.items() if v == "numeric"],
+            "targetDefinitionMustBeVersioned": True,
+        },
+        "warnings": [
+            "Only records whose labels were available by evaluationCutoff are evaluated; each fold additionally purges labels not available before its test start.",
+            "Every outer fold is independently fitted and calibrated; test-fold labels are never used for model fitting or calibration.",
+            "Paired date-block bootstrap preserves cross-sectional clustering by date; Holm adjustment covers the three pairwise model comparisons.",
+            "A lower mean rank is descriptive, not proof of superiority. Prefer consistent fold performance and uncertainty intervals over a single winner.",
+            "The binary target is caller-defined; a positive class is not automatically a profitable outcome.",
+            "Historical validity still depends on complete point-in-time security identifiers, membership, feature availability, corporate-action and source-vintage coverage.",
+            "This is research validation only; no orders, position sizing or personalized investment recommendations are produced.",
+        ],
+    }
+
+
+if __name__ == "__main__":
+    try:
+        request = json.load(sys.stdin)
+        result = run_walk_forward(request) if request.get("mode") == "walk_forward" else run(request)
+        print(json.dumps(result, allow_nan=False, separators=(",", ":")))
+    except Exception as exc:
+        print(json.dumps({"error": str(exc)}))
+        sys.exit(1)

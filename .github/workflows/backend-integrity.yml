@@ -1,0 +1,102 @@
+name: Backend integrity checks
+
+on:
+  push:
+    branches: [main, "feat/**"]
+  pull_request:
+    branches: [main, "feat/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: finance_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d finance_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install
+
+      - name: Type-check
+        run: bun run lint
+
+      - name: Run backend and data-integrity tests
+        run: bun run test
+
+      - name: Validate all SQL migrations on PostgreSQL (twice for idempotency)
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h 127.0.0.1 -U postgres -d finance_test -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE TABLE tenants (
+            id TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+            plan TEXT NOT NULL DEFAULT 'institutional', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          );
+          CREATE TABLE users (
+            id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id), email TEXT NOT NULL,
+            email_verified BOOLEAN NOT NULL DEFAULT FALSE, display_name TEXT NOT NULL,
+            role TEXT NOT NULL DEFAULT 'trader', is_active BOOLEAN NOT NULL DEFAULT TRUE,
+            last_login_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          );
+          CREATE TABLE pit_fundamentals (
+            id TEXT PRIMARY KEY, ticker TEXT NOT NULL, fiscal_period TEXT NOT NULL,
+            revision_number INTEGER NOT NULL, filing_date DATE NOT NULL,
+            knowledge_date DATE NOT NULL, created_at TIMESTAMPTZ NOT NULL
+          );
+          SQL
+          for pass in 1 2; do
+            for migration in sql/migrations/*.sql; do
+              echo "Applying $migration (pass $pass)"
+              psql -h 127.0.0.1 -U postgres -d finance_test -v ON_ERROR_STOP=1 -f "$migration"
+            done
+          done
+          psql -h 127.0.0.1 -U postgres -d finance_test -v ON_ERROR_STOP=1 -f tests/postgresGovernance.integration.sql
+
+      - name: Build frontend and backend
+        run: bun run build
+
+  ml-model-integration:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-ml.txt
+
+      - name: Install optional ML runtime
+        run: python -m pip install --upgrade pip && python -m pip install -r requirements-ml.txt
+
+      - name: Fit, calibrate and evaluate all three model families
+        run: python tests/treeEnsembleIntegration.test.py && python tests/treeEnsembleWalkForward.test.py
+        env:
+          TREE_ENSEMBLE_TEST_FAST: "1"

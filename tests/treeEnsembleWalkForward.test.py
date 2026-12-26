@@ -1,0 +1,92 @@
+import importlib.util
+import math
+import os
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+WORKER = Path(__file__).parents[1] / "server" / "ml" / "tree_ensemble_worker.py"
+SPEC = importlib.util.spec_from_file_location("tree_ensemble_worker", WORKER)
+worker = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(worker)
+
+
+class TreeEnsembleWalkForwardTests(unittest.TestCase):
+    def setUp(self):
+        base = datetime(2024, 1, 1, tzinfo=timezone.utc)
+        self.rows = []
+        for day in range(180):
+            for symbol_index in range(2):
+                asof = base + timedelta(days=day)
+                momentum = math.sin(day * 0.19 + symbol_index * 0.11)
+                target = 1 if momentum > 0 else 0
+                self.rows.append({
+                    "permanentId": f"PERM-{symbol_index}",
+                    "symbol": f"SYM{symbol_index}",
+                    "asOf": asof.isoformat(),
+                    "featureAvailableAt": (asof - timedelta(hours=2)).isoformat(),
+                    "labelAvailableAt": (asof + timedelta(days=3)).isoformat(),
+                    "target": target,
+                    "features": {
+                        "momentum": momentum,
+                        "volatility": abs(math.cos(day * 0.09)),
+                        "sector": ("technology", "healthcare")[symbol_index],
+                    },
+                })
+        self.payload = {
+            "mode": "walk_forward",
+            "observations": self.rows,
+            "evaluationCutoff": datetime(2025, 1, 1, tzinfo=timezone.utc).isoformat(),
+            "targetDefinitionVersion": "SYNTHETIC_MOMENTUM_SIGN_V1",
+            "minimumTrainingDates": 80,
+            "testWindowDates": 15,
+            "stepDates": 15,
+            "maximumFolds": 3,
+            "seed": 41,
+        }
+
+    def test_models_are_compared_across_independent_purged_oos_windows(self):
+        result = worker.run_walk_forward(self.payload)
+        self.assertEqual(result["evaluation"]["foldCount"], 3)
+        self.assertGreaterEqual(result["evaluation"]["outOfSampleDates"], 40)
+        self.assertEqual(len(result["comparison"]), 3)
+        self.assertEqual(len(result["pairwiseTests"]), 3)
+        self.assertTrue(all(fold["labelAvailabilityPurging"] for fold in result["foldDiagnostics"]))
+        self.assertTrue(all(fold["calibratorFitOnlyOnEarlierOOF"] for fold in result["foldDiagnostics"]))
+        for model in result["comparison"]:
+            self.assertGreater(model["overallCalibratedMetrics"]["observations"], 0)
+            self.assertIn("foldStability", model)
+            self.assertIn("calibratedMetricConfidenceIntervals", model)
+        for comparison in result["pairwiseTests"]:
+            self.assertIn("holmAdjustedPValue", comparison)
+            self.assertEqual(len(comparison["bootstrapCI95"]), 2)
+
+    def test_future_label_availability_is_rejected(self):
+        payload = dict(self.payload)
+        payload["observations"] = [dict(row) for row in self.rows]
+        payload["observations"][0]["labelAvailableAt"] = "2025-02-01T00:00:00+00:00"
+        with self.assertRaisesRegex(ValueError, "by evaluationCutoff"):
+            worker.run_walk_forward(payload)
+
+    def test_future_evaluation_cutoff_is_rejected(self):
+        payload = dict(self.payload)
+        payload["evaluationCutoff"] = "2035-01-01T00:00:00+00:00"
+        with self.assertRaisesRegex(ValueError, "cannot be in the future"):
+            worker.run_walk_forward(payload)
+
+    def test_overlapping_test_windows_are_rejected(self):
+        payload = dict(self.payload)
+        payload["stepDates"] = 10
+        with self.assertRaisesRegex(ValueError, "non-overlapping"):
+            worker.run_walk_forward(payload)
+
+    def test_feature_schema_drift_is_rejected(self):
+        payload = dict(self.payload)
+        payload["observations"] = [dict(row) for row in self.rows]
+        payload["observations"][-1]["features"] = {"momentum": 1.0, "volatility": 0.2}
+        with self.assertRaisesRegex(ValueError, "mixed schemas"):
+            worker.run_walk_forward(payload)
+
+
+if __name__ == "__main__":
+    unittest.main()

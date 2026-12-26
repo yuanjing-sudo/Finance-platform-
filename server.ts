@@ -17,6 +17,7 @@ import {
   syncLiveEquitiesAndIndices,
 } from './server/data/liveMarketService.ts';
 import { runEventDrivenBacktest } from './server/engines/backtestEngine.ts';
+import { buildTechnicalIndicatorReport } from './server/engines/technicalIndicatorEngine.ts';
 import {
   generateDailyMarketBrief,
   runCopilotQuery,
@@ -28,7 +29,6 @@ import { computePortfolioAnalytics } from './server/engines/portfolioEngine.ts';
 import {
   ALL_CATALYSTS,
   ALL_NEWS,
-  ALL_SECURITY_SEEDS,
   getMarketRegime,
   getSecurityByTicker,
   getSecurityUniverse,
@@ -36,8 +36,12 @@ import {
   runDataQualityChecks,
 } from './server/engines/quantEngine.ts';
 import { analyticsRouter } from './server/routes/analyticsRoutes.ts';
+import { getLiveSetupScan } from './server/data/liveResearchService.ts';
+import { LIVE_RESEARCH_UNIVERSE } from './server/data/liveResearchUniverse.ts';
+import { emailRouter } from './server/routes/emailRoutes.ts';
 import { enterpriseRouter } from './server/routes/enterpriseRoutes.ts';
 import { liveRouter } from './server/routes/liveRoutes.ts';
+import { quantResearchRouter } from './server/routes/quantResearchRoutes.ts';
 import { getPublicReferencePortfolio } from './server/store.ts';
 import { createDistributedRateLimit } from './src/db/rateLimiter.ts';
 import {
@@ -60,7 +64,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '8mb' }));
 
 // PostgreSQL-backed distributed rate limiters (shared across horizontally scaled instances)
 const aiRateLimit = createDistributedRateLimit({
@@ -90,8 +94,10 @@ function getErrStatusAndMessage(err: unknown): { status: number; message: string
 }
 
 app.use('/api', analyticsRouter);
+app.use('/api', emailRouter);
 app.use('/api', enterpriseRouter);
 app.use('/api', liveRouter);
+app.use('/api/research', quantResearchRouter);
 
 // ---------- Market Overview & Regime ----------
 app.get('/api/market/overview', optionalAuth, async (req: AuthRequest, res) => {
@@ -227,6 +233,14 @@ app.get('/api/securities/:ticker', (req, res) => {
   const sec = getSecurityByTicker(req.params.ticker);
   if (!sec) return res.status(404).json({ error: 'Security not found' });
   res.json(sec);
+});
+
+app.get('/api/securities/:ticker/technical-indicators', (req, res) => {
+  const sec = getSecurityByTicker(req.params.ticker);
+  if (!sec) return res.status(404).json({ error: 'Security not found' });
+  const report = buildTechnicalIndicatorReport(sec.ticker, sec.bars);
+  res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
+  res.json(report);
 });
 
 app.get('/api/securities/:ticker/chart', (req, res) => {
@@ -695,13 +709,14 @@ async function startServer() {
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Meridian Terminal server running at http://0.0.0.0:${PORT}`);
     // Non-blocking boot sync against live public feeds (Yahoo Finance, CoinGecko, Coinbase, Binance)
-    const tickers = ALL_SECURITY_SEEDS.map((s) => s.ticker);
+    const tickers = LIVE_RESEARCH_UNIVERSE.map((s) => s.ticker);
     void Promise.all([
       syncLiveEquitiesAndIndices(tickers, invalidateQuantCache),
       fetchLiveCrypto(false),
     ])
       .then(([eq]) => {
         console.log(`Live feed sync complete: ${eq.equitiesSynced}/${tickers.length} equities, ${eq.indicesSynced} indices.`);
+        void getLiveSetupScan(false, false).then((scan) => console.log(`Initial live research snapshot: ${scan.setups.length} securities scored, ${scan.coverage.qualified} qualified.`)).catch((err) => console.warn('Initial live research snapshot skipped:', err instanceof Error ? err.message : err));
       })
       .catch((err) => {
         console.warn('Initial live sync warning (fallback active):', err instanceof Error ? err.message : err);

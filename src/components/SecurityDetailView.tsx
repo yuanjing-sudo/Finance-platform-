@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
+  Activity,
   Bookmark,
   ExternalLink,
   FileText,
@@ -42,9 +43,30 @@ interface SecurityDetailProps {
   onSelectTicker: (ticker: string) => void;
 }
 
+type IndicatorFamily = 'Trend' | 'Momentum' | 'Volume' | 'Volatility';
+type IndicatorBias = 'bullish' | 'neutral' | 'bearish' | 'non_directional' | 'unavailable';
+interface TechnicalIndicatorReading {
+  name: string; family: IndicatorFamily; value: number | string; unit: string;
+  bias: IndicatorBias; weight: number; explanation: string; rule: string;
+}
+interface TechnicalIndicatorFamily {
+  family: IndicatorFamily; bullish: number; neutral: number; bearish: number;
+  nonDirectional: number; unavailable: number; score: number;
+  assessment: 'Bullish' | 'Bearish' | 'Mixed / Neutral' | 'Insufficient data';
+}
+interface TechnicalIndicatorReport {
+  ticker: string; timeframe: '1D'; asOf: string; barCount: number;
+  coverage: 'Full' | 'Partial' | 'Insufficient';
+  overall: { bullish: number; neutral: number; bearish: number; nonDirectional: number; unavailable: number;
+    score: number; assessment: 'Bullish' | 'Bearish' | 'Mixed / Neutral' | 'Insufficient data';
+    categoryAgreement: number; };
+  families: TechnicalIndicatorFamily[]; indicators: TechnicalIndicatorReading[]; methodology: string[];
+}
+
 type TabKey =
   | 'Overview'
   | 'Chart'
+  | 'Technical Indicators'
   | 'Volume Profile'
   | 'Options'
   | 'Fundamentals'
@@ -59,6 +81,7 @@ type TabKey =
 const TABS: TabKey[] = [
   'Overview',
   'Chart',
+  'Technical Indicators',
   'Volume Profile',
   'Options',
   'Fundamentals',
@@ -85,6 +108,10 @@ export default function SecurityDetailView({
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<TabKey>('Overview');
   const [reportOpen, setReportOpen] = useState(false);
+  const [technicalReport, setTechnicalReport] = useState<TechnicalIndicatorReport | null>(null);
+  const [technicalLoading, setTechnicalLoading] = useState(false);
+  const [technicalError, setTechnicalError] = useState<string | null>(null);
+  const [technicalFamilyFilter, setTechnicalFamilyFilter] = useState<'All' | IndicatorFamily>('All');
 
   // AI Research state
   const [researchQuestion, setResearchQuestion] = useState('');
@@ -151,6 +178,23 @@ export default function SecurityDetailView({
     return () => {
       active = false;
     };
+  }, [ticker]);
+
+  useEffect(() => {
+    let active = true;
+    setTechnicalLoading(true);
+    setTechnicalError(null);
+    setTechnicalReport(null);
+    fetch(`/api/securities/${encodeURIComponent(ticker)}/technical-indicators`)
+      .then(async (r) => {
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error || 'Technical indicators unavailable');
+        return j as TechnicalIndicatorReport;
+      })
+      .then((report) => { if (active) setTechnicalReport(report); })
+      .catch((err) => { if (active) setTechnicalError(err instanceof Error ? err.message : 'Unable to calculate indicators'); })
+      .finally(() => { if (active) setTechnicalLoading(false); });
+    return () => { active = false; };
   }, [ticker]);
 
   if (loading) {
@@ -611,6 +655,94 @@ export default function SecurityDetailView({
             <div><span className="block font-sans text-[11px] text-slate-500">MACD / Hist</span>{sec.technicals.macd.toFixed(2)} / {sec.technicals.macdHist.toFixed(2)}</div>
             <div><span className="block font-sans text-[11px] text-slate-500">BB Width</span>{sec.technicals.bbWidthPct.toFixed(1)}%</div>
           </div>
+        </div>
+      )}
+
+      {/* TAB: Technical Indicators */}
+      {tab === 'Technical Indicators' && (
+        <div className="space-y-4">
+          {technicalLoading && <div className="flex items-center gap-2 border border-slate-800 bg-[#0F1522] p-4 text-xs text-slate-400"><Loader2 className="h-4 w-4 animate-spin" /> Calculating technical indicator readings…</div>}
+          {technicalError && <div className="border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">{technicalError}</div>}
+          {technicalReport && (
+            <>
+              <div className="border border-slate-800/80 bg-[#0F1522] p-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2 text-sm font-semibold text-white"><Activity className="h-4 w-4 text-sky-300" /> Technical Indicator Consensus</div>
+                    <p className="mt-1 text-[11px] text-slate-400">Daily timeframe · {technicalReport.barCount} valid bars · As of {technicalReport.asOf} · {technicalReport.coverage} coverage</p>
+                  </div>
+                  <span className={`border px-2.5 py-1 text-xs font-semibold ${technicalReport.overall.assessment === 'Bullish' ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300' : technicalReport.overall.assessment === 'Bearish' ? 'border-rose-500/40 bg-rose-500/10 text-rose-300' : 'border-amber-500/40 bg-amber-500/10 text-amber-300'}`}>{technicalReport.overall.assessment}</span>
+                </div>
+                <div className="mt-4 grid grid-cols-2 gap-2 md:grid-cols-6">
+                  {[
+                    ['Bullish', technicalReport.overall.bullish, 'text-emerald-300'],
+                    ['Neutral', technicalReport.overall.neutral, 'text-slate-300'],
+                    ['Bearish', technicalReport.overall.bearish, 'text-rose-300'],
+                    ['Non-directional', technicalReport.overall.nonDirectional, 'text-sky-300'],
+                    ['Unavailable', technicalReport.overall.unavailable, 'text-slate-500'],
+                    ['Family score', technicalReport.overall.score.toFixed(1), technicalReport.overall.score >= 25 ? 'text-emerald-300' : technicalReport.overall.score <= -25 ? 'text-rose-300' : 'text-amber-300'],
+                  ].map(([label, value, color]) => (
+                    <div key={String(label)} className="border border-slate-800 bg-[#090D16] p-3">
+                      <div className="text-[10px] text-slate-500">{label}</div>
+                      <div className={`mt-1 font-mono text-xl font-semibold tabular-nums ${color}`}>{value}</div>
+                    </div>
+                  ))}
+                </div>
+                <div className="mt-3 text-[11px] text-slate-400">Category agreement: {technicalReport.overall.categoryAgreement.toFixed(0)}% · Score equally weights the four indicator families rather than allowing a family with more indicators to dominate.</div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+                {technicalReport.families.map((family) => (
+                  <div key={family.family} className="border border-slate-800/80 bg-[#0F1522] p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-xs font-semibold text-white">{family.family}</h3>
+                      <span className={`text-[10px] font-semibold ${family.assessment === 'Bullish' ? 'text-emerald-300' : family.assessment === 'Bearish' ? 'text-rose-300' : 'text-amber-300'}`}>{family.assessment}</span>
+                    </div>
+                    <div className="mt-2 font-mono text-lg font-semibold tabular-nums text-white">{family.score > 0 ? '+' : ''}{family.score.toFixed(1)}</div>
+                    <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[10px]">
+                      <span className="text-emerald-300">Bull {family.bullish}</span>
+                      <span className="text-slate-300">Hold {family.neutral}</span>
+                      <span className="text-rose-300">Bear {family.bearish}</span>
+                      <span className="text-sky-300">N/D {family.nonDirectional}</span>
+                      <span className="text-slate-500">N/A {family.unavailable}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {(['All','Trend','Momentum','Volume','Volatility'] as const).map((family) => (
+                  <button key={family} onClick={() => setTechnicalFamilyFilter(family)} className={`border px-3 py-1.5 text-[11px] font-medium ${technicalFamilyFilter === family ? 'border-sky-500/50 bg-sky-500/15 text-sky-200' : 'border-slate-700 text-slate-400 hover:text-white'}`}>{family}</button>
+                ))}
+                <span className="ml-auto text-[10px] text-slate-500">{technicalReport.indicators.filter(x => technicalFamilyFilter === 'All' || x.family === technicalFamilyFilter).length} readings</span>
+              </div>
+
+              <div className="overflow-x-auto border border-slate-800/80 bg-[#0F1522]">
+                <table className="w-full min-w-[760px] text-left text-xs">
+                  <thead><tr className="border-b border-slate-800 text-[10px] text-slate-500">
+                    <th className="px-3 py-2.5">Indicator</th><th className="px-3 py-2.5">Family</th><th className="px-3 py-2.5 text-right">Latest value</th><th className="px-3 py-2.5">Bias</th><th className="px-3 py-2.5">Interpretation / rule</th>
+                  </tr></thead>
+                  <tbody className="divide-y divide-slate-800/60">
+                    {technicalReport.indicators.filter(x => technicalFamilyFilter === 'All' || x.family === technicalFamilyFilter).map((indicator) => (
+                      <tr key={indicator.name}>
+                        <td className="px-3 py-3 font-medium text-white">{indicator.name}</td>
+                        <td className="px-3 py-3 text-slate-400">{indicator.family}</td>
+                        <td className="px-3 py-3 text-right font-mono tabular-nums text-slate-200">{typeof indicator.value === 'number' ? indicator.value.toFixed(2) : indicator.value} <span className="text-[10px] text-slate-500">{indicator.unit}</span></td>
+                        <td className="px-3 py-3"><span className={`border px-2 py-1 text-[10px] font-semibold ${indicator.bias === 'bullish' ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300' : indicator.bias === 'bearish' ? 'border-rose-500/30 bg-rose-500/10 text-rose-300' : indicator.bias === 'neutral' ? 'border-slate-600 text-slate-300' : indicator.bias === 'unavailable' ? 'border-slate-700 text-slate-500' : 'border-sky-500/30 bg-sky-500/10 text-sky-300'}`}>{indicator.bias === 'bullish' ? 'Bullish' : indicator.bias === 'bearish' ? 'Bearish' : indicator.bias === 'neutral' ? 'Hold / Neutral' : indicator.bias === 'unavailable' ? 'Unavailable' : 'Non-directional'}</span></td>
+                        <td className="px-3 py-3 text-[11px] text-slate-400"><div>{indicator.explanation}</div><div className="mt-1 text-[10px] text-slate-500">Rule: {indicator.rule}</div></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="border border-slate-800/80 bg-[#0F1522] p-4">
+                <h3 className="mb-2 text-xs font-semibold text-white">Methodology & limitations</h3>
+                <ul className="list-disc space-y-1 pl-4 text-[10px] leading-relaxed text-slate-400">
+                  {technicalReport.methodology.map((item) => <li key={item}>{item}</li>)}
+                </ul>
+              </div>
+            </>
+          )}
         </div>
       )}
 
