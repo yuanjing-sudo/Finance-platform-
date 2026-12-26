@@ -68,6 +68,12 @@ class TreeEnsembleWalkForwardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "by evaluationCutoff"):
             worker.run_walk_forward(payload)
 
+    def test_future_evaluation_cutoff_is_rejected(self):
+        payload = dict(self.payload)
+        payload["evaluationCutoff"] = "2035-01-01T00:00:00+00:00"
+        with self.assertRaisesRegex(ValueError, "cannot be in the future"):
+            worker.run_walk_forward(payload)
+
     def test_overlapping_test_windows_are_rejected(self):
         payload = dict(self.payload)
         payload["stepDates"] = 10
