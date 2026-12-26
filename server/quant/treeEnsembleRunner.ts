@@ -78,14 +78,17 @@ export function runTreeEnsembleModels(input: TreeEnsembleRequest): Promise<unkno
     child.on('error', (error) => finish(new Error('Unable to start the optional ML runtime: ' + error.message)));
     child.on('close', (code) => {
       if (settled) return;
-      if (code !== 0) return finish(new Error(stderr.trim() || 'ML worker exited with code ' + code + '. Install requirements-ml.txt and configure Python.'));
+      let parsed: any;
       try {
-        const parsed = JSON.parse(stdout);
-        if (parsed?.error) return finish(new Error(String(parsed.error)));
-        finish(undefined, parsed);
+        parsed = JSON.parse(stdout);
       } catch {
-        finish(new Error('ML worker returned invalid JSON. ' + stderr.slice(-1000)));
+        return finish(new Error(code !== 0
+          ? (stderr.trim() || 'ML worker exited with code ' + code + '. Install requirements-ml.txt and configure Python.')
+          : 'ML worker returned invalid JSON. ' + stderr.slice(-1000)));
       }
+      if (parsed?.error) return finish(new Error(String(parsed.error)));
+      if (code !== 0) return finish(new Error(stderr.trim() || 'ML worker exited with code ' + code + '. Install requirements-ml.txt and configure Python.'));
+      finish(undefined, parsed);
     });
     child.stdin.on('error', (error) => finish(new Error('Could not send model input to ML worker: ' + error.message)));
     child.stdin.end(serialized);
