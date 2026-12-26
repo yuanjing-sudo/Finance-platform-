@@ -23,6 +23,8 @@ import { runTreeEnsembleModels } from '../quant/treeEnsembleRunner.ts';
 import { ingestPITFeatureSnapshots, ingestPITModelLabels, loadPITModelTrainingRows, saveModelValidationRun, listModelValidationRuns, getModelValidationRun } from '../quant/pitFeatureStore.ts';
 import { fetchYahooChart } from '../data/liveMarketService.ts';
 import { LIVE_RESEARCH_UNIVERSE } from '../data/liveResearchUniverse.ts';
+import { runFrontierModelSuite } from '../quant/frontierModels.ts';
+import { reviewFrontierModelResults } from '../engines/geminiService.ts';
 
 export const quantResearchRouter = Router();
 const researchLimit = createDistributedRateLimit({ namespace: 'quant-research', limit: 30, windowSeconds: 60 });
@@ -710,4 +712,33 @@ quantResearchRouter.post('/multi-asset-dependence', (req,res)=>{
  const schema=z.object({periodsPerYear:z.number().int().min(1).max(366),assets:z.array(z.object({symbol:z.string().min(1).max(30),assetClass:z.enum(['equity','fixed_income','commodity','crypto','fx','real_estate','other']),baseCurrency:z.string().length(3),returns:z.array(periodicReturn).min(30).max(10000)})).min(2).max(40)});
  const p=schema.safeParse(req.body);if(!p.success)return res.status(400).json({error:'Invalid cross-asset dependence request.',details:p.error.flatten()});
  try{return res.json({result:calculateCrossAssetDependence(p.data.assets.map(a=>({...a,returns:a.returns.map(x=>({time:x.time,value:x.return}))})),p.data.periodsPerYear)});}catch(e){return res.status(400).json({error:e instanceof Error?e.message:'Cross-asset dependence failed.'});}
+});
+
+
+// Frontier models: latent regimes, conditional volatility and extreme-tail modelling.
+quantResearchRouter.post('/frontier-models', (req,res)=>{
+ const schema=z.object({
+  observations:z.array(z.object({time:timestamp,return:z.number().finite().gt(-1).lte(10)})).min(120).max(20000),
+  hmmStates:z.number().int().min(2).max(4).optional(),
+  garchAnnualization:z.number().int().min(1).max(366).optional(),
+  evtConfidence:z.number().gt(.90).lt(.9999).optional(),
+  evtThresholdQuantile:z.number().min(.80).max(.97).optional(),
+ });
+ const p=schema.safeParse(req.body);
+ if(!p.success)return res.status(400).json({error:'Invalid frontier model request.',details:p.error.flatten()});
+ try{return res.json({result:runFrontierModelSuite(p.data.observations,p.data)});}
+ catch(e){return res.status(422).json({error:e instanceof Error?e.message:'Frontier model suite failed.'});}
+});
+
+quantResearchRouter.post('/frontier-models/llm-review', async (req,res)=>{
+ const schema=z.object({modelResults:z.record(z.string(),z.unknown())});
+ const p=schema.safeParse(req.body);
+ if(!p.success)return res.status(400).json({error:'Provide a valid modelResults object.',details:p.error.flatten()});
+ if(JSON.stringify(p.data.modelResults).length>30000)return res.status(413).json({error:'Model result payload exceeds 30 KB.'});
+ try{return res.json({result:await reviewFrontierModelResults(p.data.modelResults)});}
+ catch(e){
+  const message=e instanceof Error?e.message:'Gemini review failed.';
+  if(message.includes('GEMINI_API_KEY'))return res.status(503).json({error:'Gemini review is unavailable because GEMINI_API_KEY is not configured server-side.'});
+  return res.status(502).json({error:'Gemini review could not be completed. Deterministic model results remain available.',details:message.slice(0,300)});
+ }
 });
