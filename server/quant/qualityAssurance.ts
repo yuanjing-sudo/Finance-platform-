@@ -57,7 +57,8 @@ export function auditMarketData(rows: QAObservation[], decisionAsOf: string) {
       malformedBars++; errors.push(`${label}: invalid OHLCV or adjusted-close relationship.`);
     }
   }
-  const invalidIndexes = new Set(errors.map(e => Number(e.match(/\\[(\\d+)\\]/)?.[1])).filter(Number.isFinite));\n  if (rows.length < 100) warnings.push("Small sample: data-quality pass does not establish historical coverage.");
+  const invalidIndexes = new Set(errors.map(e => Number(e.match(/\\[(\\d+)\\]/)?.[1])).filter(Number.isFinite));
+  if (rows.length < 100) warnings.push("Small sample: data-quality pass does not establish historical coverage.");
   if (rows.some(r => r.volume === 0)) warnings.push("Zero-volume sessions exist; assess halts, stale marks and illiquidity.");
   return {
     passed: errors.length === 0, observations: rows.length, errors, warnings,
@@ -153,7 +154,8 @@ export function verifySymmetricMatrix(matrix: number[][], tolerance = 1e-10) {
     asymmetry = Math.max(asymmetry, Math.abs(matrix[i][j] - matrix[j][i]));
   if (asymmetry > tolerance) throw new Error("Matrix is not symmetric within tolerance.");
   const a = matrix.map(r => [...r]);
-  let converged = false;\n  for (let sweep = 0; sweep < 100 * n * n; sweep++) {
+  let converged = false;
+  for (let sweep = 0; sweep < 100 * n * n; sweep++) {
     let p = 0, q = 0, largest = 0;
     for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++)
       if (Math.abs(a[i][j]) > largest) { largest = Math.abs(a[i][j]); p = i; q = j; }
@@ -169,7 +171,8 @@ export function verifySymmetricMatrix(matrix: number[][], tolerance = 1e-10) {
       a[k][q] = a[q][k] = s*akp + c*akq;
     }
   }
-  if (!converged) throw new Error("Jacobi eigenvalue routine did not converge within its iteration budget.");\n  const eigenvalues = a.map((r, i) => r[i]).sort((x, y) => x - y);
+  if (!converged) throw new Error("Jacobi eigenvalue routine did not converge within its iteration budget.");
+  const eigenvalues = a.map((r, i) => r[i]).sort((x, y) => x - y);
   const scale = Math.max(1, ...eigenvalues.map(Math.abs));
   const minEigenvalue = eigenvalues[0], maxEigenvalue = eigenvalues[n - 1];
   return {
