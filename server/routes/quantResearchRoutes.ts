@@ -28,6 +28,7 @@ import { LIVE_RESEARCH_UNIVERSE } from '../data/liveResearchUniverse.ts';
 import { evaluateMonitoringSnapshot, type ModelMonitoringThresholds } from '../quant/modelMonitoring.ts';
 import { calculateLiquidityRisk, calculateRegimeConditionalTailRisk } from '../quant/advancedRisk.ts';
 import { runEndToEndNestedResearch } from '../quant/nestedResearchEngine.ts';
+import { evaluateForecastCalibration, evaluateRegimeTransfer, evaluateSequentialForecastDrift } from '../quant/forecastIntelligence.ts';
 
 export const quantResearchRouter = Router();
 const researchLimit = createDistributedRateLimit({ namespace: 'quant-research', limit: 30, windowSeconds: 60 });
@@ -836,6 +837,36 @@ quantResearchRouter.post('/quality/extreme-tail-risk', requireRole(['admin','ana
   if(!p.success)return res.status(400).json({error:'Invalid extreme-tail request.',details:p.error.flatten()});
   try{return res.json({result:calculateExtremeTailRisk(p.data.returns,p.data.confidence,p.data.minimumExceedances)});}
   catch(e){return res.status(422).json({error:e instanceof Error?e.message:'Extreme-tail calculation failed.'});}
+});
+
+const forecastObservation=z.object({
+  time:timestamp,predictionAvailableAt:timestamp,labelAvailableAt:timestamp,
+  probability:z.number().min(0).max(1),outcome:z.union([z.literal(0),z.literal(1)]),
+  regime:z.string().min(1).max(80)
+});
+const forecastRows=z.array(forecastObservation).min(100).max(250000);
+quantResearchRouter.post('/quality/forecast-calibration', requireRole(['admin','analyst']), (req,res)=>{
+  const schema=z.object({observations:forecastRows,evaluatedAt:timestamp,bins:z.number().int().min(5).max(20).optional()});
+  const p=schema.safeParse(req.body);
+  if(!p.success)return res.status(400).json({error:'Invalid forecast-calibration request.',details:p.error.flatten()});
+  try{return res.json({result:evaluateForecastCalibration(p.data)});}
+  catch(e){return res.status(422).json({error:e instanceof Error?e.message:'Forecast calibration evaluation failed.'});}
+});
+quantResearchRouter.post('/quality/regime-transfer', requireRole(['admin','analyst']), (req,res)=>{
+  const schema=z.object({observations:forecastRows,evaluatedAt:timestamp,minimumRegimeObservations:z.number().int().min(20).max(5000).optional()});
+  const p=schema.safeParse(req.body);
+  if(!p.success)return res.status(400).json({error:'Invalid regime-transfer request.',details:p.error.flatten()});
+  try{return res.json({result:evaluateRegimeTransfer(p.data)});}
+  catch(e){return res.status(422).json({error:e instanceof Error?e.message:'Regime-transfer evaluation failed.'});}
+});
+quantResearchRouter.post('/quality/sequential-forecast-drift', requireRole(['admin','analyst']), (req,res)=>{
+  const schema=z.object({observations:forecastRows,evaluatedAt:timestamp,baselineBrier:z.number().min(0).max(1),
+    cusumAllowance:z.number().min(0).max(1),cusumThreshold:z.number().positive().max(100),
+    ewmaLambda:z.number().positive().max(1),ewmaThreshold:z.number().positive().max(100)});
+  const p=schema.safeParse(req.body);
+  if(!p.success)return res.status(400).json({error:'Invalid sequential forecast-drift request.',details:p.error.flatten()});
+  try{return res.json({result:evaluateSequentialForecastDrift(p.data)});}
+  catch(e){return res.status(422).json({error:e instanceof Error?e.message:'Sequential forecast-drift evaluation failed.'});}
 });
 
 quantResearchRouter.post('/model-registry/challenger-review', requireRole(['admin','analyst']), (req,res)=>{
