@@ -72,7 +72,7 @@ function dsr(matrix:number[][],periods:number,rf:number) {
   const best=Math.max(...sharpes),bestIndex=sharpes.indexOf(best);
   const dailyRf=Math.pow(1+rf,1/periods)-1,x=matrix[bestIndex].map(v=>v-dailyRf);
   const m=mean(x),sd=Math.sqrt(variance(x));
-  if(n<30||sd<=EPS)return {bestCandidateSharpeAnnualized:best,expectedMaximumSharpeAnnualized:null,deflatedSharpeProbability:null,skewness:null,kurtosis:null,observations:n,trials,reason:"At least 30 observations and non-zero volatility are required."};
+  if(n<30||sd<=EPS)return {bestCandidateSharpeAnnualized:best,expectedMaximumSharpeAnnualized:null,deflatedSharpeProbability:null,skewness:null,kurtosis:null,observations:n,trials,selectedCandidateId,reason:"At least 30 observations and non-zero volatility are required."};
   const centered=x.map(v=>v-m),skew=mean(centered.map(v=>v**3))/Math.pow(sd,3),kurt=mean(centered.map(v=>v**4))/Math.pow(sd,4);
   const srDaily=m/sd;
   const sharpeVariance=Math.max(EPS,(1-skew*srDaily+((kurt-1)/4)*srDaily*srDaily)/(n-1));
@@ -81,10 +81,10 @@ function dsr(matrix:number[][],periods:number,rf:number) {
   const expectedAnnual=expectedDaily*Math.sqrt(periods);
   const observedDaily=best/Math.sqrt(periods);
   const z=(observedDaily-expectedDaily)/Math.sqrt(sharpeVariance);
-  return {bestCandidateSharpeAnnualized:best,expectedMaximumSharpeAnnualized:expectedAnnual,deflatedSharpeProbability:normalCdf(z),skewness:skew,kurtosis:kurt,observations:n,trials,selectedCandidateId:undefined as string|undefined};
+  return {bestCandidateSharpeAnnualized:best,expectedMaximumSharpeAnnualized:expectedAnnual,deflatedSharpeProbability:normalCdf(z),skewness:skew,kurtosis:kurt,observations:n,trials,selectedCandidateId};
 }
 function whiteRealityCheck(matrix:number[][],benchmark:number[],periods:number,rf:number,reps:number,seed:number) {
-  const n=benchmark.length,trialCount=matrix.length,dailyRf=Math.pow(1+rf,1/periods)-1;
+  const n=benchmark.length,trialCount=matrix.length;
   const differential=matrix.map(row=>row.map((v,i)=>v-benchmark[i]));
   const observed=Math.max(...differential.map(row=>mean(row)));
   const centered=differential.map(row=>{const m=mean(row);return row.map(v=>v-m);});
@@ -121,9 +121,9 @@ export function calculateSelectionInference(input:InferenceInput) {
   if(!Number.isInteger(reps)||reps<99||reps>5000)throw new Error("bootstrapReplicates must be an integer from 99 to 5000.");
   const seed=input.seed??0x51f15e;
   const pbo=pboCscv(matrix,input.periodsPerYear,input.annualRiskFreeRate);
-  const deflated=dsr(matrix,input.periodsPerYear,input.annualRiskFreeRate);
+  const deflated=dsr(entries,input.periodsPerYear,input.annualRiskFreeRate);
   return {methodology:"CSCV probability of backtest overfitting, Deflated Sharpe Ratio and White Reality Check; all use aligned net-of-cost inner-validation returns.",
-    candidateIds:entries.map(([id])=>id),observations:n,numberOfTrials:entries.length,
+    candidateIds:entries.map(([id])=>id),observations:n,numberOfTrials:entries.length,bootstrapSeed:seed>>>0,
     pbo,deflatedSharpeRatio:deflated,
     whiteRealityCheck:whiteRealityCheck(matrix,input.benchmarkReturns,input.periodsPerYear,input.annualRiskFreeRate,reps,seed),
     caveats:["CSCV assumes exchangeability across its symmetric blocks; it is a selection diagnostic, not a replacement for chronological outer testing.","The Deflated Sharpe approximation depends on finite-sample skewness/kurtosis estimates and the tested strategy family.","White Reality Check uses a circular moving-block bootstrap with jointly centered candidate excess returns; block length and bootstrap count are sensitivity parameters.","Results are conditional on supplied data, candidate family, benchmark and cost model. They do not establish investability or eliminate data-snooping."]
