@@ -50,6 +50,8 @@ def validate(payload):
         asof = parse_time(row["asOf"])
         available = parse_time(row["featureAvailableAt"])
         label_available = parse_time(row["labelAvailableAt"])
+        if asof > cutoff:
+            raise ValueError("Look-ahead rejected: training observation is after trainingCutoff.")
         if available > asof:
             raise ValueError("Look-ahead rejected: a feature became available after its observation timestamp.")
         if label_available <= asof:
