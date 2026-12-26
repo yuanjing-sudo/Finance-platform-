@@ -1,0 +1,44 @@
+name: Alpha Arena automated execution
+
+on:
+  schedule:
+    # After the US cash session close; UTC avoids local runner timezone ambiguity.
+    - cron: '30 23 * * 1-5'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: alpha-arena-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Validate required deployment secrets
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          set -euo pipefail
+          test -n "$APP_URL"
+          test -n "$CRON_SECRET"
+
+      - name: Execute models, reconcile matured outcomes and snapshot weights
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          CODE_REVISION: ${{ github.sha }}
+          JOB_TRIGGER: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          curl --fail-with-body --silent --show-error --max-time 840 \
+            -X POST "${APP_URL%/}/api/jobs/alpha-arena-refresh" \
+            -H "X-Cron-Secret: $CRON_SECRET" \
+            -H "X-Code-Revision: $CODE_REVISION" \
+            -H "X-Job-Trigger: $JOB_TRIGGER" \
+            -H "Content-Type: application/json" \
+            --data '{}'
