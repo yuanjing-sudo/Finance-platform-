@@ -109,7 +109,7 @@ export default function BacktestView({ history, onResultAdded }: BacktestViewPro
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-sm font-semibold text-white">Multi-Scope Historical Research Backtest</h2>
-            <p className="mt-1 max-w-3xl text-[11px] leading-relaxed text-slate-400">Run a single-security, custom portfolio, or sector-basket simulation against SPY using up to five years of adjusted daily bars. Includes benchmark-relative performance, friction, scheduled rebalancing, walk-forward split metrics and regime diagnostics.</p>
+            <p className="mt-1 max-w-3xl text-[11px] leading-relaxed text-slate-400">Run single-security or custom-portfolio simulations against SPY using up to five years of adjusted daily bars. Sector backtests are intentionally disabled until survivorship-free point-in-time membership and delisted-security histories are available. Includes next-open rebalancing, estimated friction, chronological in/out-of-sample metrics and regime-episode diagnostics.</p>
           </div>
           <button onClick={runUniverseTest} disabled={universeLoading} className="flex items-center gap-2 bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50">
             {universeLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />} Run Research Backtest
