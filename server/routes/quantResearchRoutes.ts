@@ -307,7 +307,7 @@ quantResearchRouter.post('/tree-ensembles', treeEnsembleLimit, async (req,res) =
     const message = error instanceof Error ? error.message : 'Tree-ensemble analysis failed.';
     const unavailable = message.includes('No module named') || message.includes('Unable to start the optional ML runtime') ||
       message.includes('Install requirements-ml.txt') || message.includes('capacity is full');
-    const timedOut = message.includes('timed out after 240 seconds');
+    const timedOut = message.includes('timed out after');
     return res.status(unavailable ? 503 : timedOut ? 504 : 422).json({
       error: message,
       setup: unavailable ? 'Install the optional Python runtime with: python3 -m pip install -r requirements-ml.txt' : undefined,
@@ -511,7 +511,7 @@ const modelWalkForwardConfig = {
   minimumTrainingDates: z.number().int().min(60).max(2000).optional(),
   testWindowDates: z.number().int().min(10).max(126).optional(),
   stepDates: z.number().int().min(10).max(252).optional(),
-  maximumFolds: z.number().int().min(2).max(8).optional(),
+  maximumFolds: z.number().int().min(2).max(4).optional(),
   seed: z.number().int().min(0).max(2147483647).optional(),
 };
 quantResearchRouter.post('/tree-ensembles/walk-forward', treeEnsembleLimit, async (req,res) => {
