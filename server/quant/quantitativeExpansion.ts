@@ -99,7 +99,7 @@ export function validateModelManifest(m:ModelManifest,now=Date.now()){
   const fold=folds[i],foldStart=Date.parse(fold.evaluationWindowStart),foldEnd=Date.parse(fold.evaluationWindowEnd);
   if(!finite(foldStart)||!finite(foldEnd)||foldEnd<=foldStart||foldStart<end||foldStart<priorFoldEnd||foldEnd>created)errors.push(`Fold ${i+1} must be a non-overlapping out-of-sample window after training and before model creation.`);
   if(!Number.isInteger(fold.sampleCount)||fold.sampleCount<1)errors.push(`Fold ${i+1} requires a positive sampleCount.`);
-  if(!["evaluationWindowStart","evaluationWindowEnd","sampleCount"].some(k=>(fold as any)[k]===undefined)&&!["auc","brier","calibrationError"].some(k=>(fold as any)[k]!==undefined))errors.push(`Fold ${i+1} contains no measured metric.`);
+  if(!["auc","brier","calibrationError"].some(k=>(fold as any)[k]!==undefined))errors.push(`Fold ${i+1} contains no measured metric.`);
   for(const key of ["auc","brier","calibrationError"] as const){const v=fold[key];if(v!==undefined&&(!finite(v)||v<0||v>1))errors.push(`Fold ${i+1} metric ${key} must be within [0,1].`);}
   if(finite(foldEnd))priorFoldEnd=foldEnd;
  }
