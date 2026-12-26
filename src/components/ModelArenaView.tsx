@@ -1,0 +1,96 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Activity, AlertTriangle, BarChart3, CheckCircle2, Database, Gauge, Layers3, Play, RefreshCw, Send, Trophy } from 'lucide-react';
+import { authFetch } from '../lib/firebase';
+
+type ArenaMode='ensemble'|'forecasts'|'realizations';
+const templates:Record<ArenaMode,string>={
+ ensemble:JSON.stringify({horizonDays:20,forecasts:[],config:{minimumObservations:30,decayHalfLifeDays:90,maximumModelWeight:0.2,probabilitySkillShare:0.65}},null,2),
+ forecasts:JSON.stringify({forecasts:[]},null,2),
+ realizations:JSON.stringify({realizations:[]},null,2),
+};
+const endpoints:Record<ArenaMode,string>={ensemble:'/api/research/model-arena/ensemble',forecasts:'/api/research/model-arena/forecasts',realizations:'/api/research/model-arena/realizations'};
+const descriptions:Record<ArenaMode,string>={
+ ensemble:'Combine current forecasts using weights learned exclusively from matured out-of-sample outcomes for this tenant and horizon.',
+ forecasts:'Append immutable, timestamped model forecasts to the tenant ledger. A repeated identical submission is idempotent; conflicting values are rejected.',
+ realizations:'Attach each realized excess return to its original forecast exactly once. Outcomes cannot be edited or deleted after scoring.',
+};
+function pct(value:number|null|undefined,digits=1){return value===null||value===undefined||!Number.isFinite(value)?'—':(value*100).toFixed(digits)+'%';}
+function score(value:number|null|undefined){return value===null||value===undefined||!Number.isFinite(value)?'—':(value*100).toFixed(1)+'%';}
+
+export default function ModelArenaView(){
+ const [mode,setMode]=useState<ArenaMode>('ensemble');
+ const [horizon,setHorizon]=useState('20');
+ const [payload,setPayload]=useState(templates.ensemble);
+ const [dashboard,setDashboard]=useState<any>(null);
+ const [result,setResult]=useState<any>(null);
+ const [busy,setBusy]=useState(false);
+ const [loading,setLoading]=useState(false);
+ const [error,setError]=useState<string|null>(null);
+ const [message,setMessage]=useState<string|null>(null);
+ const weights=dashboard?.allocation?.weights??[];
+ const sorted=useMemo(()=>[...weights].sort((a:any,b:any)=>b.weight-a.weight),[weights]);
+ async function loadDashboard(){
+  setLoading(true);setError(null);
+  try{
+   const response=await authFetch(`/api/research/model-arena/dashboard?horizonDays=${encodeURIComponent(horizon)}`);
+   const raw=await response.text();let body:any;try{body=raw?JSON.parse(raw):{};}catch{body={error:raw};}
+   if(!response.ok)throw new Error(body.error||'Could not load arena dashboard.');
+   setDashboard(body); 
+  }catch(e){setError(e instanceof Error?e.message:'Could not load arena dashboard.');}
+  finally{setLoading(false);}
+ }
+ useEffect(()=>{void loadDashboard();},[]);
+ async function execute(){
+  setBusy(true);setError(null);setMessage(null);
+  try{
+   const body=JSON.parse(payload);
+   const response=await authFetch(endpoints[mode],{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+   const raw=await response.text();let data:any;try{data=raw?JSON.parse(raw):{};}catch{data={error:raw};}
+   if(!response.ok)throw new Error(data.error||'Arena request failed.');
+   setResult(data);
+   setMessage(mode==='forecasts'?'Forecast batch stored. Weights will update only after outcomes mature.':mode==='realizations'?'Realized outcomes recorded. Refresh the arena to recompute model weights.':'Weighted ensemble calculated from available out-of-sample evidence.');
+   if(mode!=='ensemble')await loadDashboard();
+  }catch(e){setError(e instanceof Error?e.message:'Arena request failed.');}
+  finally{setBusy(false);}
+ }
+ function changeMode(next:ArenaMode){setMode(next);setPayload(templates[next]);setError(null);setMessage(null);}
+ const allocation=dashboard?.allocation;
+ return <div className="space-y-5">
+  <header className="flex flex-wrap items-start justify-between gap-3">
+   <div><div className="text-[10px] uppercase tracking-[0.2em] text-violet-300">Adaptive model competition</div><h1 className="mt-1 flex items-center gap-2 text-xl font-semibold text-white"><Trophy className="h-5 w-5 text-violet-300"/>Alpha Arena</h1><p className="mt-1 max-w-3xl text-xs leading-5 text-slate-400">Sixteen-model performance arena. Forecasts compete on matured, timestamped out-of-sample outcomes; stronger validated models earn more weight, weak or unproven models receive zero weight.</p></div>
+   <button onClick={()=>void loadDashboard()} disabled={loading} className="inline-flex items-center gap-2 border border-slate-700 bg-[#0D1320] px-3 py-2 text-xs text-slate-300 hover:border-violet-400/50 disabled:opacity-50">{loading?<RefreshCw className="h-3.5 w-3.5 animate-spin"/>:<RefreshCw className="h-3.5 w-3.5"/>}Refresh weights</button>
+  </header>
+  <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+   <div className="border border-slate-800 bg-[#0D1320] p-3"><div className="text-[10px] text-slate-500">Registered models</div><div className="mt-1 text-2xl font-semibold text-white">16</div><div className="text-[10px] text-slate-500">Fixed competition roster</div></div>
+   <div className="border border-slate-800 bg-[#0D1320] p-3"><div className="text-[10px] text-slate-500">Models with weight</div><div className="mt-1 text-2xl font-semibold text-emerald-300">{allocation?.effectiveModelCount??'—'}</div><div className="text-[10px] text-slate-500">Positive benchmark-relative skill</div></div>
+   <div className="border border-slate-800 bg-[#0D1320] p-3"><div className="text-[10px] text-slate-500">Matured OOS forecasts</div><div className="mt-1 text-2xl font-semibold text-white">{allocation?.totalMaturedObservations?.toLocaleString()??'—'}</div><div className="text-[10px] text-slate-500">Scored outcomes in this horizon</div></div>
+   <div className="border border-slate-800 bg-[#0D1320] p-3"><div className="text-[10px] text-slate-500">Unallocated weight</div><div className="mt-1 text-2xl font-semibold text-amber-300">{allocation?pct(allocation.unallocatedWeight):'—'}</div><div className="text-[10px] text-slate-500">Held at neutral prior, not reassigned</div></div>
+  </div>
+  <section className="border border-slate-800 bg-[#0D1320]">
+   <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-4 py-3"><div><h2 className="text-sm font-semibold text-white">Live model leaderboard</h2><p className="mt-0.5 text-[10px] text-slate-500">Forecast horizon · {horizon} days · tenant-isolated scoring</p></div><div className="flex items-center gap-2"><label className="text-[10px] text-slate-500">Horizon</label><input value={horizon} onChange={e=>setHorizon(e.target.value)} onBlur={()=>void loadDashboard()} type="number" min="1" max="365" className="w-20 border border-slate-700 bg-[#080C14] px-2 py-1.5 text-xs text-white"/></div></div>
+   {allocation?.status==='COLD_START'&&<div className="border-b border-amber-500/20 bg-amber-500/5 px-4 py-3 text-[11px] leading-5 text-amber-200">Cold start: no matured outcome history is available yet. Every model currently has zero weight; the arena will not manufacture an ensemble prediction.</div>}
+   {allocation?.status==='NO_VALIDATED_EDGE'&&<div className="border-b border-amber-500/20 bg-amber-500/5 px-4 py-3 text-[11px] leading-5 text-amber-200">No model currently beats the benchmark after evidence and reliability checks. Weights remain zero instead of forcing a winner.</div>}
+   <div className="overflow-x-auto"><table className="w-full min-w-[850px] text-left text-[11px]"><thead className="bg-[#080C14] text-[9px] uppercase tracking-wider text-slate-500"><tr><th className="px-4 py-3">Model</th><th className="px-3 py-3">Weight</th><th className="px-3 py-3">Status</th><th className="px-3 py-3">OOS N / effective</th><th className="px-3 py-3">Brier skill</th><th className="px-3 py-3">Return MAE skill</th><th className="px-3 py-3">Composite skill</th></tr></thead><tbody>{sorted.map((item:any)=> <tr key={item.modelId} className="border-t border-slate-800/80"><td className="px-4 py-3"><div className="font-semibold text-slate-200">{item.name}</div><div className="mt-0.5 text-[9px] text-slate-500">{item.family} · {item.modelId}</div></td><td className="px-3 py-3"><div className="flex items-center gap-2"><div className="h-1.5 w-24 overflow-hidden bg-slate-800"><div className="h-full bg-violet-400" style={{width:`${Math.min(100,item.weight*100/0.2)}%`}}/></div><span className="tabular-nums text-white">{pct(item.weight,2)}</span></div></td><td className="px-3 py-3"><span className={item.status==='WEIGHTED'?'text-emerald-300':item.status==='UNDERPERFORMING_BASELINE'?'text-rose-300':'text-slate-500'}>{item.status.replaceAll('_',' ')}</span></td><td className="px-3 py-3 tabular-nums text-slate-300">{item.observations} / {item.effectiveObservations}</td><td className="px-3 py-3 tabular-nums text-slate-300">{score(item.brierSkill)}</td><td className="px-3 py-3 tabular-nums text-slate-300">{score(item.returnMaeSkill)}</td><td className="px-3 py-3 tabular-nums text-slate-300">{score(item.compositeSkill)}</td></tr>)}</tbody></table></div>
+   <div className="border-t border-slate-800 px-4 py-3 text-[10px] leading-5 text-slate-500">Weighting: 65% Brier skill + 35% expected-return MAE skill by default, exponentially decayed with a {allocation?.methodology?.decayHalfLifeDays??90}-day half-life, Bayesian reliability shrinkage, and a hard 20% per-model cap. Minimum evidence is {allocation?.methodology?.minimumObservations??30} matured forecasts. These safeguards do not eliminate correlated forecast errors or selection bias.</div>
+  </section>
+  <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+   <section className="border border-slate-800 bg-[#0D1320]">
+    <div className="border-b border-slate-800 px-4 py-3"><h2 className="text-sm font-semibold text-white">Arena operations</h2><p className="mt-0.5 text-[10px] text-slate-500">Append forecasts, score matured outcomes, then run the weighted ensemble.</p></div>
+    <div className="p-4">
+     <div className="mb-3 flex flex-wrap gap-1.5">{(['ensemble','forecasts','realizations'] as ArenaMode[]).map(item=><button key={item} onClick={()=>changeMode(item)} className={`border px-2.5 py-1.5 text-[10px] ${mode===item?'border-violet-400/50 bg-violet-500/10 text-violet-200':'border-slate-700 text-slate-400 hover:border-slate-500'}`}>{item==='ensemble'?'Run ensemble':item==='forecasts'?'Submit forecasts':'Record outcomes'}</button>)}</div>
+     <p className="mb-3 text-[11px] leading-5 text-slate-400">{descriptions[mode]}</p>
+     <div className="mb-2 text-[9px] uppercase tracking-wider text-slate-500">{endpoints[mode]} · JSON</div>
+     <textarea value={payload} onChange={e=>setPayload(e.target.value)} spellCheck={false} className="min-h-[280px] w-full resize-y border border-slate-800 bg-[#080C14] p-3 font-mono text-[10px] leading-5 text-slate-300 outline-none focus:border-violet-400/60"/>
+     <div className="mt-3 flex flex-wrap gap-2"><button onClick={()=>void execute()} disabled={busy} className="inline-flex items-center gap-2 bg-violet-600 px-3 py-2 text-xs font-semibold text-white hover:bg-violet-500 disabled:opacity-50">{busy?<RefreshCw className="h-3.5 w-3.5 animate-spin"/>:mode==='ensemble'?<Play className="h-3.5 w-3.5"/>:<Send className="h-3.5 w-3.5"/>}{busy?'Processing…':mode==='ensemble'?'Calculate ensemble':mode==='forecasts'?'Store forecasts':'Score outcomes'}</button><button onClick={()=>setPayload(templates[mode])} className="border border-slate-700 px-3 py-2 text-xs text-slate-300">Reset JSON</button></div>
+     {error&&<div className="mt-3 flex items-start gap-2 border border-rose-500/30 bg-rose-500/5 p-3 text-[11px] text-rose-300"><AlertTriangle className="h-4 w-4 shrink-0"/>{error}</div>}
+     {message&&<div className="mt-3 flex items-start gap-2 border border-emerald-500/20 bg-emerald-500/5 p-3 text-[11px] text-emerald-300"><CheckCircle2 className="h-4 w-4 shrink-0"/>{message}</div>}
+    </div>
+   </section>
+   <section className="border border-slate-800 bg-[#0D1320]">
+    <div className="border-b border-slate-800 px-4 py-3"><h2 className="text-sm font-semibold text-white">Latest arena result</h2><p className="mt-0.5 text-[10px] text-slate-500">Deterministic server-side calculation</p></div>
+    <div className="max-h-[500px] overflow-auto p-4">{result?<pre className="whitespace-pre-wrap break-words font-mono text-[10px] leading-5 text-slate-300">{JSON.stringify(result,null,2)}</pre>:<div className="flex min-h-[280px] flex-col items-center justify-center text-center"><Layers3 className="h-8 w-8 text-slate-700"/><div className="mt-3 text-xs font-medium text-slate-400">No arena run yet</div><p className="mt-1 max-w-xs text-[10px] leading-5 text-slate-600">Submit point-in-time forecasts and realized outcomes before expecting adaptive weights. Empty model slots intentionally stay unweighted.</p></div>}</div>
+   </section>
+  </div>
+  <div className="flex items-start gap-2 border border-amber-500/20 bg-amber-500/5 p-3 text-[10px] leading-5 text-amber-200/80"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0"/>Important: this arena scores forecasts that are actually submitted to its ledger; it does not pretend all sixteen forecasting adapters are already trained or connected. The model catalogue is the competition contract. Each model must provide timestamped, point-in-time forecasts, and its outcomes must mature before its weight can rise. Overlapping labels, common market shocks, multiple testing and data-snooping still require independent controls.</div>
+ </div>;
+}
