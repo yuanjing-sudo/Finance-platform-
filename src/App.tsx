@@ -22,6 +22,7 @@ import {
   Target,
   X,
   FlaskConical,
+  Trophy,
 } from 'lucide-react';
 import type {
   AlertRule,
@@ -56,6 +57,7 @@ import EmailUpdatesView from './components/EmailUpdatesView';
 import LiveResearchView from './components/LiveResearchView';
 import PitDataView from './components/PitDataView';
 import QuantResearchView from './components/QuantResearchView';
+import ModelArenaView from './components/ModelArenaView';
 import GlobalSearchModal from './components/GlobalSearchModal';
 import { authFetch, logOut, signInWithGoogle, subscribeAuth } from './lib/firebase';
 
@@ -72,6 +74,7 @@ type ViewKey =
   | 'dashboard'
   | 'research'
   | 'quant'
+  | 'arena'
   | 'discover'
   | 'setups'
   | 'crypto'
@@ -91,6 +94,7 @@ const NAV_ITEMS: Array<{ id: ViewKey; label: string; icon: typeof LayoutDashboar
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'research', label: 'Live Research', icon: Activity },
   { id: 'quant', label: 'Quant Research Lab', icon: FlaskConical },
+  { id: 'arena', label: 'Alpha Arena', icon: Trophy },
   { id: 'discover', label: 'Discover', icon: Compass },
   { id: 'setups', label: 'Setups & Early Move', icon: Target },
   { id: 'crypto', label: 'Crypto Markets', icon: Coins },
@@ -454,6 +458,7 @@ export default function App() {
               )}
               {view === 'research' && <LiveResearchView onSelectTicker={openSecurity} />}
               {view === 'quant' && <QuantResearchView />}
+              {view === 'arena' && <ModelArenaView />}
               {view === 'discover' && (
                 <DiscoverView
                   items={setupsList}
