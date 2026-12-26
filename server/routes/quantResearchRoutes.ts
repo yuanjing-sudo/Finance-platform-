@@ -305,8 +305,9 @@ quantResearchRouter.post('/tree-ensembles', treeEnsembleLimit, async (req,res) =
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Tree-ensemble analysis failed.';
     const unavailable = message.includes('No module named') || message.includes('Unable to start the optional ML runtime') ||
-      message.includes('Install requirements-ml.txt');
-    return res.status(unavailable ? 503 : 422).json({
+      message.includes('Install requirements-ml.txt') || message.includes('capacity is full');
+    const timedOut = message.includes('timed out after 240 seconds');
+    return res.status(unavailable ? 503 : timedOut ? 504 : 422).json({
       error: message,
       setup: unavailable ? 'Install the optional Python runtime with: python3 -m pip install -r requirements-ml.txt' : undefined,
     });
