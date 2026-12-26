@@ -29,7 +29,7 @@ export interface ResearchAsset {
 export interface ResearchCandidate {
   id: string; momentumLookback: number; volatilityLookback: number;
   topK: number; minimumMomentum: number; maximumWeight: number;
-  maximumGrossExposure: number; rebalanceEvery: number;
+  maximumGrossExposure: number; rebalanceEvery: number; minimumAverageDollarVolume: number;
 }
 export interface EndToEndNestedInput {
   sessions: ResearchSession[];
@@ -40,11 +40,12 @@ export interface EndToEndNestedInput {
   inner: { minimumTrainingObservations: number; validationWindow: number; step: number };
   periodsPerYear: number; annualRiskFreeRate: number;
   transactionCostBpsPerSide: number; slippageBpsPerSide: number;
+  initialCapital: number; maximumParticipationPct: number; impactCoefficient: number;
   drawdownPenalty?: number;
 }
 type ParsedSession = { open: number; close: number; openMs: number; closeMs: number };
-type Feature = { symbol: string; momentum: number; volatility: number; score: number };
-type SimResult = { returns: number[]; turnover: number[]; costs: number[]; selectedCounts: Map<string,number> };
+type Feature = { symbol: string; momentum: number; volatility: number; averageDollarVolume: number; score: number };
+type SimResult = { returns: number[]; turnover: number[]; costs: number[]; selectedCounts: Map<string,number>; requestedOrderNotional: number; filledOrderNotional: number; partialFillCount: number };
 
 const finite = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
 function ms(value: string, label: string): number {
@@ -113,7 +114,8 @@ function validateCandidate(c: ResearchCandidate) {
     !finite(c.minimumMomentum)||c.minimumMomentum<-.95||c.minimumMomentum>5||
     !finite(c.maximumWeight)||c.maximumWeight<=0||c.maximumWeight>1||
     !finite(c.maximumGrossExposure)||c.maximumGrossExposure<=0||c.maximumGrossExposure>1||
-    !Number.isInteger(c.rebalanceEvery)||c.rebalanceEvery<1||c.rebalanceEvery>63)
+    !Number.isInteger(c.rebalanceEvery)||c.rebalanceEvery<1||c.rebalanceEvery>63||
+    !finite(c.minimumAverageDollarVolume)||c.minimumAverageDollarVolume<0||c.minimumAverageDollarVolume>1e13)
     throw new Error("Candidate " + c.id + " contains invalid strategy parameters.");
 }
 function validateBar(bar: ResearchBar, session: ParsedSession, label: string, currency: string) {
@@ -148,7 +150,7 @@ function buildFeatures(
   for(const asset of assets){
     if(!membershipAt(asset,decision))continue;
     const map=barMaps.get(asset.permanentId)!;
-    const first=decisionIndex-Math.max(candidate.momentumLookback,candidate.volatilityLookback);
+    const first=decisionIndex-Math.max(candidate.momentumLookback,candidate.volatilityLookback,20);
     if(first<0)continue;
     const window:ResearchBar[]=[];
     let complete=true;
@@ -167,8 +169,10 @@ function buildFeatures(
     for(let j=window.length-candidate.volatilityLookback;j<window.length;j++)
       returns.push(window[j].close/window[j-1].close-1);
     const volatility=Math.sqrt(variance(returns));
-    if(!finite(momentum)||!finite(volatility)||volatility<=0||momentum<candidate.minimumMomentum)continue;
-    out.push({symbol:asset.symbol,momentum,volatility,score:momentum/volatility});
+    const averageDollarVolume=mean(window.slice(-20).map(b=>b.close*b.volume));
+    if(!finite(momentum)||!finite(volatility)||volatility<=0||!finite(averageDollarVolume)||
+      averageDollarVolume<candidate.minimumAverageDollarVolume||momentum<candidate.minimumMomentum)continue;
+    out.push({symbol:asset.symbol,momentum,volatility,averageDollarVolume,score:momentum/volatility});
   }
   return out.sort((a,b)=>b.score-a.score||a.symbol.localeCompare(b.symbol));
 }
@@ -176,25 +180,39 @@ function validOpen(bar:ResearchBar|undefined, session:ParsedSession): bar is Res
   return !!bar&&ms(bar.openAvailableAt,"openAvailableAt")<=session.open&&
     ms(bar.openIngestedAt,"openIngestedAt")<=session.open&&ms(bar.adjustmentAsOf,"adjustmentAsOf")<=session.open;
 }
+function trailingLiquidity(asset:ResearchAsset,map:Map<number,ResearchBar>,decisionIndex:number,decisionTime:number) {
+  if(decisionIndex<19)return null;
+  const bars:ResearchBar[]=[];
+  for(let i=decisionIndex-19;i<=decisionIndex;i++){
+    const b=map.get(i);
+    if(!b||ms(b.closeAvailableAt,"closeAvailableAt")>decisionTime||
+      ms(b.closeIngestedAt,"closeIngestedAt")>decisionTime||
+      ms(b.adjustmentAsOf,"adjustmentAsOf")>decisionTime)return null;
+    bars.push(b);
+  }
+  const adv=mean(bars.map(b=>b.close*b.volume));
+  const dailyReturns=bars.slice(1).map((b,i)=>b.close/bars[i].close-1);
+  return {averageDollarVolume:adv,dailyVolatility:Math.sqrt(variance(dailyReturns))};
+}
 function simulate(
   start:number,endExclusive:number,candidate:ResearchCandidate,assets:ResearchAsset[],
-  barMaps:Map<string,Map<number,ResearchBar>>,sessions:ParsedSession[],
-  costsBps:number,
+  barMaps:Map<string,Map<number,ResearchBar>>,sessions:ParsedSession[],execution:EndToEndNestedInput,
 ):SimResult {
   if(start<1||endExclusive>sessions.length||endExclusive-start<5)throw new Error("Invalid simulation segment.");
   const assetBySymbol=new Map(assets.map(a=>[a.symbol,a]));
   let closeWeights=new Map<string,number>(),cashWeight=1;
   const returns:number[]=[],turnovers:number[]=[],costs:number[]=[];
   const selectedCounts=new Map<string,number>();
-  let nav=1;
+  let nav=1,requestedOrderNotional=0,filledOrderNotional=0,partialFillCount=0;
+  const baseCostBps=execution.transactionCostBpsPerSide+execution.slippageBpsPerSide;
   for(let i=start;i<endExclusive;i++){
-    const current=sessions[i];
+    const current=sessions[i],decisionIndex=i-1,decisionTime=sessions[decisionIndex].close;
     let openFactor=cashWeight;
     const preTrade=new Map<string,number>();
     for(const [symbol,weight] of closeWeights){
       const asset=assetBySymbol.get(symbol)!;
       const map=barMaps.get(asset.permanentId)!;
-      const prior=map.get(i-1), today=map.get(i);
+      const prior=map.get(i-1),today=map.get(i);
       if(!prior||!today||!validOpen(today,current))
         throw new Error("Missing point-in-time executable open for held position "+symbol+" at "+new Date(current.open).toISOString()+". No stale-price forward fill is permitted.");
       const overnight=today.open/prior.close;
@@ -206,25 +224,68 @@ function simulate(
     for(const [symbol,value] of preTrade)preTrade.set(symbol,value/openFactor);
     const preCash=cashWeight/openFactor;
     const rebalance=(i-start)%candidate.rebalanceEvery===0;
-    let target=rebalance
-      ? capWeights(buildFeatures(assets,barMaps,sessions,i-1,candidate),candidate)
+    const desired=rebalance
+      ? capWeights(buildFeatures(assets,barMaps,sessions,decisionIndex,candidate),candidate)
       : new Map(preTrade);
-    // Orders without a valid next-session open are rejected and remain in cash.
-    for(const symbol of [...target.keys()]){
+    const desiredBeforeOpenChecks=new Map(desired);
+    // A new order without an available opening print is rejected; existing holdings
+    // without a valid mark were already failed above rather than forward-filled.
+    for(const symbol of [...desired.keys()]){
       const asset=assetBySymbol.get(symbol)!;
-      if(!validOpen(barMaps.get(asset.permanentId)!.get(i),current))target.delete(symbol);
+      if(!validOpen(barMaps.get(asset.permanentId)!.get(i),current)){
+        if(!preTrade.has(symbol)){requestedOrderNotional+=desired.get(symbol)!*execution.initialCapital*nav*openFactor;partialFillCount++;}
+        desired.delete(symbol);
+      }
     }
+    const capitalAtOpen=execution.initialCapital*nav*openFactor;
+    const requestedAtThisOpen=[...new Set([...preTrade.keys(),...desiredBeforeOpenChecks.keys()])]
+      .reduce((s,symbol)=>s+Math.abs((desiredBeforeOpenChecks.get(symbol)??0)-(preTrade.get(symbol)??0))*capitalAtOpen,0);
+    requestedOrderNotional+=requestedAtThisOpen;
+    const actual=new Map(preTrade);
+    let filledAtThisOpen=0,executionCostNotional=0;
+    const symbols=[...new Set([...preTrade.keys(),...desired.keys()])];
+    // Process sells before buys so sale proceeds fund purchases without leverage.
+    const orders=symbols.map(symbol=>({symbol,current:preTrade.get(symbol)??0,target:desired.get(symbol)??0}))
+      .sort((a,b)=>Number(b.target<b.current)-Number(a.target<a.current)||a.symbol.localeCompare(b.symbol));
+    for(const order of orders){
+      const delta=order.target-order.current;
+      if(Math.abs(delta)<1e-12)continue;
+      const asset=assetBySymbol.get(order.symbol)!;
+      const liquidity=trailingLiquidity(asset,barMaps.get(asset.permanentId)!,decisionIndex,decisionTime);
+      const adv=liquidity?.averageDollarVolume??0;
+      const maxNotional=adv*execution.maximumParticipationPct/100;
+      const maxWeight=capitalAtOpen>0?maxNotional/capitalAtOpen:0;
+      let fill=0;
+      if(delta<0)fill=-Math.min(-delta,maxWeight);
+      else{
+        const currentGross=[...actual.values()].reduce((s,x)=>s+x,0);
+        const availableCash=Math.max(0,1-currentGross);
+        fill=Math.min(delta,maxWeight,availableCash);
+      }
+      const next=(actual.get(order.symbol)??0)+fill;
+      if(next>1e-12)actual.set(order.symbol,next);else actual.delete(order.symbol);
+      const notional=Math.abs(fill)*capitalAtOpen;
+      filledAtThisOpen+=notional;
+      if(Math.abs(fill)+1e-10<Math.abs(delta))partialFillCount++;
+      if(notional>0){
+        const participation=adv>0?notional/adv:1;
+        const volatility=liquidity?.dailyVolatility??0;
+        const impactBps=execution.impactCoefficient*volatility*Math.sqrt(participation)*10000;
+        executionCostNotional+=notional*(baseCostBps+impactBps)/10000;
+      }
+    }
+    filledOrderNotional+=filledAtThisOpen;
+    const target=actual;
     if(rebalance)for(const symbol of target.keys())selectedCounts.set(symbol,(selectedCounts.get(symbol)??0)+1);
     const targetGross=[...target.values()].reduce((s,x)=>s+x,0);
     if(targetGross>1+1e-9)throw new Error("Portfolio construction exceeded 100% gross exposure.");
     const targetCash=1-targetGross;
-    const symbols=new Set([...preTrade.keys(),...target.keys()]);
     let absoluteWeightChange=0;
-    for(const symbol of symbols)absoluteWeightChange+=Math.abs((target.get(symbol)??0)-(preTrade.get(symbol)??0));
-    absoluteWeightChange+=Math.abs(targetCash-preCash);
+    for(const symbol of new Set([...preTrade.keys(),...target.keys()]))
+      absoluteWeightChange+=Math.abs((target.get(symbol)??0)-(preTrade.get(symbol)??0));
     const turnover=absoluteWeightChange/2;
-    const costFraction=turnover*costsBps/10000;
-    if(costFraction>=1)throw new Error("Execution friction consumes the entire portfolio value.");
+    const costFraction=executionCostNotional/capitalAtOpen;
+    if(!finite(costFraction)||costFraction>=1)throw new Error("Execution friction consumes the entire portfolio value.");
     const navAtOpen=nav*openFactor*(1-costFraction);
     let intradayFactor=targetCash;
     for(const [symbol,weight] of target){
@@ -248,19 +309,30 @@ function simulate(
     closeWeights=nextWeights;cashWeight=targetCash/intradayFactor;nav=newNav;
     returns.push(dailyReturn);turnovers.push(turnover);costs.push(costFraction);
   }
-  // Every validation/OOS segment starts from cash. Liquidate at its final close
-  // and charge friction so fold boundaries never imply free portfolio turnover.
+  // A fold boundary is an explicit close liquidation, not a free reset to cash.
   const grossAtEnd=[...closeWeights.values()].reduce((s,x)=>s+x,0);
-  const liquidationCost=grossAtEnd*costsBps/10000;
-  if(liquidationCost>=1)throw new Error("Terminal liquidation friction consumes the entire portfolio value.");
+  const terminalCapital=execution.initialCapital*nav;
+  let terminalCostNotional=0;
+  for(const [symbol,weight] of closeWeights){
+    const asset=assetBySymbol.get(symbol)!;
+    const liquidity=trailingLiquidity(asset,barMaps.get(asset.permanentId)!,endExclusive-1,sessions[endExclusive-1].close);
+    const notional=weight*terminalCapital,adv=liquidity?.averageDollarVolume??0;
+    const participation=adv>0?notional/adv:1;
+    const impactBps=execution.impactCoefficient*(liquidity?.dailyVolatility??0)*Math.sqrt(participation)*10000;
+    terminalCostNotional+=notional*(baseCostBps+impactBps)/10000;
+  }
+  const liquidationCost=terminalCostNotional/terminalCapital;
+  if(!finite(liquidationCost)||liquidationCost>=1)throw new Error("Terminal liquidation friction consumes the entire portfolio value.");
   if(returns.length&&liquidationCost>0){
     const priorNav=nav/(1+returns[returns.length-1]);
     nav*=1-liquidationCost;
     returns[returns.length-1]=nav/priorNav-1;
     turnovers[turnovers.length-1]+=grossAtEnd;
     costs[costs.length-1]+=liquidationCost;
+    requestedOrderNotional+=grossAtEnd*terminalCapital;
+    filledOrderNotional+=grossAtEnd*terminalCapital;
   }
-  return {returns,turnover:turnovers,costs,selectedCounts};
+  return {returns,turnover:turnovers,costs,selectedCounts,requestedOrderNotional,filledOrderNotional,partialFillCount};
 }
 function benchmarkReturns(start:number,end:number,benchmark:ResearchBar[],sessions:ParsedSession[]):number[] {
   const map=new Map(benchmark.map((b,i)=>[i,b]));
@@ -347,6 +419,9 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
     !finite(input.annualRiskFreeRate)||input.annualRiskFreeRate<=-1||input.annualRiskFreeRate>1||
     !finite(input.transactionCostBpsPerSide)||input.transactionCostBpsPerSide<0||input.transactionCostBpsPerSide>500||
     !finite(input.slippageBpsPerSide)||input.slippageBpsPerSide<0||input.slippageBpsPerSide>500||
+    !finite(input.initialCapital)||input.initialCapital<=0||input.initialCapital>1e12||
+    !finite(input.maximumParticipationPct)||input.maximumParticipationPct<=0||input.maximumParticipationPct>50||
+    !finite(input.impactCoefficient)||input.impactCoefficient<=0||input.impactCoefficient>3||
     !Number.isInteger(input.outer.trainWindow)||input.outer.trainWindow<120||
     !Number.isInteger(input.outer.testWindow)||input.outer.testWindow<20||
     !Number.isInteger(input.outer.step)||input.outer.step!==input.outer.testWindow||
@@ -355,11 +430,10 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
     !Number.isInteger(input.inner.validationWindow)||input.inner.validationWindow<15||
     !Number.isInteger(input.inner.step)||input.inner.step<input.inner.validationWindow)
     throw new Error("Invalid nested train/test, purge, inner-validation, risk-free or execution-friction settings.");
-  const maxLookback=Math.max(...candidates.map(c=>Math.max(c.momentumLookback,c.volatilityLookback)));
+  const maxLookback=Math.max(20,...candidates.map(c=>Math.max(c.momentumLookback,c.volatilityLookback)));
   if(input.inner.minimumTrainingObservations<maxLookback+2)throw new Error("Inner training history must exceed every candidate feature lookback.");
   const penalty=input.drawdownPenalty??0.25;
   if(!finite(penalty)||penalty<0||penalty>10)throw new Error("drawdownPenalty must be finite and between 0 and 10.");
-  const friction=input.transactionCostBpsPerSide+input.slippageBpsPerSide;
   const outerFolds:any[]=[],allOos:number[]=[],allBenchmark:number[]=[],allTurnover:number[]=[],allCosts:number[]=[];
   let testStart=input.outer.trainWindow+input.outer.purge;
   while(testStart+input.outer.testWindow<=sessions.length){
@@ -372,7 +446,7 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
     const candidateScores=candidates.map(candidate=>{
       const foldScores:number[]=[],foldDrawdowns:number[]=[];
       for(const vStart of innerStarts){
-        const sim=simulate(vStart,vStart+input.inner.validationWindow,candidate,assets,barMaps,parsed,friction);
+        const sim=simulate(vStart,vStart+input.inner.validationWindow,candidate,assets,barMaps,parsed,input);
         const m=metrics(sim.returns,input.periodsPerYear,input.annualRiskFreeRate);
         foldScores.push(m.annualizedSharpe??-10);foldDrawdowns.push(m.maxDrawdownPct);
       }
@@ -383,7 +457,7 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
     }).sort((a,b)=>b.selectionScore-a.selectionScore||a.candidateId.localeCompare(b.candidateId));
     const winner=candidates.find(c=>c.id===candidateScores[0].candidateId)!;
     const testEnd=testStart+input.outer.testWindow;
-    const test=simulate(testStart,testEnd,winner,assets,barMaps,parsed,friction);
+    const test=simulate(testStart,testEnd,winner,assets,barMaps,parsed,input);
     const benchmarkReturnsForFold=benchmarkReturns(testStart,testEnd,[...benchmarkMap.entries()].sort((a,b)=>a[0]-b[0]).map(x=>x[1]),parsed);
     const m=metrics(test.returns,input.periodsPerYear,input.annualRiskFreeRate);
     const bm=metrics(benchmarkReturnsForFold,input.periodsPerYear,input.annualRiskFreeRate);
@@ -396,6 +470,9 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
       candidateRanking:candidateScores,performance:m,benchmark:bm,
       excessTotalReturnPct:m.totalReturnPct-bm.totalReturnPct,
       averageDailyTurnoverPct:mean(test.turnover)*100,totalEstimatedTradingCostPct:test.costs.reduce((s,x)=>s+x,0)*100,
+      requestedOrderNotional:test.requestedOrderNotional,filledOrderNotional:test.filledOrderNotional,
+      fillRatioPct:test.requestedOrderNotional>0?test.filledOrderNotional/test.requestedOrderNotional*100:null,
+      partialFillCount:test.partialFillCount,
       selectedSymbols:[...test.selectedCounts.entries()].sort((a,b)=>b[1]-a[1]).slice(0,20).map(([symbol,rebalances])=>({symbol,rebalances})),
       executionModel:"Next-session open execution proxy; total-return-adjusted OHLC; spread/impact approximated only by explicit per-side bps."
     };
@@ -419,17 +496,23 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
       beta:benchmarkVariance>0?covariance/benchmarkVariance:null,
       correlation:correlation(allOos,allBenchmark),
       averageDailyTurnoverPct:mean(allTurnover)*100,
-      totalEstimatedTradingCostPct:allCosts.reduce((s,x)=>s+x,0)*100},
+      totalEstimatedTradingCostPct:allCosts.reduce((s,x)=>s+x,0)*100,
+      requestedOrderNotional:outerFolds.reduce((s,f)=>s+f.requestedOrderNotional,0),
+      filledOrderNotional:outerFolds.reduce((s,f)=>s+f.filledOrderNotional,0),
+      fillRatioPct:outerFolds.reduce((s,f)=>s+f.requestedOrderNotional,0)>0?
+        outerFolds.reduce((s,f)=>s+f.filledOrderNotional,0)/outerFolds.reduce((s,f)=>s+f.requestedOrderNotional,0)*100:null,
+      partialFillCount:outerFolds.reduce((s,f)=>s+f.partialFillCount,0)},
     benchmark:{symbol:benchmark.symbol,currency,performance:benchmarkAggregate},
     candidateSelectionCounts:candidates.map(c=>({candidateId:c.id,outerFoldsSelected:outerFolds.filter(f=>f.selectedCandidate===c.id).length})),
     dataLineage:{assetCount:assets.length,sessionCount:sessions.length,barCount:assets.reduce((s,a)=>s+a.bars.length,0)+benchmark.bars.length,
       pointInTimeMembershipRequired:true,sourceRecordIdentityValidated:true,currency},
     assumptions:{outer:input.outer,inner:input.inner,periodsPerYear:input.periodsPerYear,
-      annualRiskFreeRate:input.annualRiskFreeRate,transactionCostBpsPerSide:input.transactionCostBpsPerSide,
-      slippageBpsPerSide:input.slippageBpsPerSide,drawdownPenalty:penalty},
+      annualRiskFreeRate:input.annualRiskFreeRate,initialCapital:input.initialCapital,
+      transactionCostBpsPerSide:input.transactionCostBpsPerSide,slippageBpsPerSide:input.slippageBpsPerSide,
+      maximumParticipationPct:input.maximumParticipationPct,impactCoefficient:input.impactCoefficient,drawdownPenalty:penalty},
     warnings:[
       "This is a deterministic research simulator, not broker execution. Total-return-adjusted OHLC open prices are synthetic proxies; raw fills, split processing and dividend cash ledgers require a corporate-action-aware execution feed.",
-      "Spread and market impact are approximated by explicit fixed per-side basis points; no order-book depth, partial fills, halts, borrow, funding, taxes or market impact calibration is included.",
+      "Partial fills are capped by trailing 20-session average dollar volume participation. Square-root impact is a stylised coefficient model, not calibrated market impact; order-book depth, halts, borrow, funding and taxes remain excluded. Terminal fold liquidation assumes a complete closing execution and may understate capacity risk for illiquid holdings.",
       "Point-in-time membership and vendor lineage are validated as supplied, not independently authenticated. Licensed delisted-security and historical-universe coverage remains a data-vendor responsibility.",
       "The candidate grid and strategy family are researcher-specified. Nested validation reduces but does not eliminate data-snooping, regime and model-selection risk.",
       "Only one reporting currency is supported. FX translation, cash yield, financing and corporate-action cash flows are not modelled.",
