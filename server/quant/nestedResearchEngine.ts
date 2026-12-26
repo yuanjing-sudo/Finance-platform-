@@ -230,11 +230,18 @@ function simulate(
     for(const [symbol,weight] of closeWeights){
       const asset=assetBySymbol.get(symbol)!;
       const map=barMaps.get(asset.permanentId)!;
-      const prior=map.get(i-1),today=map.get(i);
-      if(!prior||!today||!validOpen(today,current)||
-        ms(prior.closeAvailableAt,"prior close availability")>current.open||
-        ms(prior.closeIngestedAt,"prior close ingestion")>current.open||
-        ms(prior.adjustmentAsOf,"prior adjustment vintage")>current.open)
+      const today=map.get(i);
+      let prior:ResearchBar|undefined;
+      // Use the latest close that was actually available at this execution open.
+      // A delayed vendor close is not exposed to the decision; the position is
+      // marked from the most recent known close to today's executable open.
+      for(let j=i-1;j>=0;j--){
+        const candidate=map.get(j);
+        if(candidate&&ms(candidate.closeAvailableAt,"prior close availability")<=current.open&&
+          ms(candidate.closeIngestedAt,"prior close ingestion")<=current.open&&
+          ms(candidate.adjustmentAsOf,"prior adjustment vintage")<=current.open){prior=candidate;break;}
+      }
+      if(!prior||!today||!validOpen(today,current))
         throw new Error("Missing point-in-time prior close or executable open for held position "+symbol+" at "+new Date(current.open).toISOString()+". No stale-price forward fill is permitted.");
       const overnight=today.open/prior.close;
       if(!finite(overnight)||overnight<=0)throw new Error("Invalid overnight price ratio for "+symbol+".");
