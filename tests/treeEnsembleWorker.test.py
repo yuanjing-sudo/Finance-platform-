@@ -68,10 +68,10 @@ class WorkerValidationTests(unittest.TestCase):
     def test_rejects_duplicate_instants_with_different_timezone_strings(self):
         rows = self.sample()
         duplicate = dict(rows[1])
-        duplicate["asOf"] = (datetime.fromisoformat(rows[1]["asOf"]) - timedelta(hours=5)).isoformat() + "-05:00"
+        duplicate["asOf"] = datetime.fromisoformat(rows[1]["asOf"]).astimezone(timezone(timedelta(hours=-5))).isoformat()
         # The duplicate's timestamp is intentionally represented in another offset.
-        duplicate["featureAvailableAt"] = (datetime.fromisoformat(rows[1]["featureAvailableAt"]) - timedelta(hours=5)).isoformat() + "-05:00"
-        duplicate["labelAvailableAt"] = (datetime.fromisoformat(rows[1]["labelAvailableAt"]) - timedelta(hours=5)).isoformat() + "-05:00"
+        duplicate["featureAvailableAt"] = datetime.fromisoformat(rows[1]["featureAvailableAt"]).astimezone(timezone(timedelta(hours=-5))).isoformat()
+        duplicate["labelAvailableAt"] = datetime.fromisoformat(rows[1]["labelAvailableAt"]).astimezone(timezone(timedelta(hours=-5))).isoformat()
         rows.append(duplicate)
         with self.assertRaisesRegex(ValueError, "unique"):
             worker.validate(self.payload(rows))
