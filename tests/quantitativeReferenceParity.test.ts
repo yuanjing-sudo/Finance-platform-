@@ -3,6 +3,7 @@ import { buildTechnicalIndicatorReport } from '../server/engines/technicalIndica
 import type { OHLCVBar } from '../src/types/terminal.ts';
 import { calculatePerformanceAnalytics } from '../server/quant/performanceAnalytics.ts';
 import { calculatePortfolioRisk } from '../server/quant/portfolioRisk.ts';
+import { runHacFactorRegression } from '../server/engines/factorEconometricsEngine.ts';
 
 const closeEnough = (actual: number, expected: number, tolerance = 1e-8) =>
   assert.ok(Math.abs(actual - expected) <= tolerance, `expected ${actual} to be within ${tolerance} of ${expected}`);
@@ -148,4 +149,59 @@ const stressed = calculatePortfolioRisk(assets, {
 });
 closeEnough(stressed.stressResults[0].portfolioReturnPct, expectedStress * 100);
 
-console.log('Independent quantitative reference-parity checks passed (technical indicators, performance analytics, portfolio covariance/risk).');
+
+  
+// Independent OLS + Newey-West HAC reference calculation for an intercept and
+// one regressor. This checks the coefficient, residual variance and Bartlett
+// long-run covariance sandwich rather than merely checking that the API returns.
+const regressionX = Array.from({ length: 60 }, (_, i) => -2 + i * 0.071);
+const regressionY = regressionX.map((x, i) => 1.35 + 0.72 * x + 0.18 * Math.sin(i * 0.73) + 0.04 * Math.cos(i * 0.17));
+const regressionDesign = regressionX.map(x => [1, x]);
+const regression = runHacFactorRegression(
+  regressionY,
+  regressionDesign,
+  [{ factor: 'market', label: 'Market' }],
+  3,
+);
+const nObs = regressionY.length;
+const sumX = regressionX.reduce((s, x) => s + x, 0);
+const sumXX = regressionX.reduce((s, x) => s + x * x, 0);
+const determinant = nObs * sumXX - sumX * sumX;
+const inverse = [[sumXX / determinant, -sumX / determinant], [-sumX / determinant, nObs / determinant]];
+const sumY = regressionY.reduce((s, y) => s + y, 0);
+const sumXY = regressionX.reduce((s, x, i) => s + x * regressionY[i], 0);
+const betaRef = [
+  inverse[0][0] * sumY + inverse[0][1] * sumXY,
+  inverse[1][0] * sumY + inverse[1][1] * sumXY,
+];
+const residuals = regressionY.map((y, i) => y - betaRef[0] - betaRef[1] * regressionX[i]);
+const rss = residuals.reduce((s, e) => s + e * e, 0);
+const yBar = mean(regressionY);
+const tss = regressionY.reduce((s, y) => s + (y - yBar) ** 2, 0);
+const s2 = rss / (nObs - 2);
+const meat = Array.from({ length: 2 }, () => [0, 0]);
+for (let t = 0; t < nObs; t++) {
+  const x = [1, regressionX[t]];
+  for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) meat[i][j] += residuals[t] ** 2 * x[i] * x[j];
+}
+const omega = meat.map(row => [...row]);
+for (let lag = 1; lag <= 3; lag++) {
+  const bartlett = 1 - lag / 4;
+  for (let t = lag; t < nObs; t++) {
+    const xt = [1, regressionX[t]], xp = [1, regressionX[t - lag]];
+    const cross = residuals[t] * residuals[t - lag] * bartlett;
+    for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) {
+      omega[i][j] += cross * (xt[i] * xp[j] + xp[i] * xt[j]);
+    }
+  }
+}
+const multiply2 = (left: number[][], right: number[][]) => left.map(row => right[0].map((_, j) => row.reduce((s, value, k) => s + value * right[k][j], 0)));
+const hacCov = multiply2(multiply2(inverse, omega), inverse).map(row => row.map(value => value * nObs / (nObs - 2)));
+const market = regression.coefficients[0];
+closeEnough(market.beta, Number(betaRef[1].toFixed(4)), 1e-12);
+closeEnough(regression.rSquared, Number(Math.max(0, 1 - rss / tss).toFixed(4)), 1e-12);
+closeEnough(market.seOls, Number(Math.sqrt(s2 * inverse[1][1]).toFixed(5)), 1e-12);
+closeEnough(market.seHac, Number(Math.sqrt(hacCov[1][1]).toFixed(5)), 1e-12);
+closeEnough(market.tStatHac, Number((betaRef[1] / Math.sqrt(hacCov[1][1])).toFixed(2)), 1e-12);
+
+console.log('Independent quantitative reference-parity checks passed (technical indicators, performance analytics, portfolio covariance/risk, OLS/Newey-West HAC).');
