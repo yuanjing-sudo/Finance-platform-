@@ -1,9 +1,9 @@
 \set ON_ERROR_STOP on
 
--- The SQL migration runner has already applied 0001–0007 transactionally.
+-- The SQL migration runner has already applied 0001–0008 transactionally.
 DO $$ BEGIN
-  IF (SELECT COUNT(*) FROM app_sql_migrations) <> 7 THEN
-    RAISE EXCEPTION 'Expected all seven numbered SQL migrations to be recorded.';
+  IF (SELECT COUNT(*) FROM app_sql_migrations) <> 8 THEN
+    RAISE EXCEPTION 'Expected all eight numbered SQL migrations to be recorded.';
   END IF;
 END $$;
 
@@ -125,4 +125,46 @@ BEGIN
   EXCEPTION WHEN unique_violation THEN NULL; END;
 END $$;
 
-SELECT '✓ Governance migrations and database constraints passed.' AS result;
+
+-- Alpha Arena ledger: tenant-scoped forecast identity, append-only outcomes and horizon gates.
+INSERT INTO model_arena_forecasts
+ (tenant_id,model_id,instrument,horizon_days,forecast_at,expected_excess_return_pct,probability_positive)
+VALUES
+ ('quant-governance-test','xgboost','AAA',1,NOW()-INTERVAL '3 days',1.5,0.72);
+INSERT INTO model_arena_realizations (tenant_id,forecast_id,actual_excess_return_pct,realized_at)
+SELECT 'quant-governance-test',id,1.2,NOW()-INTERVAL '1 day'
+FROM model_arena_forecasts
+WHERE tenant_id='quant-governance-test' AND model_id='xgboost' AND instrument='AAA';
+
+DO $
+DECLARE forecast_key TEXT;
+BEGIN
+ SELECT id INTO forecast_key FROM model_arena_forecasts
+  WHERE tenant_id='quant-governance-test' AND model_id='xgboost' AND instrument='AAA';
+ BEGIN
+  INSERT INTO model_arena_forecasts
+   (tenant_id,model_id,instrument,horizon_days,forecast_at,expected_excess_return_pct,probability_positive)
+  VALUES ('quant-governance-test','not-a-model','AAA',1,NOW()-INTERVAL '3 days',1.5,0.72);
+  RAISE EXCEPTION 'Expected unknown model id to be rejected.';
+ EXCEPTION WHEN check_violation THEN NULL; END;
+
+ BEGIN
+  UPDATE model_arena_realizations SET actual_excess_return_pct=9
+   WHERE tenant_id='quant-governance-test' AND forecast_id=forecast_key;
+  RAISE EXCEPTION 'Expected immutable arena realization update to be rejected.';
+ EXCEPTION WHEN check_violation THEN NULL; END;
+
+ BEGIN
+  DELETE FROM model_arena_realizations
+   WHERE tenant_id='quant-governance-test' AND forecast_id=forecast_key;
+  RAISE EXCEPTION 'Expected immutable arena realization deletion to be rejected.';
+ EXCEPTION WHEN check_violation THEN NULL; END;
+
+ BEGIN
+  INSERT INTO model_arena_realizations (tenant_id,forecast_id,actual_excess_return_pct,realized_at)
+  VALUES ('quant-governance-test',forecast_key,1.2,NOW()-INTERVAL '3 days');
+  RAISE EXCEPTION 'Expected premature realization to be rejected.';
+ EXCEPTION WHEN check_violation THEN NULL; END;
+END $;
+
+SELECT '✓ Governance and Alpha Arena migrations/database constraints passed.' AS result;
