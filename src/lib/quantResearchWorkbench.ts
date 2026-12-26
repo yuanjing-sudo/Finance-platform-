@@ -48,6 +48,15 @@ export const QUANT_RESEARCH_MODULES: WorkbenchModule[] = [
     description: "Tests whether candidate factors add information beyond an intercept-only baseline. Correlation and VIF are redundancy diagnostics, not proof of economic independence or causality.",
     operations: [
       {
+        id: "institutional-orchestrator",
+        label: "Unified institutional pipeline",
+        method: "POST",
+        endpoint: "/api/institutional-research/run",
+        description: "Runs the integrated eight-workstream research pipeline: point-in-time data checks, chronological validation, alpha diagnostics, capped portfolio construction, regime inference, multi-asset dependence and model-governance gates.",
+        requirements: "Analyst/admin only. Supply at least 100 point-in-time cross-sectional observations and 2 asset return series with 60+ synchronized timestamps. Returns are diagnostics, not investment recommendations; use real canonical dataset fingerprints and base-currency-normalized total returns.",
+        template: json({ datasetId: "replace-with-immutable-dataset-id", sourceFingerprint: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", asOf: "2026-12-20T00:00:00.000Z", observations: [], assets: [{ symbol: "ASSET_A", assetClass: "equity", currency: "USD", observations: [] }, { symbol: "ASSET_B", assetClass: "fixed_income", currency: "USD", observations: [] }], scoreThreshold: 70, trainFraction: 0.7, transactionCostBps: 5, slippageBps: 3, periodsPerYear: 252, riskFreeRateAnnual: 0.03, maxAssetWeight: 0.7, stressShocks: { ASSET_A: -0.2, ASSET_B: -0.08 } }),
+      },
+      {
         id: "factor-structure",
         label: "Factor structure",
         method: "POST",
