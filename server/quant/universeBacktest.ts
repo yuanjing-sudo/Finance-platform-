@@ -38,7 +38,7 @@ function regimeRows(dates:string[],benchmark:number[],returns:number[]){
   const rows:{regime:string;observations:number;totalReturnPct:number;hitRatePct:number}[]=[];
   const labels=['BULL','BEAR','SIDEWAYS'];
   for(const label of labels){
-    const selected=returns.filter((_,i)=>{const window=benchmark.slice(Math.max(0,i-49),i+1);if(window.length<50)return false;const trend=window.at(-1)!/window[0]-1;return label==='BULL'?trend>0.03:label==='BEAR'?trend< -0.03:true;});
+    const selected=returns.filter((_,i)=>{const window=benchmark.slice(Math.max(0,i-49),i+1);if(window.length<50)return false;const trend=window.at(-1)!/window[0]-1;return label==='BULL'?trend>0.03:label==='BEAR'?trend< -0.03:trend>=-0.03&&trend<=0.03;});
     let equity=1;for(const r of selected)equity*=1+r;
     rows.push({regime:label,observations:selected.length,totalReturnPct:(equity-1)*100,hitRatePct:selected.length?selected.filter(x=>x>0).length/selected.length*100:0});
   }
@@ -106,7 +106,7 @@ export function runUniverseBacktest(input:UniverseBacktestInput){
       calmarRatio:perf.annualizedReturnPct!==null&&maxDd<0?perf.annualizedReturnPct/Math.abs(maxDd*100):null,
       turnoverPct:turnover*100/Math.max(1,daily.length),estimatedTradingCosts:totalCost,
       inSample:{...inSample},outOfSample:{...outOfSample}},
-    regimeAnalysis:regimeRows(dates.slice(1),benchmarkClose,daily),
+    regimeAnalysis:regimeRows(dates.slice(1),benchmarkClose.slice(1),daily),
     constituentPerformance:breadth,sectorConcentration:[...sectorCounts].map(([sector,count])=>({sector,count,weightPct:chosen.filter(a=>a.sector===sector).reduce((sum,a)=>sum+target[chosen.indexOf(a)],0)*100})),
     equityCurve:curve,
     integrity:{checks:['Chronological OHLCV validation and common-date alignment','No future bars used to calculate prior-day returns','Transaction costs and slippage deducted on portfolio turnover','Benchmark uses the same aligned observation dates','In-sample / out-of-sample split reported separately'],
