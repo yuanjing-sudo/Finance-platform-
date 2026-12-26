@@ -123,7 +123,7 @@ export function buildArenaPanel(input:{
   const selectedDatesReverse:string[]=[];
   for(let i=validDates.length-1;i>=0&&selectedDatesReverse.length<max;i--){
     const candidate=validDates[i],last=selectedDatesReverse.at(-1);
-    if(!last||Date.parse(iso(last))-Date.parse(iso(candidate))>=input.horizonDays*DAY)selectedDatesReverse.push(candidate);
+    if(!last||Date.parse(last)-Date.parse(candidate)>=input.horizonDays*DAY)selectedDatesReverse.push(candidate);
   }
   const selectedDates=selectedDatesReverse.reverse();
   const selectedSet=new Set(selectedDates);
