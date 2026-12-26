@@ -97,7 +97,7 @@ The database verifies tenant ownership, uniqueness and the full stated calendar-
 
 ### Dashboard and adaptive ensemble
 
-- `GET /api/research/model-arena/dashboard?horizonDays=20`
+- `GET /api/research/model-arena/pending-forecasts?horizonDays=20&targetDefinition=EXCESS_RETURN_V1&benchmarkId=SPY&baseCurrency=USD&limit=100` (pending IDs for outcome reconciliation).\n- `GET /api/research/model-arena/dashboard?horizonDays=20`
 - `POST /api/research/model-arena/ensemble`
 
 The ensemble endpoint accepts current forecasts and a horizon, loads the tenant's matured historical outcomes for that horizon, derives weights and returns weighted instrument-level expected excess return, probability and forecast dispersion.
