@@ -26,6 +26,7 @@ export default function ModelArenaView(){
  const [horizon,setHorizon]=useState('20');
  const [payload,setPayload]=useState(templates.ensemble);
  const [dashboard,setDashboard]=useState<any>(null);
+ const [operations,setOperations]=useState<any>(null);
  const [pending,setPending]=useState<any[]>([]);
  const [result,setResult]=useState<any>(null);
  const [busy,setBusy]=useState(false);
@@ -49,7 +50,9 @@ export default function ModelArenaView(){
    try{pendingBody=pendingRaw?JSON.parse(pendingRaw):{};}catch{pendingBody={error:pendingRaw};}
    if(!response.ok)throw new Error(body.error||'Could not load arena dashboard.');
    if(!pendingResponse.ok)throw new Error(pendingBody.error||'Could not load pending forecasts.');
-   setDashboard(body);setPending(Array.isArray(pendingBody.items)?pendingBody.items:[]); 
+   setDashboard(body);setPending(Array.isArray(pendingBody.items)?pendingBody.items:[]);
+   const opsResponse=await authFetch('/api/research/model-arena/operations').catch(()=>null);
+   if(opsResponse?.ok){const opsText=await opsResponse.text();try{setOperations(opsText?JSON.parse(opsText):null);}catch{setOperations(null);}}else setOperations(null); 
   }catch(e){setError(e instanceof Error?e.message:'Could not load arena dashboard.');}
   finally{setLoading(false);}
  }
@@ -74,6 +77,12 @@ export default function ModelArenaView(){
    <div><div className="text-[10px] uppercase tracking-[0.2em] text-violet-300">Adaptive model competition</div><h1 className="mt-1 flex items-center gap-2 text-xl font-semibold text-white"><Trophy className="h-5 w-5 text-violet-300"/>Alpha Arena</h1><p className="mt-1 max-w-3xl text-xs leading-5 text-slate-400">Sixteen-model performance arena. Forecasts compete on matured, timestamped out-of-sample outcomes; stronger validated models earn more weight, weak or unproven models receive zero weight.</p></div>
    <button onClick={()=>void loadDashboard()} disabled={loading} className="inline-flex items-center gap-2 border border-slate-700 bg-[#0D1320] px-3 py-2 text-xs text-slate-300 hover:border-violet-400/50 disabled:opacity-50">{loading?<RefreshCw className="h-3.5 w-3.5 animate-spin"/>:<RefreshCw className="h-3.5 w-3.5"/>}Refresh weights</button>
   </header>
+  <section className="border border-slate-800 bg-[#0D1320] p-4">
+   <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-sm font-semibold text-white">Automated execution monitor</h2><p className="mt-0.5 text-[10px] text-slate-500">Daily model run · matured-outcome reconciliation · immutable weight snapshots</p></div><span className="text-[10px] text-violet-300">{operations?.runs?.[0]?.status??'AWAITING FIRST SCHEDULED RUN'}</span></div>
+   <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4"><div><div className="text-[9px] text-slate-500">Last execution</div><div className="mt-1 text-xs text-slate-200">{operations?.runs?.[0]?.started_at?new Date(operations.runs[0].started_at).toLocaleString():'Not yet recorded'}</div></div><div><div className="text-[9px] text-slate-500">Forecasts published</div><div className="mt-1 text-xs tabular-nums text-slate-200">{operations?.runs?.[0]?.forecasts_inserted??'—'}</div></div><div><div className="text-[9px] text-slate-500">Outcomes reconciled</div><div className="mt-1 text-xs tabular-nums text-slate-200">{operations?.runs?.[0]?.realized_outcomes??'—'}</div></div><div><div className="text-[9px] text-slate-500">Latest weight snapshot</div><div className="mt-1 text-xs text-slate-200">{operations?.latestTenantWeightSnapshot?.status??'Not yet recorded'}</div></div></div>
+   <div className="mt-3 border-t border-slate-800 pt-3 text-[10px] leading-5 text-slate-500">{operations?.dataBoundary??'Automation status is unavailable until migration 0009 is applied and the scheduled workflow is deployed.'} The price-only runner intentionally skips Quality + Momentum until point-in-time fundamental snapshots are connected. Schedule: weekdays after the US session close; GitHub requires APP_URL and CRON_SECRET secrets.</div>
+   {operations?.runs?.[0]?.error&&<div className="mt-2 text-[10px] text-rose-300">{operations.runs[0].error}</div>}
+  </section>
   <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
    <div className="border border-slate-800 bg-[#0D1320] p-3"><div className="text-[10px] text-slate-500">Registered models</div><div className="mt-1 text-2xl font-semibold text-white">16</div><div className="text-[10px] text-slate-500">Fixed competition roster</div></div>
    <div className="border border-slate-800 bg-[#0D1320] p-3"><div className="text-[10px] text-slate-500">Models with weight</div><div className="mt-1 text-2xl font-semibold text-emerald-300">{allocation?.effectiveModelCount??'—'}</div><div className="text-[10px] text-slate-500">Positive benchmark-relative skill</div></div>
@@ -113,6 +122,6 @@ export default function ModelArenaView(){
     <div className="max-h-[500px] overflow-auto p-4">{result?<pre className="whitespace-pre-wrap break-words font-mono text-[10px] leading-5 text-slate-300">{JSON.stringify(result,null,2)}</pre>:<div className="flex min-h-[280px] flex-col items-center justify-center text-center"><Layers3 className="h-8 w-8 text-slate-700"/><div className="mt-3 text-xs font-medium text-slate-400">No arena run yet</div><p className="mt-1 max-w-xs text-[10px] leading-5 text-slate-600">Submit point-in-time forecasts and realized outcomes before expecting adaptive weights. Empty model slots intentionally stay unweighted.</p></div>}</div>
    </section>
   </div>
-  <div className="flex items-start gap-2 border border-amber-500/20 bg-amber-500/5 p-3 text-[10px] leading-5 text-amber-200/80"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0"/>Important: this arena scores forecasts that are actually submitted to its ledger; it does not pretend all sixteen forecasting adapters are already trained or connected. The model catalogue is the competition contract. Each model must provide timestamped, point-in-time forecasts, and its outcomes must mature before its weight can rise. Overlapping labels, common market shocks, multiple testing and data-snooping still require independent controls.</div>
+  <div className="flex items-start gap-2 border border-amber-500/20 bg-amber-500/5 p-3 text-[10px] leading-5 text-amber-200/80"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0"/>Important: the scheduled runner executes price-supported specialists on a 20-security liquidity-selected universe, publishes immutable forecasts, reconciles matured 20-calendar-day excess returns and snapshots tenant-specific adaptive weights. Quality + Momentum is skipped because point-in-time accounting fundamentals are not connected. The historical training cohort uses the current universe and retains survivorship bias; Yahoo daily bars are not a licensed institutional point-in-time feed. Automation starts only after this branch is deployed, migration 0009 is applied, and APP_URL / CRON_SECRET are configured. No model receives positive weight until its live outcomes mature and pass the existing evidence gates.</div>
  </div>;
 }
