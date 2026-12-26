@@ -21,6 +21,12 @@ for(const id of ids){
   assert.ok(out.interval90Pct[0]<out.interval90Pct[1]);
   assert.ok(out.diagnostics.algorithm.length>15);
 }
+const permuted=Array.from({length:15},(_,day)=>rows.slice(day*12,(day+1)*12).reverse()).flat();
+const catOriginal=fitArenaModel('catboost',rows,input,{seed:42});
+const catPermuted=fitArenaModel('catboost',permuted,input,{seed:42});
+assert.ok(Math.abs(catOriginal.expectedExcessReturnPct-catPermuted.expectedExcessReturnPct)<1e-6,'ordered CatBoost encodings must not depend on row order within a shared timestamp');
+assert.throws(()=>fitArenaModel('cross_sectional_rank',rows,{...input,peerFeatures:undefined}),/same-timestamp peer securities/);
+assert.throws(()=>fitArenaModel('hmm_regime',rows,input),/at least 120 chronological return observations/);
 assert.throws(()=>fitArenaModel('arima',rows,input,{targetHistory:[1,2,3]}),/at least 12/);
 assert.throws(()=>fitArenaModel('momentum',rows,{...input,asOf:'2024-01-01T00:00:00.000Z'}),/strictly earlier/);
 console.log('Alpha Arena 16 specialized model adapter tests passed.');
