@@ -22,6 +22,7 @@ export default function ModelArenaView(){
  const [horizon,setHorizon]=useState('20');
  const [payload,setPayload]=useState(templates.ensemble);
  const [dashboard,setDashboard]=useState<any>(null);
+ const [pending,setPending]=useState<any[]>([]);
  const [result,setResult]=useState<any>(null);
  const [busy,setBusy]=useState(false);
  const [loading,setLoading]=useState(false);
@@ -32,10 +33,17 @@ export default function ModelArenaView(){
  async function loadDashboard(){
   setLoading(true);setError(null);
   try{
-   const response=await authFetch(`/api/research/model-arena/dashboard?horizonDays=${encodeURIComponent(horizon)}`);
-   const raw=await response.text();let body:any;try{body=raw?JSON.parse(raw):{};}catch{body={error:raw};}
+   const [response,pendingResponse]=await Promise.all([
+    authFetch(`/api/research/model-arena/dashboard?horizonDays=${encodeURIComponent(horizon)}`),
+    authFetch(`/api/research/model-arena/pending-forecasts?horizonDays=${encodeURIComponent(horizon)}&limit=100`),
+   ]);
+   const [raw,pendingRaw]=await Promise.all([response.text(),pendingResponse.text()]);
+   let body:any,pendingBody:any;
+   try{body=raw?JSON.parse(raw):{};}catch{body={error:raw};}
+   try{pendingBody=pendingRaw?JSON.parse(pendingRaw):{};}catch{pendingBody={error:pendingRaw};}
    if(!response.ok)throw new Error(body.error||'Could not load arena dashboard.');
-   setDashboard(body); 
+   if(!pendingResponse.ok)throw new Error(pendingBody.error||'Could not load pending forecasts.');
+   setDashboard(body);setPending(Array.isArray(pendingBody.items)?pendingBody.items:[]); 
   }catch(e){setError(e instanceof Error?e.message:'Could not load arena dashboard.');}
   finally{setLoading(false);}
  }
@@ -72,6 +80,10 @@ export default function ModelArenaView(){
    {allocation?.status==='NO_VALIDATED_EDGE'&&<div className="border-b border-amber-500/20 bg-amber-500/5 px-4 py-3 text-[11px] leading-5 text-amber-200">No model currently beats the benchmark after evidence and reliability checks. Weights remain zero instead of forcing a winner.</div>}
    <div className="overflow-x-auto"><table className="w-full min-w-[850px] text-left text-[11px]"><thead className="bg-[#080C14] text-[9px] uppercase tracking-wider text-slate-500"><tr><th className="px-4 py-3">Model</th><th className="px-3 py-3">Weight</th><th className="px-3 py-3">Status</th><th className="px-3 py-3">OOS N / effective</th><th className="px-3 py-3">Brier skill</th><th className="px-3 py-3">Return MAE skill</th><th className="px-3 py-3">Composite skill</th><th className="px-3 py-3">90% lower bound</th></tr></thead><tbody>{sorted.map((item:any)=> <tr key={item.modelId} className="border-t border-slate-800/80"><td className="px-4 py-3"><div className="font-semibold text-slate-200">{item.name}</div><div className="mt-0.5 text-[9px] text-slate-500">{item.family} · {item.modelId}</div></td><td className="px-3 py-3"><div className="flex items-center gap-2"><div className="h-1.5 w-24 overflow-hidden bg-slate-800"><div className="h-full bg-violet-400" style={{width:`${Math.min(100,item.weight*100/0.2)}%`}}/></div><span className="tabular-nums text-white">{pct(item.weight,2)}</span></div></td><td className="px-3 py-3"><span className={item.status==='WEIGHTED'?'text-emerald-300':item.status==='UNDERPERFORMING_BASELINE'?'text-rose-300':'text-slate-500'}>{item.status.replaceAll('_',' ')}</span></td><td className="px-3 py-3 tabular-nums text-slate-300">{item.observations} / {item.effectiveObservations}</td><td className="px-3 py-3 tabular-nums text-slate-300">{score(item.brierSkill)}</td><td className="px-3 py-3 tabular-nums text-slate-300">{score(item.returnMaeSkill)}</td><td className="px-3 py-3 tabular-nums text-slate-300">{score(item.compositeSkill)}</td><td className="px-3 py-3 tabular-nums text-slate-300">{score(item.skillLower90)}</td></tr>)}</tbody></table></div>
    <div className="border-t border-slate-800 px-4 py-3 text-[10px] leading-5 text-slate-500">Weighting: 65% Brier skill + 35% expected-return MAE skill by default, exponentially decayed with a {allocation?.methodology?.decayHalfLifeDays??90}-day half-life, Bayesian reliability shrinkage, and a hard 20% per-model cap. A model must also clear a one-sided approximate 90% skill lower-bound gate. Minimum evidence is {allocation?.methodology?.minimumObservations??30} matured forecasts. These safeguards do not eliminate correlated forecast errors or selection bias.</div>
+  </section>
+  <section className="border border-slate-800 bg-[#0D1320]">
+   <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3"><div><h2 className="text-sm font-semibold text-white">Unscored forecast ledger</h2><p className="mt-0.5 text-[10px] text-slate-500">Pending forecasts · {pending.length} shown · latest 100</p></div><span className="text-[10px] text-slate-500">Horizon {horizon}d</span></div>
+   <div className="overflow-x-auto"><table className="w-full min-w-[650px] text-left text-[10px]"><thead className="bg-[#080C14] uppercase tracking-wider text-slate-500"><tr><th className="px-4 py-2">Forecast ID</th><th className="px-3 py-2">Model</th><th className="px-3 py-2">Instrument</th><th className="px-3 py-2">Forecast date</th><th className="px-3 py-2">Expected excess</th><th className="px-3 py-2">P(positive)</th></tr></thead><tbody>{pending.slice(0,100).map((row:any)=><tr key={row.forecastId} className="border-t border-slate-800/80"><td className="px-4 py-2 font-mono text-slate-400">{row.forecastId}</td><td className="px-3 py-2 text-slate-300">{row.modelId}</td><td className="px-3 py-2 font-semibold text-white">{row.instrument}</td><td className="px-3 py-2 text-slate-400">{new Date(row.forecastAt).toLocaleDateString()}</td><td className="px-3 py-2 tabular-nums text-slate-300">{Number(row.expectedExcessReturnPct).toFixed(2)}%</td><td className="px-3 py-2 tabular-nums text-slate-300">{pct(Number(row.probabilityPositive))}</td></tr>)}</tbody></table>{pending.length===0&&<div className="p-6 text-center text-xs text-slate-500">No pending forecasts for this horizon.</div>}</div>
   </section>
   <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
    <section className="border border-slate-800 bg-[#0D1320]">
