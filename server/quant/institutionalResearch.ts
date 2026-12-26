@@ -146,8 +146,8 @@ export function optimizeHierarchicalRiskParity(assets:{symbol:string;returns:num
 function invert(matrix:number[][]){const n=matrix.length;if(!n||matrix.some(r=>r.length!==n))throw new Error("Matrix must be square.");const a=matrix.map((r,i)=>[...r,...r.map((_,j)=>i===j?1:0)]);for(let c=0;c<n;c++){let p=c;for(let r=c+1;r<n;r++)if(Math.abs(a[r][c])>Math.abs(a[p][c]))p=r;if(Math.abs(a[p][c])<1e-12)throw new Error("Matrix is singular; increase shrinkage or remove redundant views.");[a[c],a[p]]=[a[p],a[c]];const d=a[c][c];for(let j=0;j<2*n;j++)a[c][j]/=d;for(let r=0;r<n;r++)if(r!==c){const f=a[r][c];for(let j=0;j<2*n;j++)a[r][j]-=f*a[c][j];}}return a.map(r=>r.slice(n));}
 function multiply(a:number[][],b:number[][]){return a.map(row=>b[0].map((_,j)=>row.reduce((s,v,k)=>s+v*b[k][j],0)));}
 function transpose(a:number[][]){return a[0].map((_,j)=>a.map(r=>r[j]));}
-export function calculateBlackLitterman(assets:{symbol:string;marketCapWeight:number;returns:number[]}[],views:{name:string;weights:number[];expectedReturn:number;confidenceVariance:number}[],options:{tau?:number;riskAversion?:number;periodsPerYear?:number}={}){
- const {cov,mu,len}=matrixFromReturns(assets),n=assets.length,tau=options.tau??.05,delta=options.riskAversion??2.5,periods=options.periodsPerYear??252;
+export function calculateBlackLitterman(assets:{symbol:string;marketCapWeight:number;returns:number[]}[],views:{name:string;weights:number[];expectedReturn:number;confidenceVariance:number}[],options:{tau?:number;riskAversion?:number;periodsPerYear?:number;shrinkage?:number}={}){
+ const {cov,len,shrinkage}=matrixFromReturns(assets,options.shrinkage??.05),n=assets.length,tau=options.tau??.05,delta=options.riskAversion??2.5,periods=options.periodsPerYear??252;
  if(assets.some(a=>!finite(a.marketCapWeight)||a.marketCapWeight<=0)||Math.abs(assets.reduce((s,a)=>s+a.marketCapWeight,0)-1)>1e-5||views.length<1||views.length>30||views.some(v=>v.weights.length!==n||!v.weights.some(x=>Math.abs(x)>1e-12)||!finite(v.expectedReturn)||!finite(v.confidenceVariance)||v.confidenceVariance<=0||v.confidenceVariance>100||v.weights.some(x=>!finite(x)))||!finite(tau)||tau<=0||!finite(delta)||delta<=0||!Number.isInteger(periods)||periods<1||periods>366)throw new Error("Invalid market-cap prior, views, tau, risk aversion or annualization.");
  const sigma=cov.map(row=>row.map(v=>v*periods)),pi=sigma.map(row=>delta*row.reduce((s,v,j)=>s+v*assets[j].marketCapWeight,0));
  const p=views.map(v=>v.weights),pt=transpose(p),omega=views.map((v,i)=>views.map((_,j)=>i===j?v.confidenceVariance:0)),tauSigma=sigma.map(row=>row.map(v=>v*tau));
@@ -158,13 +158,45 @@ export function calculateBlackLitterman(assets:{symbol:string;marketCapWeight:nu
  return {method:"Black–Litterman posterior mean (linear Gaussian view model)",observations:len,shrinkage,priorExpectedReturns:assets.map((a,i)=>({symbol:a.symbol,annualizedPct:pi[i]*100})),posteriorExpectedReturns:assets.map((a,i)=>({symbol:a.symbol,annualizedPct:posterior[i]*100})),posteriorCovariance:posteriorCov,illustrativeLongOnlyWeights:assets.map((a,i)=>({symbol:a.symbol,weight:total>0?positive[i]/total:null})),views:views.map(v=>({name:v.name,expectedReturnPct:v.expectedReturn*100,priorImpliedReturnPct:v.weights.reduce((s,w,i)=>s+w*pi[i],0)*100,posteriorImpliedReturnPct:v.weights.reduce((s,w,i)=>s+w*posterior[i],0)*100,posteriorViewResidualPct:(v.expectedReturn-v.weights.reduce((s,w,i)=>s+w*posterior[i],0))*100,confidenceVariance:v.confidenceVariance})),parameters:{tau,riskAversion:delta,periodsPerYear:periods,viewConfidenceVarianceConvention:"Annualized-return variance units; omega is supplied directly, not inferred."},warnings:["Expected returns and views must use the same annualized arithmetic-return convention as the covariance matrix.","Illustrative long-only weights clip negative implied weights and renormalize; this is not a constrained Black–Litterman optimizer.","View confidence variances are user-supplied and should be sensitivity-tested; posterior estimates are not forecasts."]};
 }
 
+function wilsonInterval(successes:number,total:number,z=1.959963984540054){
+ if(total===0)return {lower:null as number|null,upper:null as number|null};
+ const p=successes/total,z2=z*z,den=1+z2/total,center=(p+z2/(2*total))/den,half=z*Math.sqrt(p*(1-p)/total+z2/(4*total*total))/den;
+ return {lower:Math.max(0,center-half),upper:Math.min(1,center+half)};
+}
+function sigmoid(x:number){if(x>=0){const e=Math.exp(-x);return 1/(1+e);}const e=Math.exp(x);return e/(1+e);}
+function fitCalibrationLogistic(rows:{probability:number;outcome:0|1}[]){
+ const x=rows.map(r=>{const p=Math.max(1e-6,Math.min(1-1e-6,r.probability));return Math.log(p/(1-p));});
+ let intercept=0,slope=1,converged=false;
+ for(let iter=0;iter<50;iter++){
+  let g0=0,g1=0,h00=1e-8,h01=0,h11=1e-8;
+  for(let i=0;i<rows.length;i++){const p=sigmoid(intercept+slope*x[i]),w=Math.max(p*(1-p),1e-10),e=rows[i].outcome-p;g0+=e;g1+=e*x[i];h00+=w;h01+=w*x[i];h11+=w*x[i]*x[i];}
+  const det=h00*h11-h01*h01;if(!finite(det)||Math.abs(det)<1e-12)return {intercept:null,slope:null,converged:false};
+  const d0=(h11*g0-h01*g1)/det,d1=(h00*g1-h01*g0)/det;intercept+=d0;slope+=d1;
+  if(!finite(intercept)||!finite(slope)||Math.abs(intercept)>30||Math.abs(slope)>30)return {intercept:null,slope:null,converged:false};
+  if(Math.max(Math.abs(d0),Math.abs(d1))<1e-8){converged=true;break;}
+ }
+ return {intercept,slope,converged};
+}
 export function evaluateProbabilityCalibration(rows:{probability:number;outcome:0|1}[],bins=10){
  if(!Array.isArray(rows)||rows.length<100||rows.length>100000||!Number.isInteger(bins)||bins<5||bins>30||rows.some(r=>!finite(r.probability)||r.probability<0||r.probability>1||(r.outcome!==0&&r.outcome!==1)))throw new Error("Provide 100–100,000 valid binary outcomes and 5–30 bins.");
  const positives=rows.filter(r=>r.outcome===1).length,negatives=rows.length-positives;if(!positives||!negatives)throw new Error("Calibration requires both positive and negative outcomes.");
- const brier=mean(rows.map(r=>(r.probability-r.outcome)**2)),logLoss=-mean(rows.map(r=>r.outcome?Math.log(Math.max(r.probability,1e-15)):Math.log(Math.max(1-r.probability,1e-15))));
+ const prevalence=positives/rows.length,brier=mean(rows.map(r=>(r.probability-r.outcome)**2)),climatologyBrier=prevalence*(1-prevalence);
+ const logLoss=-mean(rows.map(r=>r.outcome?Math.log(Math.max(r.probability,1e-15)):Math.log(Math.max(1-r.probability,1e-15))));
  const groups=Array.from({length:bins},(_,i)=>rows.filter(r=>Math.min(bins-1,Math.floor(r.probability*bins))===i));
- const reliability=groups.map((g,i)=>({bin:i,lower:i/bins,upper:(i+1)/bins,count:g.length,meanPredicted:g.length?mean(g.map(x=>x.probability)):null,observedRate:g.length?mean(g.map(x=>x.outcome)):null,absoluteGap:g.length?Math.abs(mean(g.map(x=>x.probability))-mean(g.map(x=>x.outcome))):null}));
- const ece=reliability.reduce((s,b)=>s+(b.count/rows.length)*(b.absoluteGap??0),0);
- const positiveScores=rows.filter(r=>r.outcome===1).map(r=>r.probability),negativeScores=rows.filter(r=>r.outcome===0).map(r=>r.probability);let wins=0,ties=0;for(const p of positiveScores)for(const n of negativeScores){if(p>n)wins++;else if(p===n)ties++;}
- return {observations:rows.length,positiveRate:positives/rows.length,brierScore:brier,logLoss,expectedCalibrationError:ece,auc:(wins+.5*ties)/(positives*negatives),reliability,diagnostics:{auc:"Mann–Whitney pairwise probability with half-credit for ties.",ece:`Equal-width ${bins}-bin expected calibration error; sensitive to binning and sample size.`,uncertainty:"No confidence intervals included; use chronological/bootstrap evaluation and subgroup checks."},warnings:["Calibration and discrimination must be measured on untouched, matured out-of-sample labels.","AUC does not measure calibration; Brier/log loss do not alone establish economic value.","Subgroup, horizon, class-imbalance and temporal stability checks remain necessary."]};
+ const reliability=groups.map((g,i)=>{const successes=g.filter(x=>x.outcome===1).length,observed=g.length?successes/g.length:null;return {bin:i,lower:i/bins,upper:(i+1)/bins,count:g.length,meanPredicted:g.length?mean(g.map(x=>x.probability)):null,observedRate:observed,observedRateWilson95:wilsonInterval(successes,g.length),absoluteGap:observed===null?null:Math.abs(mean(g.map(x=>x.probability))-observed)};});
+ const ece=reliability.reduce((s,b)=>s+(b.count/rows.length)*(b.absoluteGap??0),0),mce=Math.max(0,...reliability.map(b=>b.absoluteGap??0));
+ const sorted=rows.map((r,i)=>({p:r.probability,y:r.outcome,i})).sort((a,b)=>a.p-b.p||a.i-b.i);
+ let positiveRankSum=0;for(let i=0;i<sorted.length;){let j=i+1;while(j<sorted.length&&sorted[j].p===sorted[i].p)j++;const avgRank=((i+1)+j)/2;for(let k=i;k<j;k++)if(sorted[k].y===1)positiveRankSum+=avgRank;i=j;}
+ const auc=(positiveRankSum-positives*(positives+1)/2)/(positives*negatives),calibrationFit=fitCalibrationLogistic(rows);
+ return {observations:rows.length,positiveRate:prevalence,brierScore:brier,climatologyBrierScore:climatologyBrier,brierSkillScore:climatologyBrier>0?1-brier/climatologyBrier:null,
+  logLoss,expectedCalibrationError:ece,maximumCalibrationError:mce,auc,reliability,
+  calibrationRegression:{intercept:calibrationFit.intercept,slope:calibrationFit.slope,converged:calibrationFit.converged,ideal:{intercept:0,slope:1}},
+  diagnostics:{auc:"O(n log n) Mann–Whitney rank statistic with average ranks for tied probabilities.",
+   ece:`Equal-width ${bins}-bin expected calibration error; includes Wilson 95% intervals for observed event rates.`,
+   calibrationRegression:"Logistic recalibration of outcome on prediction log-odds; ideal intercept 0 and slope 1. Separation or weak identification may prevent convergence.",
+   uncertainty:"Wilson intervals quantify within-bin event-rate uncertainty only; they are not simultaneous confidence bands or temporal-stability guarantees."},
+  warnings:["Calibration and discrimination must be measured on untouched, matured out-of-sample labels.",
+   "AUC does not measure calibration; Brier/log loss do not alone establish economic value.",
+   "Equal-width ECE is bin-sensitive; inspect reliability counts and Wilson intervals rather than relying on one scalar.",
+   "Subgroup, horizon, class-imbalance and temporal stability checks remain necessary."]};
 }
