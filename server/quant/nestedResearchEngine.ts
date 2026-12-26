@@ -304,8 +304,8 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
   const sessionIndex=new Map(parsed.map((s,i)=>[s.close,i]));
   const allRecordIds=new Set<string>();
   const validateSeries=(bars:ResearchBar[],label:string,assetCurrency:string)=>{
-    if(!Array.isArray(bars)||bars.length<Math.min(300,sessions.length)||bars.length>sessions.length)
-      throw new Error(label+" must provide a substantial history aligned to the session calendar.");
+    if(!Array.isArray(bars)||bars.length<1||bars.length>sessions.length)
+      throw new Error(label+" must provide 1–sessionCount observations aligned to the session calendar.");
     const map=new Map<number,ResearchBar>();let prior=-1;
     for(const b of bars){
       const t=ms(b.sessionTime,label+" sessionTime"),idx=sessionIndex.get(t);
@@ -341,7 +341,7 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
     !finite(input.slippageBpsPerSide)||input.slippageBpsPerSide<0||input.slippageBpsPerSide>500||
     !Number.isInteger(input.outer.trainWindow)||input.outer.trainWindow<120||
     !Number.isInteger(input.outer.testWindow)||input.outer.testWindow<20||
-    !Number.isInteger(input.outer.step)||input.outer.step<input.outer.testWindow||
+    !Number.isInteger(input.outer.step)||input.outer.step!==input.outer.testWindow||
     !Number.isInteger(input.outer.purge)||input.outer.purge<0||input.outer.purge>252||
     !Number.isInteger(input.inner.minimumTrainingObservations)||input.inner.minimumTrainingObservations<60||
     !Number.isInteger(input.inner.validationWindow)||input.inner.validationWindow<15||
@@ -349,6 +349,8 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
     throw new Error("Invalid nested train/test, purge, inner-validation, risk-free or execution-friction settings.");
   const maxLookback=Math.max(...candidates.map(c=>Math.max(c.momentumLookback,c.volatilityLookback)));
   if(input.inner.minimumTrainingObservations<maxLookback+2)throw new Error("Inner training history must exceed every candidate feature lookback.");
+  const penalty=input.drawdownPenalty??0.25;
+  if(!finite(penalty)||penalty<0||penalty>10)throw new Error("drawdownPenalty must be finite and between 0 and 10.");
   const friction=input.transactionCostBpsPerSide+input.slippageBpsPerSide;
   const outerFolds:any[]=[],allOos:number[]=[],allBenchmark:number[]=[],allTurnover:number[]=[],allCosts:number[]=[];
   let testStart=input.outer.trainWindow+input.outer.purge;
@@ -367,7 +369,6 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
         foldScores.push(m.annualizedSharpe??-10);foldDrawdowns.push(m.maxDrawdownPct);
       }
       const meanSharpe=mean(foldScores),worstDrawdownPct=Math.max(...foldDrawdowns);
-      const penalty=input.drawdownPenalty??0.25;
       return {candidateId:candidate.id,innerFoldCount:innerStarts.length,innerFoldSharpes:foldScores,
         meanInnerSharpe:meanSharpe,worstInnerDrawdownPct:worstDrawdownPct,
         selectionScore:meanSharpe-penalty*worstDrawdownPct/100};
@@ -416,7 +417,7 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
       pointInTimeMembershipRequired:true,sourceRecordIdentityValidated:true,currency},
     assumptions:{outer:input.outer,inner:input.inner,periodsPerYear:input.periodsPerYear,
       annualRiskFreeRate:input.annualRiskFreeRate,transactionCostBpsPerSide:input.transactionCostBpsPerSide,
-      slippageBpsPerSide:input.slippageBpsPerSide,drawdownPenalty:input.drawdownPenalty??0.25},
+      slippageBpsPerSide:input.slippageBpsPerSide,drawdownPenalty:penalty},
     warnings:[
       "This is a deterministic research simulator, not broker execution. Total-return-adjusted OHLC open prices are synthetic proxies; raw fills, split processing and dividend cash ledgers require a corporate-action-aware execution feed.",
       "Spread and market impact are approximated by explicit fixed per-side basis points; no order-book depth, partial fills, halts, borrow, funding, taxes or market impact calibration is included.",
