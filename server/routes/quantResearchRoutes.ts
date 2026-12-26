@@ -1000,7 +1000,7 @@ quantResearchRouter.post('/advanced-risk/regime-conditional', (req,res)=>{
 quantResearchRouter.post('/advanced-risk/liquidity', (req,res)=>{
   const schema=z.object({
     positions:z.array(z.object({
-      symbol:z.string().min(1).max(30),marketValue:z.number().positive().finite(),
+      symbol:z.string().min(1).max(30),currency:z.string().regex(/^[A-Z]{3}$/),marketValue:z.number().positive().finite(),
       averageDailyDollarVolume:z.number().positive().finite(),dailyVolatilityPct:z.number().min(0).max(100),
       quotedSpreadBps:z.number().min(0).max(10000),maxParticipationPct:z.number().gt(0).max(50),
       stressedGapPct:z.number().min(0).max(100)
