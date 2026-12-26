@@ -73,7 +73,8 @@ export function normalizeMultiAssetReturnsToBaseCurrency(input:{
   const means=returnsByAsset.map(a=>mean(a.returns)),n=returnsByAsset.length;
   const covariance=returnsByAsset.map((a,i)=>returnsByAsset.map((b,j)=>a.returns.reduce((s,x,k)=>s+(x-means[i])*(b.returns[k]-means[j]),0)/(common.length-1)));
   const sd=means.map((_,i)=>Math.sqrt(Math.max(0,covariance[i][i])));
-  const correlation=covariance.map((row,i)=>row.map((v,j)=>sd[i]>0&&sd[j]>0?Math.max(-1,Math.min(1,v/(sd[i]*sd[j]))):(i===j?1:null)));\n  const assetStatistics=returnsByAsset.map((asset,i)=>({symbol:asset.symbol,currency:asset.currency,meanBaseReturnPct:means[i]*100,annualizedVolatilityPct:sd[i]*Math.sqrt(periods)*100,commonObservations:common.length,availableConvertedObservations:converted.get(asset.symbol)!.size,excludedByCommonIntersection:converted.get(asset.symbol)!.size-common.length}));
+  const correlation=covariance.map((row,i)=>row.map((v,j)=>sd[i]>0&&sd[j]>0?Math.max(-1,Math.min(1,v/(sd[i]*sd[j]))):(i===j?1:null)));
+  const assetStatistics=returnsByAsset.map((asset,i)=>({symbol:asset.symbol,currency:asset.currency,meanBaseReturnPct:means[i]*100,annualizedVolatilityPct:sd[i]*Math.sqrt(periods)*100,commonObservations:common.length,availableConvertedObservations:converted.get(asset.symbol)!.size,excludedByCommonIntersection:converted.get(asset.symbol)!.size-common.length}));
   const contributions=input.assets.map(asset=>({symbol:asset.symbol,currency:asset.currency,
     meanLocalReturnPct:mean(common.map(t=>converted.get(asset.symbol)!.get(t)!.localReturn))*100,
     meanFXReturnPct:mean(common.map(t=>converted.get(asset.symbol)!.get(t)!.fxReturn))*100,
