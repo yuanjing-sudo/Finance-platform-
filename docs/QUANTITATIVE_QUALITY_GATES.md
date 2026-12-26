@@ -94,9 +94,9 @@ Scheduled evaluation of recorded monitoring snapshots and durable alert creation
 
 - `POST /api/research/quality/forecast-calibration` evaluates matured binary forecasts using Brier score, log loss, tie-corrected rank AUC, equal-frequency reliability bins, ECE/MCE and a diagnostic logistic calibration intercept/slope.
 - `POST /api/research/quality/regime-transfer` reports the same metrics by caller-supplied regime, compares each regime's Brier/AUC with pooled metrics and identifies the weakest regime by Brier score.
-- `POST /api/research/quality/sequential-forecast-drift` runs one-sided standardized Brier-loss CUSUM, EWMA and Page-Hinkley-style monitoring against an explicit frozen baseline, with sparse traces and first-signal indices.
+- `POST /api/research/quality/sequential-forecast-drift` runs one-sided standardized Brier-loss CUSUM, EWMA and Page-Hinkley-style monitoring against an explicit frozen baseline loss mean and standard deviation, with sparse traces and first-signal indices.
 - All three endpoints require prediction availability before the forecast timestamp, strictly chronological forecast timestamps, matured labels and an explicit evaluation cutoff. They reject invalid probabilities, outcomes, timestamps and insufficient samples.
-- The sequential monitors require caller-supplied baseline and thresholds; no universal thresholds or automatic suspension decisions are embedded.
+- The sequential monitors require caller-supplied baseline loss mean, baseline loss standard deviation and thresholds; the standardization scale is not estimated from the evaluation window. No universal thresholds or automatic suspension decisions are embedded.
 
 #### Interpretation and limits
 
