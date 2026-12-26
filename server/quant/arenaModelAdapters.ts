@@ -174,13 +174,13 @@ function forestPredict(x:Matrix,y:Vec,z:Vec,seed:number,trees=64):{value:number;
   }
   return {value:mean(pred),dispersion:Math.sqrt(variance(pred))};
 }
-function gradientBoost(x:Matrix,y:Vec,z:Vec,rounds:number,rate:number,depth:number):{value:number;residual:Vec} {
-  let pred=Array(x.length).fill(mean(y)),current=mean(y);
-  const trees:TreeNode[]=[];
-  const features=Array.from({length:x[0].length},(_,i)=>i);
+function gradientBoost(x:Matrix,y:Vec,z:Vec,rounds:number,rate:number,depth:number,seed=31,subsample=.82,featureFraction=.8):{value:number;residual:Vec} {
+  let pred=Array(x.length).fill(mean(y)),current=mean(y);const trees:TreeNode[]=[],random=rng(seed),features=Array.from({length:x[0].length},(_,i)=>i);
   for(let r=0;r<rounds;r++){
-    const residual=y.map((v,i)=>v-pred[i]);
-    const tree=trainTree(x,residual,features,depth,Math.max(4,Math.floor(x.length*.035)));
+    const residual=y.map((v,i)=>v-pred[i]),sample:number[]=[];for(let i=0;i<x.length;i++)if(random()<subsample)sample.push(i);
+    if(sample.length<Math.max(12,Math.floor(x.length*.5)))sample.splice(0,sample.length,...Array.from({length:x.length},(_,i)=>i));
+    const selected=[...features].sort(()=>random()-.5).slice(0,Math.max(1,Math.ceil(features.length*featureFraction)));
+    const tree=trainTree(sample.map(i=>x[i]),sample.map(i=>residual[i]),selected,depth,Math.max(4,Math.floor(x.length*.035)));
     trees.push(tree);pred=pred.map((v,i)=>v+rate*treePredict(tree,x[i]));
   }
   let value=current;for(const tree of trees)value+=rate*treePredict(tree,z);
@@ -258,7 +258,7 @@ export function fitArenaModel(
       const out=forestPredict(x,y,z,options.seed??17,64);value=out.value;uncertainty=Math.max(uncertainty*.65,out.dispersion);regularization.trees=64;regularization.maxDepth=3;break;
     }
     case 'xgboost': {
-      const out=gradientBoost(x,y,z,100,.025,2);value=out.value;uncertainty=residualStd(y,y.map((_,i)=>y[i]-out.residual[i]));regularization.rounds=100;regularization.learningRate=.025;break;
+      const out=gradientBoost(x,y,z,120,.02,3,options.seed??31,.82,.8);value=out.value;uncertainty=residualStd(y,y.map((_,i)=>y[i]-out.residual[i]));regularization.rounds=120;regularization.learningRate=.02;regularization.rowSubsample=.82;regularization.columnSubsample=.8;regularization.maxDepth=3;break;
     }
     case 'catboost': {
       const cohorts=new Map<string,number[]>();
@@ -271,16 +271,16 @@ export function fitArenaModel(
         for(const i of ids){const key=rows[i].category??'__MISSING__',s=sums.get(key)??{sum:0,n:0};s.sum+=y[i];s.n++;sums.set(key,s);}
       }
       const category=input.category??'__MISSING__',s=sums.get(category),forecastEncoding=s?(s.sum+globalPrior*8)/(s.n+8):globalPrior;
-      const xx=x.map((r,i)=>[...r,enc[i]]),zz=[...z,forecastEncoding];const out=gradientBoost(xx,y,zz,80,.03,2);value=out.value;uncertainty=residualStd(y,y.map((_,i)=>y[i]-out.residual[i]));selected=[...selected,'ordered_category_mean'];regularization.orderedPriorStrength=8;regularization.rounds=80;break;
+      const xx=x.map((r,i)=>[...r,enc[i]]),zz=[...z,forecastEncoding];const out=gradientBoost(xx,y,zz,100,.025,2,(options.seed??37)+13,.9,.9);value=out.value;uncertainty=residualStd(y,y.map((_,i)=>y[i]-out.residual[i]));selected=[...selected,'ordered_category_mean'];regularization.orderedPriorStrength=8;regularization.rounds=100;regularization.rowSubsample=.9;regularization.columnSubsample=.9;regularization.categoryHistory='strictly prior rows only';break;
     }
     case 'ridge_factor': {
-      value=predictLinear(x,y,z,8);const w=ridge(x,y,8);selected=names.filter((_,i)=>Math.abs(w[i])>.05).slice(0,12);uncertainty=residualStd(y,x.map(r=>r.reduce((s,v,j)=>s+v*w[j],0)));regularization.l2=8;break;
+      const targetMean=mean(y),centered=y.map(v=>v-targetMean),w=ridge(x,centered,8);value=targetMean+z.reduce((s,v,j)=>s+v*w[j],0);selected=names.filter((_,i)=>Math.abs(w[i])>.05).slice(0,12);uncertainty=residualStd(y,x.map(r=>targetMean+r.reduce((s,v,j)=>s+v*w[j],0)));regularization.l2=8;regularization.intercept='unpenalized target mean';break;
     }
     case 'bayesian_regression': {
-      const lambda=12,w=ridge(x,y,lambda),fitted=x.map(r=>r.reduce((s,v,j)=>s+v*w[j],0));value=z.reduce((s,v,j)=>s+v*w[j],0);uncertainty=Math.sqrt(residualStd(y,fitted)**2*(1+1/rows.length));selected=names.filter((_,i)=>Math.abs(w[i])>.03).slice(0,12);regularization.priorPrecision=lambda;regularization.posteriorDf=Math.max(1,rows.length-names.length);break;
+      const lambda=12,targetMean=mean(y),centered=y.map(v=>v-targetMean),w=ridge(x,centered,lambda),fitted=x.map(r=>targetMean+r.reduce((s,v,j)=>s+v*w[j],0));value=targetMean+z.reduce((s,v,j)=>s+v*w[j],0);const sigma2=Math.max(mean(y.map((v,i)=>(v-fitted[i])**2)),EPS),p=names.length,xtx=Array.from({length:p},()=>Array(p).fill(0));for(const row of x)for(let j=0;j<p;j++)for(let k=0;k<p;k++)xtx[j][k]+=row[j]*row[k];for(let j=0;j<p;j++)xtx[j][j]+=lambda;const invZ=solve(xtx,z),posteriorVariance=Math.max(0,z.reduce((acc,v,j)=>acc+v*invZ[j],0));uncertainty=Math.sqrt(sigma2*(1+posteriorVariance));selected=names.filter((_,i)=>Math.abs(w[i])>.03).slice(0,12);regularization.priorPrecision=lambda;regularization.posteriorDf=Math.max(1,rows.length-names.length);regularization.posteriorVariance=posteriorVariance;regularization.intercept='unpenalized target mean';break;
     }
     case 'elastic_net': {
-      const w=elasticCoordinate(x,y,.25,.65),fitted=x.map(r=>r.reduce((s,v,j)=>s+v*w[j],0));value=z.reduce((s,v,j)=>s+v*w[j],0);uncertainty=residualStd(y,fitted);selected=names.filter((_,i)=>Math.abs(w[i])>1e-4);regularization.alpha=.25;regularization.l1Ratio=.65;break;
+      const targetMean=mean(y),centered=y.map(v=>v-targetMean),w=elasticCoordinate(x,centered,.25,.65),fitted=x.map(r=>targetMean+r.reduce((s,v,j)=>s+v*w[j],0));value=targetMean+z.reduce((s,v,j)=>s+v*w[j],0);uncertainty=residualStd(y,fitted);selected=names.filter((_,i)=>Math.abs(w[i])>1e-4);regularization.alpha=.25;regularization.l1Ratio=.65;regularization.intercept='unpenalized target mean';regularization.selectedFeatureCount=selected.length;break;
     }
     case 'cross_sectional_rank': {
       const cohorts=new Map<string,number[]>();
@@ -289,11 +289,13 @@ export function fitArenaModel(
       let usableCohorts=0;
       for(const ids of cohorts.values())if(ids.length>=5){usableCohorts++;for(let j=0;j<names.length;j++){const sorted=ids.map(i=>({i,v:x[i][j]})).sort((a,b)=>a.v-b.v);sorted.forEach((item,rank)=>{ranked[item.i][j]=(rank/(Math.max(1,ids.length-1)))-.5;});}}
       if(usableCohorts<5)throw new Error('Cross-sectional Rank requires at least five same-timestamp peer cohorts with five or more securities each.');
-      const rawWeights=names.map((_,j)=>mean(x.map((r,i)=>r[j]*y[i]))),weightNorm=rawWeights.reduce((s,w)=>s+Math.abs(w),0)||1;
+      const targetRanks=Array(rows.length).fill(0),rankIc=Array(names.length).fill(0),cohortSizes:number[]=[];
+      for(const ids of cohorts.values())if(ids.length>=5){cohortSizes.push(ids.length);const targetOrder=ids.map(i=>({i,v:y[i]})).sort((a,b)=>a.v-b.v);targetOrder.forEach((item,rank)=>targetRanks[item.i]=rank/(ids.length-1)-.5);for(let j=0;j<names.length;j++)rankIc[j]+=ids.reduce((sum,i)=>sum+ranked[i][j]*targetRanks[i],0)/(ids.length-1);}
+      const rawWeights=rankIc.map(v=>v/Math.max(1,cohortSizes.length)),weightNorm=rawWeights.reduce((s,w)=>s+Math.abs(w),0)||1;
       const weights=rawWeights.map(w=>w/weightNorm);
-      const trainScore=ranked.map(r=>r.reduce((s,v,j)=>s+v*Math.sign(weights[j])*Math.abs(weights[j]),0));
+      const trainScore=ranked.map(r=>r.reduce((s,v,j)=>s+v*weights[j],0));
       const scoreMean=mean(trainScore),scoreVar=variance(trainScore);
-      const slope=trainScore.reduce((s,v,i)=>s+(v-scoreMean)*(y[i]-mean(y)),0)/(Math.max(EPS,scoreVar)*(Math.max(1,y.length-1)));
+      const slope=trainScore.reduce((s,v,i)=>s+(v-scoreMean)*targetRanks[i],0)/(Math.max(EPS,scoreVar)*(Math.max(1,y.length-1))),rankTargetScale=Math.sqrt(variance(y))*Math.sqrt(12);
       const peers=input.peerFeatures??[];
       if(peers.length<4)throw new Error('Cross-sectional Rank requires at least four same-timestamp peer securities in peerFeatures.');
       if(peers.some(peer=>names.some(name=>!Number.isFinite(peer.features[name]))))throw new Error('Every peer must provide every feature used by the cross-sectional rank model.');
@@ -303,10 +305,10 @@ export function fitArenaModel(
       });
       const currentScore=currentRanks.reduce((s,v,j)=>s+v*Math.sign(weights[j])*Math.abs(weights[j]),0);
       const intercept=mean(y)-slope*scoreMean;
-      value=clamp(intercept+slope*currentScore,-15,15);
-      uncertainty=residualStd(y,trainScore.map(v=>intercept+slope*v));
+      value=clamp(mean(y)+slope*currentScore*rankTargetScale,-15,15);
+      uncertainty=residualStd(y,trainScore.map(v=>mean(y)+slope*v*rankTargetScale));
       selected=names.filter((_,j)=>Math.abs(weights[j])>.05).slice(0,12);
-      regularization.rankShrinkage=1/Math.sqrt(rows.length);regularization.peerCount=peers.length;regularization.usablePeerCohorts=usableCohorts;
+      regularization.rankShrinkage=1/Math.sqrt(rows.length);regularization.peerCount=peers.length;regularization.usablePeerCohorts=usableCohorts;regularization.method='average within-date Spearman information coefficient';regularization.averageCohortSize=mean(cohortSizes);
       break;
     }
     case 'momentum': {
@@ -319,7 +321,7 @@ export function fitArenaModel(
       const m20=getFeature(input,names,['momentum_20d']),m60=getFeature(input,names,['momentum_60d']),m120=getFeature(input,names,['momentum_120d']),br=getFeature(input,names,['breakout_20d','breakout_55d']),volz=getFeature(input,names,['volume_zscore']);const agreement=Math.sign(m20)+Math.sign(m60)+Math.sign(m120);const confirmation=br>0&&volz>0?1.2:br>0?1:.65;value=clamp((.2*m20+.4*m60+.4*m120)*agreement/3*confirmation,-20,20);uncertainty=Math.max(1,Math.abs(getFeature(input,names,['volatility_20d'],2)));selected=['momentum_20d','momentum_60d','momentum_120d','breakout_20d','volume_zscore'];regularization.confirmation=confirmation;break;
     }
     case 'arima': {
-      const h=options.targetHistory??[];if(h.length<12)throw new Error('ARIMA requires at least 12 chronologically ordered targetHistory observations.');if(h.some(v=>!Number.isFinite(v)))throw new Error('ARIMA target history must be finite.');const lagRows=h.slice(2).map((_,i)=>[h[i+1],h[i]]),targets=h.slice(2);const w=ridge(lagRows,targets,.8);value=clamp(w[0]*h[h.length-1]+w[1]*h[h.length-2],-15,15);uncertainty=residualStd(targets,lagRows.map(r=>r[0]*w[0]+r[1]*w[1]));selected=['lag_1','lag_2'];regularization.l2=.8;regularization.stabilityClip=15;break;
+      const h=options.targetHistory??[];if(h.length<12)throw new Error('ARIMA requires at least 12 chronologically ordered targetHistory observations.');if(h.some(v=>!Number.isFinite(v)))throw new Error('ARIMA target history must be finite.');const m=mean(h),centered=h.map(v=>v-m),lagRows=centered.slice(2).map((_,i)=>[centered[i+1],centered[i]]),targets=centered.slice(2),w=ridge(lagRows,targets,.8),stability=Math.max(1,Math.abs(w[0])+Math.abs(w[1]))/.98,stable=w.map(v=>v/stability);value=clamp(m+stable[0]*centered.at(-1)!+stable[1]*centered.at(-2)!,-15,15);uncertainty=residualStd(targets,lagRows.map(r=>r[0]*stable[0]+r[1]*stable[1]));selected=['lag_1','lag_2'];regularization.l2=.8;regularization.arMean=m;regularization.rawCoefficients=w;regularization.stabilityScaledCoefficients=stable;regularization.stationarityConstraint='sum absolute AR coefficients <= 0.98';break;
     }
     case 'kalman_state_space': {
       const h=options.targetHistory??[];if(h.length<12)throw new Error('Kalman model requires at least 12 chronological targetHistory observations.');let level=h[0],slope=0,p00=1,p01=0,p11=1,q=.02,r=Math.max(.05,variance(h)*.15);for(const obs of h.slice(1)){const pred=level+slope,pp00=p00+2*p01+p11+q,pp01=p01+p11,pp11=p11+q,innovation=obs-pred,k0=pp00/(pp00+r),k1=pp01/(pp00+r);level=pred+k0*innovation;slope=slope+k1*innovation;p00=(1-k0)*pp00;p01=(1-k0)*pp01;p11=pp11-k1*pp01;}value=clamp(level+slope,-15,15);uncertainty=Math.sqrt(Math.max(.05,p00+2*p01+p11+r));selected=['latent_level','latent_slope'];regularization.processNoise=q;regularization.observationNoise=r;break;
