@@ -542,6 +542,9 @@ def run_walk_forward(payload):
     if not isinstance(rows, list) or len(rows) < 300 or len(rows) > 10000:
         raise ValueError("Provide 300–10,000 labelled point-in-time feature observations.")
     cutoff = parse_time(payload.get("evaluationCutoff"))
+    target_version = payload.get("targetDefinitionVersion")
+    if not isinstance(target_version, str) or not target_version.strip() or len(target_version) > 100:
+        raise ValueError("targetDefinitionVersion must be a non-empty versioned target identifier of at most 100 characters.")
     minimum_dates = int(payload.get("minimumTrainingDates", 120))
     test_dates = int(payload.get("testWindowDates", 20))
     step_dates = int(payload.get("stepDates", test_dates))
@@ -775,7 +778,7 @@ def run_walk_forward(payload):
             "outOfSampleObservations": len(labels),
             "outOfSampleDates": len(set(dates_for_metrics)),
             "foldCount": len(fold_diagnostics),
-            "minimumTrainingDates": minimum_dates,
+            "minimumTrainingDatesAfterPurge": minimum_dates,
             "testWindowDates": test_dates,
             "stepDates": step_dates,
             "primaryComparisonMetric": "calibrated Brier score; lower is better, with paired date-block bootstrap and Holm adjustment",
@@ -783,6 +786,7 @@ def run_walk_forward(payload):
         },
         "dataLineage": {
             "observations": len(rows), "distinctDates": len(dates),
+            "targetDefinitionVersion": target_version,
             "trainingArchiveSha256": fingerprint, "featureColumns": list(feature_names or []),
             "categoricalColumns": [k for k, v in feature_types.items() if v == "categorical"],
             "numericColumns": [k for k, v in feature_types.items() if v == "numeric"],
