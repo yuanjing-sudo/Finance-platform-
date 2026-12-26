@@ -30,4 +30,7 @@ const m6 = readFileSync("sql/migrations/0006_quality_governance_and_audit.sql", 
 assert.match(m6, /reject_quantitative_audit_mutation/);
 assert.match(m6, /model_governance_reviews/);
 assert.match(m6, /model_drift_alerts/);
+assert.match(m6, /registered_by/);
+assert.match(m6, /resolved_by/);
+assert.match(m6, /model_drift_one_open_metric_uq/);
 console.log("✓ Ordered migration and governance integrity checks passed.");
