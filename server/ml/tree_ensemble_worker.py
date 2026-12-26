@@ -614,6 +614,8 @@ def run_walk_forward(payload):
     predictions = {name: [] for name in MODEL_ORDER}
     fold_metrics = {name: [] for name in MODEL_ORDER}
     fold_diagnostics = []
+    model_configuration = None
+    runtime_versions = None
     for fold_index, start_index in enumerate(starts):
         test_start_day = dates[start_index]
         test_end_index = start_index + test_dates
@@ -636,12 +638,16 @@ def run_walk_forward(payload):
         for row in test:
             prediction_rows.append({k: v for k, v in row.items() if k not in ("target", "labelAvailableAt")})
         fold_cutoff = (test_start - timedelta(microseconds=1)).isoformat()
+        fold_seed = (seed + fold_index * 1009) % 2147483647
         fold_result = run({
             "training": train,
             "prediction": prediction_rows,
             "trainingCutoff": fold_cutoff,
-            "seed": (seed + fold_index * 1009) % 2147483647,
+            "seed": fold_seed,
         })
+        if model_configuration is None:
+            model_configuration = fold_result.get("modelConfiguration")
+            runtime_versions = fold_result.get("runtimeVersions")
         actual_by_key = {row_key(r): int(r["target"]) for r in test}
         date_by_key = {row_key(r): parse_time(r["asOf"]).date().isoformat() for r in test}
         prediction_by_key = {}
@@ -669,6 +675,7 @@ def run_walk_forward(payload):
             fold_metrics[name].append(metrics(labels, per_model[name]))
         fold_diagnostics.append({
             "fold": fold_index + 1,
+            "seed": fold_seed,
             "trainingCutoff": fold_cutoff,
             "testStart": test_start.isoformat(),
             "testEndExclusive": test_end.isoformat(),
@@ -772,6 +779,8 @@ def run_walk_forward(payload):
     fingerprint = hashlib.sha256(json.dumps(rows, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
     return {
         "modelVersion": "tree-ensemble-walk-forward-1.0.0",
+        "modelConfiguration": model_configuration,
+        "runtimeVersions": runtime_versions,
         "comparison": comparison,
         "pairwiseTests": pairwise,
         "foldDiagnostics": fold_diagnostics,
