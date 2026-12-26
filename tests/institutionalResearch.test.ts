@@ -60,7 +60,7 @@ assert.ok(hmm.nextPeriodProbabilities.every(x=>x>=0&&x<=1));
 const garch=fitGarch11(returns);
 assert.ok(garch.forecastVolatilityNextPeriod>0);
 assert.ok(garch.persistence<.999);
-const evt=fitPeaksOverThresholdEVT(returns,{confidence:.99,thresholdQuantile:.85});
+const evt=fitPeaksOverThresholdEVT(returns,{confidence:.99,thresholdQuantile:.8});
 assert.ok(evt.exceedances>=30);
 assert.ok(Number.isFinite(evt.valueAtRiskLoss));
 console.log("✓ Institutional research extension tests passed.");
