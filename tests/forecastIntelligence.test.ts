@@ -24,7 +24,8 @@ const transfer=evaluateRegimeTransfer({observations:transferRows,evaluatedAt,min
 assert.equal(transfer.regimeCount,2);
 assert.equal(transfer.regimes[0].observations,200);
 assert.equal(transfer.weakestRegimeByBrier,"high_vol");
-assert.ok(transfer.regimes.every(x=>Math.abs(x.brierDeltaVsPooled)<1e-12));
+assert.ok(transfer.regimes.find(x=>x.regime==="low_vol")!.brierDeltaVsPooled<0);
+assert.ok(transfer.regimes.find(x=>x.regime==="high_vol")!.brierDeltaVsPooled>0);
 
 const degraded=rows.map((r,i)=>({...r,probability:i<200?r.probability:(r.outcome===1?.2:.8)}));
 const drift=evaluateSequentialForecastDrift({observations:degraded,evaluatedAt,baselineBrier:.08,cusumAllowance:.1,cusumThreshold:4,ewmaLambda:.2,ewmaThreshold:.5});
