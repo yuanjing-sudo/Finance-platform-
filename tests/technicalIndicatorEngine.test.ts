@@ -43,4 +43,35 @@ assert.equal(partial.coverage, 'Partial');
 assert.ok(!partial.indicators.some(x => x.name === 'SMA 200 position'));
 assert.ok(partial.indicators.every(x => Number.isFinite(Number(x.value)) || typeof x.value === 'string'));
 
+
+function makeFlatBars(count: number): OHLCVBar[] {
+  return Array.from({ length: count }, (_, i) => ({
+    time: new Date(Date.UTC(2025, 0, 1 + i)).toISOString().slice(0, 10),
+    open: 100, high: 100, low: 100, close: 100, volume: 0,
+  }));
+}
+
+const flat = buildTechnicalIndicatorReport('FLAT', makeFlatBars(240));
+assert.equal(flat.coverage, 'Full');
+assert.equal(flat.indicators.find(x => x.name === 'RSI 14')?.value, 50);
+assert.equal(flat.indicators.find(x => x.name === 'MFI 14')?.value, 50);
+assert.equal(flat.indicators.find(x => x.name === 'Bollinger %B 20,2')?.value, 0.5);
+assert.equal(flat.indicators.find(x => x.name === 'Donchian 20 position')?.value, 0.5);
+assert.equal(flat.indicators.find(x => x.name === 'Relative volume 1D')?.value, 'N/A');
+assert.equal(flat.indicators.find(x => x.name === '20-session VWAP position')?.value, 'N/A');
+assert.ok(flat.indicators.every(x => typeof x.value === 'string' || Number.isFinite(x.value)));
+
+const unsorted = makeBars(60, 0.001);
+const duplicate = { ...unsorted[10], close: unsorted[10].close * 1.01, high: unsorted[10].high * 1.02 };
+const normalized = buildTechnicalIndicatorReport('ORDER', [...unsorted].reverse().concat(duplicate));
+assert.equal(normalized.barCount, 60);
+assert.equal(normalized.asOf, unsorted[59].time);
+assert.ok(normalized.indicators.every(x => typeof x.value === 'string' || Number.isFinite(x.value)));
+
+const malformed = buildTechnicalIndicatorReport('BAD', [
+  ...makeBars(35),
+  { ...makeBars(1)[0], time: 'bad-bar', low: 105, high: 100 },
+]);
+assert.equal(malformed.barCount, 35);
+
 console.log('Technical indicator engine tests passed.');
