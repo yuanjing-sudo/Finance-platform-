@@ -66,6 +66,7 @@ assert.ok(result.outerFolds.every(f=>f.performance.observations===30));
 assert.ok(result.outerFolds.slice(1).every((f,i)=>Math.abs(f.startingCapital-result.outerFolds[i].endingCapital)<1e-6));
 assert.ok(result.outerFolds.every(f=>f.candidateRanking.every(c=>Number.isFinite(c.selectionScore))));
 assert.ok(result.outOfSample.endingNav>0);
+assert.ok(Math.abs(result.outOfSample.endingNav-result.outerFolds.at(-1)!.endingCapital/input.initialCapital)<1e-9);
 assert.ok(result.outOfSample.totalEstimatedTradingCostPct>=0);
 assert.ok(result.outOfSample.fillRatioPct!==null&&result.outOfSample.fillRatioPct<=100.000001);
 assert.ok(result.outerFolds.every(f=>!f.selectedSymbols.some(x=>x.symbol==="FUTURE")));
