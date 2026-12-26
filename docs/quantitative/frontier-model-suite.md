@@ -19,7 +19,7 @@ The conditional variance recursion is:
 
 `h_t = omega + alpha * epsilon_(t-1)^2 + beta * h_(t-1)`
 
-The estimator enforces positive variance parameters and covariance stationarity (`alpha + beta < 0.999`). It performs a constrained coarse grid search followed by local coordinate refinement, then reports one-step conditional volatility, persistence, half-life, AIC/BIC, standardized-residual moments and lag-one squared-residual correlation.
+The estimator enforces positive variance parameters and covariance stationarity (`alpha + beta < 0.999`). It initializes from a constrained coarse grid, then directly refines omega, alpha and beta by coordinate search (omega is not fixed by a sample-variance identity), then reports one-step conditional volatility, persistence, half-life, AIC/BIC, standardized-residual moments and lag-one squared-residual correlation.
 
 This is Gaussian quasi-maximum likelihood, not a Student-t likelihood or global-optimum certificate. Heavy tails, leverage effects, structural breaks and residual ARCH can invalidate simplistic Gaussian tail interpretation. Evaluate alternative distributions, GJR/EGARCH specifications, residual tests and rolling forecasts.
 
