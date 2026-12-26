@@ -72,8 +72,8 @@ assert.ok(normalized.indicators.every(x => typeof x.value === 'string' || Number
 
 const malformed = buildTechnicalIndicatorReport('BAD', [
   ...makeBars(35),
-  { ...makeBars(1)[0], time: 'bad-bar', low: 105, high: 100 },
-  { ...makeBars(1)[0], time: 'not-a-date' },
+  { ...makeBars(1, 0)[0], time: 'bad-bar', low: 105, high: 100 },
+  { ...makeBars(1, 0)[0], time: 'not-a-date' },
 ]);
 assert.equal(malformed.barCount, 35);
 
