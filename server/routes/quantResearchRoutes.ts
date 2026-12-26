@@ -797,7 +797,7 @@ quantResearchRouter.post('/quality/nested-research', requireRole(['admin','analy
     periodsPerYear:z.number().int().min(1).max(366),
     annualRiskFreeRate:z.number().gt(-1).max(1),
     transactionCostBpsPerSide:z.number().min(0).max(500),
-    slippageBpsPerSide:z.number().min(0).max(500),initialCapital:z.number().positive().max(1e12),
+    slippageBpsPerSide:z.number().min(0).max(500),initialCapital:z.number().min(1).max(1e12),
     maximumParticipationPct:z.number().gt(0).max(50),impactCoefficient:z.number().gt(0).max(3),
     drawdownPenalty:z.number().min(0).max(10).optional()
   });
