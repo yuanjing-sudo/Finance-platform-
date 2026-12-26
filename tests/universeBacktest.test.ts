@@ -20,5 +20,9 @@ const sector=runUniverseBacktest({scope:'SECTOR',sector:'Technology',assets,benc
 assert.equal(sector.universe.length,2);
 assert.equal(sector.constituentPerformance.length,2);
 assert.ok(sector.integrity.warnings.some(x=>x.includes('survivorship')));
+const sectorWithEtf=runUniverseBacktest({scope:'SECTOR',sector:'Technology',assets,benchmarkBars:benchmark,sectorBenchmarkBars:bars(140,.0007)});
+assert.ok(sectorWithEtf.metrics.sectorBenchmarkTotalReturnPct!>0);
+assert.ok(sectorWithEtf.equityCurve.every(x=>typeof x.sectorBenchmark==='number'));
+assert.ok(sectorWithEtf.integrity.checks.some(x=>x.includes('Sector ETF benchmark')));
 assert.throws(()=>runUniverseBacktest({scope:'SECTOR',sector:'Energy',assets,benchmarkBars:benchmark}),/No supplied securities/);
 console.log('universe backtest tests passed');
