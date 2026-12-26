@@ -60,7 +60,7 @@ export function validateModelManifest(m:ModelManifest){
  if(!Number.isInteger(m.validationFolds)||m.validationFolds<2)errors.push("At least two out-of-sample validation folds are required for registry eligibility.");
  for(const [k,v] of Object.entries(m.metrics))if(v!==undefined&&(!finite(v)||v<0||v>1))errors.push(`Metric ${k} must be within [0,1].`);
  if(m.metrics.auc!==undefined&&m.metrics.brier!==undefined&&m.metrics.calibrationError!==undefined&&m.metrics.auc<=.5)errors.push("AUC does not exceed chance-level discrimination.");
- return {eligible:errors.length===0,errors,manifestHash:errors.length?null:JSON.stringify(m),governance:["Immutable model/version and feature/target contracts required.","Persist evaluation cutoff, full fold metrics, package versions, seed schedule and training-data fingerprint before production promotion.","Promotion requires independent review, drift thresholds, rollback version and tenant-scoped access controls."]};
+ return {eligible:errors.length===0,errors,canonicalManifest:errors.length?null:JSON.stringify(m),governance:["Immutable model/version and feature/target contracts required.","Persist evaluation cutoff, full fold metrics, package versions, seed schedule and training-data fingerprint before production promotion.","Promotion requires independent review, drift thresholds, rollback version and tenant-scoped access controls."]};
 }
 
 export interface MultiAssetSeries { symbol:string; assetClass:"equity"|"fixed_income"|"commodity"|"crypto"|"fx"|"real_estate"|"other"; baseCurrency:string; returns:ReturnRow[]; }
