@@ -379,8 +379,9 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
   if(assets.some(a=>a.currency!==currency||!/^[A-Z]{3}$/.test(a.currency)))throw new Error("All assets and the benchmark must share one reporting currency; FX conversion is not silently assumed.");
   const parsed:ParsedSession[]=sessions.map((s,i)=>{
     const open=ms(s.openTime,"session openTime"),close=ms(s.closeTime,"session closeTime");
-    if(open>=close||(i>0&&(open<=parsed[i-1].close||close<=parsed[i-1].close)))
-      throw new Error("Exchange sessions must be strictly chronological with open before close.");
+    const priorClose=i>0?ms(sessions[i-1].closeTime,"prior closeTime"):-Infinity;
+    if(open>=close||(i>0&&(open<=priorClose||close<=priorClose)))
+      throw new Error("Exchange sessions must be strictly chronological and non-overlapping with open before close.");
     return {open,close,openMs:open,closeMs:close};
   });
   const sessionIndex=new Map(parsed.map((s,i)=>[s.close,i]));
