@@ -15,6 +15,30 @@ CREATE TABLE IF NOT EXISTS model_arena_forecasts (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (tenant_id, model_id, instrument, horizon_days, forecast_at)
 );
+CREATE OR REPLACE FUNCTION reject_model_arena_forecast_mutation()
+RETURNS trigger LANGUAGE plpgsql AS $
+BEGIN
+  RAISE EXCEPTION 'Model Arena forecasts are append-only; UPDATE and DELETE are prohibited.'
+    USING ERRCODE = '23514';
+END $;
+DROP TRIGGER IF EXISTS model_arena_forecast_immutable_trg ON model_arena_forecasts;
+CREATE TRIGGER model_arena_forecast_immutable_trg
+  BEFORE UPDATE OR DELETE ON model_arena_forecasts
+  FOR EACH ROW EXECUTE FUNCTION reject_model_arena_forecast_mutation();
+
+CREATE OR REPLACE FUNCTION enforce_model_arena_forecast_time()
+RETURNS trigger LANGUAGE plpgsql AS $
+BEGIN
+  IF NEW.forecast_at > NOW() THEN
+    RAISE EXCEPTION 'Forecast timestamp cannot be in the future.' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $;
+DROP TRIGGER IF EXISTS model_arena_forecast_time_trg ON model_arena_forecasts;
+CREATE TRIGGER model_arena_forecast_time_trg
+  BEFORE INSERT ON model_arena_forecasts
+  FOR EACH ROW EXECUTE FUNCTION enforce_model_arena_forecast_time();
+
 CREATE INDEX IF NOT EXISTS model_arena_forecasts_tenant_horizon_time_idx
   ON model_arena_forecasts (tenant_id, horizon_days, forecast_at DESC);
 CREATE INDEX IF NOT EXISTS model_arena_forecasts_tenant_model_idx
@@ -59,7 +83,7 @@ BEGIN
     RAISE EXCEPTION 'Realization timestamp cannot be in the future.' USING ERRCODE = '23514';
   END IF;
   IF NEW.realized_at <= forecast_record.forecast_at
-     OR NEW.realized_at < forecast_record.forecast_at + (forecast_record.horizon_days * INTERVAL '12 hours') THEN
+     OR NEW.realized_at < forecast_record.forecast_at + (forecast_record.horizon_days * INTERVAL '1 day') THEN
     RAISE EXCEPTION 'Realization timestamp is too early for the forecast horizon.'
       USING ERRCODE = '23514';
   END IF;
