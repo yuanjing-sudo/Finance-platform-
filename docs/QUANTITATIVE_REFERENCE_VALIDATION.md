@@ -21,6 +21,14 @@ and reproduce.
 - **Portfolio risk:** Independent sample covariance matrix and quadratic-form
   portfolio variance; component risk contributions must sum to 100% for a
   positive-volatility portfolio.
+- **Factor econometrics:** Independent two-parameter OLS solution, residual variance,
+  R-squared, classical standard error and Bartlett-kernel Newey-West HAC sandwich
+  standard error with finite-sample scaling.
+- **Bayesian regression:** Closed-form conjugate posterior mean, posterior residual
+  variance and coefficient standard error for a one-feature Normal / inverse-Gamma
+  model.
+- **Monte Carlo:** Independently reproduced seeded circular moving-block resampling,
+  terminal-value quantiles, maximum-drawdown quantiles and event probabilities.
 - **Degenerate risk input:** Constant-return assets have zero variance, so their
   pairwise correlation is mathematically undefined. The engine now returns a finite
   zero placeholder off-diagonal and emits an explicit warning rather than returning
