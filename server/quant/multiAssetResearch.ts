@@ -38,7 +38,7 @@ export function normalizeMultiAssetReturnsToBaseCurrency(input:{
   if(new Set(input.assets.map(a=>a.symbol.toUpperCase())).size!==input.assets.length||
     input.assets.some(a=>!a.symbol.trim()||!/^[A-Z]{3}$/.test(a.currency)))throw new Error("Asset symbols must be unique and all currencies must be ISO-4217 codes.");
   if(new Set(input.fxRates.map(x=>x.currency)).size!==input.fxRates.length||
-    input.fxRates.some(x=>!^[A-Z]{3}$/.test(x.currency)||x.currency===input.baseCurrency))throw new Error("FX series currencies must be unique ISO codes and cannot equal the base currency.");
+    input.fxRates.some(x=>!/^[A-Z]{3}$/.test(x.currency)||x.currency===input.baseCurrency))throw new Error("FX series currencies must be unique ISO codes and cannot equal the base currency.");
   const fxMaps=new Map(input.fxRates.map(x=>[x.currency,validateSeries(x.observations,"FX "+x.currency,evaluation)]));
   for(const fx of input.fxRates)for(const row of fx.observations)if(!finite(row.basePerLocal)||row.basePerLocal<=0)throw new Error("FX levels must be finite positive base-currency-per-local-currency quotes.");
   const converted=new Map<string,Map<string,{localReturn:number;fxReturn:number;baseReturn:number;interaction:number}>>();
@@ -79,7 +79,7 @@ export function normalizeMultiAssetReturnsToBaseCurrency(input:{
     meanLocalReturnPct:mean(common.map(t=>converted.get(asset.symbol)!.get(t)!.localReturn))*100,
     meanFXReturnPct:mean(common.map(t=>converted.get(asset.symbol)!.get(t)!.fxReturn))*100,
     meanInteractionPct:mean(common.map(t=>converted.get(asset.symbol)!.get(t)!.interaction))*100,
-    meanBaseCurrencyReturnPct:mean(converted.get(asset.symbol)!.values().map(x=>x.baseReturn))*100,
+    meanBaseCurrencyReturnPct:mean([...converted.get(asset.symbol)!.values()].map(x=>x.baseReturn))*100,
     excluded:excluded.get(asset.symbol)}));
   return {
     baseCurrency:input.baseCurrency,evaluationAsOf:input.evaluationAsOf,quoteConvention:"basePerLocal = units of base currency for one unit of local currency",
