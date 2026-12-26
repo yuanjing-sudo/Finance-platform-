@@ -117,7 +117,7 @@ export function runUniverseBacktest(input:UniverseBacktestInput){
     const intradayReturns=chosen.map((a,j)=>maps[j].get(bars[i].date)!.close/maps[j].get(bars[i].date)!.open-1);
     const intradayGross=openWeights.reduce((sum,w,j)=>sum+w*intradayReturns[j],0);
     const grossPortfolioReturn=(1+overnightGross)*(1+intradayGross)-1;
-    const portfolioReturn=grossPortfolioReturn-friction;
+    const portfolioReturn=(1+overnightGross)*(1-friction)*(1+intradayGross)-1;
     const intradayValue=Math.max(1e-12,1+intradayGross);
     weights=openWeights.map((w,j)=>w*(1+intradayReturns[j])/intradayValue);
     const benchmarkReturn=bars[i].benchmark/bars[i-1].benchmark-1;
@@ -126,9 +126,9 @@ export function runUniverseBacktest(input:UniverseBacktestInput){
     if(sectorBenchmarkReturn!==null){sectorBenchEquity*=1+sectorBenchmarkReturn;sectorBenchmarkReturns.push(sectorBenchmarkReturn);}
     peak=Math.max(peak,equity);const dd=equity/peak-1;maxDd=Math.min(maxDd,dd);
     daily.push(portfolioReturn);benchmarkReturns.push(benchmarkReturn);
-    curve.push({date:bars[i].date,equity:Number(equity.toFixed(2)),benchmark:Number(benchEquity.toFixed(2)),...(sectorBenchmarkReturn!==null?{sectorBenchmark:Number(sectorBenchEquity.toFixed(2))}:{}),drawdownPct:dd*100,sample:i<splitIndex?'IN_SAMPLE':'OUT_OF_SAMPLE'});
+    curve.push({date:bars[i].date,equity:Number(equity.toFixed(2)),benchmark:Number(benchEquity.toFixed(2)),...(sectorBenchmarkReturn!==null?{sectorBenchmark:Number(sectorBenchEquity.toFixed(2))}:{}),drawdownPct:dd*100,sample:i-1<splitIndex?'IN_SAMPLE':'OUT_OF_SAMPLE'});
   }
-  const train=daily.slice(0,Math.max(0,splitIndex-1)),test=daily.slice(Math.max(0,splitIndex-1));
+  const train=daily.slice(0,splitIndex),test=daily.slice(splitIndex);
   const perf=summarize(daily,252,input.annualRiskFreeRate??0),benchmarkPerf=summarize(benchmarkReturns),sectorBenchmarkPerf=sectorBenchmarkReturns.length?summarize(sectorBenchmarkReturns):null;
   const inSample=summarize(train),outOfSample=summarize(test);
   const sectorCounts=new Map<string,number>();for(const a of chosen)sectorCounts.set(a.sector,(sectorCounts.get(a.sector)??0)+1);
