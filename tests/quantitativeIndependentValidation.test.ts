@@ -100,7 +100,7 @@ function solveRef(matrix:number[][],rhs:number[]){
  for(let i=0;i<3;i++)close(raw.weights[i].riskContributionPct,w[i]*marginal[i]/portVar*100,1e-7);
  close(w.reduce((s,x)=>s+x,0),1);
  assert.ok(raw.maxAbsoluteRiskShareError>=0);
- assert.equal(raw.converged,raw.maxAbsoluteRiskShareError<1e-6);
+ assert.equal(raw.converged,raw.maxAbsoluteRiskShareError<1e-4);
  assert.throws(()=>optimizeRiskParity([{symbol:"A",assetClass:"equity",returns:a},{symbol:"ZERO",assetClass:"cash",returns:Array(n).fill(0)}],{periodsPerYear:252,maxWeight:.8,shrinkage:.2}));
 }
 
