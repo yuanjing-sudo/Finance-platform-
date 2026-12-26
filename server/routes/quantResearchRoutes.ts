@@ -390,6 +390,17 @@ quantResearchRouter.post('/backtest/universe', async (req,res) => {
   const parsed=schema.safeParse(req.body);
   if(!parsed.success)return res.status(400).json({error:'Invalid multi-scope backtest request.',details:parsed.error.flatten()});
   const p=parsed.data;
+  // Fail closed rather than publish a current-constituent sector backtest as unbiased.
+  // A defensible sector simulation needs dated membership, delisted-security prices,
+  // identifier continuity and point-in-time ingestion/publication cut-offs. The
+  // current public-feed path only supplies today's curated constituents.
+  if(p.scope==='SECTOR'){
+    return res.status(422).json({
+      error:'Bias-controlled sector backtesting is unavailable until point-in-time sector membership and delisted-security price histories are complete.',
+      requiredData:['Historical membership intervals with publishedAt, ingestedAt and supersededAt','Permanent security identifiers and ticker-change history','Adjusted daily prices including delisted constituents and final settlement returns','Membership and price availability checks as of each rebalance date'],
+      currentLimitation:'The curated live universe represents current coverage only. Using it retrospectively would introduce survivorship and membership look-ahead bias.',
+    });
+  }
   let selected=LIVE_RESEARCH_UNIVERSE;
   if(p.scope==='SECURITY'){
     if(!p.symbol)return res.status(400).json({error:'A ticker is required for single-security backtesting.'});
