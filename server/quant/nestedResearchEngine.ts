@@ -407,7 +407,7 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
   const aggregate=metrics(allOos,input.periodsPerYear,input.annualRiskFreeRate);
   const benchmarkAggregate=metrics(allBenchmark,input.periodsPerYear,input.annualRiskFreeRate);
   const active=allOos.map((x,i)=>x-allBenchmark[i]);
-  const covariance=mean(allOos.map((x,i)=>(x-mean(allOos))*(allBenchmark[i]-mean(allBenchmark))));
+  const covariance=allOos.length>1?allOos.reduce((s,x,i)=>s+(x-mean(allOos))*(allBenchmark[i]-mean(allBenchmark)),0)/(allOos.length-1):0;
   const benchmarkVariance=variance(allBenchmark);
   return {
     methodology:"Nested chronological walk-forward. Inner validation selects a fixed candidate per outer fold; features, membership, weights and execution are regenerated from point-in-time OHLCV in every inner and outer simulation.",
