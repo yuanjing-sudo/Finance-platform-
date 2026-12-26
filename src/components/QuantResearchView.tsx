@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { Activity, AlertTriangle, BarChart3, Boxes, CheckCircle2, ClipboardList, Database, FileJson, Gauge, Play, RefreshCw, ShieldCheck, SlidersHorizontal, Sparkles } from "lucide-react";
+import { Activity, AlertTriangle, BarChart3, Boxes, CheckCircle2, ClipboardList, Database, FileJson, Gauge, Play, RefreshCw, ShieldCheck, SlidersHorizontal, Sparkles, Layers } from "lucide-react";
 import { authFetch } from "../lib/firebase";
 import { parseWorkbenchPayload, QUANT_RESEARCH_MODULES, type WorkbenchModuleId, type WorkbenchOperation } from "../lib/quantResearchWorkbench";
 
@@ -10,7 +10,7 @@ const iconByModule = {
   portfolio: BarChart3,
   risk: Gauge,
   registry: ClipboardList,
-  multiasset: Boxes,
+  multiasset: Boxes,\n  platform: Layers,
 };
 
 function getResultSummary(value: unknown): Array<{ label: string; value: string }> {
@@ -36,7 +36,7 @@ export default function QuantResearchView() {
     portfolio: "risk-parity",
     risk: "advanced-risk",
     registry: "registry-list",
-    multiasset: "multiasset-dependence",
+    multiasset: "multiasset-dependence",\n    platform: "platform-capabilities",
   });
   const [payloads, setPayloads] = useState<Record<string, string>>(() => Object.fromEntries(
     QUANT_RESEARCH_MODULES.flatMap(module => module.operations.filter(operation => operation.template).map(operation => [operation.id, operation.template!])),
@@ -147,12 +147,12 @@ export default function QuantResearchView() {
         <div>
           <div className="flex items-center gap-2 text-[10px] uppercase tracking-[0.2em] text-sky-400"><Sparkles className="h-3.5 w-3.5" /> Quantitative research infrastructure</div>
           <h1 className="mt-1 text-xl font-semibold text-white">Quantitative Research Workbench</h1>
-          <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-400">Six connected research capabilities, routed to the platform's authenticated quantitative APIs. Supply reproducible datasets, inspect server-calculated outputs and retain methodology caveats alongside every result.</p>
+          <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-400">Six core quantitative capabilities plus a new eight-pillar integrated research suite, all routed to authenticated server-side engines. Supply reproducible datasets, inspect server-calculated outputs and retain methodology caveats alongside every result.</p>
         </div>
         <div className="flex items-center gap-2 border border-slate-800 bg-[#0D1320] px-3 py-2 text-[10px] text-slate-400"><Database className="h-3.5 w-3.5 text-sky-400" /> Authenticated · tenant-scoped APIs</div>
       </header>
 
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6">
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-7">
         {QUANT_RESEARCH_MODULES.map(item => {
           const Icon = iconByModule[item.id];
           const selected = active === item.id;
