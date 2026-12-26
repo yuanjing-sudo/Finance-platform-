@@ -69,7 +69,7 @@ Model registration requires:
 - an immutable model ID/version and feature/target definitions;
 - a SHA-256 training-data fingerprint;
 - a hexadecimal Git revision;
-- at least three persisted out-of-sample fold metric records;
+- at least three persisted, dated, non-overlapping out-of-sample fold records with positive sample counts and per-fold metrics;
 - aggregate metrics consistent with the reported metric set;
 - a model creation timestamp no earlier than training completion and not in the future.
 
