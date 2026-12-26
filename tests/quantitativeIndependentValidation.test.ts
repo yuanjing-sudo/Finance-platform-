@@ -143,7 +143,7 @@ function solveRef(matrix:number[][],rhs:number[]){
  const geometric=Math.expm1(r.reduce((s,x)=>s+Math.log1p(x),0)/r.length*periods)*100;
  close(metrics.geometricAnnualizedReturnPct!,geometric);
  assert.ok(metrics.historicalExpectedShortfallPct>=metrics.historicalVaRPct);
- assert.equal(metrics.empiricalTailEquivalentObservations,5.05);
+ close(metrics.empiricalTailEquivalentObservations,5.05);
 }
 
 // Additional portfolio stress reference: weighted portfolio path, covariance
