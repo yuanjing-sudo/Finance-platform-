@@ -3,9 +3,9 @@ import { evaluateForecastCalibration, evaluateRegimeTransfer, evaluateSequential
 
 const dates=(n:number)=>Array.from({length:n},(_,i)=>new Date(Date.UTC(2024,0,1+i)).toISOString());
 const rows=dates(400).map((time,i)=>{
-  const outcome=(i%5===0||i%5===1)?1:0;
-  const probability=outcome===1?.72:.28;
-  return {time,predictionAvailableAt:time,labelAvailableAt:new Date(Date.parse(time)+86400000).toISOString(),probability,outcome:outcome as 0|1,regime:i<200?"low_vol":"high_vol"};
+  const bucket=Math.floor(i/40), probability=.05+bucket*.1;
+  const outcome=(i%40)<probability*40?1:0;
+  return {time,predictionAvailableAt:time,labelAvailableAt:new Date(Date.parse(time)+86400000).toISOString(),probability,outcome:outcome as 0|1,regime:bucket<5?"low_vol":"high_vol"};
 });
 const evaluatedAt="2026-01-01T00:00:00.000Z";
 const calibration=evaluateForecastCalibration({observations:rows,evaluatedAt,bins:10});
@@ -19,7 +19,8 @@ assert.ok(calibration.calibrationRegression.converged);
 assert.ok(Math.abs((calibration.calibrationRegression.intercept??99))<1e-5);
 assert.ok(Math.abs((calibration.calibrationRegression.slope??99)-1)<1e-5);
 
-const transfer=evaluateRegimeTransfer({observations:rows,evaluatedAt,minimumRegimeObservations:100});
+const transferRows=rows.map(r=>r.regime==="high_vol"?{...r,probability:.5}:r);
+const transfer=evaluateRegimeTransfer({observations:transferRows,evaluatedAt,minimumRegimeObservations:100});
 assert.equal(transfer.regimeCount,2);
 assert.equal(transfer.regimes[0].observations,200);
 assert.equal(transfer.weakestRegimeByBrier,"high_vol");
@@ -30,6 +31,8 @@ const drift=evaluateSequentialForecastDrift({observations:degraded,evaluatedAt,b
 assert.ok(drift.observedBrier>.08);
 assert.ok(drift.signals.cusum||drift.signals.ewma||drift.signals.pageHinkley);
 assert.ok(drift.trace.length<=101);
+const improving=evaluateSequentialForecastDrift({observations:rows.map(r=>({...r,probability:r.outcome===1?.95:.05})),evaluatedAt,baselineBrier:.3,cusumAllowance:.1,cusumThreshold:4,ewmaLambda:.2,ewmaThreshold:.5});
+assert.equal(improving.signals.ewma,false);
 
 assert.throws(()=>evaluateForecastCalibration({observations:rows.map((r,i)=>i===0?{...r,predictionAvailableAt:"2027-01-01T00:00:00.000Z"}:r),evaluatedAt}));
 assert.throws(()=>evaluateForecastCalibration({observations:rows.map((r,i)=>i===0?{...r,labelAvailableAt:"2027-01-01T00:00:00.000Z"}:r),evaluatedAt}));
