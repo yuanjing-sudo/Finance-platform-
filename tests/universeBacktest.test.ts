@@ -1,0 +1,24 @@
+import assert from 'node:assert/strict';
+import { runUniverseBacktest } from '../server/quant/universeBacktest.ts';
+const dates=(n:number)=>Array.from({length:n},(_,i)=>new Date(Date.UTC(2022,0,1+i)).toISOString());
+function bars(n:number,rate:number){return dates(n).map((time,i)=>{const close=100*Math.pow(1+rate,i);return {time,open:close*.999,high:close*1.01,low:close*.99,close,volume:100000};});}
+const benchmark=bars(140,.0003);
+const assets=[
+  {symbol:'AAA',sector:'Technology',bars:bars(140,.001)},
+  {symbol:'BBB',sector:'Technology',bars:bars(140,.0005)},
+  {symbol:'CCC',sector:'Healthcare',bars:bars(140,.0001)},
+];
+const single=runUniverseBacktest({scope:'SECURITY',symbol:'AAA',assets,benchmarkBars:benchmark});
+assert.equal(single.universe.length,1);
+assert.equal(single.universe[0].weightPct,100);
+assert.ok(single.metrics.totalReturnPct!>0);
+assert.ok(single.metrics.outOfSample.observations>0);
+const portfolio=runUniverseBacktest({scope:'PORTFOLIO',symbols:['AAA','CCC'],assets,benchmarkBars:benchmark,weights:{AAA:.7,CCC:.3}});
+assert.equal(portfolio.universe.length,2);
+assert.ok(Math.abs(portfolio.universe.find(x=>x.symbol==='AAA')!.weightPct-70)<1e-8);
+const sector=runUniverseBacktest({scope:'SECTOR',sector:'Technology',assets,benchmarkBars:benchmark});
+assert.equal(sector.universe.length,2);
+assert.equal(sector.constituentPerformance.length,2);
+assert.ok(sector.integrity.warnings.some(x=>x.includes('survivorship')));
+assert.throws(()=>runUniverseBacktest({scope:'SECTOR',sector:'Energy',assets,benchmarkBars:benchmark}),/No supplied securities/);
+console.log('universe backtest tests passed');
