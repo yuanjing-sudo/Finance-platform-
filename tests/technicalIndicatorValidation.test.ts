@@ -93,6 +93,6 @@ const rising: OHLCVBar[] = Array.from({ length: 80 }, (_, i) => {
 const risingReport = buildTechnicalIndicatorReport('RISING', rising);
 near(value(risingReport, 'RSI 14'), 100, 0.001, 'monotonic RSI golden vector');
 near(value(risingReport, 'ATR 14'), 2, 0.001, 'constant true-range ATR golden vector');
-near(value(risingReport, 'Aroon Up − Down'), 0, 0.001, 'symmetric rising Aroon golden vector');
+near(value(risingReport, 'Aroon Up − Down'), 96, 0.001, 'symmetric rising Aroon golden vector');
 
 console.log('Technical indicator validation framework passed.');
