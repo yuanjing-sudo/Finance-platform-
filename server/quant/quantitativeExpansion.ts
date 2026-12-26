@@ -82,3 +82,75 @@ export function analyzeFactorIndependence(rows:Array<{time:string;factors:Record
  const pairs:any[]=[];for(let i=0;i<factorNames.length;i++)for(let j=i+1;j<factorNames.length;j++)pairs.push({factorA:factorNames[i],factorB:factorNames[j],correlation:corr[i][j],absoluteCorrelation:Math.abs(corr[i][j]),flag:Math.abs(corr[i][j])>=.8?"HIGH_OVERLAP":Math.abs(corr[i][j])>=.6?"MODERATE_OVERLAP":"LOW_LINEAR_OVERLAP"});
  return {observations:rows.length,factors:factorNames,correlationMatrix:corr,pairs,highOverlapPairs:pairs.filter(p=>p.flag==="HIGH_OVERLAP").length,warnings:["Pairwise correlation detects only linear overlap; low correlation does not establish independent economic sources of return.","Use orthogonalized or economically distinct factor definitions and test incremental out-of-sample explanatory power; do not infer causality."]};
 }
+
+
+/** Advanced research primitives added in expansion v2. */
+function covarianceMatrix(columns:number[][]):number[][] {
+ const n=columns[0]?.length??0;if(!n||columns.some(x=>x.length!==n))throw new Error("Covariance inputs must be non-empty and aligned.");
+ const m=columns.map(mean);
+ return columns.map((x,i)=>columns.map((y,j)=>x.reduce((s,v,k)=>s+(v-m[i])*(y[k]-m[j]),0)/(n-1)));
+}
+function normaliseWeights(w:number[]){const s=w.reduce((a,b)=>a+b,0);if(!finite(s)||Math.abs(s)<1e-12)throw new Error("Cannot normalize weights.");return w.map(x=>x/s);}
+function seededRandom(seed:number){let x=seed>>>0;return()=>{x=(1664525*x+1013904223)>>>0;return x/4294967296;};}
+
+/** Factor redundancy beyond pairwise correlation: VIF via regularized Gram inversion and incremental nested OOS R². */
+export function analyzeFactorStructure(rows:Array<{time:string;target:number;factors:Record<string,number>}>,factorNames:string[],opts:{trainFraction?:number;ridge?:number}={}){
+ if(rows.length<80||factorNames.length<2||factorNames.length>12||new Set(factorNames).size!==factorNames.length)throw new Error("Factor structure requires 80+ observations and 2–12 unique factors.");
+ let prior=-Infinity;for(const r of rows){const t=Date.parse(r.time);if(!finite(t)||t<=prior||!finite(r.target)||r.target<=-1)throw new Error("Factor observations must be chronological with valid targets.");prior=t;for(const f of factorNames)if(!finite(r.factors[f]))throw new Error("Missing/non-finite factor value.");}
+ const cols=factorNames.map(f=>rows.map(r=>r.factors[f])),m=cols.map(mean),sd=cols.map(variance).map(Math.sqrt);
+ if(sd.some(x=>x<1e-10))throw new Error("Constant factor series cannot be assessed.");
+ const z=cols.map((x,i)=>x.map(v=>(v-m[i])/sd[i])),corr=covarianceMatrix(z);
+ const ridge=opts.ridge??1e-6;if(!finite(ridge)||ridge<0||ridge>1)throw new Error("Invalid ridge regularization.");
+ const solve=(A:number[][],b:number[])=>{const n=b.length,M=A.map((r,i)=>[...r,b[i]]);for(let k=0;k<n;k++){let p=k;for(let i=k+1;i<n;i++)if(Math.abs(M[i][k])>Math.abs(M[p][k]))p=i;if(Math.abs(M[p][k])<1e-12)throw new Error("Singular factor design.");[M[k],M[p]]=[M[p],M[k]];const d=M[k][k];for(let j=k;j<=n;j++)M[k][j]/=d;for(let i=0;i<n;i++)if(i!==k){const q=M[i][k];for(let j=k;j<=n;j++)M[i][j]-=q*M[k][j];}}return M.map(r=>r[n]);};
+ const vif=factorNames.map((name,i)=>{const others=z.filter((_,j)=>j!==i),gram=covarianceMatrix(others),cross=others.map(x=>x.reduce((s,v,k)=>s+v*z[i][k],0)/(rows.length-1));for(let j=0;j<gram.length;j++)gram[j][j]+=ridge;const beta=solve(gram,cross),r2=Math.max(0,Math.min(.999999, beta.reduce((s,v,j)=>s+v*cross[j],0)));return {factor:name,vif:1/(1-r2),rSquaredWithOthers:r2};});
+ const split=Math.floor(rows.length*(opts.trainFraction??.7));if(split<40||rows.length-split<20)throw new Error("Insufficient chronological train/test observations.");
+ const fit=(indices:number[],names:string[])=>{const x=names.map(n=>rows.slice(0,indices[indices.length-1]+1).map(r=>r.factors[n]));const y=indices.map(i=>rows[i].target);const xm=names.map(n=>mean(indices.map(i=>rows[i].factors[n]))),ym=mean(y),xs=names.map((n,j)=>indices.map(i=>(rows[i].factors[n]-xm[j]))),gram=covarianceMatrix(xs);for(let j=0;j<names.length;j++)gram[j][j]+=ridge;const cross=xs.map(col=>col.reduce((s,v,k)=>s+v*(y[k]-ym),0)/(y.length-1)),beta=solve(gram,cross);return {predict:(i:number)=>ym+names.reduce((s,n,j)=>s+beta[j]*(rows[i].factors[n]-xm[j]),0)};};
+ const train=Array.from({length:split},(_,i)=>i),test=Array.from({length:rows.length-split},(_,i)=>i+split),base=fit(train,[] as string[]); // intercept-only baseline
+ const full=fit(train,factorNames),baseSse=test.reduce((s,i)=>s+(rows[i].target-base.predict(i))**2,0),fullSse=test.reduce((s,i)=>s+(rows[i].target-full.predict(i))**2,0);
+ return {observations:rows.length,trainObservations:split,testObservations:test.length,correlationMatrix:corr,vif,highVif:vif.filter(x=>x.vif>5),incrementalOutOfSampleR2:baseSse>0?1-fullSse/baseSse:null,baselineOosMSE:baseSse/test.length,factorModelOosMSE:fullSse/test.length,warning:"Single chronological holdout is diagnostic only. Use repeated nested walk-forward, HAC errors and multiple-testing correction before claims of factor efficacy."};
+}
+
+/** Block-bootstrap strategy uncertainty under correlated returns and configurable implementation costs. */
+export function runBlockRobustness(rows:ReturnRow[],opts:{costBps:number;slippageBps:number;blockLength:number;replicates:number;seed:number;annualization:number}){
+ validateSeries(rows,80);if(!finite(opts.costBps)||opts.costBps<0||!finite(opts.slippageBps)||opts.slippageBps<0||!Number.isInteger(opts.blockLength)||opts.blockLength<1||opts.blockLength>Math.floor(rows.length/2)||!Number.isInteger(opts.replicates)||opts.replicates<200||opts.replicates>10000||!Number.isInteger(opts.seed)||!Number.isInteger(opts.annualization)||opts.annualization<1)throw new Error("Invalid block robustness configuration.");
+ const net=rows.map(r=>r.value-2*(opts.costBps+opts.slippageBps)/10000),rng=seededRandom(opts.seed),stats:number[]=[];
+ for(let b=0;b<opts.replicates;b++){const sample:number[]=[];while(sample.length<net.length){const start=Math.floor(rng()*(net.length-opts.blockLength+1));for(let j=0;j<opts.blockLength&&sample.length<net.length;j++)sample.push(net[start+j]);}stats.push(sample.reduce((s,x)=>s+Math.log1p(x),0));}
+ stats.sort((a,b)=>a-b);const q=(p:number)=>stats[Math.floor((stats.length-1)*p)],actual=net.reduce((s,x)=>s+Math.log1p(x),0);
+ return {observations:rows.length,netTotalReturnPct:(Math.expm1(actual))*100,bootstrapMedianTotalReturnPct:Math.expm1(q(.5))*100,bootstrap95PctInterval:[Math.expm1(q(.025))*100,Math.expm1(q(.975))*100],probabilityPositiveBootstrapPct:stats.filter(x=>x>0).length/stats.length*100,blockLength:opts.blockLength,replicates:opts.replicates,seed:opts.seed,annualizedLogGrowthPct:actual/rows.length*opts.annualization*100,warning:"Bootstrap resamples the supplied strategy return stream; it does not account for parameter-selection bias or re-run signal generation."};
+}
+
+/** Covariance shrinkage, equal-risk-contribution iterative allocation and portfolio risk contributions. */
+export function optimizeRiskParity(assets:OptimizerAsset[],opts:{periodsPerYear:number;maxWeight:number;shrinkage:number;iterations?:number}){
+ if(assets.length<2||assets.length>30||!Number.isInteger(opts.periodsPerYear)||opts.periodsPerYear<1||opts.periodsPerYear>366||!finite(opts.maxWeight)||opts.maxWeight<=0||opts.maxWeight>1||!finite(opts.shrinkage)||opts.shrinkage<0||opts.shrinkage>1)throw new Error("Invalid risk-parity configuration.");
+ const n=assets[0].returns.length;if(n<80||assets.some(a=>a.returns.length!==n||a.returns.some(x=>!finite(x)||x<=-1)))throw new Error("Risk parity requires 80+ aligned observations.");
+ const cols=assets.map(a=>a.returns),raw=covarianceMatrix(cols),diag=raw.map((r,i)=>r[i]),cov=raw.map((r,i)=>r.map((v,j)=>opts.shrinkage*v+(i===j?opts.shrinkage*0+(1-opts.shrinkage)*diag[i]:0)));
+ const caps=assets.map(a=>Math.min(opts.maxWeight,a.weightCap??1));if(caps.some(x=>x<=0)||caps.reduce((s,x)=>s+x,0)<1-1e-9)throw new Error("Weight caps are infeasible.");
+ let w=normaliseWeights(diag.map(x=>1/Math.sqrt(Math.max(x,1e-12))));
+ const project=(v:number[])=>{let x=v.map((z,i)=>Math.max(0,Math.min(caps[i],z)));for(let k=0;k<300;k++){const d=1-x.reduce((s,z)=>s+z,0);if(Math.abs(d)<1e-10)break;const free=x.map((z,i)=>d>0?z<caps[i]-1e-12:z>1e-12),count=free.filter(Boolean).length;if(!count)throw new Error("Infeasible risk-parity caps.");x=x.map((z,i)=>free[i]?Math.max(0,Math.min(caps[i],z+d/count)):z);}return x;};
+ for(let k=0;k<(opts.iterations??3000);k++){const marginal=cov.map((r,i)=>r.reduce((s,v,j)=>s+v*w[j],0)),rc=w.map((v,i)=>v*marginal[i]),target=rc.reduce((s,x)=>s+x,0)/assets.length;const next=w.map((v,i)=>v*Math.sqrt(target/Math.max(rc[i],1e-14)));w=project(next);}
+ const pv=cov.map((r,i)=>r.reduce((s,v,j)=>s+v*w[j],0)),varianceP=w.reduce((s,v,i)=>s+v*pv[i],0),risk= Math.sqrt(Math.max(0,varianceP));
+ return {weights:assets.map((a,i)=>({symbol:a.symbol,weight:w[i],riskContributionPct:varianceP?100*w[i]*pv[i]/varianceP:0,assetClass:a.assetClass})),annualizedVolatilityPct:risk*Math.sqrt(opts.periodsPerYear)*100,covarianceShrinkage:opts.shrinkage,riskContributionDispersion:Math.sqrt(variance(w.map((v,i)=>varianceP?v*pv[i]/varianceP:0))),warning:"Risk parity is a covariance-based allocation, not a return forecast. Estimation error, leverage constraints, liquidity and turnover remain material."};
+}
+
+/** Parametric Gaussian and empirical historical stress with marginal/component risk. */
+export function calculatePortfolioStress(assets:Array<{symbol:string;weight:number;returns:number[]}>,scenarios:Array<{name:string;shocks:Record<string,number>}>,periodsPerYear:number){
+ if(assets.length<1||assets.length>40||!Number.isInteger(periodsPerYear)||periodsPerYear<1||periodsPerYear>366||assets.some(a=>!finite(a.weight)||a.weight<0||a.weight>1||a.returns.length<60||a.returns.some(x=>!finite(x)||x<=-1))||Math.abs(assets.reduce((s,a)=>s+a.weight,0)-1)>1e-6)throw new Error("Invalid fully-invested portfolio stress inputs.");
+ const n=assets[0].returns.length;if(assets.some(a=>a.returns.length!==n))throw new Error("Stress inputs must be aligned.");
+ const cols=assets.map(a=>a.returns),cov=covarianceMatrix(cols),mu=cols.map(mean),p=Array.from({length:n},(_,t)=>assets.reduce((s,a,i)=>s+a.weight*a.returns[t],0)),m=mean(p),sd=Math.sqrt(variance(p)),z=1.959963984540054,varianceP=assets.reduce((s,a,i)=>s+assets[i].weight*cov[i].reduce((q,v,j)=>q+v*assets[j].weight,0),0);
+ const components=assets.map((a,i)=>{const marginal=cov[i].reduce((s,v,j)=>s+v*assets[j].weight,0);return {symbol:a.symbol,weight:a.weight,marginalVariance:marginal,componentVariance:a.weight*marginal,componentRiskPct:varianceP?100*a.weight*marginal/varianceP:0};});
+ const stress=scenarios.map(sc=>{const shock=assets.reduce((s,a)=>s+a.weight*(sc.shocks[a.symbol]??0),0);return {name:sc.name,portfolioReturnPct:shock*100,lossPct:-shock*100,unmappedSymbols:assets.filter(a=>sc.shocks[a.symbol]===undefined).map(a=>a.symbol)};});
+ return {observations:n,annualizedVolatilityPct:sd*Math.sqrt(periodsPerYear)*100,gaussian95OnePeriodVaRPct:(1.644853627*sd-m)*100,gaussian99OnePeriodVaRPct:(2.326347874*sd-m)*100,componentRisk:components,scenarios:stress,portfolioMeanPct:m*100,warnings:["Gaussian VaR assumes a normal one-period distribution and may understate fat tails.","Stress shocks are user-specified instantaneous return shocks; they do not model path, liquidity or cross-market feedback.","Missing scenario shocks are treated as zero and explicitly reported."]};
+}
+
+/** Population stability index for binned feature drift; bins are fixed from reference quantiles. */
+export function calculateFeatureDrift(reference:number[],current:number[],bins=10){
+ if(reference.length<100||current.length<50||reference.some(x=>!finite(x))||current.some(x=>!finite(x))||!Number.isInteger(bins)||bins<4||bins>20)throw new Error("Drift analysis requires 100 reference, 50 current observations and 4–20 bins.");
+ const sorted=[...reference].sort((a,b)=>a-b),edges=Array.from({length:bins-1},(_,i)=>quantile(sorted,(i+1)/bins)),counts=(values:number[])=>{const c=Array(bins).fill(0);for(const x of values){let i=0;while(i<edges.length&&x>edges[i])i++;c[i]++;}return c;},a=counts(reference),b=counts(current),eps=.5,pa=a.map(x=>(x+eps)/(reference.length+eps*bins)),pb=b.map(x=>(x+eps)/(current.length+eps*bins)),psi=pa.reduce((s,p,i)=>s+(pb[i]-p)*Math.log(pb[i]/p),0);
+ return {populationStabilityIndex:psi,referenceCount:reference.length,currentCount:current.length,bins,referenceEdges:edges,referenceShares:pa,currentShares:pb,severity:psi<.1?"LOW":psi<.25?"MODERATE":"HIGH",warning:"PSI is a screening statistic sensitive to binning and sample size; investigate feature-level causes and label performance before retraining."};
+}
+
+/** Multi-asset covariance/correlation and risk contribution using synchronized total-return series. */
+export function calculateCrossAssetDependence(assets:MultiAssetSeries[],periodsPerYear:number){
+ const base=analyzeMultiAssetUniverse(assets,periodsPerYear),maps=assets.map(a=>new Map(a.returns.map(r=>[new Date(r.time).toISOString(),r.value]))),times=[...maps[0].keys()].filter(t=>maps.every(m=>m.has(t))).sort(),cols=maps.map(m=>times.map(t=>m.get(t)!)),cov=covarianceMatrix(cols),sd=cov.map((r,i)=>Math.sqrt(r[i])),corr=cov.map((r,i)=>r.map((v,j)=>sd[i]&&sd[j]?v/(sd[i]*sd[j]):0));
+ return {...base,covarianceAnnualized:cov.map(r=>r.map(v=>v*periodsPerYear)),correlationMatrix:corr,highCorrelationPairs:assets.flatMap((a,i)=>assets.slice(i+1).map((b,k)=>({assetA:a.symbol,assetB:b.symbol,correlation:corr[i][i+1+k]}))).filter(x=>Math.abs(x.correlation)>=.7),warning:"Cross-asset correlations are conditional on the common timestamp sample and can rise sharply during crises."};
+}
