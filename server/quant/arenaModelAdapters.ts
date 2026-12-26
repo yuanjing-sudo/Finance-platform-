@@ -81,7 +81,7 @@ function assertRows(rows:ModelTrainingRow[], input:ModelForecastInput, spec:Aren
   if(new Set(rows.map(r=>r.instrument+'|'+r.asOf)).size!==rows.length)throw new Error('Duplicate instrument/timestamp training rows are not allowed.');
   const forecastTime=Date.parse(input.asOf);
   if(!Number.isFinite(forecastTime)||times.some(t=>t>=forecastTime))throw new Error('Training rows must be strictly earlier than the forecast timestamp.');
-  for(const row of rows){const labelTime=Date.parse(row.labelAvailableAt);if(!Number.isFinite(labelTime)||labelTime>=forecastTime)throw new Error('Every training label must be fully matured and observable before the forecast timestamp.');}
+  for(const row of rows){const labelTime=Date.parse(row.labelAvailableAt),featureTime=Date.parse(row.asOf);if(!Number.isFinite(labelTime)||labelTime<featureTime||labelTime>=forecastTime)throw new Error('Every training label must mature after its feature timestamp and before the forecast timestamp.');}
   for(const row of rows) {
     if(!Number.isFinite(row.targetExcessReturnPct)||Math.abs(row.targetExcessReturnPct)>1000)throw new Error('Training target is invalid or outside supported bounds.');
     for(const [k,v] of Object.entries(row.features))if(!k||!Number.isFinite(v))throw new Error('Feature '+k+' must be finite.');
