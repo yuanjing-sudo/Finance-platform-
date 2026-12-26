@@ -28,7 +28,7 @@ function solveRef(matrix:number[][],rhs:number[]){
  const x1=Array.from({length:n},(_,i)=>Math.sin(i*.137)*.012+Math.cos(i*.031)*.004);
  const x2=Array.from({length:n},(_,i)=>Math.cos(i*.083)*17+Math.sin(i*.019)*5);
  const y=x1.map((v,i)=>.0004+0.62*v-0.00019*x2[i]+Math.sin(i*.43)*.0011);
- const rows=times.map((time,i)=>({time,target:y[i],factors:{micro:x1[i],macro:x2[i]}}));
+ const rows=times.map((time,i)=>({time,featureAvailableAt:time,labelAvailableAt:new Date(Date.parse(time)+20*86400000).toISOString(),target:y[i],factors:{micro:x1[i],macro:x2[i]}}));
  const actual=analyzeFactorStructure(rows,["micro","macro"],{trainFraction:.6,ridge:.001});
  let baseSse=0,fullSse=0;const foldReference:number[]=[];
  for(let fold=0;fold<5;fold++){
