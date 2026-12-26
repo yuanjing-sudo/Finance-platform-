@@ -8,7 +8,7 @@ const opt=optimizeLongOnlyPortfolio([{symbol:"EQ",assetClass:"equity",returns:a}
 assert.ok(Math.abs(opt.weights.reduce((s,x)=>s+x.weight,0)-1)<1e-8);
 assert.ok(opt.weights.every(x=>x.weight>=0&&x.weight<=.8+1e-8));
 const risk=calculateAdvancedRisk(a,252);assert.ok(risk.historicalExpectedShortfallPct>=risk.historicalVaRPct);
-const manifest=validateModelManifest({modelId:"rf",version:"1",featureSchema:"v1",targetDefinition:"t1",trainingStart:"2024-01-01T00:00:00Z",trainingEnd:"2024-06-01T00:00:00Z",createdAt:"2024-06-02T00:00:00Z",dataFingerprint:"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",codeRevision:"abcdef1",metrics:{auc:.61,brier:.2,calibrationError:.04},validationFolds:3});
+const manifest=validateModelManifest({modelId:"rf",version:"1",featureSchema:"v1",targetDefinition:"t1",trainingStart:"2024-01-01T00:00:00Z",trainingEnd:"2024-06-01T00:00:00Z",createdAt:"2024-06-02T00:00:00Z",dataFingerprint:"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",codeRevision:"abcdef1",metrics:{auc:.61,brier:.2,calibrationError:.04},foldMetrics:Array.from({length:3},()=>({auc:.6,brier:.21,calibrationError:.04})),validationFolds:3});
 assert.equal(manifest.eligible,true);
 const multi=analyzeMultiAssetUniverse([{symbol:"EQ",assetClass:"equity",baseCurrency:"USD",returns:rows},{symbol:"FI",assetClass:"fixed_income",baseCurrency:"USD",returns:rows}],252);
 assert.equal(multi.commonObservations,120);
