@@ -83,17 +83,17 @@ function solveRef(matrix:number[][],rhs:number[]){
 }
 
 // 3) PORTFOLIO OPTIMIZATION — independently reconstruct covariance and component risk.
-// Shrinkage=0 must be the diagonal target; shrinkage=1 must be raw sample covariance.
+// Shrinkage=0 must retain raw sample covariance; shrinkage=1 must fully shrink to the diagonal target.
 {
  const n=180,a=Array.from({length:n},(_,i)=>.0002+Math.sin(i*.17)*.012+Math.cos(i*.037)*.002);
  const b=Array.from({length:n},(_,i)=>-.0001+Math.sin(i*.17)*.004+Math.cos(i*.091)*.009);
  const c=Array.from({length:n},(_,i)=>.00005+Math.cos(i*.21)*.006+Math.sin(i*.047)*.003);
  const assets=[{symbol:"A",assetClass:"equity",returns:a},{symbol:"B",assetClass:"fixed_income",returns:b},{symbol:"C",assetClass:"commodity",returns:c}];
- const diagonal=optimizeRiskParity(assets,{periodsPerYear:252,maxWeight:.8,shrinkage:0,iterations:5000});
+ const diagonal=optimizeRiskParity(assets,{periodsPerYear:252,maxWeight:.8,shrinkage:1,iterations:5000});
  const sd=[a,b,c].map(x=>Math.sqrt(sampleVar(x))),inv=sd.map(x=>1/x),expected=inv.map(x=>x/inv.reduce((s,v)=>s+v,0));
  for(let i=0;i<3;i++)close(diagonal.weights[i].weight,expected[i],2e-5);
  assert.ok(diagonal.converged);
- const raw=optimizeRiskParity(assets,{periodsPerYear:252,maxWeight:.8,shrinkage:1,iterations:8000});
+ const raw=optimizeRiskParity(assets,{periodsPerYear:252,maxWeight:.8,shrinkage:0,iterations:8000});
  const cols=[a,b,c],means=cols.map(avg),cov=cols.map((x,i)=>cols.map((y,j)=>x.reduce((s,v,k)=>s+(v-means[i])*(y[k]-means[j]),0)/(n-1)));
  const w=raw.weights.map(x=>x.weight),marginal=cov.map((row,i)=>row.reduce((s,v,j)=>s+v*w[j],0)),portVar=w.reduce((s,x,i)=>s+x*marginal[i],0);
  for(let i=0;i<3;i++)close(raw.weights[i].riskContributionPct,w[i]*marginal[i]/portVar*100,1e-7);
