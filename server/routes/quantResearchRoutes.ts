@@ -17,7 +17,7 @@ import { validateStockSelectionMethods } from '../quant/stockSelectionValidation
 import { backtestCompositeSetupSelection } from '../quant/compositeSelectionBacktest.ts';
 import { runUniverseBacktest } from '../quant/universeBacktest.ts';
 import { runTreeEnsembleModels } from '../quant/treeEnsembleRunner.ts';
-import { ingestPITFeatureSnapshots, ingestPITModelLabels, loadPITModelTrainingRows, saveModelValidationRun } from '../quant/pitFeatureStore.ts';
+import { ingestPITFeatureSnapshots, ingestPITModelLabels, loadPITModelTrainingRows, saveModelValidationRun, listModelValidationRuns, getModelValidationRun } from '../quant/pitFeatureStore.ts';
 import { fetchYahooChart } from '../data/liveMarketService.ts';
 import { LIVE_RESEARCH_UNIVERSE } from '../data/liveResearchUniverse.ts';
 
@@ -576,5 +576,28 @@ quantResearchRouter.post('/tree-ensembles/archive-walk-forward', treeEnsembleLim
       message.includes('Install requirements-ml.txt') || message.includes('capacity is full');
     const timedOut = message.includes('timed out after 240 seconds');
     return res.status(unavailable ? 503 : timedOut ? 504 : 422).json({ error: message });
+  }
+});
+
+
+quantResearchRouter.get('/tree-ensembles/runs', async (req,res) => {
+  try {
+    const rawLimit=Number(req.query.limit??20);
+    if(!Number.isFinite(rawLimit)||rawLimit<1||rawLimit>50)return res.status(400).json({error:'limit must be between 1 and 50.'});
+    const runs=await listModelValidationRuns((req as AuthRequest).auth!.tenantId,rawLimit);
+    return res.json({runs});
+  } catch(error) {
+    return res.status(503).json({error:error instanceof Error?error.message:'Model validation history is unavailable.'});
+  }
+});
+quantResearchRouter.get('/tree-ensembles/runs/:id', async (req,res) => {
+  const runId=String(req.params.id??'');
+  if(!/^[0-9a-f-]{36}$/i.test(runId))return res.status(400).json({error:'Invalid model validation run ID.'});
+  try {
+    const run=await getModelValidationRun((req as AuthRequest).auth!.tenantId,runId);
+    if(!run)return res.status(404).json({error:'Model validation run not found.'});
+    return res.json({run});
+  } catch(error) {
+    return res.status(503).json({error:error instanceof Error?error.message:'Model validation report is unavailable.'});
   }
 });
