@@ -175,7 +175,7 @@ const regressionDesign = regressionX.map(x => [1, x]);
 const regression = runHacFactorRegression(
   regressionY,
   regressionDesign,
-  [{ factor: 'market', label: 'Market' }],
+  [{ factor: 'alpha', label: 'Intercept' }, { factor: 'market', label: 'Market' }],
   3,
 );
 const nObs = regressionY.length;
@@ -212,7 +212,7 @@ for (let lag = 1; lag <= 3; lag++) {
 }
 const multiply2 = (left: number[][], right: number[][]) => left.map(row => right[0].map((_, j) => row.reduce((s, value, k) => s + value * right[k][j], 0)));
 const hacCov = multiply2(multiply2(inverse, omega), inverse).map(row => row.map(value => value * nObs / (nObs - 2)));
-const market = regression.coefficients[0];
+const market = regression.coefficients[1];
 closeEnough(market.beta, Number(betaRef[1].toFixed(4)), 1e-12);
 closeEnough(regression.rSquared, Number(Math.max(0, 1 - rss / tss).toFixed(4)), 1e-12);
 closeEnough(market.seOls, Number(Math.sqrt(s2 * inverse[1][1]).toFixed(5)), 1e-12);
