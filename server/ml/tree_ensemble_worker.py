@@ -542,6 +542,8 @@ def run_walk_forward(payload):
     if not isinstance(rows, list) or len(rows) < 300 or len(rows) > 10000:
         raise ValueError("Provide 300–10,000 labelled point-in-time feature observations.")
     cutoff = parse_time(payload.get("evaluationCutoff"))
+    if cutoff > datetime.now(timezone.utc):
+        raise ValueError("evaluationCutoff cannot be in the future.")
     target_version = payload.get("targetDefinitionVersion")
     if not isinstance(target_version, str) or not target_version.strip() or len(target_version) > 100:
         raise ValueError("targetDefinitionVersion must be a non-empty versioned target identifier of at most 100 characters.")
