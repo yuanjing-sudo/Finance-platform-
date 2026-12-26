@@ -51,6 +51,7 @@ export interface ArenaModelWeight {
   weight: number;
   status: 'WEIGHTED' | 'INSUFFICIENT_EVIDENCE' | 'UNDERPERFORMING_BASELINE';
   observations: number;
+  independentCohorts: number;
   effectiveObservations: number;
   brierScore: number | null;
   baselineBrierScore: number | null;
@@ -125,7 +126,8 @@ export function calculateArenaWeights(
   const asOfMs=finiteTime(asOf,'asOf');
   const minimum=config.minimumObservations??30;
   const prior=config.priorStrength??60;
-  const halfLife=config.decayHalfLifeDays??90;
+  const inferredHorizon=observations[0]?.horizonDays??20;
+  const halfLife=config.decayHalfLifeDays??Math.max(90,inferredHorizon*30);
   const cap=config.maximumModelWeight??.20;
   const probabilityShare=config.probabilitySkillShare??.65;
   if(!Number.isInteger(minimum)||minimum<10||minimum>500)throw new Error('minimumObservations must be 10–500.');
@@ -150,31 +152,52 @@ export function calculateArenaWeights(
     const allModelRows=valid.filter(x=>x.modelId===model.id);
     const selectedVersion=config.modelVersions?.[model.id]??allModelRows.slice().sort((a,b)=>finiteTime(b.forecastAt,'forecastAt')-finiteTime(a.forecastAt,'forecastAt'))[0]?.modelVersion;
     const rows=allModelRows.filter(x=>x.modelVersion===selectedVersion);
-    const decay=rows.map(x=>Math.exp(-Math.LN2*((asOfMs-finiteTime(x.realizedAt,'realizedAt'))/DAY_MS)/halfLife));
-    const effective=decay.reduce((s,w)=>s+w,0)**2/Math.max(1e-15,decay.reduce((s,w)=>s+w*w,0));
-    const brier=weightedMean(rows.map(x=>(x.probabilityPositive-(x.actualExcessReturnPct>0?1:0))**2),decay);
-    const mae=weightedMean(rows.map(x=>Math.abs(x.expectedExcessReturnPct-x.actualExcessReturnPct)),decay);
-    const zeroMae=weightedMean(rows.map(x=>Math.abs(x.actualExcessReturnPct)),decay);
-    const modelPrevalence=weightedMean(rows.map(x=>x.actualExcessReturnPct>0?1:0),decay)??prevalence;
+    // Collapse each forecast date into one cross-sectional cohort, then retain only
+    // cohorts whose forecast windows do not overlap. This prevents daily 20-day
+    // forecasts from masquerading as hundreds of independent observations.
+    const byDate=new Map<string,{time:number;rows:ArenaRealization[]}>();
+    for(const row of rows){
+      const date=new Date(finiteTime(row.forecastAt,'forecastAt')).toISOString().slice(0,10);
+      const cohort=byDate.get(date)??{time:Date.parse(date+'T00:00:00.000Z'),rows:[]};
+      cohort.rows.push(row);byDate.set(date,cohort);
+    }
+    const horizonMs=(rows[0]?.horizonDays??inferredHorizon)*DAY_MS;
+    const candidates=[...byDate.values()].sort((a,b)=>a.time-b.time);
+    const independent:Array<{time:number;rows:ArenaRealization[]}>=[];let lastSelected=-Infinity;
+    for(const cohort of candidates)if(cohort.time>=lastSelected+horizonMs){independent.push(cohort);lastSelected=cohort.time;}
+    const scoredRows=independent.flatMap(cohort=>cohort.rows);
+    const decay=scoredRows.map(x=>Math.exp(-Math.LN2*((asOfMs-finiteTime(x.realizedAt,'realizedAt'))/DAY_MS)/halfLife));
+    const brier=weightedMean(scoredRows.map(x=>(x.probabilityPositive-(x.actualExcessReturnPct>0?1:0))**2),decay);
+    const mae=weightedMean(scoredRows.map(x=>Math.abs(x.expectedExcessReturnPct-x.actualExcessReturnPct)),decay);
+    const zeroMae=weightedMean(scoredRows.map(x=>Math.abs(x.actualExcessReturnPct)),decay);
+    const modelPrevalence=weightedMean(scoredRows.map(x=>x.actualExcessReturnPct>0?1:0),decay)??prevalence;
     const localBaseline=modelPrevalence*(1-modelPrevalence);
     const brierSkill=brier!==null&&localBaseline>1e-12?1-brier/localBaseline:null;
     const returnMaeSkill=mae!==null&&zeroMae!==null&&zeroMae>1e-12?1-mae/zeroMae:null;
-    const compositeSkill=brierSkill!==null&&returnMaeSkill!==null?probabilityShare*brierSkill+(1-probabilityShare)*returnMaeSkill:null;
-    const rowSkills=rows.map(row=>{
-      const actual=row.actualExcessReturnPct, outcome=actual>0?1:0;
+    const rowSkills=scoredRows.map(row=>{
+      const actual=row.actualExcessReturnPct,outcome=actual>0?1:0;
       const rowBrier=(row.probabilityPositive-outcome)**2;
       const rowBrierSkill=localBaseline>1e-12?1-rowBrier/localBaseline:0;
       const rowMaeSkill=Math.abs(actual)>1e-9?1-Math.abs(row.expectedExcessReturnPct-actual)/Math.abs(actual):0;
       return clamp(probabilityShare*rowBrierSkill+(1-probabilityShare)*rowMaeSkill,-5,1);
     });
-    const rowMean=weightedMean(rowSkills,decay)??0;
-    const weightedVariance=decay.reduce((sum,w,i)=>sum+w*(rowSkills[i]-rowMean)**2,0)/Math.max(1e-12,decay.reduce((sum,w)=>sum+w,0));
+    const clusterSkills:number[]=[],clusterWeights:number[]=[];let cursor=0;
+    for(const cohort of independent){
+      const n=cohort.rows.length,localSkills=rowSkills.slice(cursor,cursor+n),localDecay=decay.slice(cursor,cursor+n);
+      clusterSkills.push(weightedMean(localSkills,localDecay)??0);
+      clusterWeights.push(localDecay.length?mean(localDecay):0);
+      cursor+=n;
+    }
+    const effective=clusterWeights.reduce((s,w)=>s+w,0)**2/Math.max(1e-15,clusterWeights.reduce((s,w)=>s+w*w,0));
+    const clusterMean=weightedMean(clusterSkills,clusterWeights);
+    const weightedVariance=clusterWeights.reduce((sum,w,i)=>sum+w*(clusterSkills[i]-(clusterMean??0))**2,0)/Math.max(1e-12,clusterWeights.reduce((sum,w)=>sum+w,0));
     const standardError=Math.sqrt(weightedVariance/Math.max(1,effective));
+    const compositeSkill=clusterMean;
     const skillLower90=compositeSkill===null?null:compositeSkill-1.645*standardError;
     const reliability=effective/(effective+prior);
-    const eligible=rows.length>=minimum&&effective>=minimum*.65&&compositeSkill!==null&&skillLower90!==null&&skillLower90>0;
-    const status:ArenaModelWeight['status']=eligible?'WEIGHTED':rows.length<minimum||effective<minimum*.65?'INSUFFICIENT_EVIDENCE':'UNDERPERFORMING_BASELINE';
-    return {model,modelVersion:selectedVersion??null,rows,observations:rows.length,effective,brier,localBaseline,brierSkill,mae,zeroMae,returnMaeSkill,compositeSkill,skillLower90,reliability,eligible,status};
+    const eligible=rows.length>=minimum&&independent.length>=minimum&&effective>=minimum*.65&&compositeSkill!==null&&skillLower90!==null&&skillLower90>0;
+    const status:ArenaModelWeight['status']=eligible?'WEIGHTED':rows.length<minimum||independent.length<minimum||effective<minimum*.65?'INSUFFICIENT_EVIDENCE':'UNDERPERFORMING_BASELINE';
+    return {model,modelVersion:selectedVersion??null,rows,observations:rows.length,independentCohorts:independent.length,effective,brier,localBaseline,brierSkill,mae,zeroMae,returnMaeSkill,compositeSkill,skillLower90,reliability,eligible,status};
   });
   const eligible=modelStats.filter(x=>x.eligible);
   const scores=eligible.map(x=>Math.exp(clamp(x.compositeSkill!*4,-4,4))*x.reliability);
@@ -182,7 +205,7 @@ export function calculateArenaWeights(
   const weightById=new Map(eligible.map((x,i)=>[x.model.id,capped[i]]));
   const weights:ArenaModelWeight[]=modelStats.map(x=>({
     modelId:x.model.id,modelVersion:x.modelVersion,name:x.model.name,family:x.model.family,weight:weightById.get(x.model.id)??0,status:x.status,
-    observations:x.observations,effectiveObservations:Number(x.effective.toFixed(2)),
+    observations:x.observations,independentCohorts:x.independentCohorts,effectiveObservations:Number(x.effective.toFixed(2)),
     brierScore:x.brier===null?null:Number(x.brier.toFixed(6)),
     baselineBrierScore:x.rows.length?Number(x.localBaseline.toFixed(6)):null,
     brierSkill:x.brierSkill===null?null:Number(x.brierSkill.toFixed(6)),
@@ -195,12 +218,12 @@ export function calculateArenaWeights(
     reason:x.status==='WEIGHTED'?'Positive benchmark-relative OOS skill; its approximate one-sided 90% lower bound is also above zero.':x.status==='INSUFFICIENT_EVIDENCE'?'Not enough matured, decayed OOS evidence to receive a weight.':'Evidence does not establish positive benchmark-relative skill at the configured confidence threshold.',
   }));
   const totalWeight=weights.reduce((s,x)=>s+x.weight,0);
-  const hasSufficientModelEvidence=modelStats.some(x=>x.rows.length>=minimum&&x.effective>=minimum*.65);
+  const hasSufficientModelEvidence=modelStats.some(x=>x.rows.length>=minimum&&x.independentCohorts>=minimum&&x.effective>=minimum*.65);
   const status=eligible.length?'WEIGHTED':hasSufficientModelEvidence?'NO_VALIDATED_EDGE':'COLD_START';
   return {
     asOf,weights,status,totalMaturedObservations:valid.length,effectiveModelCount:eligible.length,
     unallocatedWeight:Number(Math.max(0,1-totalWeight).toFixed(6)),
-    methodology:{metric:'65% Brier skill + 35% return-MAE skill by default',baseline:'Within-horizon unconditional prevalence for Brier and zero-return forecast for MAE',weighting:'Exponentially decayed OOS skill, Bayesian reliability shrinkage, softmax temperature 0.25, approximate one-sided 90% skill lower-bound gate, hard per-model cap',decayHalfLifeDays:halfLife,priorStrength:prior,minimumObservations:minimum,maximumModelWeight:cap,overlappingForecasts:'Caller must use non-overlapping evaluation cohorts or cluster-adjusted outcomes; effective sample size only corrects decay concentration, not cross-sectional or serial dependence.',limitations:'Weights are descriptive adaptive research weights, not proof of alpha or a guarantee of future performance.'},
+    methodology:{metric:'65% Brier skill + 35% return-MAE skill by default',baseline:'Within-horizon unconditional prevalence for Brier and zero-return forecast for MAE',weighting:'Non-overlapping forecast-date cohorts, equal-weighted cross-sectional cohort skill, exponentially decayed cluster-level effective sample size, one-sided 90% cluster lower-bound gate and hard per-model cap',decayHalfLifeDays:halfLife,priorStrength:prior,minimumIndependentCohorts:minimum,maximumModelWeight:cap,overlappingForecasts:'Daily forecasts are collapsed into date cohorts and only cohorts separated by at least the full forecast horizon are used for weighting. This reduces serial overlap; it does not eliminate residual dependence across time blocks or all cross-sectional common-factor dependence.',limitations:'Weights are descriptive adaptive research weights, not proof of alpha or a guarantee of future performance.'},
   };
 }
 
