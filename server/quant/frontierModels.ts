@@ -48,11 +48,11 @@ function logSumExp(values: number[]) {
   return m + Math.log(values.reduce((s, v) => s + Math.exp(v - m), 0) + EPS);
 }
 
-export interface HMMConfig { states?: number; maxIterations?: number; tolerance?: number; initializationSeed?: number; }
+export interface HMMConfig { states?: number; maxIterations?: number; tolerance?: number; initializationSeed?: number; annualization?: number; }
 export function fitGaussianHiddenMarkovModel(rows: FrontierObservation[], config: HMMConfig = {}) {
   validateObservations(rows);
-  const k = config.states ?? 3, maxIterations = config.maxIterations ?? 250, tolerance = config.tolerance ?? 1e-7;
-  if (!Number.isInteger(k) || k < 2 || k > 4 || !Number.isInteger(maxIterations) || maxIterations < 10 || maxIterations > 1000 || !Number.isFinite(tolerance) || tolerance <= 0 || tolerance > .01) {
+  const k = config.states ?? 3, maxIterations = config.maxIterations ?? 250, tolerance = config.tolerance ?? 1e-7, annualization = config.annualization ?? 252;
+  if (!Number.isInteger(k) || k < 2 || k > 4 || !Number.isInteger(maxIterations) || maxIterations < 10 || maxIterations > 1000 || !Number.isFinite(tolerance) || tolerance <= 0 || tolerance > .01 || !Number.isInteger(annualization) || annualization < 1 || annualization > 366) {
     throw new Error('HMM configuration requires 2–4 states, 10–1,000 iterations and a positive tolerance.');
   }
   const raw = rows.map(r => r.return), center = mean(raw), x = raw.map(v => v - center);
@@ -125,7 +125,7 @@ export function fitGaussianHiddenMarkovModel(rows: FrontierObservation[], config
   const states = order.map((old, index) => ({
     state: index, label: index === 0 ? 'Low volatility' : index === k - 1 ? 'High volatility' : 'Intermediate volatility',
     meanReturnPerPeriod: sortedMeans[index], volatilityPerPeriod: Math.sqrt(sortedVars[index]),
-    annualizedVolatility: Math.sqrt(sortedVars[index] * 252),
+    annualizedVolatility: Math.sqrt(sortedVars[index] * annualization),
     persistence: sortedTransition[index][index],
     expectedDurationPeriods: 1 / Math.max(1 - sortedTransition[index][index], 1e-6),
     filteredProbability: filtered[index], nextPeriodProbability: predicted[index],
@@ -270,7 +270,7 @@ export function runFrontierModelSuite(rows: FrontierObservation[], config: {
   hmmStates?: number; garchAnnualization?: number; evtConfidence?: number; evtThresholdQuantile?: number;
 } = {}) {
   validateObservations(rows);
-  const hmm = fitGaussianHiddenMarkovModelMultiStart(rows, { states: config.hmmStates, starts: 5 });
+  const hmm = fitGaussianHiddenMarkovModelMultiStart(rows, { states: config.hmmStates, starts: 5, annualization: config.garchAnnualization });
   const garch = fitGarch11(rows, { annualization: config.garchAnnualization });
   const evt = fitPeaksOverThresholdEVT(rows, { confidence: config.evtConfidence, thresholdQuantile: config.evtThresholdQuantile });
   return {
