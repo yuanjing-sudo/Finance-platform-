@@ -13,7 +13,7 @@ export type QAObservation = {
 const isFiniteNumber = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
 const timestamp = (x: string) => {
   const n = Date.parse(x);
-  return Number.isFinite(n) && /^\d{4}-\d\d-\d\dT/.test(x) ? n : NaN;
+  return Number.isFinite(n) && /^\d{4}-\d\d-\d\dT.*(?:\Z|[+-]\d{2}:\d{2})$/i.test(x) ? n : NaN;
 };
 const average = (x: number[]) => x.reduce((s, v) => s + v, 0) / x.length;
 const sampleVariance = (x: number[]) => {
