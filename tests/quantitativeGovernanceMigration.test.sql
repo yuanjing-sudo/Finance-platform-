@@ -183,7 +183,7 @@ INSERT INTO model_arena_weight_snapshots
  (tenant_id,horizon_days,target_definition,benchmark_id,base_currency,as_of,code_revision,source_fingerprint,allocation,total_matured_observations,status)
 VALUES ('quant-governance-test',20,'EXCESS_RETURN_20_CALENDAR_DAY_V1','SPY','USD',NOW()-INTERVAL '1 minute','abcdef1234567','sha256:'||repeat('c',64),'{"status":"COLD_START","weights":[]}'::jsonb,0,'COLD_START');
 
-DO $
+DO $fn$
 DECLARE snapshot_key TEXT;
 BEGIN
  SELECT id INTO snapshot_key FROM model_arena_weight_snapshots WHERE tenant_id='quant-governance-test';
@@ -195,6 +195,6 @@ BEGIN
   DELETE FROM model_arena_weight_snapshots WHERE id=snapshot_key;
   RAISE EXCEPTION 'Expected immutable weight snapshot deletion to be rejected.';
  EXCEPTION WHEN check_violation THEN NULL; END;
-END $;
+END $fn$;
 
 SELECT '✓ Governance and Alpha Arena migrations/database constraints passed.' AS result;
