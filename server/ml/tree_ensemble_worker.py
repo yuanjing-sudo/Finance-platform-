@@ -548,12 +548,12 @@ def run_walk_forward(payload):
     minimum_dates = int(payload.get("minimumTrainingDates", 120))
     test_dates = int(payload.get("testWindowDates", 20))
     step_dates = int(payload.get("stepDates", test_dates))
-    max_folds = int(payload.get("maximumFolds", 4))
+    max_folds = int(payload.get("maximumFolds", 3))
     seed = int(payload.get("seed", 20261226))
     if minimum_dates < 60 or minimum_dates > 2000 or test_dates < 10 or test_dates > 126:
         raise ValueError("Use 60–2,000 initial training dates and 10–126 dates per test window.")
-    if step_dates < test_dates or step_dates > 252 or max_folds < 2 or max_folds > 8:
-        raise ValueError("Walk-forward folds must be non-overlapping; use 2–8 folds and stepDates >= testWindowDates.")
+    if step_dates < test_dates or step_dates > 252 or max_folds < 2 or max_folds > 4:
+        raise ValueError("Walk-forward folds must be non-overlapping; use 2–4 folds and stepDates >= testWindowDates.")
     if seed < 0 or seed > 2147483647:
         raise ValueError("seed must be between 0 and 2,147,483,647.")
 
