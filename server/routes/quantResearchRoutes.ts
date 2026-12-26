@@ -781,18 +781,18 @@ async function loadArenaRealizations(tenantId:string,horizonDays:number,targetDe
 
 const arenaAdapterIds = ARENA_MODEL_SPECS.map(model=>model.id) as [typeof ARENA_MODEL_SPECS[number]['id'],...typeof ARENA_MODEL_SPECS[number]['id'][]];
 const arenaTrainingRowSchema = z.object({
- asOf:timestamp,instrument:z.string().min(1).max(64),category:z.string().max(80).optional(),
+ asOf:timestamp,labelAvailableAt:timestamp,instrument:z.string().min(1).max(64),category:z.string().max(80).optional(),
  features:z.record(z.string().min(1).max(80),z.number().finite()).refine(x=>Object.keys(x).length>0&&Object.keys(x).length<=256),
  targetExcessReturnPct:z.number().finite().min(-100).max(1000),
 });
 const arenaForecastInputSchema = z.object({
  asOf:timestamp,instrument:z.string().min(1).max(64),category:z.string().max(80).optional(),
  features:z.record(z.string().min(1).max(80),z.number().finite()).refine(x=>Object.keys(x).length>0&&Object.keys(x).length<=256),
- peerFeatures:z.array(z.object({instrument:z.string().min(1).max(64),features:z.record(z.string().min(1).max(80),z.number().finite())})).min(4).max(500).optional(),
+ peerFeatures:z.array(z.object({asOf:timestamp,instrument:z.string().min(1).max(64),features:z.record(z.string().min(1).max(80),z.number().finite())})).min(4).max(500).optional(),
 });
 const arenaAdapterOptionsSchema = z.object({
  seed:z.number().int().min(0).max(2147483647).optional(),
- targetHistory:z.array(z.number().finite()).min(12).max(10000).optional(),
+ targetHistory:z.array(z.object({asOf:timestamp,labelAvailableAt:timestamp,targetExcessReturnPct:z.number().finite().min(-100).max(1000)})).min(12).max(10000).optional(),
  categoryHistory:z.array(z.string().max(80)).max(10000).optional(),
 });
 quantResearchRouter.post('/model-arena/forecast', arenaEstimatorLimit, requireRole(['admin','analyst']), (req,res)=>{
