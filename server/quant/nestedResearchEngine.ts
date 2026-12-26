@@ -56,6 +56,7 @@ type FoldResult = {
   fold:number; selectedCandidate:string; startingCapital:number; endingCapital:number; trainingStart:string; trainingEnd:string;
   purgeStart:string|null; purgeEnd:string|null; testStart:string; testEnd:string;
   innerValidationWindows:{start:string;end:string}[]; candidateRanking:CandidateScore[];
+  runnerUpCandidate:string|null; selectionScoreMargin:number|null;
   performance:ReturnType<typeof metrics>; benchmark:ReturnType<typeof metrics>;
   excessTotalReturnPct:number; averageDailyTurnoverPct:number; totalEstimatedTradingCostPct:number;
   requestedOrderNotional:number; filledOrderNotional:number; fillRatioPct:number|null;
@@ -536,7 +537,8 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
       purgeEnd:input.outer.purge?sessions[testStart-1].closeTime:null,
       testStart:sessions[testStart].openTime,testEnd:sessions[testEnd-1].closeTime,
       innerValidationWindows:innerStarts.map(s=>({start:sessions[s].openTime,end:sessions[s+input.inner.validationWindow-1].closeTime})),
-      candidateRanking:candidateScores,performance:m,benchmark:bm,
+      candidateRanking:candidateScores,runnerUpCandidate:candidateScores[1]?.candidateId??null,
+      selectionScoreMargin:candidateScores.length>1?candidateScores[0].selectionScore-candidateScores[1].selectionScore:null,performance:m,benchmark:bm,
       excessTotalReturnPct:m.totalReturnPct-bm.totalReturnPct,
       averageDailyTurnoverPct:mean(test.turnover)*100,
       totalEstimatedTradingCostPct:(1-test.costs.reduce((factor,x)=>factor*(1-x),1))*100,
@@ -559,6 +561,23 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
   const active=allOos.map((x,i)=>x-allBenchmark[i]);
   const covariance=allOos.length>1?allOos.reduce((s,x,i)=>s+(x-mean(allOos))*(allBenchmark[i]-mean(allBenchmark)),0)/(allOos.length-1):0;
   const benchmarkVariance=variance(allBenchmark);
+  const candidateSelectionCounts=candidates.map(candidate=>({candidateId:candidate.id,outerFoldsSelected:outerFolds.filter(f=>f.selectedCandidate===candidate.id).length}));
+  const selectionProbabilities=candidateSelectionCounts.map(x=>x.outerFoldsSelected/outerFolds.length).filter(x=>x>0);
+  const selectionEntropy=-selectionProbabilities.reduce((s,p)=>s+p*Math.log(p),0);
+  const foldSharpes=outerFolds.map(f=>f.performance.annualizedSharpe).filter((x):x is number=>x!==null&&Number.isFinite(x));
+  const foldExcess=outerFolds.map(f=>f.excessTotalReturnPct);
+  const foldMargins=outerFolds.map(f=>f.selectionScoreMargin).filter((x):x is number=>x!==null&&Number.isFinite(x));
+  const foldConsistency={
+    meanOuterFoldSharpe:foldSharpes.length?mean(foldSharpes):null,
+    outerFoldSharpeDispersion:foldSharpes.length>1?Math.sqrt(variance(foldSharpes)):null,
+    medianOuterFoldExcessReturnPct:quantile(foldExcess,.5),
+    meanOuterFoldExcessReturnPct:mean(foldExcess),
+    positiveExcessFoldSharePct:foldExcess.filter(x=>x>0).length/foldExcess.length*100,
+    worstOuterFoldExcessReturnPct:Math.min(...foldExcess),
+    medianSelectionScoreMargin:foldMargins.length?quantile(foldMargins,.5):null,
+    normalizedCandidateSelectionEntropy:candidates.length>1?selectionEntropy/Math.log(candidates.length):0,
+    candidateSelectionInterpretation:"Higher normalized entropy means candidate selection varied more across outer folds; lower entropy means one candidate dominated. Neither is proof of robustness."
+  };
   return {
     methodology:"Nested chronological walk-forward. Inner validation selects a fixed candidate per outer fold; features, membership, weights and execution are regenerated from point-in-time OHLCV in every inner and outer simulation.",
     foldCount:outerFolds.length,outerFolds,
@@ -580,7 +599,7 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
       maximumSingleNameWeightPctObserved:Math.max(...outerFolds.map(f=>f.maximumSingleNameWeight))*100,
       maximumSectorExposurePctObserved:Math.max(...outerFolds.map(f=>f.maximumSectorExposure))*100},
     benchmark:{symbol:benchmark.symbol,currency,performance:benchmarkAggregate},
-    candidateSelectionCounts:candidates.map(c=>({candidateId:c.id,outerFoldsSelected:outerFolds.filter(f=>f.selectedCandidate===c.id).length})),
+    candidateSelectionCounts,foldConsistency,
     dataLineage:{assetCount:assets.length,sessionCount:sessions.length,barCount:assets.reduce((s,a)=>s+a.bars.length,0)+benchmark.bars.length,
       pointInTimeMembershipRequired:true,sourceRecordIdentityValidated:true,currency},
     assumptions:{outer:input.outer,inner:input.inner,periodsPerYear:input.periodsPerYear,
