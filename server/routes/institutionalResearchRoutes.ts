@@ -59,6 +59,7 @@ institutionalResearchRouter.post("/alpha-discovery", (req, res) => {
     minimumCrossSection: z.number().int().min(5).max(500).optional(),
     quantileBuckets: z.number().int().min(2).max(10).optional(),
     hacLag: z.number().int().min(0).max(50).optional(),
+    evaluationAsOf: timestamp.optional(),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid alpha discovery request.", details: parsed.error.flatten() });
@@ -71,6 +72,7 @@ institutionalResearchRouter.post("/portfolio/hrp", (req, res) => {
     assets: z.array(assetReturns).min(2).max(40),
     periodsPerYear: z.number().int().min(1).max(366).optional(),
     maxWeight: z.number().positive().max(1).optional(),
+    shrinkage: z.number().min(0).max(1).optional(),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid HRP request.", details: parsed.error.flatten() });
@@ -91,6 +93,7 @@ institutionalResearchRouter.post("/portfolio/black-litterman", (req, res) => {
     tau: z.number().positive().max(1).optional(),
     riskAversion: z.number().positive().max(100).optional(),
     periodsPerYear: z.number().int().min(1).max(366).optional(),
+    shrinkage: z.number().min(0).max(1).optional(),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid Black–Litterman request.", details: parsed.error.flatten() });
