@@ -105,6 +105,20 @@ const invalidRawClose=structuredClone(input);
 invalidRawClose.assets[0].bars[0].rawClose=0;
 assert.throws(()=>runEndToEndNestedResearch(invalidRawClose),/OHLC, currency, lineage/);
 
+// Reject pathological pure-engine workloads before allocating/simulating all folds.
+const oversized=structuredClone(input);
+oversized.assets=Array.from({length:100},(_,i)=>{
+  const source=input.assets[i%input.assets.length];
+  return {...structuredClone(source),permanentId:"BUDGET-"+i,symbol:"BUDGET"+i,
+    bars:source.bars.map((b,j)=>({...b,sourceRecordId:"budget-"+i+"-"+j})),
+    memberships:source.memberships.map(m=>({...m,sourceRecordId:"budget-membership-"+i}))};
+});
+oversized.candidates=Array.from({length:30},(_,i)=>({...input.candidates[i%input.candidates.length],
+  id:"budget-candidate-"+i,momentumLookback:252,volatilityLookback:126,rebalanceEvery:1}));
+oversized.outer={trainWindow:300,testWindow:20,step:20,purge:0};
+oversized.inner={minimumTrainingObservations:254,validationWindow:15,step:15};
+assert.throws(()=>runEndToEndNestedResearch(oversized),/exceeds the compute budget/);
+
 // Reject future-available opening prices, duplicate vendor records and invalid portfolio inputs.
 const lateOpen=structuredClone(input);
 lateOpen.assets[0].bars[200].openAvailableAt="2030-01-01T00:00:00.000Z";
