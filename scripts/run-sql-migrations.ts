@@ -23,7 +23,11 @@ async function run() {
   if (files.length === 0) throw new Error(`No SQL migrations found in ${directory}.`);
 
   const client = await pool.connect();
+  let lockAcquired = false;
   try {
+    // Serialize deploy-time migration runners across app instances.
+    await client.query('SELECT pg_advisory_lock(714927341::bigint)');
+    lockAcquired = true;
     await client.query(`
       CREATE TABLE IF NOT EXISTS app_sql_migrations (
         name TEXT PRIMARY KEY,
@@ -64,8 +68,12 @@ async function run() {
       }
     }
   } finally {
-    client.release();
-    await pool.end();
+    try {
+      if (lockAcquired) await client.query('SELECT pg_advisory_unlock(714927341::bigint)');
+    } finally {
+      client.release();
+      await pool.end();
+    }
   }
 }
 
