@@ -85,7 +85,7 @@ The current EVT implementation is a screening estimate, not filtered EVT, a stab
 - Canary deployment, monitoring SLOs, rollback artifact and documented kill switch before promotion.
 
 ### Still required
-Scheduled feature/label evaluation and alert creation must be connected to the live model pipeline. The current challenger comparison uses a paired-return mean diagnostic and simple drawdown/PSI gates; it is not HAC-adjusted hypothesis testing or a complete model-risk approval. Reviewer UI, canary deployment and tested rollback orchestration remain operational gates.
+Scheduled evaluation of recorded monitoring snapshots and durable alert creation are now connected through a CRON_SECRET-protected job and immutable per-observation ledger. The upstream producer must still compute matured-label AUC/Brier/calibration and feature PSI from valid predictions/features; the scheduler does not invent these measurements. The current challenger comparison uses a paired-return mean diagnostic and simple drawdown/PSI gates; it is not HAC-adjusted hypothesis testing or a complete model-risk approval. Reviewer UI, canary deployment and tested rollback orchestration remain operational gates.
 
 ## 6. Production engineering and CI
 
