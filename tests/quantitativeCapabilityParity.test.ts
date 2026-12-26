@@ -52,7 +52,7 @@ const quantile = (values: number[], probability: number) => {
   const testY = target.slice(split), testX = x.slice(split), testZ = z.slice(split);
   const baselineSse = testY.reduce((sum, value) => sum + (value - my) ** 2, 0);
   const modelSse = testY.reduce((sum, value, i) => sum + (value - (my + betaX * (testX[i] - mx) + betaZ * (testZ[i] - mz))) ** 2, 0);
-  const corr = xz / Math.sqrt(xx * zz);
+  const corr = covariance(x, z) / Math.sqrt(sampleVariance(x) * sampleVariance(z));
   close(result.baselineOosMSE, baselineSse / testY.length);
   close(result.factorModelOosMSE, modelSse / testY.length);
   close(result.incrementalOutOfSampleR2!, 1 - modelSse / baselineSse);
