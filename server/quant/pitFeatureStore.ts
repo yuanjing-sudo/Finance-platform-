@@ -144,6 +144,26 @@ export async function saveModelValidationRun(input: {
 }
 
 
+/** Exact model feature contract shared by archive ingestion and live inference. */
+export function buildLiveTechnicalModelFeatures(setup: LiveSetup, marketRegime: string): Record<string, number | string | null> {
+  return {
+    momentum20Pct: setup.metrics.momentum20Pct,
+    momentum60Pct: setup.metrics.momentum60Pct,
+    relativeStrength20Pct: setup.metrics.relativeStrength20Pct,
+    relativeStrength60Pct: setup.metrics.relativeStrength60Pct,
+    relativeVolume: setup.metrics.relativeVolume,
+    averageDollarVolume20d: setup.metrics.averageDollarVolume20d,
+    atrPct: setup.metrics.atrPct,
+    volatilityCompression: setup.metrics.volatilityCompression,
+    distanceSma20Pct: setup.metrics.distanceSma20Pct,
+    distanceSma50Pct: setup.metrics.distanceSma50Pct,
+    breakoutProximityPct: setup.metrics.breakoutProximityPct,
+    drawdownFromHigh20Pct: setup.metrics.drawdownFromHigh20Pct,
+    sector: setup.sector,
+    marketRegime,
+  };
+}
+
 /** Persist live, completed-session scanner features under a versioned schema. */
 export async function persistLiveTechnicalFeatureSnapshots(input: {
   setups: LiveSetup[]; benchmarkClose: number; marketRegime: string; fetchedAt: string;
@@ -158,38 +178,19 @@ export async function persistLiveTechnicalFeatureSnapshots(input: {
     rows.push({
       permanentId: identity.permanentId, ticker: setup.symbol,
       featureAvailableAt: availableAt,
-      sourceRecordId: setup.symbol + ':' + setup.asOf + ':live-tech-v1',
+      sourceRecordId: setup.symbol + ':' + setup.asOf + ':live-tech-v2',
       features: {
-        momentum20Pct: setup.metrics.momentum20Pct,
-        momentum60Pct: setup.metrics.momentum60Pct,
-        relativeStrength20Pct: setup.metrics.relativeStrength20Pct,
-        relativeStrength60Pct: setup.metrics.relativeStrength60Pct,
-        relativeVolume: setup.metrics.relativeVolume,
-        averageDollarVolume20d: setup.metrics.averageDollarVolume20d,
-        atrPct: setup.metrics.atrPct,
-        volatilityCompression: setup.metrics.volatilityCompression,
-        distanceSma20Pct: setup.metrics.distanceSma20Pct,
-        distanceSma50Pct: setup.metrics.distanceSma50Pct,
-        breakoutProximityPct: setup.metrics.breakoutProximityPct,
-        drawdownFromHigh20Pct: setup.metrics.drawdownFromHigh20Pct,
-        setupScore: setup.score,
-        confidence: setup.confidence,
-        price: setup.price,
+        ...buildLiveTechnicalModelFeatures(setup, input.marketRegime),
         referenceClose: setup.price,
         referenceBenchmarkClose: input.benchmarkClose,
         referenceBarTime: setup.asOf,
         referenceAdjustmentDate: input.fetchedAt.slice(0, 10),
-        sector: setup.sector,
-        setupState: setup.state,
-        setupType: setup.setup.type,
-        marketRegime: input.marketRegime,
-        identity: setup.dataQuality.identity,
       },
     });
   }
   if (!rows.length) return { received: 0, inserted: 0, eligiblePermanentIds: 0 };
   const result = await ingestPITFeatureSnapshots({
-    featureSchemaVersion: 'live-tech-v1',
+    featureSchemaVersion: 'live-tech-v2',
     sourceVendor: 'Yahoo Finance Chart API',
     sourceDatasetId: 'live-research-scanner-v1',
     rows,
@@ -212,7 +213,7 @@ export async function materializeDuePITModelLabels() {
               (f.feature_payload->>'referenceClose')::double precision AS reference_close,
               (f.feature_payload->>'referenceBenchmarkClose')::double precision AS reference_benchmark_close
          FROM pit_model_feature_snapshots f
-        WHERE f.feature_schema_version='live-tech-v1'
+        WHERE f.feature_schema_version='live-tech-v2'
           AND f.feature_payload ? 'referenceBarTime'
           AND NOT EXISTS (
             SELECT 1 FROM pit_model_labels l
