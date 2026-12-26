@@ -16,9 +16,24 @@ export interface TreeEnsembleRequest {
   seed?: number;
 }
 const workerPath = resolve(process.cwd(), 'server/ml/tree_ensemble_worker.py');
+let activeWorkers = 0;
+const MAX_ACTIVE_WORKERS = 2;
+const MAX_INPUT_BYTES = 7_500_000;
 
 export function runTreeEnsembleModels(input: TreeEnsembleRequest): Promise<unknown> {
   return new Promise((resolve, reject) => {
+    if (activeWorkers >= MAX_ACTIVE_WORKERS) {
+      reject(new Error('Tree-ensemble worker capacity is full; retry after an active research run completes.'));
+      return;
+    }
+    let serialized: string;
+    try { serialized = JSON.stringify(input); }
+    catch { reject(new Error('Tree-ensemble request could not be serialized.')); return; }
+    if (Buffer.byteLength(serialized, 'utf8') > MAX_INPUT_BYTES) {
+      reject(new Error('Tree-ensemble request exceeds the 7.5 MB worker input limit.'));
+      return;
+    }
+    activeWorkers += 1;
     const executable = process.env.ML_PYTHON_EXECUTABLE || 'python3';
     const child = spawn(executable, [workerPath], {
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -31,12 +46,13 @@ export function runTreeEnsembleModels(input: TreeEnsembleRequest): Promise<unkno
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      activeWorkers = Math.max(0, activeWorkers - 1);
       if (error) reject(error); else resolve(result);
     };
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
-      finish(new Error('Tree-ensemble worker timed out after 120 seconds.'));
-    }, 120_000);
+      finish(new Error('Tree-ensemble worker timed out after 240 seconds.'));
+    }, 240_000);
     if (!child.stdout || !child.stderr || !child.stdin) {
       child.kill('SIGKILL');
       finish(new Error('Python worker did not expose the expected input/output streams.'));
@@ -65,6 +81,6 @@ export function runTreeEnsembleModels(input: TreeEnsembleRequest): Promise<unkno
       }
     });
     child.stdin.on('error', (error) => finish(new Error('Could not send model input to ML worker: ' + error.message)));
-    child.stdin.end(JSON.stringify(input));
+    child.stdin.end(serialized);
   });
 }
