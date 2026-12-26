@@ -78,6 +78,8 @@ assert.match(component, /requestId !== sequence\.current/, "stale async response
 assert.match(component, /response\.status/, "HTTP failures must remain visible to the user");
 assert.match(component, /Import JSON dataset/, "large point-in-time datasets must be importable without manual JSON pasting");
 assert.match(component, /exportResult/, "research responses must be exportable as reproducible JSON artifacts");
+assert.match(component, /exactRequestPayload/, "exported research artifacts must retain the exact submitted request");
+assert.match(component, /Recent research runs/, "the workbench must expose recent successful operation results");
 assert.match(component, /24 MB/, "the UI must expose its bounded dataset import size");
 assert.match(server, /express\.json\(\{ limit: '25mb' \}\)/, "the server parser must accept the bounded research dataset upload size");
 assert.match(institutionalEngine, /eligibleObservations/);
