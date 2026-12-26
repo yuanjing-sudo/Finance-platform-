@@ -35,21 +35,36 @@ export function runRobustnessGrid(rows:ReturnRow[],config:RobustnessConfig){
 }
 
 export interface OptimizerAsset { symbol:string; assetClass:string; weightCap?:number; returns:number[]; }
-export function optimizeLongOnlyPortfolio(assets:OptimizerAsset[],opts:{periodsPerYear:number;maxWeight:number;targetVolatilityPct?:number;iterations?:number}){
- if(assets.length<2||assets.length>40||new Set(assets.map(a=>a.symbol.toUpperCase())).size!==assets.length)throw new Error("Provide 2–40 uniquely named assets.");
- const n=assets[0].returns.length;if(n<60||assets.some(a=>a.returns.length!==n||a.returns.some(x=>!finite(x)||x<=-1)))throw new Error("Aligned finite return histories with at least 60 observations are required.");
- if(!Number.isInteger(opts.periodsPerYear)||opts.periodsPerYear<1||opts.periodsPerYear>366||!finite(opts.maxWeight)||opts.maxWeight<=0||opts.maxWeight>1||assets.length*opts.maxWeight<1)throw new Error("Infeasible portfolio constraints.");
- const caps=assets.map(a=>Math.min(opts.maxWeight,a.weightCap??1));if(caps.some(x=>x<=0)||caps.reduce((s,x)=>s+x,0)<1-1e-10)throw new Error("Weight caps cannot accommodate a fully invested portfolio.");
- const mu=assets.map(a=>mean(a.returns)),cov=assets.map((a,i)=>assets.map((b,j)=>a.returns.reduce((s,x,t)=>s+(x-mu[i])*(b.returns[t]-mu[j]),0)/(n-1)));
- // Projected-gradient maximization of mean return minus a conservative variance penalty.
- const maxDiag=Math.max(...cov.map((r,i)=>r[i]));const step=0.15/Math.max(1e-8,maxDiag*assets.length);
- let w=assets.map(()=>1/assets.length);
- const project=(v:number[])=>{let x=v.map((z,i)=>Math.max(0,Math.min(caps[i],z)));for(let k=0;k<200;k++){const sum=x.reduce((s,z)=>s+z,0);if(Math.abs(sum-1)<1e-10)break;const free=x.map((z,i)=>sum<1?z<caps[i]-1e-12:z>1e-12);const count=free.filter(Boolean).length;if(!count)throw new Error("Weight constraints are infeasible.");const delta=(1-sum)/count;x=x.map((z,i)=>free[i]?Math.max(0,Math.min(caps[i],z+delta)):z);}return x;};
- const riskAversion=25;
- for(let k=0;k<(opts.iterations??2500);k++){const grad=mu.map((m,i)=>m-riskAversion*2*cov[i].reduce((s,x,j)=>s+x*w[j],0));w=project(w.map((z,i)=>z+step*grad[i]));}
- const p=Array.from({length:n},(_,t)=>assets.reduce((s,a,i)=>s+w[i]*a.returns[t],0)),dailyVol=Math.sqrt(variance(p)),annVol=dailyVol*Math.sqrt(opts.periodsPerYear);
- const expected=assets.reduce((s,a,i)=>s+w[i]*mu[i],0)*opts.periodsPerYear;
- return {weights:assets.map((a,i)=>({symbol:a.symbol,assetClass:a.assetClass,weight:w[i],expectedReturnPct:mu[i]*opts.periodsPerYear*100,contributionPct:w[i]*mu[i]*opts.periodsPerYear*100})),expectedReturnPct:expected*100,annualizedVolatilityPct:annVol*100,sharpeAssumingZeroRiskFree:dailyVol?mean(p)/dailyVol*Math.sqrt(opts.periodsPerYear):null,observations:n,objective:"Long-only mean-variance heuristic; not a globally optimal or forward-looking allocation.",warnings:["Expected returns are historical arithmetic means and are highly estimation-sensitive.","This optimizer does not include taxes, liquidity, turnover, transaction costs, market impact or investor-specific constraints.","The optional targetVolatilityPct is informational only; no volatility target is enforced."]};
+export function optimizeLongOnlyPortfolio(assets:OptimizerAsset[],opts:{periodsPerYear:number;maxWeight:number;riskAversion?:number;covarianceShrinkage?:number;expectedReturnShrinkage?:number;annualRiskFreeRate?:number;iterations?:number;tolerance?:number}){
+ if(assets.length<2||assets.length>40||new Set(assets.map(a=>a.symbol.trim().toUpperCase())).size!==assets.length||assets.some(a=>!a.symbol.trim()))throw new Error("Provide 2–40 uniquely named assets.");
+ const n=assets[0].returns.length;
+ if(n<60||assets.some(a=>a.returns.length!==n||a.returns.some(x=>!finite(x)||x<=-1)))throw new Error("Aligned finite return histories with at least 60 observations are required.");
+ const riskAversion=opts.riskAversion??25,covarianceShrinkage=opts.covarianceShrinkage??.15,expectedReturnShrinkage=opts.expectedReturnShrinkage??.25,riskFree=opts.annualRiskFreeRate??0,iterations=opts.iterations??5000,tolerance=opts.tolerance??1e-9;
+ if(!Number.isInteger(opts.periodsPerYear)||opts.periodsPerYear<1||opts.periodsPerYear>366||!finite(opts.maxWeight)||opts.maxWeight<=0||opts.maxWeight>1||assets.length*opts.maxWeight<1||!finite(riskAversion)||riskAversion<=0||riskAversion>1e6||!finite(covarianceShrinkage)||covarianceShrinkage<0||covarianceShrinkage>1||!finite(expectedReturnShrinkage)||expectedReturnShrinkage<0||expectedReturnShrinkage>1||!finite(riskFree)||riskFree<=-1||riskFree>1||!Number.isInteger(iterations)||iterations<100||iterations>20000||!finite(tolerance)||tolerance<=0||tolerance>.01)throw new Error("Invalid mean-variance optimization configuration.");
+ const caps=assets.map(a=>Math.min(opts.maxWeight,a.weightCap??1));if(caps.some(x=>!finite(x)||x<=0||x>1)||caps.reduce((sum,x)=>sum+x,0)<1-1e-10)throw new Error("Weight caps cannot accommodate a fully invested portfolio.");
+ const columns=assets.map(a=>a.returns),raw=covarianceMatrix(columns),diag=raw.map((row,i)=>row[i]);
+ const cov=raw.map((row,i)=>row.map((value,j)=>(1-covarianceShrinkage)*value+(i===j?covarianceShrinkage*diag[i]:0)));
+ const rawMeans=columns.map(mean),grandMean=mean(rawMeans),mu=rawMeans.map(x=>(1-expectedReturnShrinkage)*x+expectedReturnShrinkage*grandMean);
+ // Exact Euclidean projection onto the capped simplex {w: sum(w)=1, 0<=w_i<=cap_i}.
+ const project=(values:number[])=>{let lo=Math.min(...values.map((v,i)=>v-caps[i])),hi=Math.max(...values);for(let k=0;k<100;k++){const tau=(lo+hi)/2,sum=values.reduce((total,v,i)=>total+Math.max(0,Math.min(caps[i],v-tau)),0);if(sum>1)lo=tau;else hi=tau;}const out=values.map((v,i)=>Math.max(0,Math.min(caps[i],v-(lo+hi)/2)));const total=out.reduce((a,b)=>a+b,0);if(!finite(total)||Math.abs(total-1)>1e-7)throw new Error("Capped-simplex projection failed to satisfy the fully-invested constraint.");return out;};
+ const rowBound=Math.max(...cov.map(row=>row.reduce((sum,value)=>sum+Math.abs(value),0))),lipschitz=riskAversion*rowBound,initialStep=lipschitz>1e-14?1/lipschitz:1;
+ const objective=(w:number[])=>w.reduce((sum,value,i)=>sum+value*mu[i],0)-.5*riskAversion*w.reduce((sum,value,i)=>sum+value*cov[i].reduce((q,v,j)=>q+v*w[j],0),0);
+ let w=project(assets.map(()=>1/assets.length)),value=objective(w),converged=false,iterationsUsed=0,maxWeightChange=Infinity,acceptedStep=initialStep;
+ for(let k=0;k<iterations;k++){
+  const gradient=mu.map((m,i)=>m-riskAversion*cov[i].reduce((sum,v,j)=>sum+v*w[j],0));
+  let step=acceptedStep,candidate:number[]=[],candidateValue=-Infinity,accepted=false;
+  for(let trial=0;trial<40;trial++){candidate=project(w.map((v,i)=>v+step*gradient[i]));candidateValue=objective(candidate);if(candidateValue>=value-1e-14){accepted=true;break;}step*=.5;}
+  if(!accepted)break;
+  maxWeightChange=Math.max(...candidate.map((v,i)=>Math.abs(v-w[i])));
+  const improvement=candidateValue-value;w=candidate;value=candidateValue;iterationsUsed=k+1;
+  acceptedStep=Math.min(initialStep,step*1.25);
+  if(maxWeightChange<tolerance&&Math.abs(improvement)<tolerance){converged=true;break;}
+ }
+ const portfolio=Array.from({length:n},(_,t)=>assets.reduce((sum,a,i)=>sum+w[i]*a.returns[t],0)),dailyVol=Math.sqrt(variance(portfolio)),annVol=dailyVol*Math.sqrt(opts.periodsPerYear),expected=mu.reduce((sum,m,i)=>sum+w[i]*m,0)*opts.periodsPerYear,varianceP=w.reduce((sum,v,i)=>sum+v*cov[i].reduce((q,x,j)=>q+x*w[j],0),0);
+ const riskContributions=assets.map((a,i)=>({symbol:a.symbol,componentVariance:varianceP?w[i]*cov[i].reduce((sum,v,j)=>sum+v*w[j],0)/varianceP:0,componentRiskPct:varianceP?100*w[i]*cov[i].reduce((sum,v,j)=>sum+v*w[j],0)/varianceP:0}));
+ const equal=assets.map(()=>1/assets.length),equalReturns=Array.from({length:n},(_,t)=>assets.reduce((sum,a)=>sum+a.returns[t]/assets.length,0)),equalVol=Math.sqrt(variance(equalReturns))*Math.sqrt(opts.periodsPerYear);
+ const hhi=w.reduce((sum,x)=>sum+x*x,0);
+ return {weights:assets.map((a,i)=>({symbol:a.symbol,assetClass:a.assetClass,weight:w[i],expectedReturnPct:mu[i]*opts.periodsPerYear*100,contributionPct:w[i]*mu[i]*opts.periodsPerYear*100,cap:caps[i]})),riskContributions,expectedReturnPct:expected*100,annualizedVolatilityPct:annVol*100,equalWeightAnnualizedVolatilityPct:equalVol*100,sharpeAssumingRiskFree:annVol?(expected-riskFree)/annVol:null,objectiveValue:value,converged,iterationsUsed,maxWeightChange,covarianceShrinkage,expectedReturnShrinkage,riskAversion,concentration:{herfindahlIndex:hhi,effectiveNumberOfPositions:1/hhi,largestWeight:Math.max(...w)},observations:n,objective:"Constrained long-only mean-variance utility with a capped-simplex projection and monotone backtracking; expected returns are shrunk toward the cross-sectional mean.",warnings:[...(converged?[]:["The projected-gradient solver did not satisfy both weight and objective convergence tolerances; treat the allocation as an unfinished numerical solution."]),"Expected returns are historical arithmetic means shrunk toward the cross-sectional mean and remain highly estimation-sensitive.","Covariance shrinkage is conventional: 0 retains sample covariance; 1 uses its diagonal target.","This optimizer is in-sample and does not forecast performance or establish a globally optimal forward-looking allocation.","No taxes, liquidity, turnover, transaction costs, market impact, FX hedging or investor-specific liabilities are modeled."]};
 }
 
 export function calculateAdvancedRisk(returns:number[],periodsPerYear:number,confidence=.975){
