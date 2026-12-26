@@ -15,10 +15,10 @@ class WorkerValidationTests(unittest.TestCase):
                  "featureAvailableAt": (asof - timedelta(days=1)).isoformat(),
                  "features": {"momentum": 1.0, "sector": "tech"}}]
 
-    def sample(self):
+    def sample(self, count=100):
         base = datetime(2024, 1, 1, tzinfo=timezone.utc)
         rows = []
-        for i in range(100):
+        for i in range(count):
             asof = base + timedelta(days=i)
             rows.append({
                 "symbol": f"S{i}", "asOf": asof.isoformat(),
@@ -29,28 +29,77 @@ class WorkerValidationTests(unittest.TestCase):
             })
         return rows
 
+    def payload(self, rows=None, prediction=None, cutoff=datetime(2025, 1, 1, tzinfo=timezone.utc)):
+        return {"training": rows if rows is not None else self.sample(),
+                "prediction": prediction if prediction is not None else self.prediction(),
+                "trainingCutoff": cutoff.isoformat()}
+
     def test_rejects_feature_lookahead(self):
         rows = self.sample()
         rows[0]["featureAvailableAt"] = (datetime.fromisoformat(rows[0]["asOf"]) + timedelta(hours=1)).isoformat()
-        payload = {"training": rows, "prediction": self.prediction(), "trainingCutoff": (datetime(2025, 1, 1, tzinfo=timezone.utc)).isoformat()}
         with self.assertRaisesRegex(ValueError, "Look-ahead"):
-            worker.validate(payload)
+            worker.validate(self.payload(rows))
 
     def test_rejects_unavailable_labels(self):
         rows = self.sample()
-        payload = {"training": rows, "prediction": self.prediction(datetime(2024, 2, 1, tzinfo=timezone.utc)), "trainingCutoff": datetime(2024, 2, 1, tzinfo=timezone.utc).isoformat()}
         with self.assertRaisesRegex(ValueError, "not yet available"):
-            worker.validate(payload)
+            worker.validate(self.payload(rows, self.prediction(datetime(2024, 2, 1, tzinfo=timezone.utc)),
+                                         datetime(2024, 2, 1, tzinfo=timezone.utc)))
 
     def test_rejects_feature_schema_mismatch(self):
-        rows = self.sample()
         prediction = [{"symbol": "NEXT", "asOf": datetime(2025, 1, 3, tzinfo=timezone.utc).isoformat(),
                        "featureAvailableAt": datetime(2025, 1, 2, tzinfo=timezone.utc).isoformat(),
                        "features": {"momentum": 1.0}}]
-        payload = {"training": rows, "prediction": prediction,
-                   "trainingCutoff": datetime(2025, 1, 2, tzinfo=timezone.utc).isoformat()}
         with self.assertRaisesRegex(ValueError, "exactly match"):
-            worker.validate(payload)
+            worker.validate(self.payload(prediction=prediction))
+
+    def test_rejects_mixed_numeric_and_categorical_column(self):
+        rows = self.sample()
+        rows[1]["features"]["momentum"] = "fast"
+        with self.assertRaisesRegex(ValueError, "mixes numeric and categorical"):
+            worker.validate(self.payload(rows))
+
+    def test_rejects_boolean_feature(self):
+        rows = self.sample()
+        rows[0]["features"]["momentum"] = True
+        with self.assertRaisesRegex(ValueError, "Boolean"):
+            worker.validate(self.payload(rows))
+
+    def test_rejects_duplicate_instants_with_different_timezone_strings(self):
+        rows = self.sample()
+        duplicate = dict(rows[1])
+        duplicate["asOf"] = (datetime.fromisoformat(rows[1]["asOf"]) - timedelta(hours=5)).isoformat() + "-05:00"
+        # The duplicate's timestamp is intentionally represented in another offset.
+        duplicate["featureAvailableAt"] = (datetime.fromisoformat(rows[1]["featureAvailableAt"]) - timedelta(hours=5)).isoformat() + "-05:00"
+        duplicate["labelAvailableAt"] = (datetime.fromisoformat(rows[1]["labelAvailableAt"]) - timedelta(hours=5)).isoformat() + "-05:00"
+        rows.append(duplicate)
+        with self.assertRaisesRegex(ValueError, "unique"):
+            worker.validate(self.payload(rows))
+
+    def test_rejects_prediction_before_training_cutoff(self):
+        with self.assertRaisesRegex(ValueError, "at or after trainingCutoff"):
+            worker.validate(self.payload(prediction=self.prediction(datetime(2024, 12, 31, tzinfo=timezone.utc))))
+
+    def test_temporal_folds_are_disjoint_and_label_purged(self):
+        rows = self.sample(180)
+        folds = worker.build_purged_temporal_folds(rows, n_splits=3)
+        seen_validation = set()
+        for fold in folds:
+            start = fold["validationStart"]
+            for row in fold["fit"]:
+                self.assertLess(worker.parse_time(row["asOf"]), start)
+                self.assertLess(worker.parse_time(row["labelAvailableAt"]), start)
+            for row in fold["valid"]:
+                key = worker.row_key(row)
+                self.assertNotIn(key, seen_validation)
+                seen_validation.add(key)
+
+    def test_normalizes_symbol_case_and_timestamp_identity(self):
+        rows = self.sample()
+        rows[0]["symbol"] = "same"
+        rows[1]["symbol"] = "SAME"
+        # Distinct dates remain valid even when symbols normalize to the same case.
+        worker.validate(self.payload(rows))
 
 
 if __name__ == "__main__":
