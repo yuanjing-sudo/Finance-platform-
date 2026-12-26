@@ -17,6 +17,7 @@ import {
   syncLiveEquitiesAndIndices,
 } from './server/data/liveMarketService.ts';
 import { runEventDrivenBacktest } from './server/engines/backtestEngine.ts';
+import { buildTechnicalIndicatorReport } from './server/engines/technicalIndicatorEngine.ts';
 import {
   generateDailyMarketBrief,
   runCopilotQuery,
@@ -232,6 +233,14 @@ app.get('/api/securities/:ticker', (req, res) => {
   const sec = getSecurityByTicker(req.params.ticker);
   if (!sec) return res.status(404).json({ error: 'Security not found' });
   res.json(sec);
+});
+
+app.get('/api/securities/:ticker/technical-indicators', (req, res) => {
+  const sec = getSecurityByTicker(req.params.ticker);
+  if (!sec) return res.status(404).json({ error: 'Security not found' });
+  const report = buildTechnicalIndicatorReport(sec.ticker, sec.bars);
+  res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
+  res.json(report);
 });
 
 app.get('/api/securities/:ticker/chart', (req, res) => {
