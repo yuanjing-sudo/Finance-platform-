@@ -31,7 +31,7 @@ import { LIVE_RESEARCH_UNIVERSE } from '../data/liveResearchUniverse.ts';
 export const quantResearchRouter = Router();
 const researchLimit = createDistributedRateLimit({ namespace: 'quant-research', limit: 30, windowSeconds: 60 });
 const treeEnsembleLimit = createDistributedRateLimit({ namespace: 'tree-ensemble', limit: 3, windowSeconds: 600 });
-const nestedResearchLimit = createDistributedRateLimit({ namespace: 'nested-research', limit: 2, windowSeconds: 600 });
+const nestedResearchLimit = createDistributedRateLimit({ namespace: 'nested-research', limit: 2, windowSeconds: 600, scope: 'tenant', failClosed: true });
 function validModelMonitorCronSecret(req: import('express').Request): boolean {
  const expected=process.env.CRON_SECRET??'',supplied=req.header('X-Cron-Secret')??'';
  if(!expected||!supplied)return false;
