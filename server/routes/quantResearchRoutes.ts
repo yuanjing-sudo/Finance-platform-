@@ -755,8 +755,8 @@ quantResearchRouter.post('/quality/extreme-tail-risk', requireRole(['admin','ana
 
 quantResearchRouter.post('/model-registry/challenger-review', requireRole(['admin','analyst']), (req,res)=>{
   const schema=z.object({
-    championReturns:z.array(z.number().finite().gt(-1)).min(100).max(10000),
-    challengerReturns:z.array(z.number().finite().gt(-1)).min(100).max(10000),
+    championReturns:z.array(periodicReturn).min(100).max(10000),
+    challengerReturns:z.array(periodicReturn).min(100).max(10000),
     periodsPerYear:z.number().int().min(1).max(366),
     championMaxDrawdownPct:z.number().min(0).max(100),challengerMaxDrawdownPct:z.number().min(0).max(100),
     featureDriftPsi:z.number().min(0).max(100),dataCompleteness:z.number().min(0).max(1),
@@ -764,7 +764,7 @@ quantResearchRouter.post('/model-registry/challenger-review', requireRole(['admi
   });
   const p=schema.safeParse(req.body);
   if(!p.success)return res.status(400).json({error:'Invalid challenger-review request.',details:p.error.flatten()});
-  try{return res.json({result:evaluateModelChallenger(p.data)});}
+  try{return res.json({result:evaluateModelChallenger({...p.data,championReturns:p.data.championReturns.map(r=>({time:r.time,value:r.return})),challengerReturns:p.data.challengerReturns.map(r=>({time:r.time,value:r.return}))})});}
   catch(e){return res.status(422).json({error:e instanceof Error?e.message:'Challenger review failed.'});}
 });
 
@@ -774,8 +774,8 @@ quantResearchRouter.post('/model-registry/governance-review', requireRole(['admi
   const schema=z.object({
     modelId:z.string().min(1).max(120),version:z.string().min(1).max(80),
     status:z.enum(['APPROVED_FOR_CANARY','REJECTED']),rationale:z.string().min(10).max(4000),
-    championReturns:z.array(z.number().finite().gt(-1)).min(100).max(10000),
-    challengerReturns:z.array(z.number().finite().gt(-1)).min(100).max(10000),
+    championReturns:z.array(periodicReturn).min(100).max(10000),
+    challengerReturns:z.array(periodicReturn).min(100).max(10000),
     periodsPerYear:z.number().int().min(1).max(366),
     championMaxDrawdownPct:z.number().min(0).max(100),challengerMaxDrawdownPct:z.number().min(0).max(100),
     featureDriftPsi:z.number().min(0).max(100),dataCompleteness:z.number().min(0).max(1),
@@ -789,7 +789,7 @@ quantResearchRouter.post('/model-registry/governance-review', requireRole(['admi
     const submitter=found.rows[0].registered_by as string|null;
     if(!submitter)return res.status(409).json({error:'Legacy model registration has no submitter provenance; re-register a version before independent review.'});
     if(submitter===req.auth!.userId)return res.status(403).json({error:'The model submitter cannot independently review their own model.'});
-    const evaluation=evaluateModelChallenger(p.data);
+    const evaluation=evaluateModelChallenger({...p.data,championReturns:p.data.championReturns.map(r=>({time:r.time,value:r.return})),challengerReturns:p.data.challengerReturns.map(r=>({time:r.time,value:r.return}))});
     if(p.data.status==='APPROVED_FOR_CANARY'&&!evaluation.eligibleForIndependentReview)
       return res.status(422).json({error:'Challenger did not pass the review gates; approval for canary is blocked.',evaluation});
     const saved=await pool.query(
