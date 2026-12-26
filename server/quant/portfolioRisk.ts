@@ -83,7 +83,7 @@ export function calculatePortfolioRisk(assets: RiskAssetInput[], config: Portfol
   const weightedStandaloneVol = w.reduce((s, wi, i) => s + Math.abs(wi) * assetVols[i], 0);
   const marginal = covW.map(v => v / Math.sqrt(dailyVariance));
   const component = w.map((wi, i) => wi * marginal[i] / Math.sqrt(dailyVariance));
-  const correlation = raw.map((row, i) => row.map((v, j) => i === j ? 1 : v / Math.sqrt(raw[i][i] * raw[j][j])));
+  const undefinedCorrelation = variances.some((variance) => variance === 0);\n  // Correlation is mathematically undefined when either asset has zero variance.\n  // Use a finite 0 placeholder for off-diagonal cells and surface the limitation.\n  const correlation = raw.map((row, i) => row.map((v, j) => {\n    if (i === j) return 1;\n    const denominator = Math.sqrt(raw[i][i] * raw[j][j]);\n    return denominator > 0 ? v / denominator : 0;\n  }));
   const stressResults = (config.stressScenarios ?? []).map(sc => {
     const shock = assets.reduce((s, a) => s + a.weight * (sc.assetShocks[a.symbol] ?? sc.assetShocks[a.symbol.toUpperCase()] ?? 0), 0);
     return { name: sc.name, portfolioReturnPct: shock * 100 };
@@ -92,7 +92,7 @@ export function calculatePortfolioRisk(assets: RiskAssetInput[], config: Portfol
     "Covariance shrinkage is a configurable diagonal-target estimator, not a fitted Ledoit-Wolf estimator.",
     "EWMA volatility is a univariate portfolio-return recursion; it is not a full EWMA covariance forecast.",
     "Historical VaR/CVaR are sample estimates and can understate tail risk in short or regime-changing histories.",
-    "Stress scenarios are deterministic user-supplied shocks, not forecasts.",
+    "Stress scenarios are deterministic user-supplied shocks, not forecasts.",\n    ...(undefinedCorrelation ? ["Correlation involving a zero-variance asset is undefined; off-diagonal cells involving that asset are represented as 0."] : []),
   ];
   if (n < 60) warnings.push("Fewer than 60 observations: covariance and tail estimates may be unstable.");
   if (gross > 1.5) warnings.push("Gross exposure exceeds 1.5x; leverage amplifies model and estimation risk.");
