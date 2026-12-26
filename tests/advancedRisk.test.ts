@@ -18,11 +18,11 @@ const sparse = calculateRegimeConditionalTailRisk([
 assert.equal(sparse.regimes.find(x=>x.regime==="RARE")?.status, "INSUFFICIENT_SAMPLE");
 
 const liquidity = calculateLiquidityRisk([{
-  symbol: "TEST", marketValue: 1_000_000, averageDailyDollarVolume: 2_000_000,
+  symbol: "TEST", currency: "USD", marketValue: 1_000_000, averageDailyDollarVolume: 2_000_000,
   dailyVolatilityPct: 3, quotedSpreadBps: 20, maxParticipationPct: 10, stressedGapPct: 12,
 }]);
 assert.equal(liquidity.positions[0].estimatedLiquidationDays, 5);
 assert.ok(liquidity.portfolio.totalEstimatedOneWayCost > 0);
 assert.equal(liquidity.portfolio.totalStressedGapLoss, 120_000);
-assert.throws(() => calculateLiquidityRisk([{symbol:"X",marketValue:1,averageDailyDollarVolume:0,dailyVolatilityPct:1,quotedSpreadBps:1,maxParticipationPct:10,stressedGapPct:1}]));
+assert.throws(() => calculateLiquidityRisk([{symbol:"X",currency:"USD",marketValue:1,averageDailyDollarVolume:0,dailyVolatilityPct:1,quotedSpreadBps:1,maxParticipationPct:10,stressedGapPct:1}]));
 console.log("Advanced risk tests passed.");
