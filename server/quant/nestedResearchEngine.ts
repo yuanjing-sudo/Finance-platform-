@@ -46,6 +46,20 @@ export interface EndToEndNestedInput {
 type ParsedSession = { open: number; close: number; openMs: number; closeMs: number };
 type Feature = { symbol: string; momentum: number; volatility: number; averageDollarVolume: number; score: number };
 type SimResult = { returns: number[]; turnover: number[]; costs: number[]; selectedCounts: Map<string,number>; requestedOrderNotional: number; filledOrderNotional: number; partialFillCount: number };
+type CandidateScore = {
+  candidateId:string; innerFoldCount:number; innerFoldSharpes:number[];
+  meanInnerSharpe:number; worstInnerDrawdownPct:number; selectionScore:number;
+};
+type FoldResult = {
+  fold:number; selectedCandidate:string; trainingStart:string; trainingEnd:string;
+  purgeStart:string|null; purgeEnd:string|null; testStart:string; testEnd:string;
+  innerValidationWindows:{start:string;end:string}[]; candidateRanking:CandidateScore[];
+  performance:ReturnType<typeof metrics>; benchmark:ReturnType<typeof metrics>;
+  excessTotalReturnPct:number; averageDailyTurnoverPct:number; totalEstimatedTradingCostPct:number;
+  requestedOrderNotional:number; filledOrderNotional:number; fillRatioPct:number|null;
+  partialFillCount:number; selectedSymbols:{symbol:string;rebalances:number}[];
+  executionModel:string;
+};
 
 const finite = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
 function ms(value: string, label: string): number {
@@ -437,7 +451,7 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
   if(input.inner.minimumTrainingObservations<maxLookback+2)throw new Error("Inner training history must exceed every candidate feature lookback.");
   const penalty=input.drawdownPenalty??0.25;
   if(!finite(penalty)||penalty<0||penalty>10)throw new Error("drawdownPenalty must be finite and between 0 and 10.");
-  const outerFolds:any[]=[],allOos:number[]=[],allBenchmark:number[]=[],allTurnover:number[]=[],allCosts:number[]=[];
+  const outerFolds:FoldResult[]=[],allOos:number[]=[],allBenchmark:number[]=[],allTurnover:number[]=[],allCosts:number[]=[];
   let testStart=input.outer.trainWindow+input.outer.purge;
   while(testStart+input.outer.testWindow<=sessions.length){
     const trainStart=Math.max(0,testStart-input.outer.purge-input.outer.trainWindow);
