@@ -53,7 +53,7 @@ type CandidateScore = {
   meanInnerSharpe:number; worstInnerDrawdownPct:number; selectionScore:number;
 };
 type FoldResult = {
-  fold:number; selectedCandidate:string; trainingStart:string; trainingEnd:string;
+  fold:number; selectedCandidate:string; startingCapital:number; endingCapital:number; trainingStart:string; trainingEnd:string;
   purgeStart:string|null; purgeEnd:string|null; testStart:string; testEnd:string;
   innerValidationWindows:{start:string;end:string}[]; candidateRanking:CandidateScore[];
   performance:ReturnType<typeof metrics>; benchmark:ReturnType<typeof metrics>;
@@ -465,6 +465,7 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
   if(!finite(penalty)||penalty<0||penalty>10)throw new Error("drawdownPenalty must be finite and between 0 and 10.");
   const outerFolds:FoldResult[]=[],allOos:number[]=[],allBenchmark:number[]=[],allTurnover:number[]=[],allCosts:number[]=[];
   let testStart=input.outer.trainWindow+input.outer.purge;
+  let oosCapitalMultiplier=1;
   while(testStart+input.outer.testWindow<=sessions.length){
     const trainStart=Math.max(0,testStart-input.outer.purge-input.outer.trainWindow);
     const trainEnd=testStart-input.outer.purge; // exclusive; purge interval is never used for selection
@@ -486,11 +487,16 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
     }).sort((a,b)=>b.selectionScore-a.selectionScore||a.candidateId.localeCompare(b.candidateId));
     const winner=candidates.find(c=>c.id===candidateScores[0].candidateId)!;
     const testEnd=testStart+input.outer.testWindow;
-    const test=simulate(testStart,testEnd,winner,assets,barMaps,parsed,input);
+    const startingCapital=input.initialCapital*oosCapitalMultiplier;
+    if(!finite(startingCapital)||startingCapital<1)throw new Error('Compounded OOS capital is outside the supported execution range.');
+    const testExecution={...input,initialCapital:startingCapital};
+    const test=simulate(testStart,testEnd,winner,assets,barMaps,parsed,testExecution);
     const benchmarkReturnsForFold=benchmarkReturns(testStart,testEnd,[...benchmarkMap.entries()].sort((a,b)=>a[0]-b[0]).map(x=>x[1]));
     const m=metrics(test.returns,input.periodsPerYear,input.annualRiskFreeRate);
     const bm=metrics(benchmarkReturnsForFold,input.periodsPerYear,input.annualRiskFreeRate);
-    const fold={fold:outerFolds.length+1,selectedCandidate:winner.id,
+    const endingCapital=startingCapital*m.endingNav;
+    if(!finite(endingCapital)||endingCapital<1)throw new Error('Compounded OOS ending capital is outside the supported execution range.');
+    const fold={fold:outerFolds.length+1,selectedCandidate:winner.id,startingCapital,endingCapital,
       trainingStart:sessions[trainStart].closeTime,trainingEnd:sessions[trainEnd-1].closeTime,
       purgeStart:input.outer.purge?sessions[trainEnd].closeTime:null,
       purgeEnd:input.outer.purge?sessions[testStart-1].closeTime:null,
@@ -498,7 +504,8 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
       innerValidationWindows:innerStarts.map(s=>({start:sessions[s].openTime,end:sessions[s+input.inner.validationWindow-1].closeTime})),
       candidateRanking:candidateScores,performance:m,benchmark:bm,
       excessTotalReturnPct:m.totalReturnPct-bm.totalReturnPct,
-      averageDailyTurnoverPct:mean(test.turnover)*100,totalEstimatedTradingCostPct:test.costs.reduce((s,x)=>s+x,0)*100,
+      averageDailyTurnoverPct:mean(test.turnover)*100,
+      totalEstimatedTradingCostPct:(1-test.costs.reduce((factor,x)=>factor*(1-x),1))*100,
       requestedOrderNotional:test.requestedOrderNotional,filledOrderNotional:test.filledOrderNotional,
       fillRatioPct:test.requestedOrderNotional>0?test.filledOrderNotional/test.requestedOrderNotional*100:null,
       partialFillCount:test.partialFillCount,
@@ -506,6 +513,7 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
       executionModel:"Next-session open execution proxy; total-return-adjusted OHLC; spread/impact approximated only by explicit per-side bps."
     };
     outerFolds.push(fold);allOos.push(...test.returns);allBenchmark.push(...benchmarkReturnsForFold);
+    oosCapitalMultiplier=endingCapital/input.initialCapital;
     allTurnover.push(...test.turnover);allCosts.push(...test.costs);
     testStart+=input.outer.step;
   }
@@ -526,7 +534,7 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
       beta:benchmarkVariance>0?covariance/benchmarkVariance:null,
       correlation:correlation(allOos,allBenchmark),
       averageDailyTurnoverPct:mean(allTurnover)*100,
-      totalEstimatedTradingCostPct:allCosts.reduce((s,x)=>s+x,0)*100,
+      totalEstimatedTradingCostPct:(1-allCosts.reduce((factor,x)=>factor*(1-x),1))*100,
       requestedOrderNotional:outerFolds.reduce((s,f)=>s+f.requestedOrderNotional,0),
       filledOrderNotional:outerFolds.reduce((s,f)=>s+f.filledOrderNotional,0),
       fillRatioPct:outerFolds.reduce((s,f)=>s+f.requestedOrderNotional,0)>0?
