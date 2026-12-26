@@ -118,7 +118,7 @@ export interface IndependentMarketExperiment {
 export function analyzeIndependentMarketExperiments(experiments:IndependentMarketExperiment[]){
   if(experiments.length<2||experiments.length>10)throw new Error("Cross-market analysis requires 2–10 independently run market experiments.");
   if(new Set(experiments.map(x=>x.marketId)).size!==experiments.length)throw new Error("Cross-market marketId values must be unique.");
-  if(experiments.some(x=>!x.marketId.trim()||!/^([A-Z]{3})$/.test(x.currency)||!/^([a-f0-9]{64})$/.test(x.inputSha256)||!/^([a-f0-9]{64})$/.test(x.candidateFamilySha256)||x.dailyReturns.length!==x.benchmarkDailyReturns.length||x.dailyReturns.length<30||x.dailyReturns.some(v=>!Number.isFinite(v)||v<=-1)||x.benchmarkDailyReturns.some(v=>!Number.isFinite(v)||v<=-1)))throw new Error("Each market needs valid fingerprints, currency and at least 30 aligned finite daily returns.");
+  if(experiments.some(x=>!x.marketId.trim()||!/^([A-Z]{3})$/.test(x.currency)||!/^([a-f0-9]{64})$/.test(x.inputSha256)||!/^([a-f0-9]{64})$/.test(x.candidateFamilySha256)||x.dailyReturns.length!==x.benchmarkDailyReturns.length||x.dailyReturns.length<30||!Array.isArray(x.sourceDatasetIds)||x.sourceDatasetIds.length===0||x.sourceDatasetIds.some(id=>!id.trim())||new Set(x.sourceDatasetIds).size!==x.sourceDatasetIds.length||!Number.isInteger(x.periodsPerYear)||x.periodsPerYear<1||!Number.isFinite(x.annualRiskFreeRate)||x.annualRiskFreeRate<=-1||x.dailyReturns.some(v=>!Number.isFinite(v)||v<=-1)||x.benchmarkDailyReturns.some(v=>!Number.isFinite(v)||v<=-1)))throw new Error("Each market needs valid fingerprints, currency and at least 30 aligned finite daily returns.");
   if(new Set(experiments.map(x=>x.candidateFamilySha256)).size!==1)throw new Error("Cross-market experiments must use the identical candidate-family fingerprint.");
   if(new Set(experiments.map(x=>x.inputSha256)).size!==experiments.length)throw new Error("Each market must have a distinct experiment input fingerprint.");
   const datasetOwners=new Map<string,string>();
@@ -128,7 +128,7 @@ export function analyzeIndependentMarketExperiments(experiments:IndependentMarke
     return {marketId:e.marketId,currency:e.currency,observations:active.length,strategyTotalReturnPct:compound(e.dailyReturns)*100,
       benchmarkTotalReturnPct:compound(e.benchmarkDailyReturns)*100,excessTotalReturnPct:(compound(e.dailyReturns)-compound(e.benchmarkDailyReturns))*100,
       meanDailyActiveBps:mean(active)*10000,annualizedMeanActiveBps:mean(active)*e.periodsPerYear*10000,
-      annualizedSharpe:sharpe(e.dailyReturns,e.periodsPerYear,0),sourceDatasetIds:e.sourceDatasetIds};
+      annualizedSharpe:sharpe(e.dailyReturns,e.periodsPerYear,e.annualRiskFreeRate),sourceDatasetIds:e.sourceDatasetIds};
   });
   const excess=markets.map(x=>x.excessTotalReturnPct);
   return {status:"evaluated",marketCount:markets.length,markets,
