@@ -761,7 +761,7 @@ const arenaConfigSchema = z.object({
  minimumObservations:z.number().int().min(10).max(500).optional(),
  priorStrength:z.number().min(1).max(1000).optional(),
  decayHalfLifeDays:z.number().min(1).max(3650).optional(),
- maximumModelWeight:z.number().min(.0625).max(1).optional(),
+ maximumModelWeight:z.number().min(.0625).max(.2).optional(),
  probabilitySkillShare:z.number().min(0).max(1).optional(),
 });
 async function loadArenaRealizations(tenantId:string,horizonDays:number,limit=20000):Promise<ArenaRealization[]>{
