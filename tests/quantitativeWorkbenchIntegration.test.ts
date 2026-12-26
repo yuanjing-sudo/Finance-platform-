@@ -76,7 +76,7 @@ assert.ok(platformModule);
 assert.equal(platformModule.operations.length, 9, "platform suite exposes capabilities plus eight research pillars");
 for (const operation of platformModule.operations) {
   const routePath = operation.endpoint.replace("/api/research-platform", "");
-  assert.ok(platformRoutes.includes("researchPlatformRouter." + operation.method + "("), "Missing platform method for " + operation.id);
+  assert.ok(platformRoutes.includes("researchPlatformRouter." + operation.method.toLowerCase() + "("), "Missing platform method for " + operation.id);
   assert.ok(platformRoutes.includes("'" + routePath + "'"), "Missing platform endpoint for " + operation.id);
   if (operation.template) assert.equal(parseWorkbenchPayload(operation.template).ok, true);
 }
