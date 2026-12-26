@@ -33,7 +33,7 @@ function solveRef(matrix:number[][],rhs:number[]){
  let baseSse=0,fullSse=0;const foldReference:number[]=[];
  for(let fold=0;fold<5;fold++){
   const trainEnd=120+fold*16,testEnd=fold===4?200:trainEnd+16;
-  const train=Array.from({length:trainEnd},(_,i)=>i),test=Array.from({length:testEnd-trainEnd},(_,i)=>trainEnd+i);
+  const testStart=Date.parse(times[trainEnd]),train=Array.from({length:trainEnd},(_,i)=>i).filter(i=>Date.parse(rows[i].labelAvailableAt)<testStart),test=Array.from({length:testEnd-trainEnd},(_,i)=>trainEnd+i);
   const ym=avg(train.map(i=>y[i]));
   const xm=[avg(train.map(i=>x1[i])),avg(train.map(i=>x2[i]))];
   const sd=[Math.sqrt(sampleVar(train.map(i=>x1[i]))),Math.sqrt(sampleVar(train.map(i=>x2[i])))];
@@ -51,7 +51,7 @@ function solveRef(matrix:number[][],rhs:number[]){
  }
  close(actual.incrementalOutOfSampleR2!,1-fullSse/baseSse);
  assert.equal(actual.foldCount,5);
- assert.equal(actual.testObservations,80);
+ assert.equal(actual.testObservations,80);\n  assert.equal(actual.folds[0].purgedTrainingObservations,20);
  assert.equal(actual.factorIncrementalOosR2.length,2);
  assert.throws(()=>analyzeFactorStructure(rows.slice(0,70),["micro","macro"]));
  assert.throws(()=>analyzeFactorStructure(rows,["micro","macro"],{trainFraction:.9}));
