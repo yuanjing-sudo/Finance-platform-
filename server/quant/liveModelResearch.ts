@@ -145,11 +145,13 @@ export function buildLiveModelSignals(
       Number.isFinite(brierUpper) && Number.isFinite(baselineBrier) && brierUpper < baselineBrier,
       Number.isFinite(ece) && ece <= 0.15,
       Number(foldStability.rocAuc?.foldsAvailable) >= 2,
-      Number.isFinite(Number(foldStability.rocAuc?.standardDeviation)),
+      Number.isFinite(Number(foldStability.rocAuc?.standardDeviation)) && Number(foldStability.rocAuc.standardDeviation) <= 0.10,
+      Number(foldStability.brierScore?.foldsAvailable) >= 2,
+      Number.isFinite(Number(foldStability.brierScore?.standardDeviation)) && Number(foldStability.brierScore.standardDeviation) <= 0.05,
     ];
     const passed = checks.every(Boolean);
     const reason = passed ? 'Passed repeated purged walk-forward discrimination, calibration, fold-stability and date-block uncertainty gates.'
-      : 'Did not pass every repeated walk-forward gate: ROC-AUC > 0.52, 95% lower AUC bound > 0.50, Brier and its 95% upper bound below prevalence baseline, ECE <= 0.15, and at least two stable OOS folds.';
+      : 'Did not pass every repeated walk-forward gate: ROC-AUC > 0.52, 95% lower AUC bound > 0.50, Brier and its 95% upper bound below prevalence baseline, ECE <= 0.15, and at least two OOS folds with ROC-AUC standard deviation <= 0.10 and Brier standard deviation <= 0.05.';
     validationByModel[name] = {
       validationPassed: passed, rocAuc: Number.isFinite(auc) ? auc : null,
       rocAucLower95: Number.isFinite(aucLower) ? aucLower : null,
