@@ -34,6 +34,8 @@ const rows = Array.from({length:600},(_,i)=>{
   assert.ok(result.forecastVarianceNextPeriod>0);
   assert.ok(result.annualizedForecastVolatility>0);
   assert.ok(Number.isFinite(result.negativeLogLikelihood));
+  assert.equal(result.parameterCount,4);
+  assert.equal(result.likelihoodObservations,rows.length-1);
 }
 
 // POT EVT: fitted tail risk must not be below its threshold and ES must exceed VaR.
