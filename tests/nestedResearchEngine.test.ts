@@ -99,6 +99,7 @@ assert.ok((capacityResult.outOfSample.fillRatioPct??100)<100);
 
 // Missing held-position bars are never silently forward-filled.
 const missingHeldBar=structuredClone(input);
+missingHeldBar.candidates=missingHeldBar.candidates.map((candidate,i)=>({...candidate,id:"missing-bar-"+i,minimumMomentum:-.95}));
 for(const asset of missingHeldBar.assets)asset.bars=asset.bars.filter((_,i)=>i!==166);
 assert.throws(()=>runEndToEndNestedResearch(missingHeldBar),/Missing point-in-time executable open/);
 const invalidRawClose=structuredClone(input);
