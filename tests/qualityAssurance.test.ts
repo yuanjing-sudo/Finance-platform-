@@ -17,6 +17,7 @@ assert.equal(futureAudit.passed,false);
 assert.equal(futureAudit.counts.pointInTimeViolations,1);
 const duplicateAudit=auditMarketData([marketRows[0],marketRows[0]],"2024-01-01T00:00:00.000Z");
 assert.equal(duplicateAudit.counts.duplicateBars,1);
+assert.equal(duplicateAudit.counts.invalidObservations,2);
 
 const allDates=dates(320);
 const candidates=[
