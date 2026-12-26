@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { fitGaussianHiddenMarkovModel, fitGarch11, fitPeaksOverThresholdEVT, runFrontierModelSuite } from '../server/quant/frontierModels.ts';
+import { fitGaussianHiddenMarkovModel, fitGaussianHiddenMarkovModelMultiStart, fitGarch11, fitPeaksOverThresholdEVT, runFrontierModelSuite } from '../server/quant/frontierModels.ts';
 
 const rows = Array.from({length:600},(_,i)=>{
   const regime = Math.floor(i/100)%2;
@@ -11,6 +11,10 @@ const rows = Array.from({length:600},(_,i)=>{
 // HMM: normalized probabilities, stochastic transition matrix and volatility ordering.
 {
   const result=fitGaussianHiddenMarkovModel(rows,{states:3,maxIterations:120});
+  const multi=fitGaussianHiddenMarkovModelMultiStart(rows,{states:3,maxIterations:120,starts:4});
+  assert.equal(multi.multiStart.starts,4);
+  assert.ok(multi.multiStart.logLikelihoodRange.maximum>=multi.logLikelihood-1e-10);
+  assert.equal(multi.multiStart.candidateConvergence.length,4);
   assert.equal(result.states.length,3);
   assert.ok(result.logLikelihood>0);
   assert.ok(result.states.every(s=>s.volatilityPerPeriod>0));
