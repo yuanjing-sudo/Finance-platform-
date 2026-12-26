@@ -102,6 +102,28 @@ The database verifies tenant ownership, uniqueness and the full stated calendar-
 
 The ensemble endpoint accepts current forecasts and a horizon, loads the tenant's matured historical outcomes for that horizon, derives weights and returns weighted instrument-level expected excess return, probability and forecast dispersion.
 
+
+## Automated execution and outcome operations
+
+The automated runner is implemented in `server/quant/modelArenaPipeline.ts`, with deterministic point-in-time panel construction in `server/quant/modelArenaPipelineMath.ts`.
+
+- `POST /api/jobs/alpha-arena-refresh` is a server-side scheduled-job endpoint protected by a constant-time `X-Cron-Secret` comparison. It also requires `X-Code-Revision` to be a real Git commit SHA.
+- `.github/workflows/alpha-arena-refresh.yml` runs on weekdays after the US cash-session close and supports manual dispatch. Configure repository secrets `APP_URL` and `CRON_SECRET`. Scheduled GitHub workflows run only after this workflow reaches the repository's default branch; deploy the matching application revision and apply SQL migration `0009_model_arena_automation.sql`.
+- A PostgreSQL advisory lock prevents overlapping refreshes. Every run records its status, source fingerprint, code revision, universe coverage, training sample, published forecasts, realized outcomes, skipped models and warnings in `model_arena_pipeline_runs`.
+- The runner fetches two years of daily Yahoo Finance bars, ranks the available research universe by trailing dollar volume, and forecasts the top 20 eligible securities. It creates a 20-calendar-day benchmark-relative target against SPY, builds up to 24 synchronized historical cross-sectional cohorts, and runs each specialist independently.
+- Forecasts are published to every existing tenant's immutable forecast ledger. Retries with identical outputs are idempotent; a same-identity forecast with changed source/output is reported as an immutable conflict and is never overwritten.
+- Due forecasts are reconciled only when both security and SPY prices exist at the forecast date and at/after the full calendar-day horizon. The outcome is the security's simple return minus SPY's simple return. Outcomes are appended once, and the adaptive weighting engine is recalculated per tenant.
+- Each run appends a tenant-specific allocation snapshot to `model_arena_weight_snapshots`. Snapshots are immutable and preserve the exact allocation, sample count, source fingerprint and code revision used at that time.
+- `GET /api/research/model-arena/operations` exposes recent execution health and the latest tenant allocation snapshot to admin/analyst users.
+
+### Explicit data and model boundaries
+
+The automated market-data pipeline currently has a price-only feature contract. It calculates returns, volatility, momentum, RSI, price/volume z-scores, breakouts, beta and peer/sector-relative technical features from daily bars. It does **not** manufacture profitability, leverage, valuation or other accounting fields. Quality + Momentum is therefore explicitly skipped until point-in-time fundamental snapshots are connected.
+
+The 20-security cohort is selected from the current live research universe using current trailing dollar volume. Historical rows therefore retain survivorship and universe-selection bias. Yahoo Finance is a convenient public research feed, not a licensed institutional point-in-time vendor; corporate-action revisions, historical constituent membership, delistings, calendar alignment and source outages require further controls. The pipeline's forecast ledger is genuinely forward-scored only after the forecast horizon matures, but that alone does not make the historical training cohort survivorship-free or establish profitable predictive skill.
+
+The current automation uses a 20-calendar-day horizon. It does not place trades, generate orders or provide investment recommendations. A cold-start tenant remains unweighted until enough live matured observations pass the existing skill and uncertainty gates.
+
 ## Weighting methodology
 
 For every model, only matured historical OOS forecasts are scored.
