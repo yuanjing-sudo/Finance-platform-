@@ -31,6 +31,7 @@ import { LIVE_RESEARCH_UNIVERSE } from '../data/liveResearchUniverse.ts';
 export const quantResearchRouter = Router();
 const researchLimit = createDistributedRateLimit({ namespace: 'quant-research', limit: 30, windowSeconds: 60 });
 const treeEnsembleLimit = createDistributedRateLimit({ namespace: 'tree-ensemble', limit: 3, windowSeconds: 600 });
+const nestedResearchLimit = createDistributedRateLimit({ namespace: 'nested-research', limit: 2, windowSeconds: 600 });
 function validModelMonitorCronSecret(req: import('express').Request): boolean {
  const expected=process.env.CRON_SECRET??'',supplied=req.header('X-Cron-Secret')??'';
  if(!expected||!supplied)return false;
@@ -756,7 +757,7 @@ quantResearchRouter.post('/quality/nested-walk-forward', requireRole(['admin','a
 });
 
 
-quantResearchRouter.post('/quality/nested-research', requireRole(['admin','analyst']), (req,res)=>{
+quantResearchRouter.post('/quality/nested-research', requireRole(['admin','analyst']), nestedResearchLimit, (req,res)=>{
   const bar=z.object({
     sessionTime:timestamp,open:z.number().positive().finite(),high:z.number().positive().finite(),
     low:z.number().positive().finite(),close:z.number().positive().finite(),rawClose:z.number().positive().finite(),volume:z.number().min(0).finite(),
