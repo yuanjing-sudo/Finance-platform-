@@ -126,3 +126,23 @@ The mainline already includes Firebase Authentication, server-side Firebase toke
 The calculations accept caller-supplied histories. They do not independently prove that supplied prices are split/dividend adjusted, synchronized, survivorship-free, licensed, or available at the stated feature timestamp. Use the PIT/corporate-action services and licensed vendor feeds for controlled studies. Reference/sample data must not be described as live licensed institutional data.
 
 Before production research use, independently validate model implementations, run database-backed integration tests against the provisioned SQL instance, test concurrency and restore procedures, verify Firebase authorized domains and secret configuration, and establish a point-in-time vendor data lineage. CI unit tests are not a substitute for those controls.
+
+
+## Multi-scope historical backtesting
+
+The authenticated `POST /api/research/backtest/universe` endpoint and Backtest workspace support three scopes:
+
+- **Single security:** one ticker against SPY.
+- **Custom portfolio:** comma-separated constituents with optional target weights; equal weight is the default.
+- **Sector basket:** all current members of the selected sector in the curated 119-security research universe, equal weighted by default.
+
+The engine retrieves up to five years of daily adjusted OHLCV from the public Yahoo Finance Chart API, aligns every constituent and SPY on common dates, and refuses to run without sufficient common history. It models periodic target-weight rebalancing, weight drift between rebalances, turnover-based transaction-cost and slippage assumptions, and a configurable in-sample / out-of-sample split.
+
+Reported outputs include total and annualized return, annualized volatility, Sharpe, HAC Sharpe, Sortino, max drawdown, Calmar, historical VaR/CVaR, hit rate, profit factor, expectancy, benchmark-relative excess return, estimated trading costs, turnover, equity curve, constituent contribution, sector weights and descriptive bull / bear / sideways regime results.
+
+Important research boundaries:
+- Yahoo Finance Chart API is a public research source, not a licensed institutional feed.
+- Sector membership is selected from the current curated universe. Without a complete bitemporal historical membership archive, sector results remain exposed to survivorship and classification bias.
+- The rebalance model uses close-to-close daily bars and turnover friction; it is not a tick-level or order-book fill simulator.
+- A split/distribution-adjusted price series is requested, but vendor lineage and historical corporate-action corrections still require independent validation.
+- Out-of-sample metrics are a temporal holdout, not proof of predictive skill. For strategy selection, prefer the dedicated expanding walk-forward validation and the point-in-time composite backtest where the required historical archives are available.
