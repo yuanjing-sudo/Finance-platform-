@@ -131,18 +131,19 @@ export function evaluateRegimeTransfer(input:{observations:ForecastObservation[]
 }
 /** Sequential one-sided deterioration monitors for matured Brier losses. */
 export function evaluateSequentialForecastDrift(input:{
-  observations:ForecastObservation[];evaluatedAt:string;baselineBrier:number;
+  observations:ForecastObservation[];evaluatedAt:string;baselineBrier:number;baselineLossStdDev:number;
   cusumAllowance:number;cusumThreshold:number;ewmaLambda:number;ewmaThreshold:number;
 }) {
   validateObservations(input.observations,input.evaluatedAt,100);
   if(!finite(input.baselineBrier)||input.baselineBrier<0||input.baselineBrier>1||
+    !finite(input.baselineLossStdDev)||input.baselineLossStdDev<=0||input.baselineLossStdDev>1||
     !finite(input.cusumAllowance)||input.cusumAllowance<0||input.cusumAllowance>1||
     !finite(input.cusumThreshold)||input.cusumThreshold<=0||input.cusumThreshold>100||
     !finite(input.ewmaLambda)||input.ewmaLambda<=0||input.ewmaLambda>1||
     !finite(input.ewmaThreshold)||input.ewmaThreshold<=0||input.ewmaThreshold>100)
     throw new Error("Sequential monitoring requires valid explicit baseline and positive CUSUM/EWMA thresholds.");
   const losses=input.observations.map(r=>(r.probability-r.outcome)**2), residuals=losses.map(x=>x-input.baselineBrier);
-  const sd=Math.sqrt(variance(residuals)), scale=Math.max(sd,1e-6);
+  const sd=Math.sqrt(variance(residuals)), scale=input.baselineLossStdDev;
   let cusum=0,maxCusum=0,ewma=0,pageHinkley=0,minPageHinkley=0,firstCusum=null as number|null,firstEwma=null as number|null,firstPageHinkley=null as number|null;
   const trace:{index:number;cusum:number;ewma:number;pageHinkley:number}[]=[];
   for(let i=0;i<residuals.length;i++){
@@ -159,12 +160,12 @@ export function evaluateSequentialForecastDrift(input:{
   }
   const finalEwma=ewma, deterioration=mean(residuals);
   return {observations:losses.length,baselineBrier:input.baselineBrier,observedBrier:mean(losses),meanBrierExcess:deterioration,
-    residualStandardDeviation:sd,maximumCusum:maxCusum,finalCusum:cusum,finalEwma,finalPageHinkley:pageHinkley-minPageHinkley,
+    observedResidualStandardDeviation:sd,baselineLossStdDev:input.baselineLossStdDev,maximumCusum:maxCusum,finalCusum:cusum,finalEwma,finalPageHinkley:pageHinkley-minPageHinkley,
     signals:{cusum:firstCusum!==null,ewma:firstEwma!==null,pageHinkley:firstPageHinkley!==null},
     firstSignalObservation:{cusum:firstCusum,ewma:firstEwma,pageHinkley:firstPageHinkley},
     trace,thresholds:{cusumAllowance:input.cusumAllowance,cusumThreshold:input.cusumThreshold,ewmaLambda:input.ewmaLambda,ewmaThreshold:input.ewmaThreshold},
     warnings:["Threshold crossings are sequential screening alerts, not p-values or proof of structural change; calibrate false-alarm rates by simulation under the intended dependence structure.",
       "The supplied baseline Brier score must come from a frozen, comparable validation population and identical outcome definition.",
-      "This implementation uses standardized Brier-loss residuals and fixed thresholds; it does not adjust for seasonality, overlapping labels or changing class prevalence.",
+      "Residuals are standardized using the supplied frozen baseline loss standard deviation, not the evaluation sample; this avoids using future evaluation observations to set the scale. The baseline scale must be estimated on a comparable prior validation population. Seasonality, overlapping labels and changing class prevalence are not adjusted.",
       "No automatic model suspension, retraining, promotion or rollback is performed."]};
 }
