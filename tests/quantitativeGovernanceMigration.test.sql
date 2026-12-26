@@ -58,6 +58,12 @@ BEGIN
     RAISE EXCEPTION 'Expected Git revision constraint to reject model registration.';
   EXCEPTION WHEN check_violation THEN NULL; END;
 
+  BEGIN
+    INSERT INTO model_registry_versions (tenant_id,model_id,model_version,feature_schema,target_definition,training_start,training_end,created_at,data_fingerprint,code_revision,metrics,validation_folds,manifest_json)
+    VALUES ('quant-governance-test','future-created','1','v1','t1','2024-01-01','2024-06-30','2099-07-01','sha256:'||repeat('9',64),'abcdef1','{"auc":0.6}',3,'{"foldMetrics":[{"auc":0.6},{"auc":0.6},{"auc":0.6}]}');
+    RAISE EXCEPTION 'Expected non-future creation constraint to reject model registration.';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+
   -- Aggregate metric and persisted fold evidence are both mandatory.
   BEGIN
     INSERT INTO model_registry_versions (tenant_id,model_id,model_version,feature_schema,target_definition,training_start,training_end,created_at,data_fingerprint,code_revision,metrics,validation_folds,manifest_json)
