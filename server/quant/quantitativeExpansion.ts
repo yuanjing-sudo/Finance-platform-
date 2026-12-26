@@ -104,7 +104,18 @@ export function analyzeFactorStructure(rows:Array<{time:string;target:number;fac
  const solve=(A:number[][],b:number[])=>{const n=b.length,M=A.map((r,i)=>[...r,b[i]]);for(let k=0;k<n;k++){let p=k;for(let i=k+1;i<n;i++)if(Math.abs(M[i][k])>Math.abs(M[p][k]))p=i;if(Math.abs(M[p][k])<1e-12)throw new Error("Singular factor design.");[M[k],M[p]]=[M[p],M[k]];const d=M[k][k];for(let j=k;j<=n;j++)M[k][j]/=d;for(let i=0;i<n;i++)if(i!==k){const q=M[i][k];for(let j=k;j<=n;j++)M[i][j]-=q*M[k][j];}}return M.map(r=>r[n]);};
  const vif=factorNames.map((name,i)=>{const others=z.filter((_,j)=>j!==i),gram=covarianceMatrix(others),cross=others.map(x=>x.reduce((s,v,k)=>s+v*z[i][k],0)/(rows.length-1));for(let j=0;j<gram.length;j++)gram[j][j]+=ridge;const beta=solve(gram,cross),r2=Math.max(0,Math.min(.999999, beta.reduce((s,v,j)=>s+v*cross[j],0)));return {factor:name,vif:1/(1-r2),rSquaredWithOthers:r2};});
  const split=Math.floor(rows.length*(opts.trainFraction??.7));if(split<40||rows.length-split<20)throw new Error("Insufficient chronological train/test observations.");
- const fit=(indices:number[],names:string[])=>{const y=indices.map(i=>rows[i].target);const xm=names.map(n=>mean(indices.map(i=>rows[i].factors[n]))),ym=mean(y),xs=names.map((n,j)=>indices.map(i=>(rows[i].factors[n]-xm[j]))),gram=covarianceMatrix(xs);for(let j=0;j<names.length;j++)gram[j][j]+=ridge;const cross=xs.map(col=>col.reduce((s,v,k)=>s+v*(y[k]-ym),0)/(y.length-1)),beta=solve(gram,cross);return {predict:(i:number)=>ym+names.reduce((s,n,j)=>s+beta[j]*(rows[i].factors[n]-xm[j]),0)};};
+ const fit=(indices:number[],names:string[])=>{
+   const y=indices.map(i=>rows[i].target),ym=mean(y);
+   // The intercept-only baseline has no feature covariance matrix to invert.
+   if(names.length===0)return {predict:(_i:number)=>ym};
+   const xm=names.map(n=>mean(indices.map(i=>rows[i].factors[n])));
+   const xs=names.map((n,j)=>indices.map(i=>rows[i].factors[n]-xm[j]));
+   const gram=covarianceMatrix(xs);
+   for(let j=0;j<names.length;j++)gram[j][j]+=ridge;
+   const cross=xs.map(col=>col.reduce((s,v,k)=>s+v*(y[k]-ym),0)/(y.length-1));
+   const beta=solve(gram,cross);
+   return {predict:(i:number)=>ym+names.reduce((s,n,j)=>s+beta[j]*(rows[i].factors[n]-xm[j]),0)};
+  };
  const train=Array.from({length:split},(_,i)=>i),test=Array.from({length:rows.length-split},(_,i)=>i+split),base=fit(train,[] as string[]); // intercept-only baseline
  const full=fit(train,factorNames),baseSse=test.reduce((s,i)=>s+(rows[i].target-base.predict(i))**2,0),fullSse=test.reduce((s,i)=>s+(rows[i].target-full.predict(i))**2,0);
  return {observations:rows.length,trainObservations:split,testObservations:test.length,correlationMatrix:corr,vif,highVif:vif.filter(x=>x.vif>5),incrementalOutOfSampleR2:baseSse>0?1-fullSse/baseSse:null,baselineOosMSE:baseSse/test.length,factorModelOosMSE:fullSse/test.length,warning:"Single chronological holdout is diagnostic only. Use repeated nested walk-forward, HAC errors and multiple-testing correction before claims of factor efficacy."};
