@@ -171,6 +171,12 @@ function solveRef(matrix:number[][],rhs:number[]){
  assert.equal(validateModelManifest({...manifest,dataFingerprint:"not-a-real-hash"},Date.parse("2025-01-01T00:00:00.000Z")).eligible,false);
  assert.equal(validateModelManifest({...manifest,metrics:{auc:.5}},Date.parse("2025-01-01T00:00:00.000Z")).eligible,false);
  assert.equal(validateModelManifest({...manifest,validationFolds:2},Date.parse("2025-01-01T00:00:00.000Z")).eligible,false);
+ const overlapping=[...manifest.foldMetrics];overlapping[1]={...overlapping[1],evaluationWindowStart:"2024-02-15T00:00:00.000Z"};
+ assert.equal(validateModelManifest({...manifest,foldMetrics:overlapping},Date.parse("2025-01-01T00:00:00.000Z")).eligible,false);
+ const postCreation=[...manifest.foldMetrics];postCreation[4]={...postCreation[4],evaluationWindowEnd:"2024-07-02T00:00:00.000Z"};
+ assert.equal(validateModelManifest({...manifest,foldMetrics:postCreation},Date.parse("2025-01-01T00:00:00.000Z")).eligible,false);
+ const noSamples=[...manifest.foldMetrics];noSamples[0]={...noSamples[0],sampleCount:0};
+ assert.equal(validateModelManifest({...manifest,foldMetrics:noSamples},Date.parse("2025-01-01T00:00:00.000Z")).eligible,false);
  const model={targetDefinition:manifest.targetDefinition,trainingEnd:manifest.trainingEnd,createdAt:manifest.createdAt};
  const snapshot={labelDefinition:manifest.targetDefinition,evaluationWindowStart:"2024-09-01T00:00:00.000Z",evaluationWindowEnd:"2024-10-01T00:00:00.000Z",sampleCount:500,auc:.59,sourceFingerprint:"sha256:"+"b".repeat(64)};
  assert.equal(validateMonitoringSnapshot(model,snapshot,Date.parse("2025-01-01T00:00:00.000Z")).eligible,true);
