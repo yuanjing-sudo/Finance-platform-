@@ -68,7 +68,7 @@ function metrics(returns: number[], periods: number, annualRf: number) {
   if (returns.some(x=>!finite(x)||x<=-1)) throw new Error("Simulation produced an invalid daily return.");
   let nav=1, peak=1, maxDd=0;
   const navPath=[1];
-  for(const r of returns){nav*=1+r;peak=Math.max(peak,nav);maxDd=Math.min(maxDd,nav/peak-1);navPath.push(nav);}
+  for(const r of returns){nav*=1+r;if(!finite(nav)||nav<=0)throw new Error('Portfolio NAV overflowed or became non-positive.');peak=Math.max(peak,nav);maxDd=Math.min(maxDd,nav/peak-1);navPath.push(nav);}
   const vol=Math.sqrt(variance(returns)), rf=Math.pow(1+annualRf,1/periods)-1;
   const excess=returns.map(x=>x-rf), excessVol=Math.sqrt(variance(excess));
   const gains=returns.filter(x=>x>0).reduce((s,x)=>s+x,0);
@@ -277,6 +277,7 @@ function simulate(
       }
     }
     filledOrderNotional+=filledAtThisOpen;
+    if(!finite(filledOrderNotional))throw new Error('Filled order notional overflowed the numeric range.');
     const target=actual;
     if(rebalance)for(const symbol of target.keys())selectedCounts.set(symbol,(selectedCounts.get(symbol)??0)+1);
     const targetGross=[...target.values()].reduce((s,x)=>s+x,0);
@@ -323,16 +324,15 @@ function simulate(
     const impactBps=execution.impactCoefficient*(liquidity?.dailyVolatility??0)*Math.sqrt(participation)*10000;
     terminalCostNotional+=notional*(baseCostBps+impactBps)/10000;
   }
+  if(!finite(terminalCapital)||terminalCapital<=0||!finite(terminalCostNotional))throw new Error('Terminal portfolio valuation overflowed.');
   const liquidationCost=terminalCostNotional/terminalCapital;
   if(!finite(liquidationCost)||liquidationCost>=1)throw new Error("Terminal liquidation friction consumes the entire portfolio value.");
   if(returns.length&&liquidationCost>0){
     const priorNav=nav/(1+returns[returns.length-1]);
     nav*=1-liquidationCost;
     returns[returns.length-1]=nav/priorNav-1;
-    turnovers[turnovers.length-1]+=grossAtEnd;
+    turnovers[turnovers.length-1]+=grossAtEnd/2;
     costs[costs.length-1]+=liquidationCost;
-    requestedOrderNotional+=grossAtEnd*terminalCapital;
-    filledOrderNotional+=grossAtEnd*terminalCapital;
   }
   return {returns,turnover:turnovers,costs,selectedCounts,requestedOrderNotional,filledOrderNotional,partialFillCount};
 }
@@ -379,7 +379,7 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
   if(assets.some(a=>a.currency!==currency||!/^[A-Z]{3}$/.test(a.currency)))throw new Error("All assets and the benchmark must share one reporting currency; FX conversion is not silently assumed.");
   const parsed:ParsedSession[]=sessions.map((s,i)=>{
     const open=ms(s.openTime,"session openTime"),close=ms(s.closeTime,"session closeTime");
-    if(open>=close||(i>0&&(open<=ms(sessions[i-1].openTime,"prior openTime")||close<=ms(sessions[i-1].closeTime,"prior closeTime"))))
+    if(open>=close||(i>0&&(open<=parsed[i-1].close||close<=parsed[i-1].close)))
       throw new Error("Exchange sessions must be strictly chronological with open before close.");
     return {open,close,openMs:open,closeMs:close};
   });
