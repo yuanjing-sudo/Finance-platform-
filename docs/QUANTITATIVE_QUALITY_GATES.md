@@ -159,3 +159,15 @@ The new `server/quant/nestedResearchEngine.ts` and authenticated `POST /api/rese
 7. Require at least three contiguous, non-overlapping outer test folds. Report fold rankings, selected configuration, benchmark-relative metrics, drawdown, turnover, costs, data lineage and explicit limitations.
 
 The endpoint supports one reporting currency, up to 15 assets and 1,000 sessions per request, and a predeclared long-only momentum/volatility strategy family. Total-return-adjusted OHLC is used as a synthetic execution-price proxy; real raw-price fills, corporate-action cash ledgers, calibrated market impact, FX, shorting, leverage, funding and intraday execution are not represented. Point-in-time source metadata is validated as supplied, not independently authenticated. The engine is research tooling, not a broker or trade recommendation.
+
+## Multiple-testing and backtest-selection diagnostics
+
+Each outer fold now retains aligned, net-of-cost returns for every candidate across that fold's inner validation windows and computes three complementary diagnostics before candidate selection is carried into the untouched outer test:
+
+- **Probability of Backtest Overfitting (PBO / CSCV):** eight contiguous blocks, all 70 half-sample combinations, in-sample winner selection and out-of-sample rank logit. At least 40 aligned observations are required; any unused tail is disclosed.
+- **Deflated Sharpe Ratio (DSR):** finite-sample skewness and kurtosis adjustment, tested-candidate count, expected maximum Sharpe under multiple trials, and a probabilistic deflated-Sharpe statistic. It is reported as unavailable when sample/variance requirements are not met.
+- **White's Reality Check:** maximum candidate excess mean return versus the benchmark, evaluated with a deterministic, jointly resampled circular moving-block bootstrap. Default 500 replications; the block length, p-value, trial count and seed-derived reproducibility are exposed.
+
+The diagnostics operate only on synchronised inner-validation streams and are reported per outer fold. They do not replace chronological outer out-of-sample results. CSCV's exchangeability assumption, finite-sample moment estimation, bootstrap block choice, candidate-family dependence and data-vendor/cost-model dependence are explicit caveats. A low p-value or high deflated-Sharpe probability is not a guarantee and is not a standalone deployment gate.
+
+The deterministic compute budget includes feature reconstruction and bootstrap work; the 25,000,000-operation ceiling is checked before simulations begin.
