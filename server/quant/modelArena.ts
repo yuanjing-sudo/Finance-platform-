@@ -27,6 +27,12 @@ export const ARENA_MODELS = [
 export type ArenaModelId = typeof ARENA_MODELS[number]['id'];
 export interface ArenaForecast {
   modelId: ArenaModelId;
+  modelVersion: string;
+  targetDefinition: string;
+  benchmarkId: string;
+  baseCurrency: string;
+  sourceFingerprint: string;
+  codeRevision: string;
   instrument: string;
   horizonDays: number;
   forecastAt: string;
@@ -68,6 +74,7 @@ export interface ArenaConfig {
   decayHalfLifeDays?: number;
   maximumModelWeight?: number;
   probabilitySkillShare?: number;
+  modelVersions?: Partial<Record<ArenaModelId,string>>;
 }
 const DAY_MS = 86_400_000;
 const clamp = (x:number,lo:number,hi:number) => Math.max(lo,Math.min(hi,x));
@@ -78,6 +85,12 @@ function finiteTime(value:string,label:string):number {
 }
 function validateForecast(row:ArenaForecast):void {
   if(!ARENA_MODELS.some(m=>m.id===row.modelId)) throw new Error('Unknown arena model: '+String(row.modelId));
+  if(typeof row.modelVersion!=='string'||! /^[A-Za-z0-9._+-]{1,64}$/.test(row.modelVersion))throw new Error('modelVersion must be a non-empty version identifier of at most 64 characters.');
+  if(typeof row.targetDefinition!=='string'||! /^[A-Z0-9._:-]{1,80}$/.test(row.targetDefinition))throw new Error('targetDefinition must be a normalized identifier.');
+  if(typeof row.benchmarkId!=='string'||! /^[A-Z0-9.^_:-]{1,32}$/.test(row.benchmarkId))throw new Error('benchmarkId must be a normalized benchmark identifier.');
+  if(typeof row.baseCurrency!=='string'||! /^[A-Z]{3}$/.test(row.baseCurrency))throw new Error('baseCurrency must be a three-letter uppercase ISO currency.');
+  if(typeof row.sourceFingerprint!=='string'||! /^sha256:[0-9a-f]{64}$/i.test(row.sourceFingerprint))throw new Error('sourceFingerprint must be a SHA-256 digest.');
+  if(typeof row.codeRevision!=='string'||! /^[0-9a-f]{7,64}$/i.test(row.codeRevision))throw new Error('codeRevision must be a Git commit hash.');
   if(!/^[A-Z0-9.^_:-]{1,32}$/.test(row.instrument)) throw new Error('Instrument must be a normalized symbol or permanent identifier.');
   if(!Number.isInteger(row.horizonDays)||row.horizonDays<1||row.horizonDays>365) throw new Error('horizonDays must be between 1 and 365.');
   const forecastTime=finiteTime(row.forecastAt,'forecastAt');
@@ -136,9 +149,12 @@ export function calculateArenaWeights(
   });
   const horizonSet=new Set(valid.map(x=>x.horizonDays));
   if(horizonSet.size>1)throw new Error('Calculate weights separately for each forecast horizon; mixed horizons are not comparable.');
+  for(const [field,label] of [['targetDefinition','target definition'],['benchmarkId','benchmark'],['baseCurrency','base currency']] as const){if(new Set(valid.map(x=>x[field])).size>1)throw new Error('Cannot mix '+label+' values in one arena allocation.');}
   const prevalence=valid.length?valid.filter(x=>x.actualExcessReturnPct>0).length/valid.length:.5;
   const modelStats=ARENA_MODELS.map(model=>{
-    const rows=valid.filter(x=>x.modelId===model.id);
+    const allModelRows=valid.filter(x=>x.modelId===model.id);
+    const selectedVersion=config.modelVersions?.[model.id]??allModelRows.slice().sort((a,b)=>finiteTime(b.forecastAt,'forecastAt')-finiteTime(a.forecastAt,'forecastAt'))[0]?.modelVersion;
+    const rows=allModelRows.filter(x=>x.modelVersion===selectedVersion);
     const decay=rows.map(x=>Math.exp(-Math.LN2*((asOfMs-finiteTime(x.realizedAt,'realizedAt'))/DAY_MS)/halfLife));
     const effective=decay.reduce((s,w)=>s+w,0)**2/Math.max(1e-15,decay.reduce((s,w)=>s+w*w,0));
     const brier=weightedMean(rows.map(x=>(x.probabilityPositive-(x.actualExcessReturnPct>0?1:0))**2),decay);
@@ -163,14 +179,14 @@ export function calculateArenaWeights(
     const reliability=effective/(effective+prior);
     const eligible=rows.length>=minimum&&effective>=minimum*.65&&compositeSkill!==null&&skillLower90!==null&&skillLower90>0;
     const status:ArenaModelWeight['status']=eligible?'WEIGHTED':rows.length<minimum||effective<minimum*.65?'INSUFFICIENT_EVIDENCE':'UNDERPERFORMING_BASELINE';
-    return {model,rows,observations:rows.length,effective,brier,localBaseline,brierSkill,mae,zeroMae,returnMaeSkill,compositeSkill,skillLower90,reliability,eligible,status};
+    return {model,modelVersion:selectedVersion??null,rows,observations:rows.length,effective,brier,localBaseline,brierSkill,mae,zeroMae,returnMaeSkill,compositeSkill,skillLower90,reliability,eligible,status};
   });
   const eligible=modelStats.filter(x=>x.eligible);
   const scores=eligible.map(x=>Math.exp(clamp(x.compositeSkill!*4,-4,4))*x.reliability);
   const capped=cappedWeights(scores,cap);
   const weightById=new Map(eligible.map((x,i)=>[x.model.id,capped[i]]));
   const weights:ArenaModelWeight[]=modelStats.map(x=>({
-    modelId:x.model.id,name:x.model.name,family:x.model.family,weight:weightById.get(x.model.id)??0,status:x.status,
+    modelId:x.model.id,modelVersion:x.modelVersion,name:x.model.name,family:x.model.family,weight:weightById.get(x.model.id)??0,status:x.status,
     observations:x.observations,effectiveObservations:Number(x.effective.toFixed(2)),
     brierScore:x.brier===null?null:Number(x.brier.toFixed(6)),
     baselineBrierScore:x.rows.length?Number(x.localBaseline.toFixed(6)):null,
@@ -204,6 +220,7 @@ export function combineArenaForecasts(
   const horizons=new Set(forecasts.map(x=>x.horizonDays));
   if(horizons.size!==1)throw new Error('A single ensemble request must use one forecast horizon.');
   const weightMap=new Map(allocation.weights.map(x=>[x.modelId,x.weight]));
+  for(const [field,label] of [['targetDefinition','target definition'],['benchmarkId','benchmark'],['baseCurrency','base currency']] as const){if(new Set(forecasts.map(x=>x[field])).size!==1)throw new Error('A single arena run cannot mix '+label+' values.');}
   const instruments=[...new Set(forecasts.map(x=>x.instrument))].map(instrument=>{
     const rows=forecasts.filter(x=>x.instrument===instrument);
     if(new Set(rows.map(x=>x.forecastAt)).size!==1)throw new Error('All model forecasts for an instrument must share the same forecastAt timestamp.');
