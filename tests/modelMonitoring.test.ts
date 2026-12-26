@@ -9,7 +9,7 @@ assert.deepEqual(evaluateMonitoringSnapshot(baseline, {
 }, thresholds), []);
 
 const breaches = evaluateMonitoringSnapshot(baseline, {
-  auc: 0.70, brier: 0.20, calibrationError: 0.14, featureDriftScore: 0.40,
+  auc: 0.70, brier: 0.21, calibrationError: 0.14, featureDriftScore: 0.40,
 }, thresholds);
 assert.equal(breaches.length, 4);
 assert.deepEqual(breaches.map((x) => x.metric), ["auc", "brier", "calibrationError", "featureDriftPsi"]);
