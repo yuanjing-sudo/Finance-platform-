@@ -281,8 +281,8 @@ export async function materializeDuePITModelLabels() {
         AND reference_close>0 AND reference_benchmark_close>0
         AND abs(base_close/reference_close-1)<=0.0001
         AND abs(base_benchmark_close/reference_benchmark_close-1)<=0.0001
-        AND GREATEST(security_ingested_at,future_benchmark_ingested_at,COALESCE(base_benchmark_ingested_at,security_ingested_at))>observed_at
-        AND GREATEST(security_ingested_at,future_benchmark_ingested_at,COALESCE(base_benchmark_ingested_at,security_ingested_at))<=statement_timestamp()
+        AND GREATEST(security_ingested_at,future_benchmark_ingested_at,COALESCE(base_ingested_at,security_ingested_at),COALESCE(base_benchmark_ingested_at,security_ingested_at))>observed_at
+        AND GREATEST(security_ingested_at,future_benchmark_ingested_at,COALESCE(base_ingested_at,security_ingested_at),COALESCE(base_benchmark_ingested_at,security_ingested_at))<=statement_timestamp()
      ON CONFLICT (snapshot_id,target_definition_version,source_vendor,source_record_id) DO NOTHING
      RETURNING id`,
     [targetVersion],
