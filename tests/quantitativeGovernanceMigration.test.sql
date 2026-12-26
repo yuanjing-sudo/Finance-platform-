@@ -1,0 +1,107 @@
+\set ON_ERROR_STOP on
+
+-- Minimal prerequisite schema used by the governance migrations.
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+CREATE TABLE tenants (id TEXT PRIMARY KEY);
+
+\i sql/migrations/0005_quantitative_platform_governance.sql
+\i sql/migrations/0006_model_monitoring_integrity.sql
+\i sql/migrations/0007_quantitative_evidence_quality.sql
+
+-- Migrations must be safe to re-run.
+\i sql/migrations/0005_quantitative_platform_governance.sql
+\i sql/migrations/0006_model_monitoring_integrity.sql
+\i sql/migrations/0007_quantitative_evidence_quality.sql
+
+INSERT INTO tenants(id) VALUES ('quant-governance-test');
+
+-- A valid model manifest and monitoring snapshot must persist.
+INSERT INTO model_registry_versions (
+ tenant_id,model_id,model_version,feature_schema,target_definition,
+ training_start,training_end,created_at,data_fingerprint,code_revision,
+ metrics,validation_folds,manifest_json
+) VALUES (
+ 'quant-governance-test','alpha','1.0.0','features-v1','forward-20d-return',
+ '2024-01-01T00:00:00Z','2024-06-30T00:00:00Z','2024-07-01T00:00:00Z',
+ 'sha256:'||repeat('a',64),'abcdef1234567',
+ '{"auc":0.61,"brier":0.19}'::jsonb,3,
+ '{"foldMetrics":[{"auc":0.58,"brier":0.20},{"auc":0.61,"brier":0.19},{"auc":0.64,"brier":0.18}]}'::jsonb
+);
+
+INSERT INTO model_monitoring_observations (
+ tenant_id,model_id,model_version,evaluation_window_start,evaluation_window_end,
+ sample_count,auc,label_definition,source_fingerprint
+) VALUES (
+ 'quant-governance-test','alpha','1.0.0','2024-07-02T00:00:00Z','2024-08-01T00:00:00Z',
+ 250,0.59,'forward-20d-return','sha256:'||repeat('b',64)
+);
+
+DO $$
+BEGIN
+  -- Fewer than three validation folds must fail.
+  BEGIN
+    INSERT INTO model_registry_versions (tenant_id,model_id,model_version,feature_schema,target_definition,training_start,training_end,created_at,data_fingerprint,code_revision,metrics,validation_folds,manifest_json)
+    VALUES ('quant-governance-test','bad-folds','1','v1','t1','2024-01-01','2024-06-30','2024-07-01','sha256:'||repeat('c',64),'abcdef1','{"auc":0.6}',2,'{"foldMetrics":[{"auc":0.6},{"auc":0.6}]}');
+    RAISE EXCEPTION 'Expected min-three-fold constraint to reject model registration.';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+
+  -- Fingerprints and Git revisions must be verifiable formats.
+  BEGIN
+    INSERT INTO model_registry_versions (tenant_id,model_id,model_version,feature_schema,target_definition,training_start,training_end,created_at,data_fingerprint,code_revision,metrics,validation_folds,manifest_json)
+    VALUES ('quant-governance-test','bad-hash','1','v1','t1','2024-01-01','2024-06-30','2024-07-01','not-a-sha256','abcdef1','{"auc":0.6}',3,'{"foldMetrics":[{"auc":0.6},{"auc":0.6},{"auc":0.6}]}');
+    RAISE EXCEPTION 'Expected SHA-256 constraint to reject model registration.';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+
+  BEGIN
+    INSERT INTO model_registry_versions (tenant_id,model_id,model_version,feature_schema,target_definition,training_start,training_end,created_at,data_fingerprint,code_revision,metrics,validation_folds,manifest_json)
+    VALUES ('quant-governance-test','bad-revision','1','v1','t1','2024-01-01','2024-06-30','2024-07-01','sha256:'||repeat('d',64),'not-a-commit','{"auc":0.6}',3,'{"foldMetrics":[{"auc":0.6},{"auc":0.6},{"auc":0.6}]}');
+    RAISE EXCEPTION 'Expected Git revision constraint to reject model registration.';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+
+  -- Aggregate metric and persisted fold evidence are both mandatory.
+  BEGIN
+    INSERT INTO model_registry_versions (tenant_id,model_id,model_version,feature_schema,target_definition,training_start,training_end,created_at,data_fingerprint,code_revision,metrics,validation_folds,manifest_json)
+    VALUES ('quant-governance-test','bad-metrics','1','v1','t1','2024-01-01','2024-06-30','2024-07-01','sha256:'||repeat('e',64),'abcdef1','{}',3,'{"foldMetrics":[{"auc":0.6},{"auc":0.6},{"auc":0.6}]}');
+    RAISE EXCEPTION 'Expected metric-presence constraint to reject model registration.';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+
+  BEGIN
+    INSERT INTO model_registry_versions (tenant_id,model_id,model_version,feature_schema,target_definition,training_start,training_end,created_at,data_fingerprint,code_revision,metrics,validation_folds,manifest_json)
+    VALUES ('quant-governance-test','bad-fold-json','1','v1','t1','2024-01-01','2024-06-30','2024-07-01','sha256:'||repeat('f',64),'abcdef1','{"auc":0.6}',3,'{"foldMetrics":[{"auc":0.6}]}');
+    RAISE EXCEPTION 'Expected fold-evidence constraint to reject mismatched fold data.';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+
+  -- Monitoring source fingerprints, metric presence, registered-version FK,
+  -- future windows and duplicate source/window records must all fail closed.
+  BEGIN
+    INSERT INTO model_monitoring_observations (tenant_id,model_id,model_version,evaluation_window_start,evaluation_window_end,sample_count,auc,label_definition,source_fingerprint)
+    VALUES ('quant-governance-test','alpha','1.0.0','2024-08-02','2024-09-01',100,0.6,'forward-20d-return','not-a-sha256');
+    RAISE EXCEPTION 'Expected source-fingerprint constraint to reject monitoring snapshot.';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+
+  BEGIN
+    INSERT INTO model_monitoring_observations (tenant_id,model_id,model_version,evaluation_window_start,evaluation_window_end,sample_count,label_definition,source_fingerprint)
+    VALUES ('quant-governance-test','alpha','1.0.0','2024-08-02','2024-09-01',100,'forward-20d-return','sha256:'||repeat('1',64));
+    RAISE EXCEPTION 'Expected metric-presence constraint to reject monitoring snapshot.';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+
+  BEGIN
+    INSERT INTO model_monitoring_observations (tenant_id,model_id,model_version,evaluation_window_start,evaluation_window_end,sample_count,auc,label_definition,source_fingerprint)
+    VALUES ('quant-governance-test','missing','9','2024-08-02','2024-09-01',100,0.6,'forward-20d-return','sha256:'||repeat('2',64));
+    RAISE EXCEPTION 'Expected registered-version FK to reject monitoring snapshot.';
+  EXCEPTION WHEN foreign_key_violation THEN NULL; END;
+
+  BEGIN
+    INSERT INTO model_monitoring_observations (tenant_id,model_id,model_version,evaluation_window_start,evaluation_window_end,sample_count,auc,label_definition,source_fingerprint)
+    VALUES ('quant-governance-test','alpha','1.0.0','2024-08-02','2099-09-01',100,0.6,'forward-20d-return','sha256:'||repeat('3',64));
+    RAISE EXCEPTION 'Expected future-window constraint to reject monitoring snapshot.';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+
+  BEGIN
+    INSERT INTO model_monitoring_observations (tenant_id,model_id,model_version,evaluation_window_start,evaluation_window_end,sample_count,auc,label_definition,source_fingerprint)
+    VALUES ('quant-governance-test','alpha','1.0.0','2024-07-02','2024-08-01',250,0.59,'forward-20d-return','sha256:'||repeat('b',64));
+    RAISE EXCEPTION 'Expected duplicate monitoring source/window to be rejected.';
+  EXCEPTION WHEN unique_violation THEN NULL; END;
+END $$;
+
+SELECT '✓ Governance migrations and database constraints passed.' AS result;
