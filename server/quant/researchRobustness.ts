@@ -113,7 +113,7 @@ export function buildResearchRobustness(folds:RobustnessFold[],candidates:Robust
 export interface IndependentMarketExperiment {
   marketId:string; currency:string; inputSha256:string; candidateFamilySha256:string;
   sourceDatasetIds:string[]; dailyReturns:number[]; benchmarkDailyReturns:number[];
-  periodsPerYear:number;
+  periodsPerYear:number; annualRiskFreeRate:number;
 }
 export function analyzeIndependentMarketExperiments(experiments:IndependentMarketExperiment[]){
   if(experiments.length<2||experiments.length>10)throw new Error("Cross-market analysis requires 2–10 independently run market experiments.");
