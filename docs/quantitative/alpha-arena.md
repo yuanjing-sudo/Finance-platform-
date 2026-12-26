@@ -75,7 +75,7 @@ Returns the fixed 16-model roster.
 }
 ```
 
-Each forecast includes model version, target definition, benchmark, currency, SHA-256 source fingerprint and Git code revision. Model weights are isolated by model version; a new model version must earn its own OOS record. Benchmark, target and currency must match across an ensemble. Identical retries are idempotent. A conflicting forecast with the same model/version/instrument/horizon/timestamp identity is rejected. Forecasts are never overwritten.
+Each forecast includes model version, target definition, benchmark, currency, SHA-256 source fingerprint and Git code revision. Model weights are isolated by model version; a new model version must earn its own OOS record. Benchmark, target and currency must match across an ensemble. Identical retries are idempotent. A conflicting forecast with the same model/version/instrument/horizon/timestamp identity is rejected. Forecasts are never overwritten. The database stamps the actual insertion time and rejects a forecast submitted after its target horizon has already matured, preventing retrospective backfill from masquerading as live OOS evidence.
 
 ### Record realized outcomes
 
