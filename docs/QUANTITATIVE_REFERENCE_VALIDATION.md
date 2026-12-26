@@ -20,7 +20,8 @@ and reproduce.
   empirical tail-average CVaR.
 - **Portfolio risk:** Independent sample covariance matrix and quadratic-form
   portfolio variance; EWMA recursion, historical VaR/CVaR, correlations, stress
-  arithmetic and component risk contributions are checked independently.
+  arithmetic and component risk contributions are checked independently. The parity
+  fixture exposed and fixed a floating-point tail-count over-rounding case at 95% CVaR.
 - **Factor econometrics:** Independent two-parameter OLS solution, residual variance,
   R-squared, classical standard error and Bartlett-kernel Newey-West HAC sandwich
   standard error with finite-sample scaling.
