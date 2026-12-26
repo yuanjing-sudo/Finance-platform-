@@ -47,7 +47,10 @@ def parse_time(value: str) -> datetime:
 
 
 def row_key(row):
-    return (str(row.get("symbol", "")).strip().upper(), parse_time(row.get("asOf")).isoformat())
+    symbol = row.get("symbol")
+    if not isinstance(symbol, str) or not symbol.strip() or len(symbol.strip()) > 20:
+        raise ValueError("Every observation requires a non-empty symbol of at most 20 characters.")
+    return (symbol.strip().upper(), parse_time(row.get("asOf")).isoformat())
 
 
 def _feature_value_type(value, feature_name):
