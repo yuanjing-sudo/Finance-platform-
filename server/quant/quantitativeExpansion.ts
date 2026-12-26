@@ -164,10 +164,11 @@ function normaliseWeights(w:number[]){const s=w.reduce((a,b)=>a+b,0);if(!finite(
 function seededRandom(seed:number){let x=seed>>>0;return()=>{x=(1664525*x+1013904223)>>>0;return x/4294967296;};}
 
 /** Factor redundancy beyond pairwise correlation: VIF via regularized Gram inversion and incremental nested OOS R². */
-export function analyzeFactorStructure(rows:Array<{time:string;target:number;factors:Record<string,number>}>,factorNames:string[],opts:{trainFraction?:number;ridge?:number}={}){
+export function analyzeFactorStructure(rows:Array<{time:string;featureAvailableAt:string;labelAvailableAt:string;target:number;factors:Record<string,number>}>,factorNames:string[],opts:{trainFraction?:number;ridge?:number}={}){
  if(rows.length<80||factorNames.length<2||factorNames.length>12||new Set(factorNames.map(x=>x.trim().toLowerCase())).size!==factorNames.length||factorNames.some(x=>!x.trim()))throw new Error("Factor structure requires 80+ observations and 2–12 unique factors.");
  let prior=-Infinity;
- for(const r of rows){const t=Date.parse(r.time);if(!finite(t)||t<=prior||!finite(r.target)||r.target<=-1)throw new Error("Factor observations must be chronological with valid targets.");prior=t;for(const f of factorNames)if(!finite(r.factors[f]))throw new Error("Missing/non-finite factor value.");}
+ const now=Date.now();
+ for(const r of rows){const t=Date.parse(r.time),featureTime=Date.parse(r.featureAvailableAt),labelTime=Date.parse(r.labelAvailableAt);if(!finite(t)||t<=prior||!finite(featureTime)||featureTime>t||!finite(labelTime)||labelTime<=t||labelTime>now||!finite(r.target)||r.target<=-1)throw new Error("Factor rows require chronological timestamps, features available by the observation time, and labels already available strictly after the feature time.");prior=t;for(const f of factorNames)if(!finite(r.factors[f]))throw new Error("Missing/non-finite factor value.");}
  const cols=factorNames.map(f=>rows.map(r=>r.factors[f])),m=cols.map(mean),sd=cols.map(variance).map(Math.sqrt);
  if(sd.some(x=>x<1e-10))throw new Error("Constant factor series cannot be assessed.");
  const z=cols.map((x,i)=>x.map(v=>(v-m[i])/sd[i])),corr=covarianceMatrix(z);
@@ -195,18 +196,19 @@ export function analyzeFactorStructure(rows:Array<{time:string;target:number;fac
  let baselineSse=0,fullSse=0,observed=0;
  for(let f=0;f<foldCount;f++){
    const start=initialTrain+f*foldSize,end=f===foldCount-1?rows.length:Math.min(rows.length,start+foldSize);
-   const train=Array.from({length:start},(_,i)=>i),test=Array.from({length:end-start},(_,i)=>start+i);
+   const testStart=Date.parse(rows[start].time),candidateTrain=Array.from({length:start},(_,i)=>i),train=candidateTrain.filter(i=>Date.parse(rows[i].labelAvailableAt)<testStart),test=Array.from({length:end-start},(_,i)=>start+i);
+   if(train.length<40)throw new Error("Label-availability purging leaves fewer than 40 training observations; increase history or shorten the forward-label horizon.");
    if(test.length<1)continue;
    const base=fit(train,[]),full=fit(train,factorNames);
    const bSse=test.reduce((a,i)=>a+(rows[i].target-base.predict(i))**2,0),fSse=test.reduce((a,i)=>a+(rows[i].target-full.predict(i))**2,0);
    baselineSse+=bSse;fullSse+=fSse;observed+=test.length;
    const foldFactorScores:Record<string,number|null>={};
    for(const name of factorNames){const reduced=fit(train,factorNames.filter(x=>x!==name)),reducedSse=test.reduce((a,i)=>a+(rows[i].target-reduced.predict(i))**2,0);factorSse[name].full+=fSse;factorSse[name].reduced+=reducedSse;const score=reducedSse>0?1-fSse/reducedSse:null;factorFoldScores[name].push(score);foldFactorScores[name]=score;}
-   folds.push({fold:f+1,trainingObservations:train.length,testObservations:test.length,baselineMSE:bSse/test.length,fullModelMSE:fSse/test.length,incrementalOosR2:bSse>0?1-fSse/bSse:null,factorIncrementalOosR2:foldFactorScores});
+   folds.push({fold:f+1,trainingObservations:train.length,candidateTrainingObservations:start,purgedTrainingObservations:start-train.length,testObservations:test.length,baselineMSE:bSse/test.length,fullModelMSE:fSse/test.length,incrementalOosR2:bSse>0?1-fSse/bSse:null,factorIncrementalOosR2:foldFactorScores});
  }
  const factorIncremental=factorNames.map(f=>{const scores=factorFoldScores[f].filter((x):x is number=>x!==null);return {factor:f,incrementalOosR2Conditional:factorSse[f].reduced>0?1-factorSse[f].full/factorSse[f].reduced:null,foldScores:factorFoldScores[f],positiveFoldSharePct:scores.length?scores.filter(x=>x>0).length/scores.length*100:null,interpretation:factorSse[f].reduced>factorSse[f].full?"IMPROVES_OOS_FIT":"NO_OOS_IMPROVEMENT"};});
  const foldScores=folds.map(x=>x.incrementalOosR2).filter((x:number|null)=>x!==null) as number[];
- return {observations:rows.length,trainObservations:initialTrain,testObservations:observed,folds,foldCount:folds.length,correlationMatrix:factorNames.map((_,i)=>corr[i]),vif,highVif:vif.filter(x=>x.vif>5),incrementalOutOfSampleR2:baselineSse>0?1-fullSse/baselineSse:null,foldsWithPositiveIncrementalR2:foldScores.filter(x=>x>0).length,foldStabilityPct:foldScores.length?foldScores.filter(x=>x>0).length/foldScores.length*100:null,factorIncrementalOosR2:factorIncremental,baselineOosMSE:observed?baselineSse/observed:null,factorModelOosMSE:observed?fullSse/observed:null,methodology:"Expanding-window chronological validation; each fold trains only on observations preceding its test block. VIF remains a full-sample descriptive redundancy diagnostic.",warnings:["This is a small-sample ridge-regression diagnostic, not causal attribution or a complete factor-pricing model.","Repeated model/factor selection can create data-snooping bias; use nested research trials, HAC inference and multiplicity control.","A single target definition and one universe do not establish persistent economic independence."]};
+ return {observations:rows.length,trainObservations:initialTrain,testObservations:observed,folds,foldCount:folds.length,correlationMatrix:factorNames.map((_,i)=>corr[i]),vif,highVif:vif.filter(x=>x.vif>5),incrementalOutOfSampleR2:baselineSse>0?1-fullSse/baselineSse:null,foldsWithPositiveIncrementalR2:foldScores.filter(x=>x>0).length,foldStabilityPct:foldScores.length?foldScores.filter(x=>x>0).length/foldScores.length*100:null,factorIncrementalOosR2:factorIncremental,baselineOosMSE:observed?baselineSse/observed:null,factorModelOosMSE:observed?fullSse/observed:null,methodology:"Expanding-window chronological validation with label-availability purging; each fold trains only on prior observations whose labels were available before the test block begins. VIF remains a full-sample descriptive redundancy diagnostic.",warnings:["This is a small-sample ridge-regression diagnostic, not causal attribution or a complete factor-pricing model.","Training rows are purged until their labels are available strictly before each test block; the newest observations with unavailable forward labels are rejected rather than scored.","Repeated model/factor selection can create data-snooping bias; use nested research trials, HAC inference and multiplicity control.","A single target definition and one universe do not establish persistent economic independence."]};
 }
 
 /** Block-bootstrap strategy uncertainty under correlated returns and configurable implementation costs. */
