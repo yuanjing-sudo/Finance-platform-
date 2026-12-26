@@ -116,3 +116,10 @@ The import/export interaction does not persist results to a durable research arc
 The institutional research tests now cover duplicate PIT records, eligible-row accounting, evaluation-time label maturity, HRP cap and diversification diagnostics, Black–Litterman view residuals and constraints, tie-aware AUC, calibration intervals, HMM occupancy/convergence, GARCH residual diagnostics and EVT threshold sensitivity. Nested-engine tests assert the expanded OOS risk metrics. Workbench integration tests verify large JSON import/export affordances, body-size alignment and the new diagnostics.
 
 CI success verifies implementation and tested invariants; it does not establish empirical alpha, independent vendor data authenticity, production certification or investment suitability.
+
+
+### Additional multi-asset FX integration
+
+A new `POST /api/research/institutional/multiasset/fx-normalize` operation converts local-currency simple returns using explicit matured FX levels. The quote convention is `basePerLocal` (base-currency units per one local-currency unit), and the conversion is `(1 + local return) × (current FX / prior FX) − 1`. It requires a prior FX level for the first computable return, exact timestamp matching, matured availability/ingestion timestamps and a common timestamp intersection across all assets. No forward fill, quote inversion or implicit FX source is applied.
+
+The response includes local, FX and interaction return decomposition, common-sample base-currency returns, annualized covariance, correlation and excluded-observation counts. This does not model FX spreads, hedging, settlement, funding or non-synchronous market closes. The output is still an in-memory research result, not a durable multi-asset data store.
