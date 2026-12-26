@@ -171,9 +171,10 @@ export function fitGarch11(rows: FrontierObservation[], config: GarchConfig = {}
   const annualization = config.annualization ?? 252;
   if (!Number.isInteger(annualization) || annualization < 1 || annualization > 366) throw new Error('Annualization must be 1–366.');
   const raw = rows.map(r => r.return), mu = mean(raw), x = raw.map(v => v - mu), sampleVar = Math.max(variance(x), 1e-10);
-  const evaluate = (alpha: number, beta: number) => {
-    if (alpha < .0001 || beta < 0 || alpha + beta >= .999) return { nll: Infinity, omega: 0, h: [] as number[] };
-    const omega = sampleVar * (1 - alpha - beta);
+  const evaluate = (alpha: number, beta: number, omega: number) => {
+    if (alpha < .0001 || beta < 0 || alpha + beta >= .999 || !Number.isFinite(omega) || omega <= sampleVar * 1e-10 || omega > sampleVar * 10) {
+      return { nll: Infinity, omega, h: [] as number[] };
+    }
     const h = Array(x.length).fill(sampleVar);
     let nll = 0;
     for (let t = 1; t < x.length; t++) {
@@ -182,22 +183,23 @@ export function fitGarch11(rows: FrontierObservation[], config: GarchConfig = {}
     }
     return { nll, omega, h };
   };
-  let best = { alpha: .08, beta: .88, ...evaluate(.08, .88) };
-  // Coarse constrained grid followed by local coordinate refinement.
+  let best = { alpha: .08, beta: .88, ...evaluate(.08, .88, sampleVar * .04) };
+  // Moment-matched coarse initialization, followed by direct optimization of omega, alpha and beta.
   for (let alpha = .01; alpha <= .30; alpha += .01) for (let beta = .00; beta <= .98; beta += .02) {
     if (alpha + beta >= .995) continue;
-    const fit = evaluate(alpha, beta);
+    const omega = sampleVar * (1 - alpha - beta);
+    const fit = evaluate(alpha, beta, omega);
     if (fit.nll < best.nll) best = { alpha, beta, ...fit };
   }
-  let stepA = .01, stepB = .01;
-  for (let pass = 0; pass < 8; pass++) {
+  let stepA = .01, stepB = .01, logOmegaStep = .35;
+  for (let pass = 0; pass < 12; pass++) {
     let improved = false;
-    for (const [da, db] of [[stepA,0],[-stepA,0],[0,stepB],[0,-stepB],[stepA,stepB],[-stepA,stepB],[stepA,-stepB],[-stepA,-stepB]]) {
-      const alpha = best.alpha + da, beta = best.beta + db;
-      const fit = evaluate(alpha, beta);
+    for (const [da, db, dLogOmega] of [[stepA,0,0],[-stepA,0,0],[0,stepB,0],[0,-stepB,0],[0,0,logOmegaStep],[0,0,-logOmegaStep]]) {
+      const alpha = best.alpha + da, beta = best.beta + db, omega = best.omega * Math.exp(dLogOmega);
+      const fit = evaluate(alpha, beta, omega);
       if (fit.nll < best.nll) { best = { alpha, beta, ...fit }; improved = true; }
     }
-    if (!improved) { stepA *= .5; stepB *= .5; }
+    if (!improved) { stepA *= .5; stepB *= .5; logOmegaStep *= .5; }
   }
   const lastH = best.h[best.h.length - 1];
   const nextVariance = best.omega + best.alpha * x[x.length - 1] ** 2 + best.beta * lastH;
@@ -220,7 +222,7 @@ export function fitGarch11(rows: FrontierObservation[], config: GarchConfig = {}
     standardizedResidualMean: mean(z), standardizedResidualVariance: variance(z),
     squaredResidualLag1Correlation: lag1, observations: rows.length,
     diagnostics: {
-      convergence: 'Constrained grid plus local coordinate search; not a global-optimum certificate.',
+      convergence: 'Constrained three-parameter grid initialization plus direct omega/alpha/beta coordinate refinement; not a global-optimum certificate.',
       residualCheck: Math.abs(lag1) > .15 ? 'Residual volatility clustering may remain.' : 'No large lag-1 squared-residual correlation detected.',
       distribution: 'Gaussian QMLE; heavy tails can invalidate Gaussian tail probabilities. Pair with EVT or Student-t likelihood.',
     },
