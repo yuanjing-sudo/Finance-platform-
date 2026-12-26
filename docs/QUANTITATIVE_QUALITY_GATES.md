@@ -104,6 +104,15 @@ AUC measures ranking, not probability quality. Brier/log loss are proper scoring
 
 CUSUM, EWMA and Page-Hinkley-style signals are sequential screening alerts, not p-values or proof of structural change. Their false-alarm rates depend on serial dependence, seasonality, class prevalence, label overlap and the baseline population. Thresholds must be calibrated by simulation on the intended data-generating process. No model is automatically retrained, promoted, disabled or rolled back.
 
+### Immutable experiment reproducibility archive
+
+- Successful end-to-end nested-research runs are archived in `quantitative_research_experiments` with the full validated input, complete result, engine version, canonical input SHA-256, candidate-family SHA-256, source dataset IDs, compute-budget evidence, tenant and submitting user.
+- `GET /api/research/quality/experiments` lists the authenticated tenant's recent experiment records; `GET /api/research/quality/experiments/:id` retrieves the full input/result evidence under the same tenant boundary.
+- Migration 0008 creates tenant/time and fingerprint indexes and an append-only trigger using the quantitative audit mutation guard. Repeated identical experiments are retained as separate execution records rather than silently deduplicated.
+- The nested-research endpoint returns success only after the experiment archive insert succeeds; a persistence failure returns an explicit 503 rather than presenting an unarchived run as a completed reproducible experiment.
+
+The archive preserves the submitted input, not the external vendor's historical database itself. Source dataset IDs and input fingerprints provide lineage and integrity evidence but do not independently authenticate vendor data, prevent a vendor from changing a dataset behind an identifier, or guarantee future reproducibility unless the source snapshots remain accessible. Database retention, backup and access-control policies remain operational responsibilities.
+
 ## 6. Production engineering and CI
 
 ### Implemented
