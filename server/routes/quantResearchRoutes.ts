@@ -888,8 +888,11 @@ quantResearchRouter.get('/model-arena/pending-forecasts', async (req:AuthRequest
  if(!Number.isInteger(horizon)||horizon<1||horizon>365||!Number.isInteger(limit))return res.status(400).json({error:'Invalid horizonDays or limit.'});
  try{
   const rows=await pool.query(`SELECT f.id AS "forecastId",f.model_id AS "modelId",f.model_version AS "modelVersion",f.target_definition AS "targetDefinition",f.benchmark_id AS "benchmarkId",f.base_currency AS "baseCurrency",f.source_fingerprint AS "sourceFingerprint",f.code_revision AS "codeRevision",f.instrument,f.horizon_days AS "horizonDays",
-   f.forecast_at AS "forecastAt",f.expected_excess_return_pct AS "expectedExcessReturnPct",f.probability_positive AS "probabilityPositive"
+   f.forecast_at AS "forecastAt",f.expected_excess_return_pct AS "expectedExcessReturnPct",f.probability_positive AS "probabilityPositive",
+   d.predictive_std_pct AS "predictiveStdPct",d.interval_lower_pct AS "intervalLowerPct",d.interval_upper_pct AS "intervalUpperPct",d.algorithm,
+   d.training_rows AS "trainingRows",d.feature_count AS "featureCount",d.selected_features AS "selectedFeatures",d.regularization,d.warnings AS "modelWarnings"
    FROM model_arena_forecasts f LEFT JOIN model_arena_realizations r ON r.forecast_id=f.id AND r.tenant_id=f.tenant_id
+   LEFT JOIN model_arena_forecast_diagnostics d ON d.tenant_id=f.tenant_id AND d.forecast_id=f.id
    WHERE f.tenant_id=$1 AND f.horizon_days=$2 AND f.target_definition=$3 AND f.benchmark_id=$4 AND f.base_currency=$5 AND r.id IS NULL
    ORDER BY f.forecast_at DESC LIMIT $6`,[req.auth!.tenantId,horizon,target,benchmark,currency,limit]);
   return res.json({items:rows.rows.map((row:any)=>({...row,forecastAt:new Date(row.forecastAt).toISOString(),horizonDays:Number(row.horizonDays)}))});
@@ -901,7 +904,7 @@ quantResearchRouter.get('/model-arena/dashboard', async (req:AuthRequest,res)=>{
  const parsed=arenaConfigSchema.safeParse({minimumObservations:req.query.minimumObservations===undefined?undefined:Number(req.query.minimumObservations),decayHalfLifeDays:req.query.decayHalfLifeDays===undefined?undefined:Number(req.query.decayHalfLifeDays)});
  if(!Number.isInteger(horizon)||horizon<1||horizon>365||!parsed.success)return res.status(400).json({error:'Invalid horizon or arena configuration.'});
  try{
-  const target=String(req.query.targetDefinition??'EXCESS_RETURN_V1'),benchmark=String(req.query.benchmarkId??'SPY'),currency=String(req.query.baseCurrency??'USD').toUpperCase();
+  const target=String(req.query.targetDefinition??'EXCESS_RETURN_20_CALENDAR_DAY_V1'),benchmark=String(req.query.benchmarkId??'SPY'),currency=String(req.query.baseCurrency??'USD').toUpperCase();
   const history=await loadArenaRealizations(req.auth!.tenantId,horizon,target,benchmark,currency);
   const latestVersions=await pool.query(`SELECT DISTINCT ON (model_id) model_id AS "modelId",model_version AS "modelVersion"
    FROM model_arena_forecasts WHERE tenant_id=$1 AND horizon_days=$2 AND target_definition=$3 AND benchmark_id=$4 AND base_currency=$5
