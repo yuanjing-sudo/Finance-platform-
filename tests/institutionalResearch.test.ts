@@ -18,7 +18,7 @@ assert.equal(late.eligible,false);
 assert.equal(late.lateObservationCount,1);
 assert.equal(auditPointInTimeBars([{...pitRows[0],...pitRows[0]}],iso(4)).eligible,true);
 
-const signalRows=[];
+const signalRows: Array<{decisionAt:string;scoreAvailableAt:string;labelAvailableAt:string;symbol:string;score:number;forwardReturn:number}> = [];
 for(let d=1;d<=20;d++)for(let i=0;i<12;i++){
   const score=i/12;
   signalRows.push({decisionAt:iso(d),scoreAvailableAt:iso(d),labelAvailableAt:iso(d+1),symbol:"S"+i,score,forwardReturn:score*.02+(i%3)*.0001});
