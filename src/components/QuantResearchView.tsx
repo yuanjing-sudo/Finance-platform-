@@ -37,7 +37,8 @@ export default function QuantResearchView() {
     portfolio: "risk-parity",
     risk: "advanced-risk",
     registry: "registry-list",
-    multiasset: "multiasset-dependence",\n    platform: "platform-capabilities",
+    multiasset: "multiasset-dependence",
+    platform: "platform-capabilities",
   });
   const [payloads, setPayloads] = useState<Record<string, string>>(() => Object.fromEntries(
     QUANT_RESEARCH_MODULES.flatMap(module => module.operations.filter(operation => operation.template).map(operation => [operation.id, operation.template!])),
