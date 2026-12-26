@@ -71,7 +71,8 @@ export function auditMarketData(rows: QAObservation[], decisionAsOf: string, exp
       errors.push(`${securityId}: ${expected - observed} expected sessions are missing.`);
     }
   }
-  const expectedTotal = Object.values(expectedSessionsBySecurity).reduce((sum, x) => sum + (Number.isInteger(x) && x > 0 ? x : 0), 0);\n  const invalidIndexes = new Set(errors.map(e => Number(e.match(/\[(\d+)\]/)?.[1])).filter(Number.isFinite));
+  const expectedTotal = Object.values(expectedSessionsBySecurity).reduce((sum, x) => sum + (Number.isInteger(x) && x > 0 ? x : 0), 0);
+  const invalidIndexes = new Set(errors.map(e => Number(e.match(/\[(\d+)\]/)?.[1])).filter(Number.isFinite));
   for (const i of duplicateFirstIndexes) invalidIndexes.add(i);
   if (Object.keys(expectedSessionsBySecurity).length === 0) warnings.push("Expected-session calendars were not supplied; missing-session completeness was not assessed.");
   if (rows.length < 100) warnings.push("Small sample: data-quality pass does not establish historical coverage.");
