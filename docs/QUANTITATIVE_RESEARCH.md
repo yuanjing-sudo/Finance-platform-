@@ -171,3 +171,33 @@ The chronological in-sample/out-of-sample split is not a substitute for repeated
 - Request data contract: training rows contain `symbol`, `asOf`, `featureAvailableAt`, `labelAvailableAt`, binary `target`, and a `features` map. Prediction rows contain the same fields except target and label availability. Define the binary label and its forward horizon consistently; `labelAvailableAt` must reflect when the complete outcome became observable.
 - Install with `python3 -m pip install -r requirements-ml.txt`; optionally set `ML_PYTHON_EXECUTABLE` if the interpreter is not `python3`. The worker is isolated as a child process with a 120-second timeout and bounded output.
 - Limitations: this is a research inference endpoint, not a continuously trained live scanner. The caller supplies the point-in-time training and prediction data; the platform does not yet construct a complete PIT feature store or automatically retrain models. Holdout results are diagnostics, not calibrated probabilities of profitable trades. Repeated experimentation, overlapping labels, poor label definitions, survivorship bias and vendor revisions can still bias results; use purged/embargoed walk-forward evaluation and independent data audits before relying on any output.
+
+
+### Tree-ensemble v2.0 hardening (supersedes the initial tree-model notes above)
+
+The three model families now have differentiated training and evaluation roles rather than a shared generic configuration:
+
+- **Random Forest:** 600 bootstrap trees, balanced-sub-sample class weights, depth and leaf-size constraints, feature subsampling and row subsampling. It is the variance-reduced nonlinear baseline for noisy feature sets and interaction discovery.
+- **XGBoost:** shallow, regularized gradient boosting with shrinkage, row/column subsampling, minimum child weight, L1/L2 penalties and class-imbalance handling. It is aimed at higher-signal structured features and nonlinear interactions.
+- **CatBoost:** ordered boosting with native categorical handling, balanced class weights and regularization. It is the specialist for sector, industry, event-type and business descriptors without one-hot expansion.
+
+**Probability calibration and evaluation**
+- The model first reserves a chronological 20% date holdout. The holdout is never used to fit the calibrator or model hyperparameters.
+- Inside the earlier training segment, three expanding temporal folds produce out-of-fold predictions. Each fold's fit set is purged unless its forward label was fully available before that fold's validation start.
+- A separate logistic sigmoid calibrator is fitted to each model's out-of-fold scores. Raw and calibrated predictions are both retained.
+- The untouched holdout reports ROC-AUC, average precision, Brier score, log loss, balanced accuracy and 10-bin expected calibration error, for both raw and calibrated outputs.
+- Calibrated holdout results include circular moving-block bootstrap confidence intervals clustered by observation date. This preserves some short-range temporal dependence; it is not a cure for repeated experimentation or selection bias.
+- The final prediction models are refit on all labelled observations available at the declared cutoff. The calibrators remain fitted only on earlier out-of-fold predictions.
+
+**Data and compute controls**
+- Canonical UTC timestamps are used to detect duplicate observations even when input strings use different timezone offsets. Symbols are normalized for identity checks.
+- Numeric/categorical type mixing, booleans, non-finite numbers, unavailable labels, post-cutoff training observations, future features, prediction rows before the cutoff, duplicate train/prediction observations and schema mismatches are rejected.
+- The feature budget is 100 columns, 200 unique values per categorical column and 2,000 combined categorical values. Requests are capped at 10,000 training rows, 500 prediction rows and 7.5 MB serialized input.
+- The authenticated endpoint has a dedicated three-request-per-ten-minute rate limit. At most two Python model workers run concurrently per Node process; each has a 240-second timeout and bounded output. BLAS/OpenMP thread counts are constrained to reduce oversubscription.
+- The response carries package versions, training-row SHA-256 fingerprint, feature schema, cutoff, fold diagnostics, model roles and explicit warnings.
+
+**Interpretation and remaining limitations**
+- The calibrated probability estimates the caller-defined binary target. It is not automatically the probability of a positive return, profitable trade or outperformance.
+- The caller still owns target construction, forward horizon, PIT universe membership, point-in-time features, delisted-security coverage, corporate-action handling and vendor provenance.
+- A single holdout can still be overfit through repeated external experimentation. Preserve a final untouched research period and use independent repeated walk-forward evaluation before drawing conclusions.
+- No universal model winner is selected. Compare each model's calibration, discrimination, uncertainty intervals, stability and performance across genuinely independent periods. The endpoint remains research-only and does not place orders or size positions.
