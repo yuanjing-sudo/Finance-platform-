@@ -173,3 +173,16 @@ The diagnostics operate only on synchronised inner-validation streams and are re
 The deterministic compute budget includes feature reconstruction and bootstrap work; the 25,000,000-operation ceiling is checked before simulations begin.
 
 The inference audit record also includes the selected candidate identifier for the DSR calculation and the unsigned deterministic bootstrap seed derived from the canonical input fingerprint. This allows the reported trial count, candidate ordering and resampling stream to be reconstructed from the experiment record.
+
+## Regime, parameter, walk-forward and cross-market robustness
+
+The nested engine now emits a separate robustness report built from untouched outer-fold daily returns:
+
+- **Regime-conditioned performance:** each outer fold is labelled using trailing 20 benchmark observations strictly before the scored session. Trend is positive/negative by trailing compounded benchmark return; volatility is high at 20% annualized. History resets at each outer-fold boundary to prevent accidental use of observations outside that fold. Bucket counts, strategy/benchmark returns, active mean, Sharpe and drawdown are reported; buckets under 20 observations are flagged.
+- **Walk-forward stability:** fold-by-fold OOS excess return, Sharpe, drawdown, positive-excess fold share, Sharpe dispersion, candidate-selection frequencies and selection transitions.
+- **Parameter sensitivity:** one-dimensional summaries for every candidate parameter and a momentum-lookback × volatility-lookback surface. These are explicitly inner-validation diagnostics, not independent OOS evidence; candidate correlation and sparse cells are disclosed.
+- **Moving-block confidence intervals:** a deterministic circular moving-block bootstrap of the stitched outer-OOS daily active-return series (1,000 replications, block length ceil(n^(1/3))). Reports the annualized mean active return, percentile 95% interval and bootstrap probability of a positive mean. It is unavailable below 30 observations.
+
+The engine also exposes aligned outer-OOS daily strategy/benchmark returns, observation close times, candidate-family fingerprint and source dataset IDs. These enable a separate cross-market comparison without pooling unrelated trading calendars or currencies. The exported `analyzeIndependentMarketExperiments` requires at least two independently completed market experiments, the identical candidate-family fingerprint, distinct input fingerprints, unique market IDs and non-overlapping source dataset IDs. It reports each market separately and summarizes sign consistency, median excess return and worst-market excess return. It does not claim to independently authenticate market or vendor independence.
+
+Cross-market comparison is deliberately separate from a single-market run: the engine reports `not_evaluated` until independent panels are supplied. Percentage returns are compared in local currency; FX conversion and cross-market portfolio construction are not implied.
