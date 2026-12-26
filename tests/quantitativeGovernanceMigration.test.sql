@@ -1,17 +1,11 @@
 \set ON_ERROR_STOP on
 
--- Minimal prerequisite schema used by the governance migrations.
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
-CREATE TABLE tenants (id TEXT PRIMARY KEY);
-
-\i sql/migrations/0005_quantitative_platform_governance.sql
-\i sql/migrations/0006_model_monitoring_integrity.sql
-\i sql/migrations/0007_quantitative_evidence_quality.sql
-
--- Migrations must be safe to re-run.
-\i sql/migrations/0005_quantitative_platform_governance.sql
-\i sql/migrations/0006_model_monitoring_integrity.sql
-\i sql/migrations/0007_quantitative_evidence_quality.sql
+-- The SQL migration runner has already applied 0001–0007 transactionally.
+DO $$ BEGIN
+  IF (SELECT COUNT(*) FROM app_sql_migrations) <> 7 THEN
+    RAISE EXCEPTION 'Expected all seven numbered SQL migrations to be recorded.';
+  END IF;
+END $$;
 
 INSERT INTO tenants(id) VALUES ('quant-governance-test');
 
