@@ -7,7 +7,7 @@ const templates:Record<ArenaMode,string>={
  ensemble:JSON.stringify({horizonDays:20,forecasts:[],config:{minimumObservations:30,decayHalfLifeDays:90,maximumModelWeight:0.2,probabilitySkillShare:0.65}},null,2),
  forecasts:JSON.stringify({forecasts:[]},null,2),
  realizations:JSON.stringify({realizations:[]},null,2),
- forecast:JSON.stringify({modelId:'xgboost',trainingRows:[],input:{asOf:'2026-12-27T00:00:00.000Z',instrument:'AAPL',features:{momentum_20d:1.2,momentum_60d:2.1,quality_score:0.7,volatility_20d:1.8}} ,options:{seed:42,targetHistory:[]}},null,2),
+ forecast:JSON.stringify({modelId:'xgboost',trainingRows:[],input:{asOf:'2026-12-27T00:00:00.000Z',instrument:'AAPL',features:{momentum_20d:1.2,momentum_60d:2.1,quality_score:0.7,volatility_20d:1.8}} ,options:{seed:42}},null,2),
  'forecast-all':JSON.stringify({trainingRows:[],input:{asOf:'2026-12-27T00:00:00.000Z',instrument:'AAPL',features:{momentum_20d:1.2,momentum_60d:2.1,quality_score:0.7,volatility_20d:1.8},peerFeatures:[]},options:{seed:42,targetHistory:[]}},null,2),
 };
 const endpoints:Record<ArenaMode,string>={ensemble:'/api/research/model-arena/ensemble',forecasts:'/api/research/model-arena/forecasts',realizations:'/api/research/model-arena/realizations',forecast:'/api/research/model-arena/forecast','forecast-all':'/api/research/model-arena/forecast-all'};
