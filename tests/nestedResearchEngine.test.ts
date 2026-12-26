@@ -116,7 +116,7 @@ assert.ok((capacityResult.outOfSample.fillRatioPct??100)<100);
 const missingHeldBar=structuredClone(input);
 missingHeldBar.candidates=missingHeldBar.candidates.map((candidate,i)=>({...candidate,id:"missing-bar-"+i,minimumMomentum:-.95}));
 for(const asset of missingHeldBar.assets)asset.bars=asset.bars.filter((_,i)=>i!==166);
-assert.throws(()=>runEndToEndNestedResearch(missingHeldBar),/Missing point-in-time executable open/);
+assert.throws(()=>runEndToEndNestedResearch(missingHeldBar),/Missing point-in-time prior close or executable open/);
 const invalidRawClose=structuredClone(input);
 invalidRawClose.assets[0].bars[0].rawClose=0;
 assert.throws(()=>runEndToEndNestedResearch(invalidRawClose),/OHLC, currency, lineage/);
