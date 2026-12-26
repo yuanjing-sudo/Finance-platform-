@@ -4,7 +4,7 @@ import type { OHLCVBar } from '../../src/types/terminal.ts';
 import { fetchYahooChart } from '../data/liveMarketService.ts';
 import { LIVE_RESEARCH_UNIVERSE } from '../data/liveResearchUniverse.ts';
 import { ARENA_MODELS, calculateArenaWeights, type ArenaRealization } from './modelArena.ts';
-import { ARENA_MODEL_SPECS, fitArenaModel, type ModelForecastInput } from './arenaModelAdapters.ts';
+import { ARENA_MODEL_SPECS, fitArenaModel, type ModelForecastInput, type ModelForecastOutput } from './arenaModelAdapters.ts';
 import { buildArenaPanel, type ArenaSeriesInput } from './modelArenaPipelineMath.ts';
 
 const HORIZON_DAYS=20;
@@ -15,7 +15,7 @@ const DATA_RANGE='2y';
 const MAX_FORECAST_UNIVERSE=20;
 const MAX_PENDING_RECONCILIATION=12000;
 const DAY=86_400_000;
-type ForecastRecord={modelId:string;modelVersion:string;targetDefinition:string;benchmarkId:string;baseCurrency:string;sourceFingerprint:string;codeRevision:string;instrument:string;horizonDays:number;forecastAt:string;expectedExcessReturnPct:number;probabilityPositive:number};
+type ForecastRecord={modelId:string;modelVersion:string;targetDefinition:string;benchmarkId:string;baseCurrency:string;sourceFingerprint:string;codeRevision:string;instrument:string;horizonDays:number;forecastAt:string;expectedExcessReturnPct:number;probabilityPositive:number;predictiveStdPct:number;interval90Pct:[number,number];diagnostics:ModelForecastOutput['diagnostics']};
 function sha256(value:unknown):string{return 'sha256:'+crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');}
 function validRevision(value:string):boolean{return /^[0-9a-f]{7,64}$/i.test(value);}
 async function mapLimit<T,R>(items:T[],limit:number,fn:(item:T)=>Promise<R>):Promise<R[]>{
@@ -88,8 +88,8 @@ async function loadTenantHistory(tenantId:string):Promise<ArenaRealization[]>{
     ORDER BY r.realized_at DESC LIMIT 20000`,[tenantId,HORIZON_DAYS,TARGET_DEFINITION,BENCHMARK,BASE_CURRENCY]);
   return result.rows.map((r:any)=>({...r,forecastAt:new Date(r.forecastAt).toISOString(),realizedAt:new Date(r.realizedAt).toISOString(),horizonDays:Number(r.horizonDays)}));
 }
-async function publishForecasts(tenantIds:string[],forecasts:ForecastRecord[]):Promise<{inserted:number;duplicates:number;conflicts:number}>{
-  let inserted=0,duplicates=0,conflicts=0;
+async function publishForecasts(tenantIds:string[],forecasts:ForecastRecord[]):Promise<{inserted:number;duplicates:number;conflicts:number;diagnosticsInserted:number}>{
+  let inserted=0,duplicates=0,conflicts=0,diagnosticsInserted=0;
   for(const tenantId of tenantIds){
     const client=await pool.connect();
     try{
@@ -100,18 +100,29 @@ async function publishForecasts(tenantIds:string[],forecasts:ForecastRecord[]):P
           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
           ON CONFLICT(tenant_id,model_id,model_version,instrument,horizon_days,forecast_at) DO NOTHING RETURNING id`,
           [tenantId,f.modelId,f.modelVersion,f.targetDefinition,f.benchmarkId,f.baseCurrency,f.sourceFingerprint,f.codeRevision,f.instrument,f.horizonDays,f.forecastAt,f.expectedExcessReturnPct,f.probabilityPositive]);
-        if(result.rowCount){inserted++;continue;}
-        const prior=await client.query(`SELECT expected_excess_return_pct,probability_positive,target_definition,benchmark_id,base_currency,source_fingerprint,code_revision
-          FROM model_arena_forecasts WHERE tenant_id=$1 AND model_id=$2 AND model_version=$3 AND instrument=$4 AND horizon_days=$5 AND forecast_at=$6`,
-          [tenantId,f.modelId,f.modelVersion,f.instrument,f.horizonDays,f.forecastAt]);
-        const p=prior.rows[0];
-        if(p&&Number(p.expected_excess_return_pct)===f.expectedExcessReturnPct&&Number(p.probability_positive)===f.probabilityPositive&&p.target_definition===f.targetDefinition&&p.benchmark_id===f.benchmarkId&&p.base_currency===f.baseCurrency&&p.source_fingerprint===f.sourceFingerprint&&p.code_revision===f.codeRevision)duplicates++;
-        else conflicts++;
+        let forecastId:string|null=result.rows[0]?.id??null;
+        if(forecastId)inserted++;
+        else{
+          const prior=await client.query(`SELECT id,expected_excess_return_pct,probability_positive,target_definition,benchmark_id,base_currency,source_fingerprint,code_revision
+            FROM model_arena_forecasts WHERE tenant_id=$1 AND model_id=$2 AND model_version=$3 AND instrument=$4 AND horizon_days=$5 AND forecast_at=$6`,
+            [tenantId,f.modelId,f.modelVersion,f.instrument,f.horizonDays,f.forecastAt]);
+          const p=prior.rows[0];
+          if(p&&Number(p.expected_excess_return_pct)===f.expectedExcessReturnPct&&Number(p.probability_positive)===f.probabilityPositive&&p.target_definition===f.targetDefinition&&p.benchmark_id===f.benchmarkId&&p.base_currency===f.baseCurrency&&p.source_fingerprint===f.sourceFingerprint&&p.code_revision===f.codeRevision){duplicates++;forecastId=p.id;}
+          else conflicts++;
+        }
+        if(forecastId){
+          const diagnostic=await client.query(`INSERT INTO model_arena_forecast_diagnostics
+            (tenant_id,forecast_id,model_id,model_version,algorithm,predictive_std_pct,interval_lower_pct,interval_upper_pct,training_rows,feature_count,selected_features,regularization,warnings)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12::jsonb,$13::jsonb)
+            ON CONFLICT(tenant_id,forecast_id) DO NOTHING RETURNING forecast_id`,
+            [tenantId,forecastId,f.modelId,f.modelVersion,f.diagnostics.algorithm,f.predictiveStdPct,f.interval90Pct[0],f.interval90Pct[1],f.diagnostics.trainingRows,f.diagnostics.featureCount,JSON.stringify(f.diagnostics.selectedFeatures),JSON.stringify(f.diagnostics.regularization),JSON.stringify(f.diagnostics.warnings)]);
+          diagnosticsInserted+=diagnostic.rowCount??0;
+        }
       }
       await client.query('COMMIT');
     }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
   }
-  return {inserted,duplicates,conflicts};
+  return {inserted,duplicates,conflicts,diagnosticsInserted};
 }
 async function snapshotWeights(tenantIds:string[],codeRevision:string,asOf:string,sourceFingerprint:string):Promise<number>{
   let count=0;
@@ -164,7 +175,7 @@ export async function runAlphaArenaRefresh(input:{codeRevision:string;trigger?:s
           }
           try{
             const output=fitArenaModel(spec.id,trainingRows,current as ModelForecastInput,{seed:parseInt(crypto.createHash('sha256').update(input.codeRevision+current.instrument+spec.id).digest('hex').slice(0,8),16),targetHistory:history});
-            forecasts.push({modelId:output.modelId,modelVersion:output.modelVersion,targetDefinition:TARGET_DEFINITION,benchmarkId:BENCHMARK,baseCurrency:BASE_CURRENCY,sourceFingerprint,codeRevision:input.codeRevision,instrument:current.instrument,horizonDays:HORIZON_DAYS,forecastAt:current.asOf,expectedExcessReturnPct:output.expectedExcessReturnPct,probabilityPositive:output.probabilityPositive});
+            forecasts.push({modelId:output.modelId,modelVersion:output.modelVersion,targetDefinition:TARGET_DEFINITION,benchmarkId:BENCHMARK,baseCurrency:BASE_CURRENCY,sourceFingerprint,codeRevision:input.codeRevision,instrument:current.instrument,horizonDays:HORIZON_DAYS,forecastAt:current.asOf,expectedExcessReturnPct:output.expectedExcessReturnPct,probabilityPositive:output.probabilityPositive,predictiveStdPct:output.predictiveStdPct,interval90Pct:output.interval90Pct,diagnostics:output.diagnostics});
           }catch(error){
             skipped[spec.id]=(skipped[spec.id]??0)+1;
             skipReasons[spec.id]=error instanceof Error?error.message:String(error);
@@ -174,12 +185,13 @@ export async function runAlphaArenaRefresh(input:{codeRevision:string;trigger?:s
       if(!forecasts.length)throw new Error('No specialist produced a valid forecast; no empty or synthetic forecasts were published.');
       const published=await publishForecasts(tenantIds,forecasts);
       const snapshots=await snapshotWeights(tenantIds,input.codeRevision,new Date().toISOString(),sourceFingerprint);
+      const executionAttempts=panel.currentInputs.length*ARENA_MODEL_SPECS.length;
       const partial=market.failedSymbols.length>0||Object.keys(skipped).length>0||published.conflicts>0||tenantIds.length===0;
       const status=partial?'PARTIAL':'SUCCEEDED';
-      const metadata={trainingCohorts:panel.trainingCohorts,availableInstruments:panel.availableInstruments,forecastInstruments:new Set(forecasts.map(f=>f.instrument)).size,modelCount:ARENA_MODELS.length,modelsWithForecasts:[...new Set(forecasts.map(f=>f.modelId))],skippedModelCounts:skipped,skipReasons,duplicates:published.duplicates,immutableConflicts:published.conflicts,weightSnapshots:snapshots,reconciledOutcomes:reconciled,tenantCount:tenantIds.length};
+      const metadata={trainingCohorts:panel.trainingCohorts,availableInstruments:panel.availableInstruments,forecastInstruments:new Set(forecasts.map(f=>f.instrument)).size,modelCount:ARENA_MODELS.length,modelsWithForecasts:[...new Set(forecasts.map(f=>f.modelId))],skippedModelCounts:skipped,skipReasons,duplicates:published.duplicates,immutableConflicts:published.conflicts,diagnosticsInserted:published.diagnosticsInserted,weightSnapshots:snapshots,reconciledOutcomes:reconciled,tenantCount:tenantIds.length};
       await pool.query(`UPDATE model_arena_pipeline_runs SET status=$2,completed_at=NOW(),forecast_at=$3,universe_requested=$4,universe_loaded=$5,training_rows=$6,forecast_attempts=$7,forecasts_inserted=$8,realized_outcomes=$9,skipped_models=$10::jsonb,failed_symbols=$11::jsonb,warnings=$12::jsonb,source_fingerprint=$13,metadata=$14::jsonb
-        WHERE id=$1`,[runId,status,panel.asOf,LIVE_RESEARCH_UNIVERSE.length,market.selected.length,trainingRows.length,forecasts.length,published.inserted,reconciled,JSON.stringify(skipped),JSON.stringify(market.failedSymbols),JSON.stringify(panel.warnings),sourceFingerprint,JSON.stringify(metadata)]);
-      return {runId,status,forecastAt:panel.asOf,universeRequested:LIVE_RESEARCH_UNIVERSE.length,universeLoaded:market.selected.length,trainingRows:trainingRows.length,forecastAttempts:forecasts.length,forecastsInserted:published.inserted,duplicateForecasts:published.duplicates,immutableConflicts:published.conflicts,realizedOutcomes:reconciled,weightSnapshots:snapshots,skippedModels:skipped,skipReasons,failedSymbols:market.failedSymbols,warnings:panel.warnings,sourceFingerprint,tenantCount:tenantIds.length};
+        WHERE id=$1`,[runId,status,panel.asOf,LIVE_RESEARCH_UNIVERSE.length,market.selected.length,trainingRows.length,executionAttempts,published.inserted,reconciled,JSON.stringify(skipped),JSON.stringify(market.failedSymbols),JSON.stringify(panel.warnings),sourceFingerprint,JSON.stringify(metadata)]);
+      return {runId,status,forecastAt:panel.asOf,universeRequested:LIVE_RESEARCH_UNIVERSE.length,universeLoaded:market.selected.length,trainingRows:trainingRows.length,forecastAttempts:executionAttempts,forecastOutputs:forecasts.length,forecastsInserted:published.inserted,diagnosticsInserted:published.diagnosticsInserted,duplicateForecasts:published.duplicates,immutableConflicts:published.conflicts,realizedOutcomes:reconciled,weightSnapshots:snapshots,skippedModels:skipped,skipReasons,failedSymbols:market.failedSymbols,warnings:panel.warnings,sourceFingerprint,tenantCount:tenantIds.length};
     }catch(error){
       if(runId)await pool.query("UPDATE model_arena_pipeline_runs SET status='FAILED',completed_at=NOW(),error=$2 WHERE id=$1",[runId,(error instanceof Error?error.message:String(error)).slice(0,2000)]);
       throw error;
