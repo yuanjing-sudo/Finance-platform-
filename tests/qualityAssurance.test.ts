@@ -54,6 +54,8 @@ assert.equal(tail.observations,600);
 const noLossTail=calculateExtremeTailRisk(Array.from({length:300},()=>.001),.99,20);
 assert.equal(noLossTail.evtAvailable,false);
 assert.equal(noLossTail.empiricalVaRPct,0);
+const sparseTail=calculateExtremeTailRisk([...Array.from({length:230},()=>.001),...Array.from({length:20},()=>-.002)],.99,20);
+assert.equal(sparseTail.evtAvailable,false);
 
 const champion=dates(150).map((time,i)=>({time,value:Math.sin(i*.31)*.002}));
 const challenger=champion.map(x=>({...x,value:x.value+.0002}));
