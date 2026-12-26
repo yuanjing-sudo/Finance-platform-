@@ -8,7 +8,10 @@ const marketRows = dates(120).map((time,i)=>({
   volume:1000000,adjustmentAsOf:time,adjustmentBasis:"SPLIT_AND_DISTRIBUTION_ADJUSTED" as const,currency:"USD",source:"test-fixture"
 }));
 const dataAudit=auditMarketData(marketRows,"2024-01-01T00:00:00.000Z");
-assert.equal(dataAudit.passed,true);\nconst gapAudit=auditMarketData(marketRows,"2024-01-01T00:00:00.000Z",{"US0378331005":121});\nassert.equal(gapAudit.passed,false);\nassert.equal(gapAudit.counts.missingExpectedSessions,1);
+assert.equal(dataAudit.passed,true);
+const gapAudit=auditMarketData(marketRows,"2024-01-01T00:00:00.000Z",{"US0378331005":121});
+assert.equal(gapAudit.passed,false);
+assert.equal(gapAudit.counts.missingExpectedSessions,1);
 const futureAudit=auditMarketData([{...marketRows[0],availableAt:"2025-01-01T00:00:00.000Z"}],"2024-01-01T00:00:00.000Z");
 assert.equal(futureAudit.passed,false);
 assert.equal(futureAudit.counts.pointInTimeViolations,1);
