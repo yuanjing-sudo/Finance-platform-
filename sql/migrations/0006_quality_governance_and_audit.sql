@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS model_drift_alerts (
   alert_status TEXT NOT NULL DEFAULT 'OPEN' CHECK (alert_status IN ('OPEN','ACKNOWLEDGED','RESOLVED')),
   opened_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   acknowledged_by TEXT REFERENCES users(id),
+  resolved_by TEXT REFERENCES users(id),
   resolved_at TIMESTAMPTZ,
   evidence_json JSONB NOT NULL CHECK (jsonb_typeof(evidence_json) = 'object'),
   CHECK (resolved_at IS NULL OR alert_status = 'RESOLVED')
