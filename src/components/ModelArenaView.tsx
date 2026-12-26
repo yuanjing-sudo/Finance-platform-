@@ -42,7 +42,7 @@ export default function ModelArenaView(){
   try{
    const [response,pendingResponse]=await Promise.all([
     authFetch(`/api/research/model-arena/dashboard?horizonDays=${encodeURIComponent(horizon)}`),
-    authFetch(`/api/research/model-arena/pending-forecasts?horizonDays=${encodeURIComponent(horizon)}&targetDefinition=EXCESS_RETURN_V1&benchmarkId=SPY&baseCurrency=USD&limit=100`),
+    authFetch(`/api/research/model-arena/pending-forecasts?horizonDays=${encodeURIComponent(horizon)}&targetDefinition=EXCESS_RETURN_20_CALENDAR_DAY_V1&benchmarkId=SPY&baseCurrency=USD&limit=100`),
    ]);
    const [raw,pendingRaw]=await Promise.all([response.text(),pendingResponse.text()]);
    let body:any,pendingBody:any;
