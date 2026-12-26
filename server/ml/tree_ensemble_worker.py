@@ -587,7 +587,7 @@ def run_walk_forward(payload):
                     raise ValueError("Feature column mixes numeric and categorical values: " + name)
                 feature_types[name] = kind
     rows = sorted(rows, key=lambda r: (parse_time(r["asOf"]), row_key(r)[0]))
-    dates = sorted({parse_time(r["asOf"]) for r in rows})
+    dates = sorted({parse_time(r["asOf"]).date() for r in rows})
     if len(dates) < minimum_dates + 2 * test_dates:
         raise ValueError("Insufficient distinct dates for the requested independent walk-forward windows.")
     starts = list(range(minimum_dates, len(dates) - test_dates + 1, step_dates))
@@ -599,11 +599,13 @@ def run_walk_forward(payload):
     fold_metrics = {name: [] for name in MODEL_ORDER}
     fold_diagnostics = []
     for fold_index, start_index in enumerate(starts):
-        test_start = dates[start_index]
+        test_start_day = dates[start_index]
         test_end_index = start_index + test_dates
-        test_end = dates[test_end_index] if test_end_index < len(dates) else cutoff + timedelta(microseconds=1)
-        train = [r for r in rows if parse_time(r["asOf"]) < test_start and parse_time(r["labelAvailableAt"]) < test_start]
-        test = [r for r in rows if test_start <= parse_time(r["asOf"]) < test_end]
+        test_end_day = dates[test_end_index] if test_end_index < len(dates) else cutoff.date() + timedelta(days=1)
+        test_start = datetime.combine(test_start_day, datetime.min.time(), tzinfo=timezone.utc)
+        test_end = datetime.combine(test_end_day, datetime.min.time(), tzinfo=timezone.utc)
+        train = [r for r in rows if parse_time(r["asOf"]).date() < test_start_day and parse_time(r["labelAvailableAt"]) < test_start]
+        test = [r for r in rows if test_start_day <= parse_time(r["asOf"]).date() < test_end_day]
         if len(train) < 100 or len(test) < 20:
             raise ValueError("Fold " + str(fold_index + 1) + " has insufficient purged training or test observations.")
         train_counts = Counter(r["target"] for r in train)
