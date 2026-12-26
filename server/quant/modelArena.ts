@@ -58,6 +58,7 @@ export interface ArenaModelWeight {
   zeroForecastMaePct: number | null;
   returnMaeSkill: number | null;
   compositeSkill: number | null;
+  skillLower90: number | null;
   reliability: number;
   reason: string;
 }
@@ -121,7 +122,7 @@ export function calculateArenaWeights(
   const probabilityShare=config.probabilitySkillShare??.65;
   if(!Number.isInteger(minimum)||minimum<10||minimum>500)throw new Error('minimumObservations must be 10–500.');
   if(!Number.isFinite(prior)||prior<1||prior>1000||!Number.isFinite(halfLife)||halfLife<1||halfLife>3650)throw new Error('Invalid arena prior strength or decay half-life.');
-  if(!Number.isFinite(cap)||cap<.0625||cap>1||!Number.isFinite(probabilityShare)||probabilityShare<0||probabilityShare>1)throw new Error('Invalid arena weight cap or skill mix.');
+  if(!Number.isFinite(cap)||cap<.0625||cap>.20||!Number.isFinite(probabilityShare)||probabilityShare<0||probabilityShare>1)throw new Error('Invalid arena weight cap or skill mix.');
   const seen=new Set<string>();
   const valid=observations.filter(row=>{
     validateForecast(row);
@@ -149,10 +150,21 @@ export function calculateArenaWeights(
     const brierSkill=brier!==null&&localBaseline>1e-12?1-brier/localBaseline:null;
     const returnMaeSkill=mae!==null&&zeroMae!==null&&zeroMae>1e-12?1-mae/zeroMae:null;
     const compositeSkill=brierSkill!==null&&returnMaeSkill!==null?probabilityShare*brierSkill+(1-probabilityShare)*returnMaeSkill:null;
+    const rowSkills=rows.map(row=>{
+      const actual=row.actualExcessReturnPct, outcome=actual>0?1:0;
+      const rowBrier=(row.probabilityPositive-outcome)**2;
+      const rowBrierSkill=localBaseline>1e-12?1-rowBrier/localBaseline:0;
+      const rowMaeSkill=Math.abs(actual)>1e-9?1-Math.abs(row.expectedExcessReturnPct-actual)/Math.abs(actual):0;
+      return clamp(probabilityShare*rowBrierSkill+(1-probabilityShare)*rowMaeSkill,-5,1);
+    });
+    const rowMean=weightedMean(rowSkills,decay)??0;
+    const weightedVariance=decay.reduce((sum,w,i)=>sum+w*(rowSkills[i]-rowMean)**2,0)/Math.max(1e-12,decay.reduce((sum,w)=>sum+w,0));
+    const standardError=Math.sqrt(weightedVariance/Math.max(1,effective));
+    const skillLower90=compositeSkill===null?null:compositeSkill-1.645*standardError;
     const reliability=effective/(effective+prior);
-    const eligible=rows.length>=minimum&&effective>=minimum*.65&&compositeSkill!==null&&compositeSkill>0;
+    const eligible=rows.length>=minimum&&effective>=minimum*.65&&compositeSkill!==null&&skillLower90!==null&&skillLower90>0;
     const status:ArenaModelWeight['status']=eligible?'WEIGHTED':rows.length<minimum||effective<minimum*.65?'INSUFFICIENT_EVIDENCE':'UNDERPERFORMING_BASELINE';
-    return {model,rows,observations:rows.length,effective,brier,localBaseline,brierSkill,mae,zeroMae,returnMaeSkill,compositeSkill,reliability,eligible,status};
+    return {model,rows,observations:rows.length,effective,brier,localBaseline,brierSkill,mae,zeroMae,returnMaeSkill,compositeSkill,skillLower90,reliability,eligible,status};
   });
   const eligible=modelStats.filter(x=>x.eligible);
   const scores=eligible.map(x=>Math.exp(clamp(x.compositeSkill!*4,-4,4))*x.reliability);
@@ -168,15 +180,16 @@ export function calculateArenaWeights(
     zeroForecastMaePct:x.zeroMae===null?null:Number(x.zeroMae.toFixed(6)),
     returnMaeSkill:x.returnMaeSkill===null?null:Number(x.returnMaeSkill.toFixed(6)),
     compositeSkill:x.compositeSkill===null?null:Number(x.compositeSkill.toFixed(6)),
+    skillLower90:x.skillLower90===null?null:Number(x.skillLower90.toFixed(6)),
     reliability:Number(x.reliability.toFixed(4)),
-    reason:x.status==='WEIGHTED'?'Positive benchmark-relative OOS skill with sufficient effective sample size.':x.status==='INSUFFICIENT_EVIDENCE'?'Not enough matured, decayed OOS evidence to receive a weight.':'Sufficient evidence exists, but composite skill does not beat the baseline.',
+    reason:x.status==='WEIGHTED'?'Positive benchmark-relative OOS skill; its approximate one-sided 90% lower bound is also above zero.':x.status==='INSUFFICIENT_EVIDENCE'?'Not enough matured, decayed OOS evidence to receive a weight.':'Evidence does not establish positive benchmark-relative skill at the configured confidence threshold.',
   }));
   const totalWeight=weights.reduce((s,x)=>s+x.weight,0);
   const status=eligible.length?'WEIGHTED':valid.length?'NO_VALIDATED_EDGE':'COLD_START';
   return {
     asOf,weights,status,totalMaturedObservations:valid.length,effectiveModelCount:eligible.length,
     unallocatedWeight:Number(Math.max(0,1-totalWeight).toFixed(6)),
-    methodology:{metric:'65% Brier skill + 35% return-MAE skill by default',baseline:'Within-horizon unconditional prevalence for Brier and zero-return forecast for MAE',weighting:'Exponentially decayed OOS skill, Bayesian reliability shrinkage, softmax temperature 0.25, hard per-model cap',decayHalfLifeDays:halfLife,priorStrength:prior,minimumObservations:minimum,maximumModelWeight:cap,overlappingForecasts:'Caller must use non-overlapping evaluation cohorts or cluster-adjusted outcomes; effective sample size only corrects decay concentration, not cross-sectional or serial dependence.',limitations:'Weights are descriptive adaptive research weights, not proof of alpha or a guarantee of future performance.'},
+    methodology:{metric:'65% Brier skill + 35% return-MAE skill by default',baseline:'Within-horizon unconditional prevalence for Brier and zero-return forecast for MAE',weighting:'Exponentially decayed OOS skill, Bayesian reliability shrinkage, softmax temperature 0.25, approximate one-sided 90% skill lower-bound gate, hard per-model cap',decayHalfLifeDays:halfLife,priorStrength:prior,minimumObservations:minimum,maximumModelWeight:cap,overlappingForecasts:'Caller must use non-overlapping evaluation cohorts or cluster-adjusted outcomes; effective sample size only corrects decay concentration, not cross-sectional or serial dependence.',limitations:'Weights are descriptive adaptive research weights, not proof of alpha or a guarantee of future performance.'},
   };
 }
 
@@ -193,6 +206,7 @@ export function combineArenaForecasts(
   const weightMap=new Map(allocation.weights.map(x=>[x.modelId,x.weight]));
   const instruments=[...new Set(forecasts.map(x=>x.instrument))].map(instrument=>{
     const rows=forecasts.filter(x=>x.instrument===instrument);
+    if(new Set(rows.map(x=>x.forecastAt)).size!==1)throw new Error('All model forecasts for an instrument must share the same forecastAt timestamp.');
     const contributors=rows.map(row=>({modelId:row.modelId,weight:weightMap.get(row.modelId)??0,expectedExcessReturnPct:row.expectedExcessReturnPct,probabilityPositive:row.probabilityPositive})).filter(x=>x.weight>0);
     const allocatedWeight=contributors.reduce((s,x)=>s+x.weight,0);
     const unallocatedWeight=Math.max(0,1-allocatedWeight);
