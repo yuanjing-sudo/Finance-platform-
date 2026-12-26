@@ -113,6 +113,9 @@ All are mounted below `/api/research` and require authentication; quality and go
 - `POST /quality/matrix-check`
 - `POST /quality/extreme-tail-risk`
 - `POST /model-registry/challenger-review`
+- `POST /model-registry/governance-review`
+- `POST /model-registry/drift-alerts` and `GET /model-registry/drift-alerts`
+- `POST /model-registry/drift-alerts/:id/acknowledge` and `POST /model-registry/drift-alerts/:id/resolve`
 
 ## Release policy
 
