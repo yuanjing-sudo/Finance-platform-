@@ -22,6 +22,7 @@ const splitOnly=auditMarketData([{...marketRows[0],adjustmentBasis:"SPLIT_ADJUST
 assert.equal(splitOnly.passed,false);
 const duplicateAudit=auditMarketData([marketRows[0],marketRows[0]],"2024-01-01T00:00:00.000Z");
 assert.equal(duplicateAudit.counts.duplicateBars,1);
+assert.equal(duplicateAudit.counts.duplicateSourceRecords,1);
 assert.equal(duplicateAudit.counts.invalidObservations,2);
 
 const allDates=dates(320);
