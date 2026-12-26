@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import sys
 from collections import Counter
 from datetime import datetime, timezone
@@ -236,10 +237,11 @@ def _make_models(feature_names, categorical_names, y_train, seed):
     preprocessor = ColumnTransformer(transformers, remainder="drop", sparse_threshold=0.3)
 
     from sklearn.base import clone
+    fast_mode = os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1"
     rf = Pipeline([
         ("preprocess", clone(preprocessor)),
         ("model", RandomForestClassifier(
-            n_estimators=600, max_features="sqrt", min_samples_leaf=5,
+            n_estimators=40 if fast_mode else 600, max_features="sqrt", min_samples_leaf=5,
             max_depth=12, max_samples=0.85, class_weight="balanced_subsample",
             bootstrap=True, n_jobs=2, random_state=seed,
         )),
@@ -247,7 +249,7 @@ def _make_models(feature_names, categorical_names, y_train, seed):
     xgb = Pipeline([
         ("preprocess", clone(preprocessor)),
         ("model", XGBClassifier(
-            n_estimators=450, max_depth=3, learning_rate=0.025,
+            n_estimators=50 if fast_mode else 450, max_depth=3, learning_rate=0.025,
             subsample=0.8, colsample_bytree=0.75, min_child_weight=10,
             reg_alpha=0.5, reg_lambda=10.0, gamma=0.1, max_delta_step=1,
             objective="binary:logistic", eval_metric="logloss",
@@ -258,7 +260,7 @@ def _make_models(feature_names, categorical_names, y_train, seed):
     models = {"random_forest": rf, "xgboost": xgb}
     # CatBoost deliberately receives original categorical columns without one-hot expansion.
     cat = CatBoostClassifier(
-        iterations=600, depth=5, learning_rate=0.025, loss_function="Logloss",
+        iterations=60 if fast_mode else 600, depth=5, learning_rate=0.025, loss_function="Logloss",
         eval_metric="AUC", l2_leaf_reg=8.0, random_seed=seed,
         boosting_type="Ordered", verbose=False, allow_writing_files=False,
         auto_class_weights="Balanced", thread_count=2, random_strength=0.8,
@@ -440,7 +442,8 @@ def run(payload):
             "raw": metrics(holdout_labels, holdout_raw[name]),
             "calibrated": metrics(holdout_labels, calibrated),
             "calibratedConfidenceIntervals": block_bootstrap_intervals(
-                holdout_labels, calibrated, holdout_dates, seed + 1000 + MODEL_ORDER.index(name)
+                holdout_labels, calibrated, holdout_dates, seed + 1000 + MODEL_ORDER.index(name),
+                iterations=60 if os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1" else 300,
             ),
             "calibration": {
                 "method": "logistic sigmoid fitted only on purged expanding-window out-of-fold predictions",
