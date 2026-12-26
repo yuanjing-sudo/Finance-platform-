@@ -272,11 +272,13 @@ async function calculateAssessment(
 }
 
 export async function applyLiveModelResearch(
-  setups: LiveSetup[], marketRegime: string, tenantId?: string,
+  setups: LiveSetup[], marketRegime: string, tenantId?: string, canRunModelResearch = false,
 ): Promise<LiveModelResearchSummary> {
   const evaluatedAt = new Date().toISOString();
-  if (!tenantId) {
-    const warning = 'Sign in to use tenant-scoped repeated walk-forward model validation. The technical scanner remains available.';
+  if (!tenantId || !canRunModelResearch) {
+    const warning = !tenantId
+      ? 'Sign in to use tenant-scoped repeated walk-forward model validation. The technical scanner remains available.'
+      : 'Live ensemble model research is restricted to analyst and administrator roles. The technical scanner remains available.';
     for (const setup of setups) setup.modelSignal = emptySignal('INSUFFICIENT_HISTORY', warning);
     return {
       status: 'INSUFFICIENT_HISTORY', featureSchemaVersion: LIVE_MODEL_FEATURE_SCHEMA,
