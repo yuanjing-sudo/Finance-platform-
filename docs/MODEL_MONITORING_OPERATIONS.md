@@ -40,8 +40,8 @@ referenced by an alert is not re-alerted after resolution.
 
 ## Activation
 
-1. Apply migrations 0001–0006 in order; this worker uses the existing registry, monitoring
-   and drift-alert tables.
+1. Apply migrations 0001–0007 in order; migration 0007 adds the immutable per-observation
+evaluation ledger used for exactly-once scheduled processing.
 2. Configure GitHub Actions secrets `APP_URL` and `CRON_SECRET`, matching the server's
    `CRON_SECRET` environment variable.
 3. Confirm the application is reachable from GitHub Actions and that the monitoring
