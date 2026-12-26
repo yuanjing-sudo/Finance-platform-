@@ -788,7 +788,7 @@ const arenaTrainingRowSchema = z.object({
 const arenaForecastInputSchema = z.object({
  asOf:timestamp,instrument:z.string().min(1).max(64),category:z.string().max(80).optional(),
  features:z.record(z.string().min(1).max(80),z.number().finite()).refine(x=>Object.keys(x).length>0&&Object.keys(x).length<=256),
- peerFeatures:z.array(z.object({asOf:timestamp,instrument:z.string().min(1).max(64),features:z.record(z.string().min(1).max(80),z.number().finite())})).min(4).max(500).optional(),
+ peerFeatures:z.array(z.object({asOf:timestamp,instrument:z.string().min(1).max(64),features:z.record(z.string().min(1).max(80),z.number().finite())})).max(500).optional(),
 });
 const arenaAdapterOptionsSchema = z.object({
  seed:z.number().int().min(0).max(2147483647).optional(),
@@ -806,10 +806,12 @@ quantResearchRouter.post('/model-arena/forecast-all', arenaEstimatorLimit, requi
  const schema=z.object({trainingRows:z.array(arenaTrainingRowSchema).min(30).max(100000),input:arenaForecastInputSchema,options:arenaAdapterOptionsSchema.optional()});
  const p=schema.safeParse(req.body);
  if(!p.success)return res.status(400).json({error:'Invalid 16-model forecast request.',details:p.error.flatten()});
- try{
-  const results=ARENA_MODEL_SPECS.map((spec,index)=>fitArenaModel(spec.id,p.data.trainingRows as ModelTrainingRow[],p.data.input as ModelForecastInput,{...p.data.options,seed:(p.data.options?.seed??17)+index*7919}));
-  return res.json({results,modelCount:results.length,publishedToArenaLedger:false});
- }catch(e){return res.status(422).json({error:e instanceof Error?e.message:'Specialist model suite failed.'});}
+ const results=ARENA_MODEL_SPECS.map((spec,index)=>{
+  try{return {modelId:spec.id,status:'FORECAST_READY',result:fitArenaModel(spec.id,p.data.trainingRows as ModelTrainingRow[],p.data.input as ModelForecastInput,{...p.data.options,seed:(p.data.options?.seed??17)+index*7919})};}
+  catch(e){return {modelId:spec.id,status:'SKIPPED',error:e instanceof Error?e.message:'Model prerequisites were not satisfied.'};}
+ });
+ const successfulCount=results.filter(item=>item.status==='FORECAST_READY').length;
+ return res.json({results,modelCount:results.length,successfulCount,skippedCount:results.length-successfulCount,publishedToArenaLedger:false});
 });
 
 quantResearchRouter.get('/model-arena/catalog', (_req,res)=>res.json({models:ARENA_MODELS,modelSpecs:ARENA_MODEL_SPECS,modelCount:ARENA_MODELS.length,weighting:'Matured out-of-sample performance only'}));
