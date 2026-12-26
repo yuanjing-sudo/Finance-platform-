@@ -1,4 +1,6 @@
 import { Router } from 'express';
+import { runRobustnessGrid, optimizeLongOnlyPortfolio, calculateAdvancedRisk, validateModelManifest, analyzeMultiAssetUniverse } from '../quant/quantitativeExpansion.ts';
+
 import { z } from 'zod';
 import { requireAuth, requireRole, type AuthRequest } from '../../src/middleware/auth.ts';
 import { createDistributedRateLimit } from '../../src/db/rateLimiter.ts';
@@ -601,4 +603,33 @@ quantResearchRouter.get('/tree-ensembles/runs/:id', async (req,res) => {
   } catch(error) {
     return res.status(503).json({error:error instanceof Error?error.message:'Model validation report is unavailable.'});
   }
+});
+
+
+// Quantitative platform expansion: robustness, constrained allocation, tail risk,
+// model governance contract checks and cross-asset analysis.
+quantResearchRouter.post('/robustness-grid', (req, res) => {
+ const schema=z.object({observations:z.array(periodicReturn).min(60).max(10000),costBps:z.array(z.number().min(0).max(500)).min(1).max(5),slippageBps:z.array(z.number().min(0).max(500)).min(1).max(5),windows:z.array(z.number().int().min(20).max(10000)).min(1).max(4)});
+ const p=schema.safeParse(req.body);if(!p.success)return res.status(400).json({error:'Invalid robustness request.',details:p.error.flatten()});
+ try{return res.json({result:runRobustnessGrid(p.data.observations.map(x=>({time:x.time,value:x.return})),p.data)});}catch(e){return res.status(400).json({error:e instanceof Error?e.message:'Robustness analysis failed.'});}
+});
+quantResearchRouter.post('/portfolio-optimization', (req,res)=>{
+ const schema=z.object({assets:z.array(z.object({symbol:z.string().min(1).max(20),assetClass:z.string().min(1).max(40),weightCap:z.number().gt(0).lte(1).optional(),returns:z.array(z.number().finite().gt(-1)).min(60).max(5000)})).min(2).max(40),periodsPerYear:z.number().int().min(1).max(366),maxWeight:z.number().gt(0).lte(1),iterations:z.number().int().min(100).max(10000).optional()});
+ const p=schema.safeParse(req.body);if(!p.success)return res.status(400).json({error:'Invalid optimization request.',details:p.error.flatten()});
+ try{return res.json({result:optimizeLongOnlyPortfolio(p.data.assets,p.data)});}catch(e){return res.status(400).json({error:e instanceof Error?e.message:'Optimization failed.'});}
+});
+quantResearchRouter.post('/advanced-risk', (req,res)=>{
+ const schema=z.object({returns:z.array(z.number().finite().gt(-1)).min(60).max(10000),periodsPerYear:z.number().int().min(1).max(366),confidence:z.number().gt(.5).lt(1).optional()});
+ const p=schema.safeParse(req.body);if(!p.success)return res.status(400).json({error:'Invalid advanced-risk request.',details:p.error.flatten()});
+ try{return res.json({result:calculateAdvancedRisk(p.data.returns,p.data.periodsPerYear,p.data.confidence)});}catch(e){return res.status(400).json({error:e instanceof Error?e.message:'Risk analysis failed.'});}
+});
+quantResearchRouter.post('/model-registry/validate-manifest', requireRole(['admin','analyst']), (req,res)=>{
+ const schema=z.object({modelId:z.string().min(1).max(120),version:z.string().min(1).max(80),featureSchema:z.string().min(1).max(120),targetDefinition:z.string().min(1).max(120),trainingStart:timestamp,trainingEnd:timestamp,createdAt:timestamp,dataFingerprint:z.string().min(16).max(256),codeRevision:z.string().min(7).max(80),metrics:z.object({auc:z.number().min(0).max(1).optional(),brier:z.number().min(0).max(1).optional(),calibrationError:z.number().min(0).max(1).optional()}),validationFolds:z.number().int().min(0).max(100)});
+ const p=schema.safeParse(req.body);if(!p.success)return res.status(400).json({error:'Invalid model manifest.',details:p.error.flatten()});
+ return res.json({result:validateModelManifest(p.data),persistence:'Manifest validation only; durable registry persistence and promotion workflow are separate operational gates.'});
+});
+quantResearchRouter.post('/multi-asset-analysis', (req,res)=>{
+ const schema=z.object({periodsPerYear:z.number().int().min(1).max(366),assets:z.array(z.object({symbol:z.string().min(1).max(30),assetClass:z.enum(['equity','fixed_income','commodity','crypto','fx','real_estate','other']),baseCurrency:z.string().length(3),returns:z.array(z.object({time:timestamp,return:z.number().finite().gt(-1)})).min(30).max(10000)})).min(2).max(40)});
+ const p=schema.safeParse(req.body);if(!p.success)return res.status(400).json({error:'Invalid multi-asset request.',details:p.error.flatten()});
+ try{return res.json({result:analyzeMultiAssetUniverse(p.data.assets.map(a=>({...a,returns:a.returns.map(r=>({time:r.time,value:r.return}))})),p.data.periodsPerYear)});}catch(e){return res.status(400).json({error:e instanceof Error?e.message:'Multi-asset analysis failed.'});}
 });
