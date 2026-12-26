@@ -37,6 +37,11 @@ export function runTreeEnsembleModels(input: TreeEnsembleRequest): Promise<unkno
       child.kill('SIGKILL');
       finish(new Error('Tree-ensemble worker timed out after 120 seconds.'));
     }, 120_000);
+    if (!child.stdout || !child.stderr || !child.stdin) {
+      child.kill('SIGKILL');
+      finish(new Error('Python worker did not expose the expected input/output streams.'));
+      return;
+    }
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
     child.stdout.on('data', (chunk: string) => {
