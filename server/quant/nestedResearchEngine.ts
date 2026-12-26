@@ -90,7 +90,6 @@ function capWeights(features: Feature[], candidate: ResearchCandidate): Map<stri
   if(!selected.length)return result;
   const total=Math.min(candidate.maximumGrossExposure,selected.length*candidate.maximumWeight);
   const raw=selected.map(f=>1/Math.max(f.volatility,1e-6));
-  const sum=raw.reduce((a,b)=>a+b,0);
   let remaining=total, active=selected.map((_,i)=>i);
   while(active.length&&remaining>1e-12){
     const activeRaw=active.reduce((s,i)=>s+raw[i],0);
@@ -192,7 +191,7 @@ function simulate(
   const selectedCounts=new Map<string,number>();
   let nav=1;
   for(let i=start;i<endExclusive;i++){
-    const previousClose=sessions[i-1].close, current=sessions[i];
+    const current=sessions[i];
     let openFactor=cashWeight;
     const preTrade=new Map<string,number>();
     for(const [symbol,weight] of closeWeights){
@@ -262,7 +261,7 @@ function benchmarkReturns(start:number,end:number,benchmark:ResearchBar[],sessio
     if(!prior||!current||ms(current.closeAvailableAt,"benchmark close availability")>sessions[i].close||
       ms(current.closeIngestedAt,"benchmark close ingestion")>sessions[i].close)
       throw new Error("Benchmark is missing a point-in-time close in an OOS session.");
-    result.push(current.close/prior.close-1);
+    result.push(i===start?current.close/current.open-1:current.close/prior.close-1);
   }
   return result;
 }
@@ -381,7 +380,8 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
     const bm=metrics(benchmarkReturnsForFold,input.periodsPerYear,input.annualRiskFreeRate);
     const fold={fold:outerFolds.length+1,selectedCandidate:winner.id,
       trainingStart:sessions[trainStart].closeTime,trainingEnd:sessions[trainEnd-1].closeTime,
-      purgeStart:sessions[trainEnd].closeTime,purgeEnd:sessions[testStart-1].closeTime,
+      purgeStart:input.outer.purge?sessions[trainEnd].closeTime:null,
+      purgeEnd:input.outer.purge?sessions[testStart-1].closeTime:null,
       testStart:sessions[testStart].openTime,testEnd:sessions[testEnd-1].closeTime,
       innerValidationWindows:innerStarts.map(s=>({start:sessions[s].openTime,end:sessions[s+input.inner.validationWindow-1].closeTime})),
       candidateRanking:candidateScores,performance:m,benchmark:bm,
