@@ -143,8 +143,9 @@ export type ProbabilityLabel={probability:number;label:0|1};
 export function evaluateProbabilisticModel(rows:ProbabilityLabel[],bins=10){
   if(rows.length<30||rows.length>250000||!Number.isInteger(bins)||bins<2||bins>50||rows.some(r=>!finite(r.probability)||r.probability<0||r.probability>1||(r.label!==0&&r.label!==1)))throw new Error("Model diagnostics require 30–250,000 valid probability/label pairs and 2–50 bins.");
   const sorted=[...rows].sort((a,b)=>a.probability-b.probability),positives=rows.filter(r=>r.label===1).length,negatives=rows.length-positives;
-  let concordant=0,ties=0;for(const p of rows)if(p.label===1)for(const n of rows)if(n.label===0){if(p.probability>n.probability)concordant++;else if(p.probability===n.probability)ties++;}
-  const auc=positives&&negatives?(concordant+.5*ties)/(positives*negatives):null;
+  const probabilityRanks=ranks(rows.map(r=>r.probability));
+  const positiveRankSum=rows.reduce((s,r,i)=>s+(r.label===1?probabilityRanks[i]:0),0);
+  const auc=positives&&negatives?(positiveRankSum-positives*(positives+1)/2)/(positives*negatives):null;
   const brier=mean(rows.map(r=>(r.probability-r.label)**2)),logLoss=-mean(rows.map(r=>r.label?Math.log(Math.max(1e-15,r.probability)):Math.log(Math.max(1e-15,1-r.probability))));
   const calibration=Array.from({length:bins},(_,i)=>{const lo=i/bins,hi=(i+1)/bins,group=rows.filter(r=>r.probability>=lo&&(i===bins-1?r.probability<=hi:r.probability<hi));return {bin:i+1,lower:lo,upper:hi,count:group.length,meanProbability:group.length?mean(group.map(r=>r.probability)):null,observedRate:group.length?mean(group.map(r=>r.label)):null};});
   const ece=calibration.reduce((s,b)=>s+(b.count/rows.length)*(b.count?Math.abs((b.meanProbability as number)-(b.observedRate as number)):0),0);
