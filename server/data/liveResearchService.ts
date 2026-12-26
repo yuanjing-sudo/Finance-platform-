@@ -6,7 +6,7 @@ import { persistLiveResearchArchive } from './researchArchiveService.ts';
 import { querySecFundamentalContexts } from './secFundamentalsIngestion.ts';
 import { scoreLiveSetup, type LiveSetup, type ScanBar } from '../quant/liveSetupScanner.ts';
 import { persistLiveTechnicalFeatureSnapshots, materializeDuePITModelLabels } from '../quant/pitFeatureStore.ts';
-import { applyLiveModelResearch, LIVE_MODEL_FEATURE_SCHEMA, LIVE_MODEL_TARGET, type LiveModelResearchSummary } from '../quant/liveModelResearch.ts';
+import { LIVE_MODEL_FEATURE_SCHEMA, LIVE_MODEL_TARGET, type LiveModelResearchSummary } from '../quant/liveModelResearch.ts';
 
 const CACHE_TTL_MS=14*60_000;
 const FEED_REFRESH_COOLDOWN_MS=60_000;
@@ -95,7 +95,6 @@ export async function getLiveSetupScan(force=false,refreshFeeds=true):Promise<Li
     }else{
       modelArchive={...modelArchive,reason:archive.reason??'Price archive persistence is unavailable.'};
     }
-    const modelResearch=await applyLiveModelResearch(candidates,regimeFromBenchmark(benchmark));
     for(const setup of candidates){
       const previous=archive.previousScores[setup.symbol]??priorScores.get(setup.symbol);
       if(previous!==undefined)setup.scoreDelta=setup.score-previous;
@@ -115,7 +114,12 @@ export async function getLiveSetupScan(force=false,refreshFeeds=true):Promise<Li
       coverage:{universe:tickers.length,live:status.liveEquitiesCount,fresh,qualified,provisionalIdentity:setups.filter(s=>s.dataQuality.identity==='PROVISIONAL_TICKER').length,fundamentalsVerified:setups.filter(s=>s.fundamentals?.status==='VERIFIED_SEC').length},
       archive:{available:archive.available,priceRowsUpserted:archive.priceRowsUpserted,signalRowsUpserted:archive.signalRowsUpserted,...(archive.reason?{reason:archive.reason}:{})},
       modelArchive,
-      modelResearch,
+      modelResearch:{
+        status:'INSUFFICIENT_HISTORY',featureSchemaVersion:LIVE_MODEL_FEATURE_SCHEMA,
+        targetDefinitionVersion:LIVE_MODEL_TARGET,evaluatedAt:new Date().toISOString(),
+        trainingObservations:0,distinctTrainingDates:0,positiveClassPct:null,validatedModels:0,
+        warning:'Tenant-scoped repeated walk-forward model validation is attached by the authenticated live research route.',
+      },
       setups,
       warnings:[
         ...(!benchmarkLive?['Live SPY benchmark unavailable; all candidates are suppressed rather than compared with a synthetic index.']:[]),
@@ -127,7 +131,6 @@ export async function getLiveSetupScan(force=false,refreshFeeds=true):Promise<Li
         ...(!archive.available?['SQL archive persistence is unavailable: '+(archive.reason??'unknown reason')]:[]),
         ...(modelArchive.reason?['Point-in-time model feature archive: '+modelArchive.reason]:[]),
         'Model target: probability of positive 20-session excess return versus SPY, not probability of a positive absolute return or profit.',
-        ...(modelResearch.warning?[modelResearch.warning]:[]),
       ],
     };
     cached=scan;cachedAt=Date.now();return scan;
