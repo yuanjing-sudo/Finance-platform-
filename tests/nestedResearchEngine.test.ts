@@ -70,6 +70,16 @@ assert.ok(result.outOfSample.fillRatioPct!==null&&result.outOfSample.fillRatioPc
 assert.ok(result.outerFolds.every(f=>!f.selectedSymbols.some(x=>x.symbol==="FUTURE")));
 assert.equal(result.dataLineage.pointInTimeMembershipRequired,true);
 
+// Perturbing the first outer test fold must change its OOS result, never its inner candidate ranking.
+const perturbedOuterTest=structuredClone(input);
+for(const asset of perturbedOuterTest.assets){
+  const b=asset.bars[165];b.close*=1.5;b.rawClose*=1.5;
+  b.high=Math.max(b.open,b.close)*1.003;b.low=Math.min(b.open,b.close)*.997;
+}
+const perturbedTestResult=runEndToEndNestedResearch(perturbedOuterTest);
+assert.deepEqual(perturbedTestResult.outerFolds[0].candidateRanking,result.outerFolds[0].candidateRanking);
+assert.notEqual(perturbedTestResult.outerFolds[0].performance.totalReturnPct,result.outerFolds[0].performance.totalReturnPct);
+
 // Future observations after the last scored OOS session must not change prior results.
 const lastOosIndex=315+30;
 const futureChanged=structuredClone(input);
