@@ -709,8 +709,16 @@ quantResearchRouter.post('/quality/data-audit', requireRole(['admin','analyst'])
   const schema=z.object({decisionAsOf:timestamp,sourceName:z.string().min(1).max(120),observations:z.array(bar).min(1).max(100000)});
   const p=schema.safeParse(req.body);
   if(!p.success)return res.status(400).json({error:'Invalid point-in-time data-audit request.',details:p.error.flatten()});
-  try{return res.json({result:auditMarketData(p.data.observations,p.data.decisionAsOf)});}
-  catch(e){return res.status(400).json({error:e instanceof Error?e.message:'Data audit failed.'});}
+  try{
+    const result=auditMarketData(p.data.observations,p.data.decisionAsOf);
+    const saved=await pool.query(
+      'INSERT INTO quantitative_data_quality_runs (tenant_id,decision_as_of,source_name,observation_count,error_count,warning_count,valid_observation_pct,report_json) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb) RETURNING id,created_at',
+      [(req as AuthRequest).auth!.tenantId,p.data.decisionAsOf,p.data.sourceName,p.data.observations.length,result.errors.length,result.warnings.length,result.coverage.validObservationPct,JSON.stringify(result)]
+    );
+    return res.status(201).json({result,auditRecord:saved.rows[0]});
+  }catch(e){
+    return res.status(503).json({error:e instanceof Error?e.message:'Data audit persistence unavailable; no audit record was recorded.'});
+  }
 });
 
 quantResearchRouter.post('/quality/nested-walk-forward', requireRole(['admin','analyst']), (req,res)=>{
