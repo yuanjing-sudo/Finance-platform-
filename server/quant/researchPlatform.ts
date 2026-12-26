@@ -33,7 +33,6 @@ const sampleVariance = (xs: number[]): number => {
   const m=mean(xs); return xs.reduce((s,x)=>s+(x-m)**2,0)/(xs.length-1);
 };
 const std = (xs:number[]):number => Math.sqrt(sampleVariance(xs));
-const clamp = (x:number,lo:number,hi:number):number => Math.max(lo,Math.min(hi,x));
 const pearson = (a:number[],b:number[]):number => {
   if(a.length!==b.length||a.length<3) return NaN;
   const ma=mean(a),mb=mean(b),sa=std(a),sb=std(b);
@@ -125,7 +124,7 @@ export function decomposePortfolioRisk(assets:PortfolioAssetInput[],periodsPerYe
   const mu=assets.map(a=>mean(a.returns)),cov=assets.map((a,i)=>assets.map((b,j)=>a.returns.reduce((s,x,t)=>s+(x-mu[i])*(b.returns[t]-mu[j]),0)/(n-1)));
   const w=assets.map(a=>a.weight),marginal=cov.map(row=>row.reduce((s,x,j)=>s+x*w[j],0)),variance=w.reduce((s,x,i)=>s+x*marginal[i],0);
   if(variance< -1e-10)throw new Error("Portfolio variance is materially negative; covariance estimate is invalid.");
-  const vol=Math.sqrt(Math.max(0,variance)),contributions=assets.map((a,i)=>({symbol:a.symbol,weight:w[i],marginalVariance:marginal[i],varianceContribution:w[i]*marginal[i],volatilityContributionPct:vol>0?w[i]*marginal[i]/vol*100:null}));
+  const vol=Math.sqrt(Math.max(0,variance)),contributions=assets.map((a,i)=>({symbol:a.symbol,weight:w[i],marginalVariance:marginal[i],varianceContribution:w[i]*marginal[i],volatilityContributionSharePct:variance>0?w[i]*marginal[i]/variance*100:null}));
   return {observations:n,weightSum:weights,annualizedVolatilityPct:vol*Math.sqrt(periodsPerYear)*100,annualizedVariance:variance*periodsPerYear,contributions,contributionSumError:Math.abs(contributions.reduce((s,x)=>s+x.varianceContribution,0)-variance),covarianceMatrix:cov,correlationMatrix:cov.map((row,i)=>row.map((v,j)=>{const d=Math.sqrt(Math.max(0,cov[i][i]*cov[j][j]));return d>0?v/d:null;})),warnings:["Risk contributions are ex-post sample estimates and may be negative for hedging positions.","This calculation excludes liquidity, nonlinear derivatives, FX conversion, financing and transaction costs."]};
 }
 
