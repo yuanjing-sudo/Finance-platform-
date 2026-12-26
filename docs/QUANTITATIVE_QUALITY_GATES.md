@@ -5,7 +5,7 @@ This programme adds explicit, testable controls across six areas. It is a resear
 ## 1. Data integrity and point-in-time lineage
 
 ### Implemented
-- `POST /api/research/quality/data-audit` checks permanent security IDs, unique timezone-normalized security/session keys, strict per-security chronology, timezone-qualified timestamps, source and ISO currency metadata, OHLC relationships, positive adjusted close, non-negative volume, split-and-distribution adjustment basis/vintage, and bar/availability/ingestion cutoffs against a decision timestamp. Optional exchange-calendar expectations expose missing sessions.
+- `POST /api/research/quality/data-audit` checks permanent security IDs, unique timezone-normalized security/session keys, strict per-security chronology, timezone-qualified timestamps, vendor, dataset, source-record and ISO currency metadata, OHLC relationships, positive adjusted close, non-negative volume, split-and-distribution adjustment basis/vintage, and bar/availability/ingestion cutoffs against a decision timestamp. Optional exchange-calendar expectations expose missing sessions.
 - The audit reports point-in-time violations, malformed bars, duplicate bars, warnings and coverage.
 - Existing point-in-time feature, label and membership archives remain the foundation for historical research.
 - Audit evidence can be persisted to `quantitative_data_quality_runs` after migration 0006 is applied.
@@ -14,7 +14,7 @@ This programme adds explicit, testable controls across six areas. It is a resear
 - Zero duplicate permanent-ID/session keys.
 - Zero feature or label records available after the simulated decision timestamp.
 - Zero unexplained missing or stale observations in the evaluated sample; supply expected sessions by permanent ID to measure calendar completeness.
-- Every price series must state currency, source, adjustment basis and adjustment vintage; the audit requires split-and-distribution-adjusted prices for total-return analysis.
+- Every price series must state currency, vendor, dataset ID, source-record ID, adjustment basis and adjustment vintage; the audit requires split-and-distribution-adjusted prices for total-return analysis.
 - No current-constituent universe may be described as survivorship-free.
 
 ### Still external
