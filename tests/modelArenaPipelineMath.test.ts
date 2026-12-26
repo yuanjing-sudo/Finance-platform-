@@ -20,6 +20,8 @@ assert.ok(panel.asOf.endsWith('T23:59:59.000Z'),'daily forecast timestamp must b
 assert.equal(panel.currentInputs.length,24);
 assert.ok(panel.trainingRows.length>=100);
 assert.ok(panel.trainingCohorts>=5);
+const selectedDates=[...new Set(panel.trainingRows.map(r=>r.asOf))].sort();
+assert.ok(selectedDates.every((date,i)=>i===0||Date.parse(date)-Date.parse(selectedDates[i-1])>=20*86_400_000),'historical training cohorts must be separated by the full forward-label horizon');
 assert.ok(panel.trainingRows.every(r=>Date.parse(r.asOf)<Date.parse(r.labelAvailableAt)&&Date.parse(r.labelAvailableAt)<Date.parse(panel.asOf)));
 assert.ok(panel.trainingRows.every(r=>r.asOf.endsWith('T23:59:59.000Z')&&r.labelAvailableAt.endsWith('T23:59:59.000Z')));
 assert.ok(panel.trainingRows.every(r=>Number.isFinite(r.targetExcessReturnPct)));
