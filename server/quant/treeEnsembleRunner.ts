@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
 
 export interface TreeEnsembleObservation {
   symbol: string;
@@ -15,7 +15,7 @@ export interface TreeEnsembleRequest {
   trainingCutoff: string;
   seed?: number;
 }
-const workerPath = fileURLToPath(new URL('../ml/tree_ensemble_worker.py', import.meta.url));
+const workerPath = resolve(process.cwd(), 'server/ml/tree_ensemble_worker.py');
 
 export function runTreeEnsembleModels(input: TreeEnsembleRequest): Promise<unknown> {
   return new Promise((resolve, reject) => {
