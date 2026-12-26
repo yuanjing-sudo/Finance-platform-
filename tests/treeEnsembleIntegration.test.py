@@ -51,13 +51,18 @@ class TreeEnsembleIntegrationTests(unittest.TestCase):
             "seed": 17,
         })
         self.assertEqual(result["models"], ["random_forest", "xgboost", "catboost"])
+        self.assertTrue(result["modelConfiguration"]["testFastMode"])
+        self.assertIn("bestFor", result["modelRoles"]["random_forest"])
+        self.assertIn("native categorical", result["modelRoles"]["catboost"]["advantage"].lower())
         self.assertEqual(len(result["predictions"]), 2)
         self.assertGreaterEqual(result["evaluation"]["calibrationObservations"], 30)
         for model in result["models"]:
             self.assertIn("raw", result["evaluation"]["metrics"][model])
             self.assertIn("calibrated", result["evaluation"]["metrics"][model])
             self.assertIn("calibratedConfidenceIntervals", result["evaluation"]["metrics"][model])
+            self.assertIn("expectedCalibrationError10Bins", result["evaluation"]["metrics"][model]["calibrated"])
             for row in result["predictions"]:
+                self.assertIn("rawProbability", row["models"][model])
                 calibrated = row["models"][model]["calibratedProbability"]
                 self.assertGreaterEqual(calibrated, 0.0)
                 self.assertLessEqual(calibrated, 1.0)
