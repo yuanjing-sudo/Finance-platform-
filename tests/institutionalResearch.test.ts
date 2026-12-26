@@ -52,7 +52,7 @@ assert.ok(Math.abs(hrp.weightSum-1)<1e-8);
 assert.ok(hrp.weights.every(x=>x.weight>=0&&x.weight<=.8+1e-8));
 assert.equal(hrp.componentRiskPct.length,2);
 assert.ok(hrp.effectiveNumberOfAssets>=1&&hrp.effectiveNumberOfAssets<=2);
-assert.ok(hrp.diversificationRatio>0);
+assert.ok(hrp.diversificationRatio!==null&&hrp.diversificationRatio>0);
 assert.equal(hrp.shrinkage,.1);
 assert.throws(()=>optimizeHierarchicalRiskParity([{symbol:"A",returns:rA},{symbol:"A",returns:rB}]),/uniquely named/);
 
@@ -75,7 +75,7 @@ assert.ok(calibration.auc>.7);
 assert.ok(calibration.brierScore<.2);
 assert.ok(calibration.expectedCalibrationError<1e-10);
 assert.equal(calibration.reliability.length,10);
-assert.ok(calibration.brierSkillScore>0);
+assert.ok(calibration.brierSkillScore!==null&&calibration.brierSkillScore>0);
 assert.ok(calibration.reliability.some(x=>x.observedRateWilson95.lower!==null));
 assert.equal(evaluateProbabilityCalibration(Array.from({length:100},()=>({probability:.5,outcome:1 as 0|1})).concat(Array.from({length:100},()=>({probability:.5,outcome:0 as 0|1}))),10).auc,.5);
 
