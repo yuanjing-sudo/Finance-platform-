@@ -70,16 +70,12 @@ function emptySignal(status: LiveSetupModelSignal['status'], reason: string): Li
   };
 }
 function applySignals(setups: LiveSetup[], assessment: CachedAssessment): void {
-  const idBySymbol = new Map<string, string>();
   // Signals are keyed by permanent identifier, never ticker, so ticker changes do not
   // silently transfer an old model prediction to a different issuer.
   for (const setup of setups) {
-    const signal = (setup as LiveSetup & { permanentId?: string }).permanentId;
-    if (signal) idBySymbol.set(setup.symbol, signal);
-  }
-  for (const setup of setups) {
-    const permanentId = idBySymbol.get(setup.symbol);
+    const permanentId = (setup as LiveSetup & { permanentId?: string }).permanentId;
     if (permanentId) setup.modelSignal = assessment.byPermanentId.get(permanentId) ?? emptySignal('NO_MODEL_PASSES_VALIDATION', 'No matching prediction was returned for this permanent security identity.');
+    else setup.modelSignal = emptySignal('INSUFFICIENT_HISTORY', 'A reconciled SEC CIK permanent identifier is required for model inference.');
   }
 }
 async function buildPredictionRows(setups: LiveSetup[], marketRegime: string, asOf: string) {
@@ -170,15 +166,11 @@ function buildSignals(result: any, predictionRows: Array<TreeEnsembleObservation
   }
   return { byPermanentId, validatedModels, positiveRatePct: Number.isFinite(positiveRatePct) ? positiveRatePct : null };
 }
-async function calculateAssessment(key: string, setups: LiveSetup[], marketRegime: string, evaluatedAt: string): Promise<CachedAssessment> {
+async function calculateAssessment(
+  key: string, setups: LiveSetup[], training: Awaited<ReturnType<typeof loadPITModelTrainingRows>>,
+  prediction: Array<TreeEnsembleObservation & { permanentId: string }>, evaluatedAt: string,
+): Promise<CachedAssessment> {
   const cutoff = evaluatedAt;
-  const training = await loadPITModelTrainingRows({
-    featureSchemaVersion: LIVE_MODEL_FEATURE_SCHEMA,
-    targetDefinitionVersion: LIVE_MODEL_TARGET,
-    evaluationCutoff: cutoff,
-    limit: 10000,
-  });
-  const prediction = await buildPredictionRows(setups, marketRegime, cutoff);
   const dates = new Set(training.map(row => row.asOf.slice(0, 10)));
   const classCounts = training.reduce((counts, row) => { counts[row.target]++; return counts; }, { 0: 0, 1: 0 });
   let summary: LiveModelResearchSummary;
