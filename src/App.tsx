@@ -9,6 +9,7 @@ import {
   Coins,
   Compass,
   Database,
+  FlaskConical,
   LayoutDashboard,
   Loader2,
   Lock,
@@ -54,6 +55,7 @@ import AuditView from './components/AuditView';
 import EmailUpdatesView from './components/EmailUpdatesView';
 import LiveResearchView from './components/LiveResearchView';
 import PitDataView from './components/PitDataView';
+import QuantResearchView from './components/QuantResearchView';
 import GlobalSearchModal from './components/GlobalSearchModal';
 import { authFetch, logOut, signInWithGoogle, subscribeAuth } from './lib/firebase';
 
@@ -69,6 +71,7 @@ interface AuthProfile {
 type ViewKey =
   | 'dashboard'
   | 'research'
+  | 'quant'
   | 'discover'
   | 'setups'
   | 'crypto'
@@ -87,6 +90,7 @@ type ViewKey =
 const NAV_ITEMS: Array<{ id: ViewKey; label: string; icon: typeof LayoutDashboard }> = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'research', label: 'Live Research', icon: Activity },
+  { id: 'quant', label: 'Quant Research Lab', icon: FlaskConical },
   { id: 'discover', label: 'Discover', icon: Compass },
   { id: 'setups', label: 'Setups & Early Move', icon: Target },
   { id: 'crypto', label: 'Crypto Markets', icon: Coins },
@@ -449,6 +453,7 @@ export default function App() {
                 <DashboardView data={overview} onSelectTicker={openSecurity} onNavigate={navigateTo} />
               )}
               {view === 'research' && <LiveResearchView onSelectTicker={openSecurity} />}
+              {view === 'quant' && <QuantResearchView />}
               {view === 'discover' && (
                 <DiscoverView
                   items={setupsList}

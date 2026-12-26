@@ -10,7 +10,7 @@ assert.ok(opt.weights.every(x=>x.weight>=0&&x.weight<=.8+1e-8));
 assert.ok(opt.optimizerDiagnostics.weightSumError<1e-8);
 assert.ok(opt.optimizerDiagnostics.covarianceMinEigenvalue>=-1e-8);
 const risk=calculateAdvancedRisk(a,252);assert.ok(risk.historicalExpectedShortfallPct>=risk.historicalVaRPct);
-const manifest=validateModelManifest({modelId:"rf",version:"1",featureSchema:"v1",targetDefinition:"t1",trainingStart:"2024-01-01T00:00:00Z",trainingEnd:"2024-06-01T00:00:00Z",createdAt:"2024-06-02T00:00:00Z",dataFingerprint:"1234567890123456",codeRevision:"abcdef1",metrics:{auc:.61,brier:.2,calibrationError:.04},validationFolds:3});
+const manifest=validateModelManifest({modelId:"rf",version:"1",featureSchema:"v1",targetDefinition:"t1",trainingStart:"2024-01-01T00:00:00Z",trainingEnd:"2024-06-30T00:00:00Z",createdAt:"2024-07-01T00:00:00Z",dataFingerprint:"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",codeRevision:"abcdef1",metrics:{auc:.61,brier:.2,calibrationError:.04},foldMetrics:[{windowStart:"2024-01-01T00:00:00.000Z",windowEnd:"2024-02-28T00:00:00.000Z",auc:.6,brier:.21,calibrationError:.04},{windowStart:"2024-03-01T00:00:00.000Z",windowEnd:"2024-04-30T00:00:00.000Z",auc:.6,brier:.21,calibrationError:.04},{windowStart:"2024-05-01T00:00:00.000Z",windowEnd:"2024-06-30T00:00:00.000Z",auc:.6,brier:.21,calibrationError:.04}],validationFolds:3});
 assert.equal(manifest.eligible,true);
 const multi=analyzeMultiAssetUniverse([{symbol:"EQ",assetClass:"equity",baseCurrency:"USD",returns:rows},{symbol:"FI",assetClass:"fixed_income",baseCurrency:"USD",returns:rows}],252);
 assert.equal(multi.commonObservations,120);
