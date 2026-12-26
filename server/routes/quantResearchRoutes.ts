@@ -788,15 +788,15 @@ quantResearchRouter.post('/quality/nested-research', requireRole(['admin','analy
     maximumGrossExposure:z.number().gt(0).max(1),rebalanceEvery:z.number().int().min(1).max(63)
   });
   const schema=z.object({
-    sessions:z.array(z.object({openTime:timestamp,closeTime:timestamp})).min(300).max(1500),
+    sessions:z.array(z.object({openTime:timestamp,closeTime:timestamp})).min(300).max(1000),
     assets:z.array(z.object({
       permanentId:z.string().min(1).max(120),symbol:z.string().min(1).max(30),
       sector:z.string().min(1).max(100),currency:z.string().regex(/^[A-Z]{3}$/),
-      bars:z.array(bar).min(1).max(1500),memberships:z.array(membership).min(1).max(500)
-    })).min(2).max(25),
+      bars:z.array(bar).min(1).max(1000),memberships:z.array(membership).min(1).max(500)
+    })).min(2).max(15),
     benchmark:z.object({
       symbol:z.string().min(1).max(30),currency:z.string().regex(/^[A-Z]{3}$/),
-      bars:z.array(bar).min(300).max(1500)
+      bars:z.array(bar).min(300).max(1000)
     }),
     candidates:z.array(candidate).min(2).max(30),
     outer:z.object({trainWindow:z.number().int().min(120).max(1200),
