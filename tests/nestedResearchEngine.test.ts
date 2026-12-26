@@ -81,7 +81,9 @@ assert.equal(result.outOfSample.dailyReturns.length,result.outOfSample.observati
 assert.ok(result.robustness.walkForwardStability.folds.length>=3);
 assert.ok(result.robustness.parameterSensitivity.momentumVolatilitySurface.length>0);
 assert.ok(result.robustness.activeReturnBootstrap.available);
-assert.ok(result.robustness.activeReturnBootstrap.confidenceInterval95Bps[0]<=result.robustness.activeReturnBootstrap.confidenceInterval95Bps[1]);
+const bootstrapCI=result.robustness.activeReturnBootstrap.confidenceInterval95Bps;
+assert.ok(bootstrapCI!==null);
+assert.ok(bootstrapCI![0]<=bootstrapCI![1]);
 assert.ok(result.robustness.regimeConditionedPerformance.every(x=>x.observations>0));
 assert.ok(result.dataLineage.sourceDatasetIds.length>0);
 assert.ok(result.computeBudget.estimatedBootstrapOperations>0);
