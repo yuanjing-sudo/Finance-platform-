@@ -61,13 +61,22 @@ export function auditMarketData(rows: QAObservation[], decisionAsOf: string, exp
       malformedBars++; errors.push(`${label}: invalid OHLCV or adjusted-close relationship.`);
     }
   }
+  let missingExpectedSessions = 0;
+  for (const [securityId, expected] of Object.entries(expectedSessionsBySecurity)) {
+    const observed = observedBySecurity.get(securityId) ?? 0;
+    if (!Number.isInteger(expected) || expected < observed || expected < 1) errors.push(`${securityId}: invalid expected-session count.`);
+    else if (expected > observed) {
+      missingExpectedSessions += expected - observed;
+      errors.push(`${securityId}: ${expected - observed} expected sessions are missing.`);
+    }
+  }
   const invalidIndexes = new Set(errors.map(e => Number(e.match(/\[(\d+)\]/)?.[1])).filter(Number.isFinite));
   if (rows.length < 100) warnings.push("Small sample: data-quality pass does not establish historical coverage.");
   if (rows.some(r => r.volume === 0)) warnings.push("Zero-volume sessions exist; assess halts, stale marks and illiquidity.");
   return {
     passed: errors.length === 0, observations: rows.length, errors, warnings,
-    counts: { pointInTimeViolations, malformedBars, duplicateBars },
-    coverage: { validObservationPct: 100 * (rows.length - Math.min(rows.length, malformedBars + duplicateBars)) / rows.length },
+    counts: { pointInTimeViolations, malformedBars, duplicateBars, invalidObservations: invalidIndexes.size, missingExpectedSessions },
+    coverage: { validObservationPct: 100 * (rows.length - invalidIndexes.size) / rows.length },
     expectedSessionsBySecurity, policy: "No forward-fill, silent ticker-based identity joins, non-total-return-adjusted prices, or post-decision availability is permitted."
   };
 }
