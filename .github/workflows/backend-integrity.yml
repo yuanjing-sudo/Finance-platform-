@@ -67,6 +67,7 @@ jobs:
               psql -h 127.0.0.1 -U postgres -d finance_test -v ON_ERROR_STOP=1 -f "$migration"
             done
           done
+          psql -h 127.0.0.1 -U postgres -d finance_test -v ON_ERROR_STOP=1 -f tests/postgresGovernance.integration.sql
 
       - name: Build frontend and backend
         run: bun run build
