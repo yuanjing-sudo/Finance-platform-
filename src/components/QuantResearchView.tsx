@@ -60,11 +60,13 @@ export default function QuantResearchView() {
   const currentResult = results[operation.id];
 
   function selectModule(id: WorkbenchModuleId) {
+    setLoadedFileName(null);
     setActive(id);
     setError(null);
     setNotice(null);
   }
   function selectOperation(item: WorkbenchOperation) {
+    setLoadedFileName(null);
     setOperationIds(previous => ({ ...previous, [active]: item.id }));
     setError(null);
     setNotice(null);
