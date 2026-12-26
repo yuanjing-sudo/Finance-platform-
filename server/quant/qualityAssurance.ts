@@ -48,7 +48,7 @@ export function auditMarketData(rows: QAObservation[], decisionAsOf: string, exp
     const key = `${r.securityId}|${Number.isFinite(t) ? new Date(t).toISOString() : r.time}`;
     const firstSeenIndex = seen.get(key);
     if (firstSeenIndex !== undefined) { duplicateBars++; duplicateFirstIndexes.add(firstSeenIndex); errors.push(`${label}: duplicate security/session key.`); }
-    else seen.set(key, i);
+    else { seen.set(key, i); if (Number.isFinite(t)) observedBySecurity.set(r.securityId, (observedBySecurity.get(r.securityId) ?? 0) + 1); }
     if (![t, available, ingested, adjusted].every(Number.isFinite)) {
       malformedBars++; errors.push(`${label}: invalid timestamp; use timezone-qualified ISO-8601.`);
     } else {
@@ -57,7 +57,6 @@ export function auditMarketData(rows: QAObservation[], decisionAsOf: string, exp
       const prior = lastBySecurity.get(r.securityId);
       if (prior !== undefined && t <= prior) errors.push(`${label}: sessions are not strictly chronological for permanent security ID.`);
       lastBySecurity.set(r.securityId, t);
-      observedBySecurity.set(r.securityId, (observedBySecurity.get(r.securityId) ?? 0) + 1);
     }
     const nums = [r.open, r.high, r.low, r.close, r.adjustedClose, r.volume];
     if (nums.some(x => !isFiniteNumber(x)) || r.open <= 0 || r.high <= 0 || r.low <= 0 ||
