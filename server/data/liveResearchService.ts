@@ -83,6 +83,7 @@ export async function getLiveSetupScan(force=false,refreshFeeds=true):Promise<Li
         });
         const labels=await materializeDuePITModelLabels();
         modelArchive={
+          featureSchemaVersion:LIVE_MODEL_FEATURE_SCHEMA,
           featureSnapshotsInserted:features.inserted,
           eligiblePermanentIds:features.eligiblePermanentIds,
           labelsInserted:labels.labelsInserted,
