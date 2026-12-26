@@ -22,9 +22,11 @@ BEGIN
     ALTER TABLE model_registry_versions
       ADD CONSTRAINT model_registry_fold_evidence_ck
       CHECK (
-        jsonb_typeof(manifest_json->'foldMetrics') = 'array'
-        AND jsonb_array_length(manifest_json->'foldMetrics') = validation_folds
-        AND jsonb_array_length(manifest_json->'foldMetrics') >= 3
+        CASE WHEN jsonb_typeof(manifest_json->'foldMetrics') = 'array'
+          THEN jsonb_array_length(manifest_json->'foldMetrics') = validation_folds
+            AND jsonb_array_length(manifest_json->'foldMetrics') >= 3
+          ELSE FALSE
+        END
       ) NOT VALID;
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='model_registry_created_not_future_ck' AND conrelid='model_registry_versions'::regclass) THEN
