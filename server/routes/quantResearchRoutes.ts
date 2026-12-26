@@ -516,7 +516,7 @@ const modelWalkForwardConfig = {
 };
 quantResearchRouter.post('/tree-ensembles/walk-forward', treeEnsembleLimit, async (req,res) => {
   const row = z.object({
-    permanentId: z.string().min(1).max(120).optional(),
+    permanentId: z.string().min(1).max(120),
     symbol: z.string().min(1).max(20), asOf: timestamp, featureAvailableAt: timestamp,
     labelAvailableAt: timestamp, target: z.union([z.literal(0),z.literal(1)]),
     features: z.record(z.string().min(1).max(80), z.union([z.number().finite(),z.string().max(120),z.null()]))
