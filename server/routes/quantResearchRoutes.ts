@@ -824,7 +824,7 @@ quantResearchRouter.post('/model-registry/drift-alerts', requireRole(['admin','a
 
 quantResearchRouter.get('/model-registry/drift-alerts', requireRole(['admin','analyst']), async (req:AuthRequest,res)=>{
   try{
-    const rows=await pool.query('SELECT id,model_id,model_version,metric_name,observed_value,threshold_value,severity,alert_status,opened_at,acknowledged_by,resolved_at FROM model_drift_alerts WHERE tenant_id=$1 ORDER BY opened_at DESC LIMIT 500',[req.auth!.tenantId]);
+    const rows=await pool.query('SELECT id,model_id,model_version,metric_name,observed_value,threshold_value,severity,alert_status,opened_at,acknowledged_by,resolved_by,resolved_at FROM model_drift_alerts WHERE tenant_id=$1 ORDER BY opened_at DESC LIMIT 500',[req.auth!.tenantId]);
     return res.json({alerts:rows.rows});
   }catch(e){return res.status(503).json({error:'Drift alert storage unavailable.'});}
 });
@@ -854,4 +854,11 @@ quantResearchRouter.get('/quality/data-audit', requireRole(['admin','analyst']),
     const rows=await pool.query('SELECT id,decision_as_of,source_name,observation_count,error_count,warning_count,valid_observation_pct,report_json,created_at FROM quantitative_data_quality_runs WHERE tenant_id=$1 ORDER BY decision_as_of DESC LIMIT $2',[req.auth!.tenantId,raw]);
     return res.json({audits:rows.rows});
   }catch(e){return res.status(503).json({error:'Data quality audit history unavailable; apply migration 0006.'});}
+});
+
+quantResearchRouter.get('/model-registry/:modelId/:version/reviews', requireRole(['admin','analyst']), async (req:AuthRequest,res)=>{
+  try{
+    const rows=await pool.query('SELECT id,review_status,created_by,reviewed_by,rationale,evidence_json,created_at,reviewed_at FROM model_governance_reviews WHERE tenant_id=$1 AND model_id=$2 AND model_version=$3 ORDER BY created_at DESC LIMIT 100',[req.auth!.tenantId,req.params.modelId,req.params.version]);
+    return res.json({reviews:rows.rows});
+  }catch(e){return res.status(503).json({error:'Model governance review history unavailable; apply migration 0006.'});}
 });
