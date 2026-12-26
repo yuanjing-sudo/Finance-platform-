@@ -282,16 +282,22 @@ export function evaluateModelChallenger(input: {
   if (foldIntervals.some(f => !input.championReturns.some(r => { const t=timestamp(r.time); return t>=f.start && t<=f.end; })) || input.championReturns.some(r => { const t=timestamp(r.time); return !foldIntervals.some(f=>t>=f.start&&t<=f.end); }))
     throw new Error('Every paired OOS return must belong to exactly one declared non-overlapping fold window.');
   const diff = input.challengerReturns.map((x, i) => x.value - input.championReturns[i].value);
+  const foldSegments = foldIntervals.map(f => diff.filter((_,i)=>{const t=timestamp(input.championReturns[i].time);return t>=f.start&&t<=f.end;}));
+  if (foldSegments.some(s => s.length < 10)) throw new Error('Each independent OOS fold must contain at least ten paired observations.');
   const meanDiff = average(diff), sdDiff = Math.sqrt(sampleVariance(diff));
   const tLike = sdDiff > 0 ? meanDiff / (sdDiff / Math.sqrt(n)) : meanDiff > 0 ? null : 0;
   let rngState = 0x6d2b79f5;
   const random = () => { rngState = Math.imul(rngState ^ (rngState >>> 15), rngState | 1); rngState ^= rngState + Math.imul(rngState ^ (rngState >>> 7), rngState | 61); return ((rngState ^ (rngState >>> 14)) >>> 0) / 4294967296; };
-  const blockLength = Math.max(1, Math.floor(Math.sqrt(n))), bootstrapMeans: number[] = [];
+  const blockLength = Math.max(1, Math.min(Math.floor(Math.sqrt(n)), ...foldSegments.map(s=>s.length))), bootstrapMeans: number[] = [];
   for (let b = 0; b < 1000; b++) {
     const sample: number[] = [];
-    while (sample.length < n) {
-      const start = Math.floor(random() * (n - blockLength + 1));
-      for (let j = 0; j < blockLength && sample.length < n; j++) sample.push(diff[start + j]);
+    for (const segment of foldSegments) {
+      const foldSample: number[] = [];
+      while (foldSample.length < segment.length) {
+        const start = Math.floor(random() * (segment.length - blockLength + 1));
+        for (let j = 0; j < blockLength && foldSample.length < segment.length; j++) foldSample.push(segment[start + j]);
+      }
+      sample.push(...foldSample);
     }
     bootstrapMeans.push(average(sample));
   }
