@@ -1,0 +1,151 @@
+import assert from 'node:assert/strict';
+import { buildTechnicalIndicatorReport } from '../server/engines/technicalIndicatorEngine.ts';
+import type { OHLCVBar } from '../src/types/terminal.ts';
+import { calculatePerformanceAnalytics } from '../server/quant/performanceAnalytics.ts';
+import { calculatePortfolioRisk } from '../server/quant/portfolioRisk.ts';
+
+const closeEnough = (actual: number, expected: number, tolerance = 1e-8) =>
+  assert.ok(Math.abs(actual - expected) <= tolerance, `expected ${actual} to be within ${tolerance} of ${expected}`);
+const mean = (xs: number[]) => xs.reduce((s, x) => s + x, 0) / xs.length;
+const sampleVariance = (xs: number[]) => {
+  const m = mean(xs);
+  return xs.reduce((s, x) => s + (x - m) ** 2, 0) / (xs.length - 1);
+};
+const quantile = (xs: number[], p: number) => {
+  const sorted = [...xs].sort((a, b) => a - b);
+  const at = (sorted.length - 1) * p, lo = Math.floor(at), hi = Math.ceil(at);
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (at - lo);
+};
+
+// Independent OHLCV fixture and reference calculations. These routines deliberately
+// do not import or reuse the production engine's internal indicator helpers.
+function makeBars(count: number): OHLCVBar[] {
+  const bars: OHLCVBar[] = [];
+  let previous = 100;
+  for (let i = 0; i < count; i++) {
+    const close = 100 + i * 0.37 + Math.sin(i * 0.43) * 2.2;
+    const open = previous + Math.cos(i * 0.27) * 0.25;
+    bars.push({
+      time: new Date(Date.UTC(2025, 0, 1 + i)).toISOString().slice(0, 10),
+      open,
+      high: Math.max(open, close) + 0.8 + (i % 4) * 0.11,
+      low: Math.min(open, close) - 0.6 - (i % 3) * 0.13,
+      close,
+      volume: 100_000 + (i % 11) * 3_700,
+    });
+    previous = close;
+  }
+  return bars;
+}
+function referenceTrueRanges(bars: OHLCVBar[]): number[] {
+  return bars.map((bar, i) => i === 0
+    ? bar.high - bar.low
+    : Math.max(bar.high - bar.low, Math.abs(bar.high - bars[i - 1].close), Math.abs(bar.low - bars[i - 1].close)));
+}
+function referenceWilder(values: number[], period: number): number {
+  let value = mean(values.slice(0, period));
+  for (let i = period; i < values.length; i++) value = ((period - 1) * value + values[i]) / period;
+  return value;
+}
+function referenceEma(values: number[], period: number): number[] {
+  const result = Array(values.length).fill(Number.NaN);
+  if (values.length < period) return result;
+  let value = mean(values.slice(0, period));
+  result[period - 1] = value;
+  const alpha = 2 / (period + 1);
+  for (let i = period; i < values.length; i++) {
+    value = values[i] * alpha + value * (1 - alpha);
+    result[i] = value;
+  }
+  return result;
+}
+function referenceRsi(closes: number[], period: number): number {
+  const changes = closes.slice(1).map((x, i) => x - closes[i]);
+  const gains = changes.map(x => Math.max(0, x));
+  const losses = changes.map(x => Math.max(0, -x));
+  const avgGain = referenceWilder(gains, period);
+  const avgLoss = referenceWilder(losses, period);
+  return avgLoss === 0 ? (avgGain === 0 ? 50 : 100) : 100 - 100 / (1 + avgGain / avgLoss);
+}
+
+const bars = makeBars(64);
+const report = buildTechnicalIndicatorReport('REF', bars);
+const indicator = (name: string) => {
+  const found = report.indicators.find(row => row.name === name);
+  assert.ok(found, `missing indicator ${name}`);
+  assert.equal(typeof found.value, 'number', `${name} should be numeric for the reference fixture`);
+  return found.value as number;
+};
+const tr = referenceTrueRanges(bars);
+const expectedAtr14 = referenceWilder(tr, 14);
+closeEnough(indicator('ATR 14'), Number(expectedAtr14.toFixed(3)), 1e-12);
+const expectedAtr20 = referenceWilder(tr, 20);
+const expectedEma20 = referenceEma(bars.map(x => x.close), 20).at(-1)!;
+const expectedKeltner = bars.at(-1)!.close > expectedEma20 + 2 * expectedAtr20
+  ? 'Above upper' : bars.at(-1)!.close < expectedEma20 - 2 * expectedAtr20 ? 'Below lower' : 'Inside channel';
+assert.equal(report.indicators.find(x => x.name === 'Keltner channel position')?.value, expectedKeltner);
+const closes = bars.map(x => x.close);
+const expectedRsi = referenceRsi(closes, 14);
+closeEnough(indicator('RSI 14'), Number(expectedRsi.toFixed(3)), 1e-12);
+const expectedSma20 = mean(closes.slice(-20));
+closeEnough(indicator('SMA 20 position'), Number((closes.at(-1)! - expectedSma20).toFixed(3)), 1e-12);
+
+// Independently verify portfolio return analytics, including compounding, sample
+// volatility, annualisation, drawdown, interpolated historical VaR and CVaR.
+const returns = Array.from({ length: 40 }, (_, i) => ((i * 7) % 13 - 6) / 1000 + (i % 9 === 0 ? -0.012 : 0.001));
+const dates = returns.map((_, i) => ({ time: new Date(Date.UTC(2025, 0, 1 + i)).toISOString(), return: returns[i] }));
+const perf = calculatePerformanceAnalytics(dates, { periodsPerYear: 252, minimumObservations: 2, annualRiskFreeRate: 0, hacLag: 0, varConfidence: 0.95 });
+let equity = 1, peak = 1, drawdown = 0;
+for (const r of returns) {
+  equity *= 1 + r;
+  peak = Math.max(peak, equity);
+  drawdown = Math.min(drawdown, equity / peak - 1);
+}
+const expectedVol = Math.sqrt(sampleVariance(returns)) * Math.sqrt(252) * 100;
+const expectedSharpe = mean(returns) / Math.sqrt(sampleVariance(returns)) * Math.sqrt(252);
+const sortedReturns = [...returns].sort((a, b) => a - b);
+const varReturn = quantile(sortedReturns, 0.05);
+const tailReturns = sortedReturns.filter(x => x <= varReturn);
+closeEnough(perf.totalReturnPct!, (equity - 1) * 100);
+closeEnough(perf.annualizedVolatilityPct!, expectedVol);
+closeEnough(perf.sharpeRatio!, expectedSharpe);
+closeEnough(perf.hacSharpeRatio!, mean(returns) / Math.sqrt(returns.reduce((s, x) => s + (x - mean(returns)) ** 2, 0) / returns.length) * Math.sqrt(252));
+closeEnough(perf.maxDrawdownPct!, drawdown * 100);
+closeEnough(perf.historicalVaRPct!, -varReturn * 100);
+closeEnough(perf.historicalCVaRPct!, -mean(tailReturns) * 100);
+
+// Independently calculate a two-asset covariance portfolio. Include a constant
+// return stream to ensure undefined correlations never leak NaN into API output.
+const a = Array.from({ length: 40 }, (_, i) => (i % 7 - 3) * 0.003 + (i % 11 === 0 ? 0.008 : 0));
+const b = Array.from({ length: 40 }, (_, i) => a[i] * 0.55 + (i % 5 - 2) * 0.002);
+const flat = Array(40).fill(0);
+const assets = [
+  { symbol: 'AAA', weight: 0.5, returns: a },
+  { symbol: 'BBB', weight: 0.4, returns: b },
+  { symbol: 'CASH', weight: 0.1, returns: flat },
+];
+const risk = calculatePortfolioRisk(assets, { periodsPerYear: 252, covarianceShrinkage: 0, ewmaLambda: 0.94 });
+const cov = (x: number[], y: number[]) => {
+  const mx = mean(x), my = mean(y);
+  return x.reduce((s, value, i) => s + (value - mx) * (y[i] - my), 0) / (x.length - 1);
+};
+const covMatrix = [[cov(a, a), cov(a, b), cov(a, flat)], [cov(b, a), cov(b, b), cov(b, flat)], [cov(flat, a), cov(flat, b), cov(flat, flat)]];
+const weights = [0.5, 0.4, 0.1];
+let portfolioVariance = 0;
+for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) portfolioVariance += weights[i] * weights[j] * covMatrix[i][j];
+const expectedPortfolioVolPct = Math.sqrt(portfolioVariance * 252) * 100;
+closeEnough(risk.annualizedVolatilityPct, expectedPortfolioVolPct);
+assert.ok(risk.correlationMatrix.values.flat().every(Number.isFinite));
+assert.equal(risk.correlationMatrix.values[0][2], 0);
+assert.ok(risk.warnings.some(x => x.includes('zero-variance asset')));
+const componentTotal = risk.assets.reduce((s, asset) => s + asset.componentRiskPct, 0);
+closeEnough(componentTotal, 100, 1e-7);
+const expectedStress = 0.5 * -0.2 + 0.4 * -0.1 + 0.1 * 0;
+const stressed = calculatePortfolioRisk(assets, {
+  periodsPerYear: 252,
+  covarianceShrinkage: 0,
+  stressScenarios: [{ name: 'risk-off', assetShocks: { AAA: -0.2, BBB: -0.1, CASH: 0 } }],
+});
+closeEnough(stressed.stressResults[0].portfolioReturnPct, expectedStress * 100);
+
+console.log('Independent quantitative reference-parity checks passed (technical indicators, performance analytics, portfolio covariance/risk).');
