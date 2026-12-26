@@ -4,6 +4,8 @@ import type { OHLCVBar } from '../src/types/terminal.ts';
 import { calculatePerformanceAnalytics } from '../server/quant/performanceAnalytics.ts';
 import { calculatePortfolioRisk } from '../server/quant/portfolioRisk.ts';
 import { runHacFactorRegression } from '../server/engines/factorEconometricsEngine.ts';
+import { runBayesianLinearRegression } from '../server/quant/bayesianRegression.ts';
+import { runBlockBootstrapMonteCarlo } from '../server/quant/monteCarlo.ts';
 
 const closeEnough = (actual: number, expected: number, tolerance = 1e-8) =>
   assert.ok(Math.abs(actual - expected) <= tolerance, `expected ${actual} to be within ${tolerance} of ${expected}`);
@@ -204,4 +206,91 @@ closeEnough(market.seOls, Number(Math.sqrt(s2 * inverse[1][1]).toFixed(5)), 1e-1
 closeEnough(market.seHac, Number(Math.sqrt(hacCov[1][1]).toFixed(5)), 1e-12);
 closeEnough(market.tStatHac, Number((betaRef[1] / Math.sqrt(hacCov[1][1])).toFixed(2)), 1e-12);
 
-console.log('Independent quantitative reference-parity checks passed (technical indicators, performance analytics, portfolio covariance/risk, OLS/Newey-West HAC).');
+
+  
+// Closed-form conjugate Bayesian linear regression reference (one feature,
+// intercept, isotropic Normal prior, inverse-Gamma variance prior).
+const bayesRows = Array.from({ length: 40 }, (_, i) => ({
+  time: new Date(Date.UTC(2025, 0, 1 + i)).toISOString(),
+  target: 0.8 + 1.4 * (i / 10 - 2) + 0.15 * Math.sin(i * 0.61),
+  features: { x: i / 10 - 2 },
+}));
+const bayesPriorVariance = 100;
+const bayesPriorAlpha = 2;
+const bayesPriorBeta = 1;
+const bayes = runBayesianLinearRegression(bayesRows, {
+  features: ['x'],
+  priorVariance: bayesPriorVariance,
+  priorAlpha: bayesPriorAlpha,
+  priorBeta: bayesPriorBeta,
+});
+const designRows = bayesRows.map(row => [1, row.features.x]);
+const targets = bayesRows.map(row => row.target);
+const precision = [[0, 0], [0, 0]];
+const xty = [0, 0];
+let yty = 0;
+for (let i = 0; i < designRows.length; i++) {
+  yty += targets[i] ** 2;
+  for (let j = 0; j < 2; j++) {
+    xty[j] += designRows[i][j] * targets[i];
+    for (let k = 0; k < 2; k++) precision[j][k] += designRows[i][j] * designRows[i][k];
+  }
+}
+precision[0][0] += 1 / bayesPriorVariance;
+precision[1][1] += 1 / bayesPriorVariance;
+const det = precision[0][0] * precision[1][1] - precision[0][1] * precision[1][0];
+const precisionInverse = [
+  [precision[1][1] / det, -precision[0][1] / det],
+  [-precision[1][0] / det, precision[0][0] / det],
+];
+const posteriorMean = precisionInverse.map(row => row[0] * xty[0] + row[1] * xty[1]);
+const quadratic = posteriorMean[0] * (precision[0][0] * posteriorMean[0] + precision[0][1] * posteriorMean[1])
+  + posteriorMean[1] * (precision[1][0] * posteriorMean[0] + precision[1][1] * posteriorMean[1]);
+const posteriorAlpha = bayesPriorAlpha + targets.length / 2;
+const posteriorBeta = bayesPriorBeta + 0.5 * (yty - quadratic);
+const posteriorVariance = posteriorBeta / (posteriorAlpha - 1);
+closeEnough(bayes.coefficients[0].posteriorMean, posteriorMean[0]);
+closeEnough(bayes.coefficients[1].posteriorMean, posteriorMean[1]);
+closeEnough(bayes.posteriorResidualVariance, posteriorVariance);
+closeEnough(bayes.coefficients[1].posteriorStdError, Math.sqrt(posteriorVariance * precisionInverse[1][1]));
+  
+// Independent deterministic circular moving-block bootstrap reference. The
+// seeded PRNG and resampling loop are reimplemented locally for a small fixture.
+function referenceLcg(seed: number) {
+  let state = seed >>> 0;
+  return () => {
+    state = (1664525 * state + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+}
+const bootstrapReturns = Array.from({ length: 40 }, (_, i) => (i % 9 - 4) * 0.002 + (i % 13 === 0 ? -0.015 : 0.001));
+const bootstrapConfig = { horizonObservations: 15, paths: 120, blockLength: 3, seed: 12345, drawdownThresholdPct: 8 };
+const bootstrap = runBlockBootstrapMonteCarlo(bootstrapReturns, bootstrapConfig);
+const rand = referenceLcg(bootstrapConfig.seed);
+const terminalValues: number[] = [];
+const maxDrawdowns: number[] = [];
+let drawdownHits = 0;
+for (let path = 0; path < bootstrapConfig.paths; path++) {
+  let value = 1, highWater = 1, worstDrawdown = 0, hit = false, step = 0;
+  while (step < bootstrapConfig.horizonObservations) {
+    const start = Math.floor(rand() * bootstrapReturns.length);
+    for (let offset = 0; offset < bootstrapConfig.blockLength && step < bootstrapConfig.horizonObservations; offset++) {
+      value *= 1 + bootstrapReturns[(start + offset) % bootstrapReturns.length];
+      step++;
+      highWater = Math.max(highWater, value);
+      const drawdown = value / highWater - 1;
+      worstDrawdown = Math.min(worstDrawdown, drawdown);
+      if (drawdown <= -bootstrapConfig.drawdownThresholdPct / 100) hit = true;
+    }
+  }
+  terminalValues.push(value);
+  maxDrawdowns.push(worstDrawdown * 100);
+  if (hit) drawdownHits++;
+}
+closeEnough(bootstrap.finalValueQuantiles.p5, quantile(terminalValues, 0.05));
+closeEnough(bootstrap.finalValueQuantiles.p50, quantile(terminalValues, 0.5));
+closeEnough(bootstrap.maxDrawdownQuantilesPct.p50, quantile(maxDrawdowns, 0.5));
+closeEnough(bootstrap.probabilityPositivePct, terminalValues.filter(value => value > 1).length / bootstrapConfig.paths * 100);
+closeEnough(bootstrap.probabilityDrawdownPct, drawdownHits / bootstrapConfig.paths * 100);
+
+console.log('Independent quantitative reference-parity checks passed (technical indicators, performance analytics, portfolio covariance/risk, OLS/Newey-West HAC, Bayesian regression and block-bootstrap Monte Carlo).');
