@@ -2,6 +2,16 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Activity, AlertTriangle, ArrowUpRight, Clock3, RefreshCw, Search, ShieldAlert } from 'lucide-react';
 
 type SetupState='BASE_FORMATION'|'VOLATILITY_CONTRACTION'|'EARLY_ACCUMULATION'|'BREAKOUT_ATTEMPT'|'CONFIRMED_EXPANSION'|'EXTENDED';
+interface ModelMetric {
+  calibratedProbabilityPct:number|null;validationPassed:boolean;rocAuc:number|null;rocAucLower95:number|null;
+  brierScore:number|null;baselineBrierScore:number|null;brierUpper95:number|null;calibrationError:number|null;validationReason:string;
+}
+interface ModelSignal {
+  status:'VALIDATED_CONSENSUS'|'LIMITED_VALIDATION'|'NO_MODEL_PASSES_VALIDATION'|'INSUFFICIENT_HISTORY'|'RUNTIME_UNAVAILABLE';
+  targetDefinitionVersion:string;probabilityOutperformSPY20dPct:number|null;researchRankScore:number|null;
+  modelAgreement:'AGREE_OUTPERFORM'|'AGREE_UNDERPERFORM'|'MIXED'|'UNAVAILABLE';probabilityDispersionPp:number|null;validatedModels:number;
+  models:Record<'random_forest'|'xgboost'|'catboost',ModelMetric>;
+}
 interface LiveSetup {
   symbol:string;company:string;sector:string;price:number;change1dPct:number;score:number;confidence:number;
   status:'HIGH_PRIORITY_RESEARCH'|'WATCH_FOR_CONFIRMATION'|'NOT_QUALIFIED';state:SetupState;scoreDelta:number|null;
@@ -9,18 +19,20 @@ interface LiveSetup {
   metrics:{momentum20Pct:number;momentum60Pct:number;relativeStrength20Pct:number;relativeStrength60Pct:number;sectorRelativeStrength20Pct:number|null;relativeVolume:number;averageDollarVolume20d:number;atrPct:number;volatilityCompression:number;distanceSma20Pct:number;distanceSma50Pct:number;breakoutProximityPct:number;drawdownFromHigh20Pct:number};
   setup:{type:'BREAKOUT'|'PULLBACK'|'BASE';triggerPrice:number;entryZoneLow:number;entryZoneHigh:number;invalidationReference:number;illustrativeTarget2R:number;illustrativeTarget3R:number;conditions:string[]};
   fundamentals?:{status:'VERIFIED_SEC'|'NOT_AVAILABLE';fiscalPeriod?:string;reportDate?:string;filingDate?:string;availableAt?:string;revenueGrowthYoYPct:number|null;epsGrowthYoYPct:number|null;grossMarginPct:number|null;operatingMarginPct:number|null;freeCashFlowMarginPct:number|null;source:'SEC CompanyFacts'|'Unavailable';sourceRecordId?:string;reason?:string};
-  evidence:string[];risks:string[];dataQuality:{status:'LIVE'|'STALE';identity:'SEC_CIK'|'PROVISIONAL_TICKER';bars:number;asOf:string;fetchedAt:string;fundamentals:'NOT_INCLUDED';catalysts:'NOT_INCLUDED'};
+  evidence:string[];risks:string[];modelSignal?:ModelSignal;dataQuality:{status:'LIVE'|'STALE';identity:'SEC_CIK'|'PROVISIONAL_TICKER';bars:number;asOf:string;fetchedAt:string;fundamentals:'NOT_INCLUDED';catalysts:'NOT_INCLUDED'};
 }
 interface ScanResponse {
   generatedAt:string;marketAsOf:string;source:string;marketRegime:'BULL'|'BEAR'|'SIDEWAYS'|'UNAVAILABLE';
   coverage:{universe:number;live:number;fresh:number;qualified:number;provisionalIdentity:number;fundamentalsVerified:number};
   archive:{available:boolean;priceRowsUpserted:number;signalRowsUpserted:number;reason?:string};
+  modelResearch:{status:ModelSignal['status'];featureSchemaVersion:string;targetDefinitionVersion:string;evaluatedAt:string;trainingObservations:number;distinctTrainingDates:number;positiveClassPct:number|null;validatedModels:number;warning?:string};
   setups:LiveSetup[];warnings:string[];
 }
 const money=(n:number)=>'$'+n.toLocaleString('en-US',{maximumFractionDigits:2});
 const pct=(n:number)=>(n>=0?'+':'')+n.toFixed(1)+'%';
 const stateLabel=(s:SetupState)=>s.replaceAll('_',' ').toLowerCase().replace(/\b\w/g,x=>x.toUpperCase());
 const statusLabel=(s:LiveSetup['status'])=>s==='HIGH_PRIORITY_RESEARCH'?'Priority research':s==='WATCH_FOR_CONFIRMATION'?'Watch for confirmation':'Not qualified';
+const modelStatusLabel=(s:ModelSignal['status'])=>s==='VALIDATED_CONSENSUS'?'Validated multi-model consensus':s==='LIMITED_VALIDATION'?'Single model passed':s==='NO_MODEL_PASSES_VALIDATION'?'No model passed validation':s==='INSUFFICIENT_HISTORY'?'Building historical sample':'Model runtime unavailable';
 const statusClass=(s:LiveSetup['status'])=>s==='HIGH_PRIORITY_RESEARCH'?'border-emerald-500/40 bg-emerald-500/10 text-emerald-300':s==='WATCH_FOR_CONFIRMATION'?'border-amber-500/40 bg-amber-500/10 text-amber-300':'border-slate-700 bg-slate-800/50 text-slate-400';
 
 export default function LiveResearchView({onSelectTicker}:{onSelectTicker:(ticker:string)=>void}){
@@ -62,6 +74,7 @@ export default function LiveResearchView({onSelectTicker}:{onSelectTicker:(ticke
           ['Qualified research',String(data.coverage.qualified)],
           ['SEC fundamentals',String(data.coverage.fundamentalsVerified)],
           ['Archive',data.archive.available?'Persisting':'Not connected'],
+          ['Model validation',data.modelResearch.validatedModels+'/3 passed'],
         ].map(([label,value])=><div key={label} className="border border-slate-800 bg-[#0F1522] p-3"><div className="text-[10px] uppercase tracking-wide text-slate-500">{label}</div><div className="mt-1 text-lg font-semibold text-slate-100">{value}</div></div>)}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
@@ -100,6 +113,33 @@ export default function LiveResearchView({onSelectTicker}:{onSelectTicker:(ticke
             </div>
             <div><div className="mb-2 text-[10px] font-semibold uppercase tracking-wide text-slate-400">Confirmation conditions</div><ul className="space-y-1.5">{active.setup.conditions.map(x=><li key={x} className="flex gap-2 text-[11px] text-slate-300"><ArrowUpRight className="mt-0.5 h-3 w-3 shrink-0 text-sky-400"/>{x}</li>)}</ul></div>
             <div><div className="mb-2 text-[10px] font-semibold uppercase tracking-wide text-slate-400">Evidence</div><ul className="space-y-1.5">{active.evidence.map(x=><li key={x} className="text-[10px] leading-relaxed text-slate-400">• {x}</li>)}</ul></div>
+            <div className="border border-sky-500/25 bg-sky-500/5 p-3">
+              <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-sky-200">20-session excess-return model context</div>
+              <p className="text-[9px] leading-relaxed text-slate-400">Calibrated estimate of positive return relative to SPY over the next 20 trading sessions. This is not the probability of a positive absolute return or profit.</p>
+              <div className="mt-2 flex flex-wrap items-end justify-between gap-2">
+                <div><div className="text-[9px] text-slate-500">Ensemble estimate</div><div className="text-2xl font-semibold text-white">{active.modelSignal?.probabilityOutperformSPY20dPct===null||active.modelSignal?.probabilityOutperformSPY20dPct===undefined?'—':active.modelSignal.probabilityOutperformSPY20dPct.toFixed(1)+'%'}</div></div>
+                <div className="text-right"><div className="text-[9px] text-slate-500">Validation</div><div className="text-[10px] text-slate-200">{active.modelSignal?modelStatusLabel(active.modelSignal.status):'Not available'}</div><div className="text-[9px] text-slate-500">{active.modelSignal?.validatedModels??0}/3 model families passed</div></div>
+              </div>
+              {active.modelSignal?.researchRankScore!==null&&active.modelSignal?.researchRankScore!==undefined&&<div className="mt-2 text-[10px] text-sky-200">Combined research rank: {active.modelSignal.researchRankScore.toFixed(1)}/100 · 80% technical score + 20% validated model consensus</div>}
+              {active.modelSignal?.probabilityDispersionPp!==null&&active.modelSignal?.probabilityDispersionPp!==undefined&&<div className="mt-1 text-[9px] text-slate-400">Validated-model probability spread: {active.modelSignal.probabilityDispersionPp.toFixed(1)} percentage points · {active.modelSignal.modelAgreement.replaceAll('_',' ').toLowerCase()}</div>}
+              <div className="mt-3 space-y-2">
+                {(['random_forest','xgboost','catboost'] as const).map(name=>{
+                  const m=active.modelSignal?.models[name];
+                  return <div key={name} className="border-t border-slate-800 pt-2">
+                    <div className="flex items-center justify-between gap-2"><span className="text-[10px] font-medium text-slate-200">{name==='random_forest'?'Random Forest':name==='xgboost'?'XGBoost':'CatBoost'}</span><span className={'text-[9px] '+(m?.validationPassed?'text-emerald-300':'text-amber-300')}>{m?.validationPassed?'Passed validation':'Diagnostic only'}</span></div>
+                    <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[9px] text-slate-400">
+                      <span>Probability {m?.calibratedProbabilityPct===null||m?.calibratedProbabilityPct===undefined?'—':m.calibratedProbabilityPct.toFixed(1)+'%'}</span>
+                      <span>AUC {m?.rocAuc?.toFixed(3)??'—'} (lower 95% {m?.rocAucLower95?.toFixed(3)??'—'})</span>
+                      <span>Brier {m?.brierScore?.toFixed(3)??'—'} / baseline {m?.baselineBrierScore?.toFixed(3)??'—'}</span>
+                      <span>Brier upper 95% {m?.brierUpper95?.toFixed(3)??'—'}</span>
+                    </div>
+                  </div>;
+                })}
+              </div>
+              {active.modelSignal?.status==='NO_MODEL_PASSES_VALIDATION'&&<p className="mt-2 text-[9px] text-amber-200">No model met every discrimination, calibration and date-block uncertainty requirement. Its diagnostic probabilities do not influence candidate ranking.</p>}
+              {active.modelSignal?.status==='INSUFFICIENT_HISTORY'&&<p className="mt-2 text-[9px] text-amber-200">The point-in-time archive has not yet accumulated the required training history.</p>}
+              {active.modelSignal?.status==='RUNTIME_UNAVAILABLE'&&<p className="mt-2 text-[9px] text-amber-200">The optional Python ML runtime or archive is unavailable; technical screening continues independently.</p>}
+            </div>
             <div className="border border-slate-700/70 bg-[#090D16] p-3">
               <div className="mb-2 text-[10px] font-semibold uppercase tracking-wide text-slate-400">Filed fundamentals · separate from technical score</div>
               {active.fundamentals?.status==='VERIFIED_SEC'?<>
@@ -122,7 +162,7 @@ export default function LiveResearchView({onSelectTicker}:{onSelectTicker:(ticke
       <div className="space-y-2 border border-amber-500/20 bg-amber-500/5 p-3">
         <div className="flex items-center gap-2 text-[11px] font-semibold text-amber-200"><AlertTriangle className="h-3.5 w-3.5"/>Important research limitations</div>
         {data.warnings.map(w=><p key={w} className="text-[10px] leading-relaxed text-amber-100/75">• {w}</p>)}
-        <p className="text-[10px] text-slate-400">Trigger, invalidation and 2R/3R levels are mechanical scenario references, not personalized recommendations, guaranteed targets or executable orders. Validate the full thesis and current quote independently.</p>
+        <p className="text-[10px] text-slate-400">Trigger, invalidation and 2R/3R levels are mechanical scenario references, not personalized recommendations, guaranteed targets or executable orders. Model probabilities estimate a versioned relative-return label and are shown only when their historical validation gates pass. Validate the full thesis and current quote independently.</p>
       </div>
     </>}
   </div>;
