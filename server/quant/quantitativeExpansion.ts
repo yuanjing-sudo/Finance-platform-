@@ -54,9 +54,9 @@ export function optimizeLongOnlyPortfolio(assets:OptimizerAsset[],opts:{periodsP
 
 export function calculateAdvancedRisk(returns:number[],periodsPerYear:number,confidence=.975){
  if(returns.length<60||returns.length>10000||returns.some(x=>!finite(x)||x<=-1)||!Number.isInteger(periodsPerYear)||periodsPerYear<1||periodsPerYear>366||!finite(confidence)||confidence<=.5||confidence>=1)throw new Error("Invalid risk series, annualization or confidence.");
- const sorted=[...returns].sort((a,b)=>a-b),tailProbability=1-confidence,q=quantile(returns,tailProbability),es=lowerTailMean(returns,tailProbability),equity:number[]=[];
+ const tailProbability=1-confidence,q=quantile(returns,tailProbability),es=lowerTailMean(returns,tailProbability);
  let nav=1,peak=1,maxDd=0,underwater=0,maxUnderwater=0,sumSquaredDrawdown=0;
- for(const r of returns){nav*=1+r;peak=Math.max(peak,nav);const dd=nav/peak-1;maxDd=Math.min(maxDd,dd);if(dd< -1e-12){underwater++;maxUnderwater=Math.max(maxUnderwater,underwater);}else underwater=0;sumSquaredDrawdown+=dd*dd;equity.push(nav);}
+ for(const r of returns){nav*=1+r;peak=Math.max(peak,nav);const dd=nav/peak-1;maxDd=Math.min(maxDd,dd);if(dd< -1e-12){underwater++;maxUnderwater=Math.max(maxUnderwater,underwater);}else underwater=0;sumSquaredDrawdown+=dd*dd;}
  const m=mean(returns),vol=Math.sqrt(variance(returns)),downside=Math.sqrt(returns.reduce((s,x)=>s+Math.min(x,0)**2,0)/returns.length);
  const skew=vol?mean(returns.map(x=>((x-m)/vol)**3)):null,kurt=vol?mean(returns.map(x=>((x-m)/vol)**4))-3:null;
  const geometricLogGrowth=returns.reduce((s,x)=>s+Math.log1p(x),0)/returns.length*periodsPerYear;
@@ -134,7 +134,7 @@ function seededRandom(seed:number){let x=seed>>>0;return()=>{x=(1664525*x+101390
 
 /** Factor redundancy beyond pairwise correlation: VIF via regularized Gram inversion and incremental nested OOS R². */
 export function analyzeFactorStructure(rows:Array<{time:string;target:number;factors:Record<string,number>}>,factorNames:string[],opts:{trainFraction?:number;ridge?:number}={}){
- if(rows.length<80||factorNames.length<2||factorNames.length>12||new Set(factorNames).size!==factorNames.length)throw new Error("Factor structure requires 80+ observations and 2–12 unique factors.");
+ if(rows.length<80||factorNames.length<2||factorNames.length>12||new Set(factorNames.map(x=>x.trim().toLowerCase())).size!==factorNames.length||factorNames.some(x=>!x.trim()))throw new Error("Factor structure requires 80+ observations and 2–12 unique factors.");
  let prior=-Infinity;
  for(const r of rows){const t=Date.parse(r.time);if(!finite(t)||t<=prior||!finite(r.target)||r.target<=-1)throw new Error("Factor observations must be chronological with valid targets.");prior=t;for(const f of factorNames)if(!finite(r.factors[f]))throw new Error("Missing/non-finite factor value.");}
  const cols=factorNames.map(f=>rows.map(r=>r.factors[f])),m=cols.map(mean),sd=cols.map(variance).map(Math.sqrt);
@@ -230,7 +230,7 @@ export function calculatePortfolioStress(assets:Array<{symbol:string;weight:numb
  if(assets.length<1||assets.length>40||new Set(assets.map(a=>a.symbol.trim().toUpperCase())).size!==assets.length||assets.some(a=>!a.symbol.trim()||!finite(a.weight)||a.weight<0||a.weight>1||a.returns.length<60||a.returns.some(x=>!finite(x)||x<=-1))||Math.abs(assets.reduce((s,a)=>s+a.weight,0)-1)>1e-6||!Number.isInteger(periodsPerYear)||periodsPerYear<1||periodsPerYear>366)throw new Error("Invalid fully-invested portfolio stress inputs.");
  if(scenarios.length>50||new Set(scenarios.map(x=>x.name.trim().toLowerCase())).size!==scenarios.length||scenarios.some(x=>!x.name.trim()||Object.values(x.shocks).some(v=>!finite(v)||v<=-1||v>=10)))throw new Error("Scenario names must be unique and shocks must be finite returns greater than -100%.");
  const n=assets[0].returns.length;if(assets.some(a=>a.returns.length!==n))throw new Error("Stress inputs must be aligned.");
- const cols=assets.map(a=>a.returns),cov=covarianceMatrix(cols),p=Array.from({length:n},(_,t)=>assets.reduce((s,a,i)=>s+a.weight*a.returns[t],0)),m=mean(p),sd=Math.sqrt(variance(p)),sorted=[...p].sort((a,b)=>a-b),q95=quantile(p,.05),q99=quantile(p,.01),tail95=sorted.filter(x=>x<=q95),tail99=sorted.filter(x=>x<=q99);
+ const cols=assets.map(a=>a.returns),cov=covarianceMatrix(cols),p=Array.from({length:n},(_,t)=>assets.reduce((s,a,i)=>s+a.weight*a.returns[t],0)),m=mean(p),sd=Math.sqrt(variance(p)),sorted=[...p].sort((a,b)=>a-b),q95=quantile(p,.05),q99=quantile(p,.01);
  const varianceP=assets.reduce((s,a,i)=>s+a.weight*cov[i].reduce((q,v,j)=>q+v*assets[j].weight,0),0);
  const components=assets.map((a,i)=>{const marginal=cov[i].reduce((s,v,j)=>s+v*assets[j].weight,0);return {symbol:a.symbol,weight:a.weight,marginalVariance:marginal,componentVariance:a.weight*marginal,componentRiskPct:varianceP?100*a.weight*marginal/varianceP:0};});
  const stress=scenarios.map(sc=>{const shock=assets.reduce((s,a)=>s+a.weight*(sc.shocks[a.symbol]??0),0);return {name:sc.name,portfolioReturnPct:shock*100,lossPct:-shock*100,unmappedSymbols:assets.filter(a=>sc.shocks[a.symbol]===undefined).map(a=>a.symbol),unknownShockSymbols:Object.keys(sc.shocks).filter(k=>!assets.some(a=>a.symbol===k))};});
