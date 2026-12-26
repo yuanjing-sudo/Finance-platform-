@@ -887,77 +887,98 @@ quantResearchRouter.get('/model-registry/:modelId/:version/reviews', requireRole
 });
 
 
-// Scheduled monitoring evaluates the newest recorded, immutable metrics against
-// explicit per-model thresholds. It never fabricates or recalculates upstream metrics.
+// Scheduled monitoring evaluates every not-yet-evaluated immutable snapshot.
 quantResearchRouter.post('/jobs/model-drift-monitor', async (_req, res) => {
   if (!process.env.CRON_SECRET) return res.status(503).json({ error: 'Scheduled monitoring is not configured.' });
+  let snapshotsEvaluated = 0;
+  let alertsCreated = 0;
+  let alreadyEvaluated = 0;
   try {
     const rows = await pool.query(`
-      SELECT r.tenant_id, r.model_id, r.model_version, r.metrics, r.manifest_json,
+      SELECT r.tenant_id, r.model_id, r.model_version, r.metrics,
+             r.manifest_json->'monitoringThresholds' AS monitoring_thresholds,
              o.id AS observation_id, o.evaluation_window_start, o.evaluation_window_end,
              o.sample_count, o.auc, o.brier, o.calibration_error, o.feature_drift_score,
              o.label_definition, o.source_fingerprint
       FROM model_registry_versions r
-      JOIN LATERAL (
-        SELECT * FROM model_monitoring_observations o
-        WHERE o.tenant_id = r.tenant_id
-          AND o.model_id = r.model_id
-          AND o.model_version = r.model_version
-        ORDER BY o.evaluation_window_end DESC, o.recorded_at DESC
-        LIMIT 1
-      ) o ON TRUE
+      JOIN model_monitoring_observations o
+        ON o.tenant_id=r.tenant_id AND o.model_id=r.model_id AND o.model_version=r.model_version
       WHERE r.manifest_json ? 'monitoringThresholds'
-      ORDER BY o.recorded_at DESC
+        AND NOT EXISTS (
+          SELECT 1 FROM model_monitoring_evaluations e
+          WHERE e.tenant_id=o.tenant_id AND e.model_id=o.model_id
+            AND e.model_version=o.model_version AND e.observation_id=o.id
+        )
+      ORDER BY o.recorded_at ASC, o.id ASC
       LIMIT 5000
     `);
-    let evaluated = 0;
-    let created = 0;
-    let skipped = 0;
     for (const row of rows.rows) {
-      const thresholds = row.manifest_json?.monitoringThresholds as ModelMonitoringThresholds | undefined;
+      const thresholds = row.monitoring_thresholds as ModelMonitoringThresholds | undefined;
+      if (!thresholds || typeof thresholds !== 'object') continue;
       const baseline = row.metrics as { auc?: number | null; brier?: number | null };
-      if (!thresholds || typeof thresholds !== 'object') { skipped++; continue; }
       const breaches = evaluateMonitoringSnapshot(baseline, {
         auc: row.auc, brier: row.brier,
         calibrationError: row.calibration_error,
         featureDriftScore: row.feature_drift_score,
       }, thresholds);
-      evaluated++;
-      for (const breach of breaches) {
-        const evidence = {
-          observationId: row.observation_id,
-          evaluationWindowStart: row.evaluation_window_start,
-          evaluationWindowEnd: row.evaluation_window_end,
-          sampleCount: row.sample_count,
-          labelDefinition: row.label_definition,
-          sourceFingerprint: row.source_fingerprint,
-          baselineValue: breach.metric === 'auc' ? baseline.auc : breach.metric === 'brier' ? baseline.brier : null,
-          observedValue: breach.observed,
-          threshold: breach.threshold,
-          direction: breach.direction,
-          evaluatorVersion: 'registered-thresholds-v1',
-          evaluatedAt: new Date().toISOString(),
-        };
-        const saved = await pool.query(
-          `INSERT INTO model_drift_alerts
-            (tenant_id,model_id,model_version,metric_name,observed_value,threshold_value,severity,evidence_json)
-           SELECT $1,$2,$3,$4,$5,$6,$7,$8::jsonb
-           WHERE NOT EXISTS (
-             SELECT 1 FROM model_drift_alerts prior
-             WHERE prior.tenant_id=$1 AND prior.model_id=$2 AND prior.model_version=$3
-               AND prior.metric_name=$4 AND prior.evidence_json->>'observationId'=$9
-           )
-           ON CONFLICT (tenant_id,model_id,model_version,metric_name)
-             WHERE alert_status IN ('OPEN','ACKNOWLEDGED')
-           DO NOTHING
-           RETURNING id`,
-          [row.tenant_id,row.model_id,row.model_version,breach.metric,breach.observed,breach.threshold,breach.severity,JSON.stringify(evidence),row.observation_id]
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const lockKey = [row.tenant_id,row.model_id,row.model_version,row.observation_id].join('|');
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [lockKey]);
+        const prior = await client.query(
+          'SELECT 1 FROM model_monitoring_evaluations WHERE tenant_id=$1 AND model_id=$2 AND model_version=$3 AND observation_id=$4',
+          [row.tenant_id,row.model_id,row.model_version,row.observation_id]
         );
-        if (saved.rowCount) created++;
+        if (prior.rowCount) {
+          await client.query('COMMIT');
+          alreadyEvaluated++;
+          continue;
+        }
+        let observationAlerts = 0;
+        for (const breach of breaches) {
+          const evidence = {
+            observationId: row.observation_id,
+            evaluationWindowStart: row.evaluation_window_start,
+            evaluationWindowEnd: row.evaluation_window_end,
+            sampleCount: row.sample_count,
+            labelDefinition: row.label_definition,
+            sourceFingerprint: row.source_fingerprint,
+            baselineValue: breach.metric === 'auc' ? baseline.auc : breach.metric === 'brier' ? baseline.brier : null,
+            observedValue: breach.observed,
+            threshold: breach.threshold,
+            direction: breach.direction,
+            evaluatorVersion: 'registered-thresholds-v1',
+            evaluatedAt: new Date().toISOString(),
+          };
+          const saved = await client.query(
+            `INSERT INTO model_drift_alerts
+              (tenant_id,model_id,model_version,metric_name,observed_value,threshold_value,severity,evidence_json)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb)
+             ON CONFLICT (tenant_id,model_id,model_version,metric_name)
+               WHERE alert_status IN ('OPEN','ACKNOWLEDGED')
+             DO NOTHING
+             RETURNING id`,
+            [row.tenant_id,row.model_id,row.model_version,breach.metric,breach.observed,breach.threshold,breach.severity,JSON.stringify(evidence)]
+          );
+          if (saved.rowCount) observationAlerts++;
+        }
+        await client.query(
+          'INSERT INTO model_monitoring_evaluations (tenant_id,model_id,model_version,observation_id,alerts_created,evidence_json) VALUES ($1,$2,$3,$4,$5,$6::jsonb)',
+          [row.tenant_id,row.model_id,row.model_version,row.observation_id,observationAlerts,JSON.stringify({breachCount:breaches.length,sourceFingerprint:row.source_fingerprint,evaluatorVersion:'registered-thresholds-v1'})]
+        );
+        await client.query('COMMIT');
+        snapshotsEvaluated++;
+        alertsCreated += observationAlerts;
+      } catch (error) {
+        await client.query('ROLLBACK').catch(() => undefined);
+        throw error;
+      } finally {
+        client.release();
       }
     }
-    return res.json({ status: 'COMPLETED', snapshotsEvaluated: evaluated, alertsCreated: created, skipped });
+    return res.json({ status: 'COMPLETED', snapshotsEvaluated, alertsCreated, alreadyEvaluated, pendingAtLeast: rows.rows.length === 5000 });
   } catch {
-    return res.status(503).json({ error: 'Scheduled model monitoring failed; no completion is claimed.' });
+    return res.status(503).json({ error: 'Scheduled model monitoring failed; completed snapshot transactions remain durable and can be safely retried.' });
   }
 });
