@@ -1,6 +1,8 @@
 import 'dotenv/config';
 import express from 'express';
 import path from 'path';
+import { timingSafeEqual } from 'node:crypto';
+import { runAlphaArenaRefresh } from './server/quant/modelArenaPipeline.ts';
 import fs from 'fs';
 import { z } from 'zod';
 import {
@@ -97,6 +99,24 @@ app.use('/api', analyticsRouter);
 app.use('/api', emailRouter);
 app.use('/api', enterpriseRouter);
 app.use('/api', liveRouter);
+app.post('/api/jobs/alpha-arena-refresh', async (req, res) => {
+  const expected = process.env.CRON_SECRET ?? '';
+  const supplied = req.header('x-cron-secret') ?? '';
+  if (!expected || !supplied) return res.status(401).json({ error: 'Scheduled job authentication is not configured.' });
+  const expectedBytes = Buffer.from(expected);
+  const suppliedBytes = Buffer.from(supplied);
+  if (expectedBytes.length !== suppliedBytes.length || !timingSafeEqual(expectedBytes, suppliedBytes)) return res.status(401).json({ error: 'Invalid scheduled job credential.' });
+  const codeRevision = req.header('x-code-revision') ?? '';
+  if (!/^[0-9a-f]{7,64}$/i.test(codeRevision)) return res.status(400).json({ error: 'A valid Git commit SHA is required for forecast lineage.' });
+  try {
+    const result = await runAlphaArenaRefresh({ codeRevision, trigger: req.header('x-job-trigger') ?? 'github-actions' });
+    return res.json(result);
+  } catch (error) {
+    console.error('Alpha Arena scheduled refresh failed:', error instanceof Error ? error.message : error);
+    return res.status(503).json({ error: error instanceof Error ? error.message : 'Alpha Arena refresh failed.' });
+  }
+});
+
 app.use('/api/research', quantResearchRouter);
 
 // ---------- Market Overview & Regime ----------
