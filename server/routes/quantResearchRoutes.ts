@@ -755,8 +755,8 @@ quantResearchRouter.post('/quality/extreme-tail-risk', requireRole(['admin','ana
 
 quantResearchRouter.post('/model-registry/challenger-review', requireRole(['admin','analyst']), (req,res)=>{
   const schema=z.object({
-    championReturns:z.array(z.number().finite().gt(-1)).min(100).max(100000),
-    challengerReturns:z.array(z.number().finite().gt(-1)).min(100).max(100000),
+    championReturns:z.array(z.number().finite().gt(-1)).min(100).max(10000),
+    challengerReturns:z.array(z.number().finite().gt(-1)).min(100).max(10000),
     periodsPerYear:z.number().int().min(1).max(366),
     championMaxDrawdownPct:z.number().min(0).max(100),challengerMaxDrawdownPct:z.number().min(0).max(100),
     featureDriftPsi:z.number().min(0).max(100),dataCompleteness:z.number().min(0).max(1),
@@ -774,8 +774,8 @@ quantResearchRouter.post('/model-registry/governance-review', requireRole(['admi
   const schema=z.object({
     modelId:z.string().min(1).max(120),version:z.string().min(1).max(80),
     status:z.enum(['APPROVED_FOR_CANARY','REJECTED']),rationale:z.string().min(10).max(4000),
-    championReturns:z.array(z.number().finite().gt(-1)).min(100).max(100000),
-    challengerReturns:z.array(z.number().finite().gt(-1)).min(100).max(100000),
+    championReturns:z.array(z.number().finite().gt(-1)).min(100).max(10000),
+    challengerReturns:z.array(z.number().finite().gt(-1)).min(100).max(10000),
     periodsPerYear:z.number().int().min(1).max(366),
     championMaxDrawdownPct:z.number().min(0).max(100),challengerMaxDrawdownPct:z.number().min(0).max(100),
     featureDriftPsi:z.number().min(0).max(100),dataCompleteness:z.number().min(0).max(1),
