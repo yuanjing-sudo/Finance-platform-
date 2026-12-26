@@ -896,7 +896,7 @@ quantResearchRouter.get('/model-arena/dashboard', async (req:AuthRequest,res)=>{
    ORDER BY model_id,created_at DESC`,[req.auth!.tenantId,horizon,target,benchmark,currency]);
   const modelVersions=Object.fromEntries(latestVersions.rows.map((row:any)=>[row.modelId,row.modelVersion]));
   const allocation=calculateArenaWeights(history,new Date().toISOString(),{...parsed.data,modelVersions});
-  return res.json({catalog:ARENA_MODELS,allocation});
+  return res.json({catalog:ARENA_MODELS,modelSpecs:ARENA_MODEL_SPECS,allocation});
  }catch(e){return res.status(503).json({error:e instanceof Error?e.message:'Model Arena dashboard unavailable.'});}
 });
 
