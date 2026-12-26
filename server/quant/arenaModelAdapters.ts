@@ -45,7 +45,7 @@ export interface ModelForecastOutput {
     featureCount: number;
     selectedFeatures: string[];
     algorithm: string;
-    regularization: Record<string, number>;
+    regularization: Record<string, unknown>;
     warnings: string[];
   };
 }
@@ -127,7 +127,7 @@ function logisticProbability(mu:number,sd:number):number{return clamp(sigmoid(mu
 function topCorrelations(x:Matrix,y:Vec,names:string[],limit=8):string[] {
   return names.map((name,j)=>({name,score:Math.abs(mean(x.map((r,i)=>r[j]*y[i])))})).sort((a,b)=>b.score-a.score).slice(0,limit).map(v=>v.name);
 }
-function featureIndex(names:string, candidates:string[]):number {
+function featureIndex(names:string[], candidates:string[]):number {
   const lower=names.map(n=>n.toLowerCase());
   for(const c of candidates){const i=lower.indexOf(c.toLowerCase());if(i>=0)return i;}
   return -1;
@@ -227,17 +227,17 @@ function neuralSequence(x:Matrix,y:Vec,z:Vec,seed:number):{value:number;uncertai
 }
 const specs:Record<ArenaModelId,ArenaAdapterSpec>={
  random_forest:{id:'random_forest',version:'rf-bagged-cart-v2',algorithm:'64-tree bootstrap CART forest with randomized feature subspaces',description:'Captures nonlinear interactions and threshold effects; tree-to-tree dispersion is retained as epistemic uncertainty.',minimumRows:80,preferredFeatures:['momentum_20d','volatility_20d','rsi_14','quality_score','value_score','volume_zscore']},
- xgboost:{id:'xgboost',version:'xgb-residual-cart-v2',algorithm:'Shrinkage gradient boosting over residual CART trees',description:'Sequentially fits residual structure with shallow trees and conservative learning rate.',minimumRows:100,preferredFeatures:['momentum_20d','momentum_60d','volatility_20d','volume_zscore','quality_score','valuation_zscore']},
- catboost:{id:'catboost',version:'cat-ordered-boost-v2',algorithm:'Ordered category target encoding plus residual boosting',description:'Uses out-of-fold ordered category statistics to reduce target-encoding leakage, then boosts residuals.',minimumRows:100,preferredFeatures:['sector_strength','quality_score','momentum_20d','volatility_20d']},
+ xgboost:{id:'xgboost',version:'xgb-stochastic-cart-v3',algorithm:'Stochastic residual CART boosting with row/column subsampling and shrinkage',description:'Fits nonlinear residual structure using randomized observation and feature subsets, shallow trees and conservative learning rate.',minimumRows:100,preferredFeatures:['momentum_20d','momentum_60d','volatility_20d','volume_zscore','quality_score','valuation_zscore']},
+ catboost:{id:'catboost',version:'cat-ordered-cohort-boost-v3',algorithm:'Timestamp-batched ordered category target encoding plus stochastic residual boosting',description:'Uses only prior-timestamp category statistics with smoothed priors and deterministic same-timestamp cohort handling.',minimumRows:100,preferredFeatures:['sector_strength','quality_score','momentum_20d','volatility_20d']},
  ridge_factor:{id:'ridge_factor',version:'ridge-factor-v2',algorithm:'Cross-sectional standardized ridge with factor collinearity control',description:'Stable linear factor exposure estimator with L2 shrinkage and factor attribution.',minimumRows:50,preferredFeatures:['quality_score','value_score','momentum_20d','low_volatility','profitability','investment']},
- bayesian_regression:{id:'bayesian_regression',version:'bayes-ridge-posterior-v2',algorithm:'Gaussian linear posterior with empirical residual variance',description:'Produces posterior coefficient shrinkage and predictive uncertainty instead of a point estimate alone.',minimumRows:60,preferredFeatures:['quality_score','value_score','momentum_20d','low_volatility','profitability']},
+ bayesian_regression:{id:'bayesian_regression',version:'bayes-ridge-leverage-v3',algorithm:'Gaussian-prior ridge posterior with analytic predictive leverage',description:'Combines coefficient shrinkage, residual noise and design-matrix leverage for input-dependent predictive uncertainty.',minimumRows:60,preferredFeatures:['quality_score','value_score','momentum_20d','low_volatility','profitability']},
  elastic_net:{id:'elastic_net',version:'elastic-net-coordinate-v2',algorithm:'Cyclic coordinate descent with elastic-net penalty',description:'Selects among correlated predictors while retaining grouped shrinkage.',minimumRows:60,preferredFeatures:['momentum_20d','momentum_60d','quality_score','value_score','volatility_20d']},
  cross_sectional_rank:{id:'cross_sectional_rank',version:'cross-rank-spearman-v2',algorithm:'Robust percentile rank aggregation with cross-sectional standardization',description:'Ranks securities relative to the same timestamp cohort; avoids interpreting raw factor scale as return magnitude.',minimumRows:30,preferredFeatures:['quality_score','value_score','momentum_20d','low_volatility','earnings_revision']},
  momentum:{id:'momentum',version:'multi-horizon-momentum-v2',algorithm:'Volatility-scaled multi-horizon momentum blend',description:'Combines short, medium and long relative strength with volatility and reversal penalties.',minimumRows:30,preferredFeatures:['momentum_20d','momentum_60d','momentum_120d','volatility_20d','rsi_14']},
  mean_reversion:{id:'mean_reversion',version:'residual-reversal-v2',algorithm:'Residualized short-term reversal with volatility normalization',description:'Fades statistically extreme short-term moves only when medium-term trend and liquidity context permit.',minimumRows:40,preferredFeatures:['return_1d','return_5d','return_20d','zscore_20d','volatility_20d','volume_zscore']},
  trend_following:{id:'trend_following',version:'breakout-persistence-v2',algorithm:'Trend persistence and breakout confirmation state machine',description:'Requires multi-window trend agreement and breakout/volume confirmation; penalizes volatility spikes.',minimumRows:40,preferredFeatures:['momentum_20d','momentum_60d','momentum_120d','breakout_20d','breakout_55d','volume_zscore']},
- arima:{id:'arima',version:'ar2-regularized-v2',algorithm:'Regularized AR(2) return dynamics with intercept and stability clipping',description:'Fits autoregressive dependence on chronological target history; coefficients are constrained to avoid explosive forecasts.',minimumRows:40,preferredFeatures:['return_1d'] ,requiredHistory:12},
- kalman_state_space:{id:'kalman_state_space',version:'local-linear-kalman-v2',algorithm:'Adaptive local-level/local-trend Kalman filter',description:'Tracks a latent return level and slope with uncertainty updated from observation innovations.',minimumRows:30,preferredFeatures:['return_1d','momentum_20d'],requiredHistory:12},
+ arima:{id:'arima',version:'ar2-stationary-v3',algorithm:'Demeaned regularized AR(2) with explicit coefficient stability constraint',description:'Fits serial dependence on matured chronological returns and constrains the absolute AR coefficient sum below one.',minimumRows:40,preferredFeatures:['return_1d'] ,requiredHistory:12},
+ kalman_state_space:{id:'kalman_state_space',version:'adaptive-local-linear-kalman-v3',algorithm:'Local-linear Kalman filter with innovation-adaptive process and observation noise',description:'Tracks latent level and slope while adapting state and observation noise from the realized innovation stream.',minimumRows:30,preferredFeatures:['return_1d','momentum_20d'],requiredHistory:12},
  hmm_regime:{id:'hmm_regime',version:'two-state-gaussian-hmm-v3',algorithm:'Multi-start two-state Gaussian HMM with scaled forward-backward inference and Baum–Welch estimation',description:'Separates latent calm/stress regimes, selects among multiple EM initializations and conditions the return forecast on filtered transition probabilities.',minimumRows:120,preferredFeatures:['return_1d','volatility_20d','credit_spread_z','market_drawdown'],requiredHistory:120},
  quality_momentum:{id:'quality_momentum',version:'quality-momentum-interaction-v2',algorithm:'Quality-gated momentum with downside-risk and valuation overlays',description:'Rewards persistent strength when supported by profitability/balance-sheet quality; penalizes fragile rallies.',minimumRows:30,preferredFeatures:['quality_score','profitability','leverage_score','momentum_20d','momentum_60d','low_volatility']},
  relative_value:{id:'relative_value',version:'peer-residual-zscore-v2',algorithm:'Peer-relative robust residual and spread convergence model',description:'Estimates peer-relative residual dislocation and convergence while controlling for market beta and volatility.',minimumRows:50,preferredFeatures:['peer_residual_z','spread_zscore','beta','volatility_20d','sector_strength']},
@@ -260,7 +260,7 @@ export function fitArenaModel(
   if(names.length<Math.min(3,spec.preferredFeatures.length))warnings.push('Sparse feature coverage: fewer than three shared non-constant predictors.');
   if(rows.length<spec.minimumRows*1.5)warnings.push('Training sample is close to the minimum; expect elevated estimation uncertainty.');
   let value=mean(y),uncertainty=residualStd(y,y.map(()=>mean(y))),selected=topCorrelations(x,y,names);
-  const regularization:Record<string,number>={};
+  const regularization:Record<string,unknown>={};
   switch(modelId){
     case 'random_forest': {
       const out=forestPredict(x,y,z,options.seed??17,64);value=out.value;uncertainty=Math.max(uncertainty*.65,out.dispersion);regularization.trees=64;regularization.maxDepth=3;break;
