@@ -1,0 +1,132 @@
+# Alpha Arena — adaptive 16-model research ensemble
+
+Alpha Arena is a separate workbench and a tenant-scoped, append-only forecast competition. Its job is to learn which model forecasts have demonstrated better out-of-sample performance for a particular forecast horizon, then combine only eligible forecasts with capped weights.
+
+It is deliberately not a model trainer. It never invents a forecast when an adapter has not submitted one. The sixteen entries are a fixed model contract; model execution adapters must publish their point-in-time forecasts to the ledger.
+
+## Sixteen model roster
+
+| ID | Model | Family / role |
+|---|---|---|
+| random_forest | Random Forest | Bagged nonlinear tabular baseline |
+| xgboost | XGBoost | Regularized gradient boosting |
+| catboost | CatBoost | Categorical and mixed-data boosting |
+| ridge_factor | Ridge Factor | Regularized factor model |
+| bayesian_regression | Bayesian Regression | Posterior predictive regression |
+| elastic_net | Elastic Net | Sparse correlated-factor regression |
+| cross_sectional_rank | Cross-sectional Rank | Relative security ranking |
+| momentum | Momentum | Time-series and relative momentum |
+| mean_reversion | Mean Reversion | Reversal hypothesis |
+| trend_following | Trend Following | Trend persistence and breakout continuation |
+| arima | ARIMA | Autoregressive time-series model |
+| kalman_state_space | Kalman State Space | Time-varying latent state |
+| hmm_regime | HMM Regime | Regime-conditioned expected return |
+| quality_momentum | Quality + Momentum | Fundamental and price-strength composite |
+| relative_value | Relative Value | Spread and residual-based relative value |
+| neural_sequence | Neural Sequence | Sequence-based temporal representation |
+
+The roster is a competition schema, not a claim that all sixteen independent training adapters are already deployed. Current integrations and future model services must submit forecasts through the same contract. Unsubmitted, unvalidated or underperforming models have zero ensemble weight.
+
+## Forecast contract
+
+A forecast is immutable and contains:
+
+- `modelId`: one of the sixteen fixed IDs.
+- `instrument`: normalized ticker or permanent security identifier.
+- `horizonDays`: integer from 1 to 365.
+- `forecastAt`: timezone-aware point-in-time timestamp.
+- `expectedExcessReturnPct`: expected return in percentage points relative to the chosen benchmark.
+- `probabilityPositive`: probability that the same horizon's excess return is positive.
+
+All models in a given instrument/horizon ensemble must share the exact same forecast timestamp. The benchmark, currency, target construction, return convention, corporate-action policy and label horizon must be standardized by the upstream adapter. The current schema expects percentage-point returns and a probability in [0,1].
+
+## Persistent APIs
+
+All endpoints are authenticated and tenant-isolated.
+
+### Model catalog
+
+`GET /api/research/model-arena/catalog`
+
+Returns the fixed 16-model roster.
+
+### Submit forecasts
+
+`POST /api/research/model-arena/forecasts`
+
+```json
+{
+  "forecasts": [
+    {
+      "modelId": "xgboost",
+      "instrument": "AAPL",
+      "horizonDays": 20,
+      "forecastAt": "2026-12-26T00:00:00.000Z",
+      "expectedExcessReturnPct": 2.4,
+      "probabilityPositive": 0.64
+    }
+  ]
+}
+```
+
+Identical retries are idempotent. A conflicting forecast with the same model/instrument/horizon/timestamp identity is rejected. Forecasts are never overwritten.
+
+### Record realized outcomes
+
+`POST /api/research/model-arena/realizations`
+
+```json
+{
+  "realizations": [
+    {
+      "forecastId": "id-returned-by-forecast-ingest",
+      "actualExcessReturnPct": 1.8,
+      "realizedAt": "2027-01-25T00:00:00.000Z"
+    }
+  ]
+}
+```
+
+The database verifies tenant ownership, uniqueness and a minimum elapsed horizon. Realizations are append-only and cannot be updated or deleted. The outcome must be the same benchmark-relative target that the forecast predicted. Do not score forecasts with a proxy or a different benchmark.
+
+### Dashboard and adaptive ensemble
+
+- `GET /api/research/model-arena/dashboard?horizonDays=20`
+- `POST /api/research/model-arena/ensemble`
+
+The ensemble endpoint accepts current forecasts and a horizon, loads the tenant's matured historical outcomes for that horizon, derives weights and returns weighted instrument-level expected excess return, probability and forecast dispersion.
+
+## Weighting methodology
+
+For every model, only matured historical OOS forecasts are scored.
+
+1. Probability score: Brier loss, `(p - y)^2`.
+2. Return score: absolute error between expected and realized excess return.
+3. Baselines: within-model historical prevalence for Brier loss and a zero-return forecast for return MAE.
+4. Skill: `Brier skill = 1 - model Brier / baseline Brier`; `return MAE skill = 1 - model MAE / zero-forecast MAE`.
+5. Composite: default 65% Brier skill and 35% return-MAE skill.
+6. Recency: exponentially decayed observations with a 90-day default half-life.
+7. Reliability: shrinkage factor `effectiveN / (effectiveN + priorStrength)`, with prior strength 60 by default.
+8. Evidence gate: at least 30 matured observations, effective sample size at least 65% of the minimum, positive composite skill and an approximate one-sided 90% lower bound above zero.
+9. Allocation: softmax of reliability-adjusted skill, with a hard 20% maximum per model. Models below the evidence/skill gate receive zero weight.
+
+The 90% lower bound uses a weighted per-observation skill dispersion approximation. It is a conservative screening diagnostic, not a formal cluster-robust confidence interval. Cross-sectional observations and overlapping forward labels can be dependent. Use non-overlapping evaluation cohorts, date-clustered bootstrap or HAC-style uncertainty estimation before relying on the weights operationally.
+
+If no model passes, the status is `COLD_START` or `NO_VALIDATED_EDGE`; the platform refuses to force a winner. Unallocated weight remains a neutral prior (zero expected excess return and 50% probability), rather than being redistributed to weak models. This prevents one surviving model from silently receiving 100% of the ensemble.
+
+## Database and governance
+
+Migration `0008_model_arena_ledger.sql` creates tenant-isolated forecast and realization tables, unique forecast identity, fixed model-ID constraints, horizon and numeric bounds, indexes, append-only realization trigger and realization chronology trigger. Forecast ingestion is transactionally idempotent; realization batches are all-or-nothing.
+
+The ledger is a performance record, not a guarantee of unbiased evaluation. Upstream services remain responsible for point-in-time feature lineage, survivorship-bias-free security identity, benchmark consistency, data-vendor corrections, target overlap, and recording every experiment rather than only successful runs.
+
+## Operating sequence
+
+1. Connect a model adapter to one roster ID and publish forecasts before outcomes are known.
+2. Wait for the stated horizon and submit the corresponding benchmark-relative realized excess return.
+3. Refresh the dashboard for the same horizon.
+4. Inspect each model's sample count, effective sample size, Brier skill, return-MAE skill, composite skill and lower-bound gate.
+5. Run the ensemble only after model weights are supported by sufficient OOS evidence.
+6. Monitor weight concentration and model degradation; do not automatically convert the ensemble into orders.
+
+This is a research allocation mechanism. It is not a validated production alpha model, a recommendation, or a promise that the highest-weight model will continue to outperform.
