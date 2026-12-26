@@ -21,9 +21,16 @@ const sector=runUniverseBacktest({scope:'SECTOR',sector:'Technology',assets,benc
 assert.equal(sector.universe.length,2);
 assert.equal(sector.constituentPerformance.length,2);
 assert.ok(sector.integrity.warnings.some(x=>x.includes('survivorship')));
+assert.ok(Array.isArray(sector.regimeAnalysis.episodes));
+assert.ok(sector.regimeAnalysis.summary.every((x:any)=>!('totalReturnPct' in x))); // Disjoint episodes are not compounded into a fake regime equity curve.
 const sectorWithEtf=runUniverseBacktest({scope:'SECTOR',sector:'Technology',assets,benchmarkBars:benchmark,sectorBenchmarkBars:bars(140,.0007)});
 assert.ok(sectorWithEtf.metrics.sectorBenchmarkTotalReturnPct!>0);
 assert.ok(sectorWithEtf.equityCurve.every(x=>typeof x.sectorBenchmark==='number'));
 assert.ok(sectorWithEtf.integrity.checks.some(x=>x.includes('Sector ETF benchmark')));
 assert.throws(()=>runUniverseBacktest({scope:'SECTOR',sector:'Energy',assets,benchmarkBars:benchmark}),/No supplied securities/);
+// Verify overnight gaps are earned by positions held from the previous close,
+// while the first rebalance occurs at the first next-session open.
+const gapBars=bars(140,0).map((b,i)=>i===2?{...b,open:110,high:111,low:109,close:110}:b);
+const gapResult=runUniverseBacktest({scope:'SECURITY',symbol:'GAP',assets:[{symbol:'GAP',sector:'Technology',bars:gapBars}],benchmarkBars:benchmark});
+assert.ok(gapResult.equityCurve[1]!.equity>gapResult.equityCurve[0]!.equity*1.08,'Held position should capture the second-session overnight gap.');
 console.log('universe backtest tests passed');
