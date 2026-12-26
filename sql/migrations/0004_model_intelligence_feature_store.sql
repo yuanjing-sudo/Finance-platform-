@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS pit_model_feature_snapshots (
   CHECK (ingested_at >= observed_at)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS pit_model_feature_snapshot_source_uq
-  ON pit_model_feature_snapshots (permanent_id, observed_at, feature_schema_version, source_vendor, source_record_id);
+  ON pit_model_feature_snapshots (permanent_id, feature_schema_version, source_vendor, source_record_id);
 CREATE INDEX IF NOT EXISTS pit_model_feature_snapshot_asof_idx
   ON pit_model_feature_snapshots (observed_at, feature_schema_version, permanent_id);
 CREATE INDEX IF NOT EXISTS pit_model_feature_snapshot_ticker_idx
