@@ -252,8 +252,22 @@ export function evaluateModelChallenger(input: {
   const diff = input.challengerReturns.map((x, i) => x - input.championReturns[i]);
   const meanDiff = average(diff), sdDiff = Math.sqrt(sampleVariance(diff));
   const tLike = sdDiff > 0 ? meanDiff / (sdDiff / Math.sqrt(n)) : meanDiff > 0 ? Infinity : 0;
+  let rngState = 0x6d2b79f5;
+  const random = () => { rngState = Math.imul(rngState ^ (rngState >>> 15), rngState | 1); rngState ^= rngState + Math.imul(rngState ^ (rngState >>> 7), rngState | 61); return ((rngState ^ (rngState >>> 14)) >>> 0) / 4294967296; };
+  const blockLength = Math.max(1, Math.floor(Math.sqrt(n))), bootstrapMeans: number[] = [];
+  for (let b = 0; b < 1000; b++) {
+    const sample: number[] = [];
+    while (sample.length < n) {
+      const start = Math.floor(random() * (n - blockLength + 1));
+      for (let j = 0; j < blockLength && sample.length < n; j++) sample.push(diff[start + j]);
+    }
+    bootstrapMeans.push(average(sample));
+  }
+  bootstrapMeans.sort((a,b)=>a-b);
+  const bootstrapInterval = [bootstrapMeans[Math.floor(.025*(bootstrapMeans.length-1))],bootstrapMeans[Math.floor(.975*(bootstrapMeans.length-1))]];
+  const nonInferiorityMargin = -0.0001;
   const checks = [
-    { gate: "paired_oos_mean_not_worse", passed: meanDiff >= 0, observed: meanDiff },
+    { gate: "paired_oos_block_bootstrap_non_inferiority", passed: bootstrapInterval[0] >= nonInferiorityMargin, observed: bootstrapInterval[0] },
     { gate: "drawdown_not_materially_worse", passed: input.challengerMaxDrawdownPct <= input.championMaxDrawdownPct + 1, observed: input.challengerMaxDrawdownPct },
     { gate: "feature_drift_below_high", passed: input.featureDriftPsi < .25, observed: input.featureDriftPsi },
     { gate: "data_completeness_at_least_99pct", passed: input.dataCompleteness >= .99, observed: input.dataCompleteness },
@@ -261,10 +275,10 @@ export function evaluateModelChallenger(input: {
   ];
   return {
     eligibleForIndependentReview: checks.every(x => x.passed), checks,
-    pairedMeanReturnDifferenceBps: meanDiff * 10000, pairedTStatisticDiagnostic: tLike,
+    pairedMeanReturnDifferenceBps: meanDiff * 10000, pairedDifferenceBootstrap95PctIntervalBps: bootstrapInterval.map(x=>x*10000), bootstrapBlockLength: blockLength, bootstrapReplicates: bootstrapMeans.length, nonInferiorityMarginBpsPerObservation: nonInferiorityMargin*10000, pairedTStatisticDiagnostic: tLike,
     sampleCount: n, decision: checks.every(x => x.passed) ? "REVIEW_REQUIRED_NOT_PROMOTED" : "REJECT_OR_REMEDIATE",
     warnings: [
-      "The paired t-statistic is not HAC-adjusted and is not a significance certificate.",
+      "The paired moving-block bootstrap is conditional on supplied returns and does not remove selection bias; its non-inferiority margin is a governance heuristic.",\n      "The paired t-statistic is not HAC-adjusted and is not a significance certificate.",
       "No automatic champion replacement occurs. Independent validation, governance approval, canary deployment and rollback testing are mandatory."
     ]
   };
