@@ -211,6 +211,7 @@ const researchDatasetSchema = z.object({
   datasetId: z.string().min(3).max(120), source: z.string().min(1).max(200),
   asOf: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), universeAsOf: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   includeDelisted: z.boolean(), benchmark: z.string().max(24).optional(),
+  modelEvaluation: z.object({predictions:z.array(z.number().min(0).max(1).finite()).min(30).max(100000),actuals:z.array(z.union([z.literal(0),z.literal(1)])).min(30).max(100000),referenceFeatures:z.array(z.array(z.number().finite()).min(30).max(100000)).max(500).optional(),currentFeatures:z.array(z.array(z.number().finite()).min(30).max(100000)).max(500).optional()}).strict().optional(),
   assets: z.array(z.object({
     symbol: z.string().min(1).max(24), assetClass: z.enum(['equity','etf','fx','rates','commodity','crypto','option']),
     currency: z.string().length(3), corporateActionAdjusted: z.boolean(),
