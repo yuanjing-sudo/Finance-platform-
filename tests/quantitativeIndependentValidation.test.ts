@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {
-  analyzeFactorStructure, runBlockRobustness, optimizeRiskParity,
+  analyzeFactorStructure, runBlockRobustness, optimizeRiskParity, optimizeLongOnlyPortfolio,
   calculateAdvancedRisk, calculatePortfolioStress, calculateFeatureDrift,
   calculateCrossAssetDependence, validateModelManifest, validateMonitoringSnapshot,
 } from "../server/quant/quantitativeExpansion.ts";
@@ -101,6 +101,27 @@ function solveRef(matrix:number[][],rhs:number[]){
  assert.ok(raw.maxAbsoluteRiskShareError>=0);
  assert.equal(raw.converged,raw.maxAbsoluteRiskShareError<1e-6);
  assert.throws(()=>optimizeRiskParity([{symbol:"A",assetClass:"equity",returns:a},{symbol:"ZERO",assetClass:"cash",returns:Array(n).fill(0)}],{periodsPerYear:252,maxWeight:.8,shrinkage:.2}));
+}
+
+// Mean-variance optimizer: independently reconstruct its shrunk expected-return
+// vector, covariance objective, simplex feasibility and component-risk arithmetic.
+{
+ const n=180,a=Array.from({length:n},(_,i)=>.0003+Math.sin(i*.19)*.01+Math.cos(i*.037)*.002);
+ const b=Array.from({length:n},(_,i)=>.0001+Math.sin(i*.19)*.004+Math.cos(i*.091)*.008);
+ const c=Array.from({length:n},(_,i)=>-.0001+Math.cos(i*.21)*.006+Math.sin(i*.047)*.003);
+ const assets=[{symbol:"A",assetClass:"equity",returns:a,weightCap:.65},{symbol:"B",assetClass:"fixed_income",returns:b,weightCap:.65},{symbol:"C",assetClass:"commodity",returns:c,weightCap:.65}];
+ const riskAversion=15,covarianceShrinkage=.2,expectedReturnShrinkage=.3,periods=252;
+ const result=optimizeLongOnlyPortfolio(assets,{periodsPerYear:periods,maxWeight:.65,riskAversion,covarianceShrinkage,expectedReturnShrinkage,iterations:10000,tolerance:1e-8});
+ const columns=[a,b,c],rawMeans=columns.map(avg),grand=avg(rawMeans),mu=rawMeans.map(x=>(1-expectedReturnShrinkage)*x+expectedReturnShrinkage*grand);
+ const rawCov=columns.map((x,i)=>columns.map((y,j)=>covarianceRef(x,y)));
+ const cov=rawCov.map((row,i)=>row.map((v,j)=>(1-covarianceShrinkage)*v+(i===j?covarianceShrinkage*rawCov[i][i]:0)));
+ const w=result.weights.map(x=>x.weight),expectedObjective=w.reduce((sum,value,i)=>sum+value*mu[i],0)-.5*riskAversion*w.reduce((sum,value,i)=>sum+value*cov[i].reduce((q,v,j)=>q+v*w[j],0),0);
+ close(w.reduce((sum,value)=>sum+value,0),1);
+ assert.ok(w.every(x=>x>=0&&x<=.65+1e-8));
+ close(result.objectiveValue,expectedObjective,1e-7);
+ close(result.expectedReturnPct,mu.reduce((sum,value,i)=>sum+w[i]*value,0)*periods*100);
+ close(result.riskContributions.reduce((sum,x)=>sum+x.componentRiskPct,0),100,1e-6);
+ assert.ok(result.converged);
 }
 
 // 4) RISK — independent VaR, fractional expected shortfall, downside deviation and drawdown.
