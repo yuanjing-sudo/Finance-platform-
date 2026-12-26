@@ -10,6 +10,7 @@
  * point-in-time feature construction and chronological train/validation splits.
  */
 import { ARENA_MODELS, type ArenaModelId } from './modelArena';
+import { fitGaussianHiddenMarkovModelMultiStart } from './frontierModels';
 
 export interface ModelTrainingRow {
   /** UTC timestamp at which every feature was actually observable. */
@@ -26,6 +27,8 @@ export interface ModelForecastInput {
   instrument: string;
   features: Record<string, number>;
   category?: string;
+  /** Same-timestamp peers for genuinely cross-sectional ranking. */
+  peerFeatures?: Array<{instrument:string;features:Record<string,number>}>;
 }
 export interface ModelForecastOutput {
   modelId: ArenaModelId;
@@ -76,6 +79,7 @@ function assertRows(rows:ModelTrainingRow[], input:ModelForecastInput, spec:Aren
     for(const [k,v] of Object.entries(row.features))if(!k||!Number.isFinite(v))throw new Error('Feature '+k+' must be finite.');
   }
   for(const [k,v] of Object.entries(input.features))if(!k||!Number.isFinite(v))throw new Error('Forecast feature '+k+' must be finite.');
+  if(input.peerFeatures){const ids=input.peerFeatures.map(p=>p.instrument);if(new Set(ids).size!==ids.length||ids.includes(input.instrument))throw new Error('Peer panel must contain unique instruments and exclude the forecast instrument.');for(const peer of input.peerFeatures)for(const [k,v] of Object.entries(peer.features))if(!k||!Number.isFinite(v))throw new Error('Peer feature '+k+' must be finite.');}
 }
 function featureNames(rows:ModelTrainingRow[], input:ModelForecastInput):string[] {
   const names=[...new Set(rows.flatMap(r=>Object.keys(r.features)).filter(k=>k in input.features))];
@@ -199,19 +203,19 @@ function elasticCoordinate(x:Matrix,y:Vec,alpha:number,l1:number,iterations=500)
 function neuralSequence(x:Matrix,y:Vec,z:Vec,seed:number):{value:number;uncertainty:number} {
   const p=x[0].length,h=Math.min(12,Math.max(4,Math.ceil(Math.sqrt(p*4)))),random=rng(seed);
   const w1=Array.from({length:p},()=>Array.from({length:h},()=> (random()-.5)*.15));
-  const w2=Array.from({length:h},()=> (random()-.5)*.15);let bias=mean(y),b2=0;
+  const w2=Array.from({length:h},()=> (random()-.5)*.15);let bias=mean(y);
   const rate=.012,epochs=180;
   for(let epoch=0;epoch<epochs;epoch++){
     const order=Array.from({length:x.length},(_,i)=>i).sort(()=>random()-.5);
     for(const i of order){
       const hidden=w1[0].map((_,j)=>Math.tanh(x[i].reduce((s,v,k)=>s+v*w1[k][j],0)));
-      const output=bias+hidden.reduce((s,v,j)=>s+v*w2[j],0)+b2,err=clamp(output-y[i],-20,20);
-      for(let j=0;j<h;j++){const grad=err*hidden[j];w2[j]-=rate*grad;for(let k=0;k<p;k++)w1[k][j]-=rate*err*w2[j]*(1-hidden[j]**2)*x[i][k];}
-      bias-=rate*err;b2-=rate*err;
+      const output=bias+hidden.reduce((s,v,j)=>s+v*w2[j],0),err=clamp(output-y[i],-20,20);
+      for(let j=0;j<h;j++){const oldW2=w2[j],grad=err*hidden[j];w2[j]-=rate*grad;for(let k=0;k<p;k++)w1[k][j]-=rate*err*oldW2*(1-hidden[j]**2)*x[i][k];}
+      bias-=rate*err;
     }
   }
-  const hidden=z.map((v,k)=>Math.tanh(w1[k].reduce((s,a,j)=>s+a*v,0)));
-  return {value:bias+b2+hidden.reduce((s,v,j)=>s+v*w2[j],0),uncertainty:residualStd(y,x.map(r=>bias+b2+r.reduce((s,v,k)=>s+Math.tanh(v*w1[k].reduce((q,a,j)=>q+a*r[j],0))*w2[k],0)))};
+  const predict=(row:Vec)=>{const hidden=Array.from({length:h},(_,j)=>Math.tanh(row.reduce((s,v,k)=>s+v*w1[k][j],0)));return bias+hidden.reduce((s,v,j)=>s+v*w2[j],0);};
+  return {value:predict(z),uncertainty:residualStd(y,x.map(predict))};
 }
 const specs:Record<ArenaModelId,ArenaAdapterSpec>={
  random_forest:{id:'random_forest',version:'rf-bagged-cart-v2',algorithm:'64-tree bootstrap CART forest with randomized feature subspaces',description:'Captures nonlinear interactions and threshold effects; tree-to-tree dispersion is retained as epistemic uncertainty.',minimumRows:80,preferredFeatures:['momentum_20d','volatility_20d','rsi_14','quality_score','value_score','volume_zscore']},
@@ -226,7 +230,7 @@ const specs:Record<ArenaModelId,ArenaAdapterSpec>={
  trend_following:{id:'trend_following',version:'breakout-persistence-v2',algorithm:'Trend persistence and breakout confirmation state machine',description:'Requires multi-window trend agreement and breakout/volume confirmation; penalizes volatility spikes.',minimumRows:40,preferredFeatures:['momentum_20d','momentum_60d','momentum_120d','breakout_20d','breakout_55d','volume_zscore']},
  arima:{id:'arima',version:'ar2-regularized-v2',algorithm:'Regularized AR(2) return dynamics with intercept and stability clipping',description:'Fits autoregressive dependence on chronological target history; coefficients are constrained to avoid explosive forecasts.',minimumRows:40,preferredFeatures:['return_1d'] ,requiredHistory:12},
  kalman_state_space:{id:'kalman_state_space',version:'local-linear-kalman-v2',algorithm:'Adaptive local-level/local-trend Kalman filter',description:'Tracks a latent return level and slope with uncertainty updated from observation innovations.',minimumRows:30,preferredFeatures:['return_1d','momentum_20d'],requiredHistory:12},
- hmm_regime:{id:'hmm_regime',version:'two-state-gaussian-hmm-v2',algorithm:'Two-state Gaussian HMM with EM-style transition and emission updates',description:'Separates latent calm/stress regimes and conditions the return forecast on filtered state probabilities.',minimumRows:80,preferredFeatures:['return_1d','volatility_20d','credit_spread_z','market_drawdown']},
+ hmm_regime:{id:'hmm_regime',version:'two-state-gaussian-hmm-v3',algorithm:'Multi-start two-state Gaussian HMM with scaled forward-backward inference and Baum–Welch estimation',description:'Separates latent calm/stress regimes, selects among multiple EM initializations and conditions the return forecast on filtered transition probabilities.',minimumRows:120,preferredFeatures:['return_1d','volatility_20d','credit_spread_z','market_drawdown']},
  quality_momentum:{id:'quality_momentum',version:'quality-momentum-interaction-v2',algorithm:'Quality-gated momentum with downside-risk and valuation overlays',description:'Rewards persistent strength when supported by profitability/balance-sheet quality; penalizes fragile rallies.',minimumRows:30,preferredFeatures:['quality_score','profitability','leverage_score','momentum_20d','momentum_60d','low_volatility']},
  relative_value:{id:'relative_value',version:'peer-residual-zscore-v2',algorithm:'Peer-relative robust residual and spread convergence model',description:'Estimates peer-relative residual dislocation and convergence while controlling for market beta and volatility.',minimumRows:50,preferredFeatures:['peer_residual_z','spread_zscore','beta','volatility_20d','sector_strength']},
  neural_sequence:{id:'neural_sequence',version:'mlp-sequence-v2',algorithm:'Regularized tanh sequence MLP trained with shuffled mini-batch SGD',description:'Learns nonlinear temporal interactions across lagged features with early bounded updates and residual uncertainty.',minimumRows:120,preferredFeatures:['return_lag_1','return_lag_2','return_lag_3','return_lag_5','volatility_20d','momentum_20d']}
@@ -273,7 +277,30 @@ export function fitArenaModel(
       const w=elasticCoordinate(x,y,.25,.65),fitted=x.map(r=>r.reduce((s,v,j)=>s+v*w[j],0));value=z.reduce((s,v,j)=>s+v*w[j],0);uncertainty=residualStd(y,fitted);selected=names.filter((_,i)=>Math.abs(w[i])>1e-4);regularization.alpha=.25;regularization.l1Ratio=.65;break;
     }
     case 'cross_sectional_rank': {
-      const scores=x.map(r=>mean(r.map((v,j)=>v*(Math.sign(mean(x.map(a=>a[j]*y)))||0))));const ranked=scores.map(v=>scores.filter(a=>a<=v).length/(scores.length+1));const slope=mean(ranked.map((r,i)=>(r-.5)*(y[i]-mean(y))))/(variance(ranked)+EPS);const zscore=mean(z);value=clamp((zscore/(Math.sqrt(z.length)+1))*slope*4,-15,15);uncertainty=residualStd(y,ranked.map(r=>mean(y)+(r-.5)*slope));selected=topCorrelations(x,y,names);regularization.rankShrinkage=1/Math.sqrt(rows.length);break;
+      const cohorts=new Map<string,number[]>();
+      rows.forEach((row,i)=>{const bucket=cohorts.get(row.asOf)??[];bucket.push(i);cohorts.set(row.asOf,bucket);});
+      const ranked=Array.from({length:rows.length},()=>Array(names.length).fill(0));
+      let usableCohorts=0;
+      for(const ids of cohorts.values())if(ids.length>=5){usableCohorts++;for(let j=0;j<names.length;j++){const sorted=ids.map(i=>({i,v:x[i][j]})).sort((a,b)=>a.v-b.v);sorted.forEach((item,rank)=>{ranked[item.i][j]=(rank/(Math.max(1,ids.length-1)))-.5;});}}
+      if(usableCohorts<5)throw new Error('Cross-sectional Rank requires at least five same-timestamp peer cohorts with five or more securities each.');
+      const rawWeights=names.map((_,j)=>mean(x.map((r,i)=>r[j]*y[i]))),weightNorm=rawWeights.reduce((s,w)=>s+Math.abs(w),0)||1;
+      const weights=rawWeights.map(w=>w/weightNorm);
+      const trainScore=ranked.map(r=>r.reduce((s,v,j)=>s+v*Math.sign(weights[j])*Math.abs(weights[j]),0));
+      const scoreMean=mean(trainScore),scoreVar=variance(trainScore);
+      const slope=trainScore.reduce((s,v,i)=>s+(v-scoreMean)*(y[i]-mean(y)),0)/(Math.max(EPS,scoreVar)*(Math.max(1,y.length-1)));
+      const peers=input.peerFeatures??[];
+      if(peers.length<4)throw new Error('Cross-sectional Rank requires at least four same-timestamp peer securities in peerFeatures.');
+      const panel=[{instrument:input.instrument,features:input.features},...peers],currentRanks=names.map(name=>{
+        const vals=panel.map(p=>p.features[name]??0),target=input.features[name]??0;
+        return (vals.filter(v=>v<target).length+.5*vals.filter(v=>v===target).length)/vals.length-.5;
+      });
+      const currentScore=currentRanks.reduce((s,v,j)=>s+v*Math.sign(weights[j])*Math.abs(weights[j]),0);
+      const intercept=mean(y)-slope*scoreMean;
+      value=clamp(intercept+slope*currentScore,-15,15);
+      uncertainty=residualStd(y,trainScore.map(v=>intercept+slope*v));
+      selected=names.filter((_,j)=>Math.abs(weights[j])>.05).slice(0,12);
+      regularization.rankShrinkage=1/Math.sqrt(rows.length);regularization.peerCount=peers.length;regularization.usablePeerCohorts=usableCohorts;
+      break;
     }
     case 'momentum': {
       const m20=getFeature(input,names,['momentum_20d','return_20d']),m60=getFeature(input,names,['momentum_60d','return_60d']),m120=getFeature(input,names,['momentum_120d','return_120d']),vol=Math.max(.2,Math.abs(getFeature(input,names,['volatility_20d','realized_volatility_20d'],2)));value=clamp((.2*m20+.45*m60+.35*m120)/Math.sqrt(vol),-20,20);uncertainty=Math.max(.5,vol*.75);selected=['momentum_20d','momentum_60d','momentum_120d'];regularization.volatilityScaling=1;break;
@@ -291,7 +318,17 @@ export function fitArenaModel(
       const h=options.targetHistory??[];if(h.length<12)throw new Error('Kalman model requires at least 12 chronological targetHistory observations.');let level=h[0],slope=0,p00=1,p01=0,p11=1,q=.02,r=Math.max(.05,variance(h)*.15);for(const obs of h.slice(1)){const pred=level+slope,pp00=p00+2*p01+p11+q,pp01=p01+p11,pp11=p11+q,innovation=obs-pred,k0=pp00/(pp00+r),k1=pp01/(pp00+r);level=pred+k0*innovation;slope=slope+k1*innovation;p00=(1-k0)*pp00;p01=(1-k0)*pp01;p11=pp11-k1*pp01;}value=clamp(level+slope,-15,15);uncertainty=Math.sqrt(Math.max(.05,p00+2*p01+p11+r));selected=['latent_level','latent_slope'];regularization.processNoise=q;regularization.observationNoise=r;break;
     }
     case 'hmm_regime': {
-      const h=options.targetHistory??rows.map(r=>r.targetExcessReturnPct);if(h.length<30)throw new Error('HMM requires at least 30 chronological returns.');let means=[quantile(h,.25),quantile(h,.75)],vars=[variance(h),variance(h)],pi=[.5,.5],trans=[[.96,.04],[.08,.92]];for(let it=0;it<30;it++){const gamma=h.map(v=>{const p=means.map((m,k)=>pi[k]*Math.exp(-.5*(v-m)**2/Math.max(.1,vars[k]))/Math.sqrt(2*Math.PI*Math.max(.1,vars[k])));const s=p[0]+p[1]||1;return[p[0]/s,p[1]/s];});for(let k=0;k<2;k++){const w=gamma.map(g=>g[k]),sw=w.reduce((a,b)=>a+b,0)||1;means[k]=h.reduce((s,v,i)=>s+v*w[i],0)/sw;vars[k]=Math.max(.1,h.reduce((s,v,i)=>s+w[i]*(v-means[k])**2,0)/sw);pi[k]=w[0];}}const last=h[h.length-1],em=means.map((m,k)=>pi[k]*Math.exp(-.5*(last-m)**2/vars[k])/Math.sqrt(2*Math.PI*vars[k]));const calm=em[0]/(em[0]+em[1]+EPS);const next0=calm*trans[0][0]+(1-calm)*trans[1][0];value=next0*means[0]+(1-next0)*means[1];uncertainty=Math.sqrt(next0*vars[0]+(1-next0)*vars[1]);selected=['low-volatility-state','high-volatility-state'];regularization.states=2;regularization.emIterations=30;break;
+      const h=options.targetHistory??rows.map(r=>r.targetExcessReturnPct);
+      if(h.length<120)throw new Error('HMM requires at least 120 chronological return observations.');
+      if(h.some(v=>!Number.isFinite(v)))throw new Error('HMM target history must be finite.');
+      const end=Date.parse(input.asOf),history=h.map((v,i)=>({time:new Date(end-(h.length-i)*86400000).toISOString(),return:v/100}));
+      const fitted=fitGaussianHiddenMarkovModelMultiStart(history,{states:2,starts:5,maxIterations:200,annualization:252});
+      const states=fitted.states as Array<{meanReturnPerPeriod:number;volatilityPerPeriod:number;nextPeriodProbability:number;filteredProbability:number}>;
+      value=states.reduce((s,state)=>s+state.meanReturnPerPeriod*state.nextPeriodProbability,0)*100;
+      uncertainty=Math.sqrt(states.reduce((s,state)=>s+state.nextPeriodProbability*(state.volatilityPerPeriod**2+(state.meanReturnPerPeriod-value/100)**2),0))*100;
+      selected=['low-volatility-state','high-volatility-state'];regularization.states=2;regularization.emStarts=5;regularization.emIterations=fitted.iterations;regularization.bic=fitted.bic;regularization.logLikelihood=fitted.logLikelihood;
+      if(!fitted.converged)warnings.push('HMM did not converge within the configured EM iteration limit.');
+      break;
     }
     case 'quality_momentum': {
       const q=getFeature(input,names,['quality_score','profitability']),profit=getFeature(input,names,['profitability']),lev=getFeature(input,names,['leverage_score']),mom=.55*getFeature(input,names,['momentum_20d'])+.45*getFeature(input,names,['momentum_60d']),lowVol=getFeature(input,names,['low_volatility']);const quality=sigmoid((q+profit-lev)/2);value=clamp(mom*(.45+.8*quality)+lowVol*.15,-18,18);uncertainty=Math.max(.7,Math.abs(getFeature(input,names,['volatility_20d'],2))*(1.1-quality*.25));selected=['quality_score','profitability','leverage_score','momentum_20d','momentum_60d','low_volatility'];regularization.qualityGate=quality;break;
