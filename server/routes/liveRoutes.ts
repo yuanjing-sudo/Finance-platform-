@@ -58,7 +58,7 @@ liveRouter.get('/research/live-setups', optionalAuth, async (req:AuthRequest,res
     // The technical scan is shared, but model validation reports are tenant-scoped.
     // Clone before attaching them so one tenant's validation cannot leak to another.
     const response=structuredClone(scan);
-    response.modelResearch=await applyLiveModelResearch(response.setups,response.marketRegime,req.auth?.tenantId);
+    response.modelResearch=await applyLiveModelResearch(response.setups,response.marketRegime,req.auth?.tenantId,req.auth?.role==='admin'||req.auth?.role==='analyst');
     if(response.modelResearch.warning)response.warnings.push(response.modelResearch.warning);
     const priority=(s:typeof response.setups[number])=>s.status==='HIGH_PRIORITY_RESEARCH'?0:s.status==='WATCH_FOR_CONFIRMATION'?1:2;
     response.setups.sort((a,b)=>priority(a)-priority(b)||
