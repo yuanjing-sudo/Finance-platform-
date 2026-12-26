@@ -461,10 +461,13 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
   // the research worker with a huge candidate × fold × universe Cartesian product.
   const estimatedOuterFolds=Math.floor((sessions.length-input.outer.trainWindow-input.outer.purge)/input.outer.testWindow);
   const estimatedInnerFolds=Math.floor((input.outer.trainWindow-input.inner.minimumTrainingObservations-input.inner.validationWindow)/input.inner.step)+1;
-  const estimatedWorkUnits=estimatedOuterFolds*candidates.length*
+  const estimatedFeatureWorkUnits=estimatedOuterFolds*candidates.length*
     (estimatedInnerFolds*input.inner.validationWindow+input.outer.testWindow)*assets.length*maxLookback;
+  const estimatedInferenceWorkUnits=estimatedOuterFolds*INFERENCE_BOOTSTRAP_REPLICATES*
+    candidates.length*estimatedInnerFolds*input.inner.validationWindow;
+  const estimatedWorkUnits=estimatedFeatureWorkUnits+estimatedInferenceWorkUnits;
   if(!Number.isSafeInteger(estimatedWorkUnits)||estimatedWorkUnits>MAX_RESEARCH_WORK_UNITS)
-    throw new Error(`Research request exceeds the deterministic compute budget (${estimatedWorkUnits.toLocaleString()} estimated feature-window asset-session operations; maximum ${MAX_RESEARCH_WORK_UNITS.toLocaleString()}). Reduce the universe, candidate grid or validation windows.`);
+    throw new Error(`Research request exceeds the deterministic compute budget (${estimatedWorkUnits.toLocaleString()} estimated feature and inference operations; maximum ${MAX_RESEARCH_WORK_UNITS.toLocaleString()}). Reduce the universe, candidate grid or validation windows.`);
   if(estimatedOuterFolds<3||estimatedInnerFolds<2)
     throw new Error("The requested windows cannot produce at least three outer folds and two inner validation folds.");
 
