@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS model_arena_realizations (
   actual_excess_return_pct DOUBLE PRECISION NOT NULL CHECK (actual_excess_return_pct BETWEEN -100 AND 1000),
   realized_at TIMESTAMPTZ NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  UNIQUE (tenant_id, forecast_id),
+  UNIQUE (tenant_id, forecast_id)
 );
 CREATE INDEX IF NOT EXISTS model_arena_realizations_tenant_realized_idx
   ON model_arena_realizations (tenant_id, realized_at DESC);
