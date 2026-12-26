@@ -72,3 +72,13 @@ export function analyzeMultiAssetUniverse(assets:MultiAssetSeries[],periodsPerYe
  const series=assets.map((a,i)=>{const x=common.map(t=>maps[i].get(t)!);return {symbol:a.symbol,assetClass:a.assetClass,observations:x.length,totalReturnPct:(x.reduce((s,r)=>s*(1+r),1)-1)*100,annualizedVolatilityPct:Math.sqrt(variance(x))*Math.sqrt(periodsPerYear)*100,meanReturnPct:mean(x)*periodsPerYear*100};});
  return {baseCurrency:currency,commonObservations:common.length,start:common[0],end:common.at(-1),assets:series,assetClassSummary:[...new Set(assets.map(a=>a.assetClass))].map(c=>({assetClass:c,count:series.filter(x=>x.assetClass===c).length,meanAnnualizedVolatilityPct:mean(series.filter(x=>x.assetClass===c).map(x=>x.annualizedVolatilityPct))})),warnings:["Only exact common timestamps are used; missing periods are not forward-filled.","All returns must already include asset-specific corporate actions, distributions and FX conversion into the declared base currency.","Different asset-class calendars and stale/non-synchronous marks can distort cross-asset correlations; inspect timestamp conventions."]};
 }
+
+export function analyzeFactorIndependence(rows:Array<{time:string;factors:Record<string,number>}>,factorNames:string[]){
+ if(factorNames.length<2||factorNames.length>12||rows.length<30||new Set(factorNames).size!==factorNames.length)throw new Error("At least two unique factors and 30 observations are required.");
+ for(const r of rows)for(const f of factorNames)if(!finite(r.factors[f]))throw new Error(`Missing factor observation: ${f}`);
+ const cols=factorNames.map(f=>rows.map(r=>r.factors[f])),means=cols.map(mean),sd=cols.map((x,i)=>Math.sqrt(variance(x)));
+ if(sd.some(x=>x<1e-12))throw new Error("Constant factors cannot be assessed for independence.");
+ const corr=cols.map((x,i)=>cols.map((y,j)=>x.reduce((s,v,k)=>s+((v-means[i])/sd[i])*((y[k]-means[j])/sd[j]),0)/(rows.length-1)));
+ const pairs:any[]=[];for(let i=0;i<factorNames.length;i++)for(let j=i+1;j<factorNames.length;j++)pairs.push({factorA:factorNames[i],factorB:factorNames[j],correlation:corr[i][j],absoluteCorrelation:Math.abs(corr[i][j]),flag:Math.abs(corr[i][j])>=.8?"HIGH_OVERLAP":Math.abs(corr[i][j])>=.6?"MODERATE_OVERLAP":"LOW_LINEAR_OVERLAP"});
+ return {observations:rows.length,factors:factorNames,correlationMatrix:corr,pairs,highOverlapPairs:pairs.filter(p=>p.flag==="HIGH_OVERLAP").length,warnings:["Pairwise correlation detects only linear overlap; low correlation does not establish independent economic sources of return.","Use orthogonalized or economically distinct factor definitions and test incremental out-of-sample explanatory power; do not infer causality."]};
+}
