@@ -449,6 +449,14 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
     throw new Error("Invalid nested train/test, purge, inner-validation, risk-free or execution-friction settings.");
   const maxLookback=Math.max(20,...candidates.map(c=>Math.max(c.momentumLookback,c.volatilityLookback)));
   if(input.inner.minimumTrainingObservations<maxLookback+2)throw new Error("Inner training history must exceed every candidate feature lookback.");
+  const estimatedOuterFolds=Math.max(0,Math.floor((sessions.length-(input.outer.trainWindow+input.outer.purge+input.outer.testWindow))/input.outer.testWindow)+1);
+  const estimatedInnerFolds=Math.max(0,Math.floor((input.outer.trainWindow-input.inner.minimumTrainingObservations-input.inner.validationWindow)/input.inner.step)+1);
+  const estimatedFeatureWorkUnits=estimatedOuterFolds*candidates.length*estimatedInnerFolds*
+    input.inner.validationWindow*assets.length*maxLookback;
+  const maximumFeatureWorkUnits=100_000_000;
+  if(!finite(estimatedFeatureWorkUnits)||estimatedFeatureWorkUnits>maximumFeatureWorkUnits)
+    throw new Error("Requested nested research exceeds the compute budget ("+Math.round(estimatedFeatureWorkUnits)+" estimated feature-work units; maximum "+maximumFeatureWorkUnits+"). Reduce assets, candidates, lookback or fold density.");
+
   const penalty=input.drawdownPenalty??0.25;
   if(!finite(penalty)||penalty<0||penalty>10)throw new Error("drawdownPenalty must be finite and between 0 and 10.");
   const outerFolds:FoldResult[]=[],allOos:number[]=[],allBenchmark:number[]=[],allTurnover:number[]=[],allCosts:number[]=[];
@@ -506,6 +514,7 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
   return {
     methodology:"Nested chronological walk-forward. Inner validation selects a fixed candidate per outer fold; features, membership, weights and execution are regenerated from point-in-time OHLCV in every inner and outer simulation.",
     foldCount:outerFolds.length,outerFolds,
+    computeBudget:{estimatedFeatureWorkUnits,maximumFeatureWorkUnits},
     outOfSample:{...aggregate,benchmarkTotalReturnPct:benchmarkAggregate.totalReturnPct,
       excessTotalReturnPct:aggregate.totalReturnPct-benchmarkAggregate.totalReturnPct,
       dailyActiveReturnMeanBps:mean(active)*10000,
