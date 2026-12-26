@@ -72,8 +72,8 @@ The current EVT implementation is a screening estimate, not filtered EVT, a stab
 ## 5. Model governance and monitoring
 
 ### Implemented
-- `POST /api/research/model-registry/challenger-review` checks paired OOS returns, drawdown tolerance, PSI drift, data completeness and independent fold count.
-- `POST /api/research/model-registry/governance-review` recomputes challenger gates server-side, requires a reviewer different from the registry submitter, and records an immutable canary-review or rejection decision.
+- `POST /api/research/model-registry/challenger-review` checks timestamp-aligned paired OOS returns, non-overlapping fold windows that cover every paired observation, drawdown tolerance, PSI drift and data completeness.
+- `POST /api/research/model-registry/governance-review` recomputes challenger gates server-side, requires explicit chronological non-overlapping OOS fold windows and a reviewer different from the registry submitter, and records an immutable canary-review or rejection decision.
 - Drift alerts can be created, deduplicated, listed, acknowledged and resolved through tenant-scoped endpoints.
 - Migration 0006 adds append-only data-quality evidence and model review history, registry submitter provenance, plus a durable drift-alert table.
 - Tenant isolation is applied to persisted governance records by schema and every repository query.
