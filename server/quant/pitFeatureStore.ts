@@ -256,7 +256,7 @@ export async function materializeDuePITModelLabels() {
               AND source_vendor=sf.source_vendor
               AND adjustment_basis='SPLIT_AND_DISTRIBUTION_ADJUSTED'
               AND ingested_at>p.observed_at AND ingested_at<=statement_timestamp()
-            ORDER BY ingested_at DESC LIMIT 1
+            ORDER BY ingested_at DESC, adjustment_as_of DESC LIMIT 1
          ) fb ON TRUE
          LEFT JOIN LATERAL (
            SELECT close, ingested_at FROM research_price_bars
@@ -264,7 +264,7 @@ export async function materializeDuePITModelLabels() {
               AND source_vendor=sf.source_vendor
               AND adjustment_basis='SPLIT_AND_DISTRIBUTION_ADJUSTED'
               AND ingested_at<=statement_timestamp()
-            ORDER BY ingested_at DESC LIMIT 1
+            ORDER BY ingested_at DESC, adjustment_as_of DESC LIMIT 1
          ) bb ON TRUE
      )
      INSERT INTO pit_model_labels
