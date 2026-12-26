@@ -76,10 +76,10 @@ def validate(payload):
     prediction = payload.get("prediction")
     if not isinstance(training, list) or not isinstance(prediction, list):
         raise ValueError("training and prediction must be arrays.")
-    if len(training) < 100 or len(training) > 20000:
-        raise ValueError("Provide 100–20,000 labelled training observations.")
-    if len(prediction) < 1 or len(prediction) > 1000:
-        raise ValueError("Provide 1–1,000 prediction observations.")
+    if len(training) < 100 or len(training) > 10000:
+        raise ValueError("Provide 100–10,000 labelled training observations.")
+    if len(prediction) < 1 or len(prediction) > 500:
+        raise ValueError("Provide 1–500 prediction observations.")
     cutoff = parse_time(payload.get("trainingCutoff"))
     raw_seed = payload.get("seed", 20261226)
     if isinstance(raw_seed, bool) or not isinstance(raw_seed, int):
