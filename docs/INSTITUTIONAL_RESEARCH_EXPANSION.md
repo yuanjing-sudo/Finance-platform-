@@ -49,3 +49,70 @@ The existing Quant Research Workbench now exposes point-in-time audits, nested p
 `tests/institutionalResearch.test.ts` independently exercises point-in-time eligibility, look-ahead rejection, alpha ranking, HRP constraints, Black–Litterman output, probability calibration, HMM probability normalization, GARCH forecast positivity and EVT exceedance requirements. The test is included in the standard `npm test` script.
 
 A green CI run establishes tested code paths, not predictive efficacy, data-vendor authenticity, production database readiness, institutional certification or deployment activation.
+
+
+---
+
+# Deepening milestone: statistical integrity and full workbench interaction
+
+The follow-on deepening pass adds more diagnostic depth to the eight groups and closes a practical interaction gap for large research datasets.
+
+## 1. Point-in-time data integrity — row-level eligibility
+
+The audit now validates timezone-qualified timestamps, per-security chronological ordering, duplicate permanent-ID/session keys, duplicate provider-record identities, as-of availability and ingestion, numeric values and currency. A row contributes to eligible-observation counts only if all row-level checks pass. The response includes per-permanent-ID coverage and eligibility summaries, not just a single global pass/fail. Duplicate records cannot inflate the eligible count.
+
+The endpoint remains an in-memory audit. It does not store raw market history, authenticate source timestamps, verify vendor entitlements, prove corporate-action vintages or reconstruct delisted-universe membership.
+
+## 2. Nested backtesting — richer OOS performance and risk
+
+Every outer fold and the concatenated OOS stream now report:
+- Annualized Sharpe and Sortino ratios.
+- Calmar and recovery factors.
+- Maximum drawdown duration and ulcer index.
+- Empirical 95% and 99% historical VaR and expected shortfall.
+- Return skewness, excess kurtosis and tail ratio.
+- Profit factor based on positive/negative raw returns, separately from Omega ratio relative to the periodic risk-free threshold.
+
+These are descriptive sample statistics. The empirical tails are not EVT guarantees; overlapping fold gaps and execution assumptions remain visible in the original methodology warnings. The simulator still uses synthetic adjusted-open execution proxies and stylised market-impact assumptions.
+
+## 3. Alpha discovery — explicit maturity and correct IC information ratio
+
+Alpha discovery accepts a reproducible `evaluationAsOf`. Every score must be known by its decision timestamp, every label must mature strictly after the decision and no later than evaluation time. HAC lag configuration is validated. Rank-IC information ratio is now mean daily rank IC divided by the sample standard deviation of daily rank IC; it is no longer confused with a quantile-spread ratio. Quantile spread volatility is reported separately.
+
+The p-value remains a normal asymptotic approximation to a HAC statistic. FDR adjustment still covers only the submitted signal family; researcher-level adaptive search, overlapping labels and omitted experiments require additional controls.
+
+## 4. Portfolio construction — covariance sensitivity and diagnostics
+
+HRP and Black–Litterman now support explicit diagonal covariance shrinkage. HRP reports diversification ratio, effective number of assets, portfolio variance and component-risk shares; cap redistribution is checked for convergence. Both methods reject duplicate asset identifiers and malformed return panels.
+
+Black–Litterman reports prior-implied and posterior-implied view returns and view residuals, validates view vectors and numerical bounds, and explicitly labels confidence variances as annualized-return variance units. The clipped/renormalized long-only weights remain illustrative rather than a constrained optimizer. Shrinkage intensity is user-specified, not a fitted Ledoit–Wolf estimate.
+
+## 5. Regime and volatility models — stability diagnostics
+
+The HMM reports state occupancy, filtered-state entropy, state-collapse warnings and the proportion of multi-start fits that converged. If no initialization converges, the selected highest-likelihood fit is explicitly marked provisional.
+
+GARCH now reports standardized-residual and squared-standardized-residual autocorrelation through lag 10, Ljung–Box Q(10) diagnostics and fitted-to-sample long-run variance. These statistics are diagnostics rather than a full distributional specification or a global-optimum certificate.
+
+EVT now refits the method-of-moments tail estimate at nearby thresholds and reports exceedance counts, shape, extrapolated VaR and threshold-sensitivity spread. It still does not replace maximum-likelihood GPD fitting, parameter uncertainty, rolling tail backtests or a full conditional EVT model.
+
+## 6. Prediction diagnostics — scalable calibration
+
+AUC now uses a tie-aware rank statistic in (O(n\log n)) time rather than a positive-negative pairwise loop. Calibration output adds climatology Brier score, Brier skill score, maximum calibration error, Wilson intervals for observed event rates in reliability bins and a logistic calibration intercept/slope diagnostic.
+
+Wilson intervals are per-bin intervals, not simultaneous bands. Logistic calibration may fail under separation or weak identification. Temporal and subgroup calibration remain necessary.
+
+## 7. Multi-asset research — aligned portfolio diagnostics
+
+The multi-asset dependence infrastructure continues to feed the portfolio methods. HRP/Black–Litterman now make covariance shrinkage sensitivity explicit, while the nested simulator still rejects mixed reporting currencies rather than silently applying FX. Dedicated currency, bond cash-flow/duration and option-surface valuation adapters remain separate engineering work.
+
+## 8. Workbench interaction — practical data exchange
+
+The Quant Research Workbench now supports bounded JSON dataset import (up to 24 MB), a 25 MB server JSON-body limit, request payload byte visibility and JSON export of server responses. The nested portfolio operation has a valid empty starter object so it can be populated from an imported complete dataset rather than failing before request validation. The workbench summary exposes additional portfolio, tail-risk, calibration and regime-stability metrics.
+
+The import/export interaction does not persist results to a durable research archive, sign artifacts or provide a lineage manifest. That remains a separate data-platform milestone.
+
+## Regression coverage
+
+The institutional research tests now cover duplicate PIT records, eligible-row accounting, evaluation-time label maturity, HRP cap and diversification diagnostics, Black–Litterman view residuals and constraints, tie-aware AUC, calibration intervals, HMM occupancy/convergence, GARCH residual diagnostics and EVT threshold sensitivity. Nested-engine tests assert the expanded OOS risk metrics. Workbench integration tests verify large JSON import/export affordances, body-size alignment and the new diagnostics.
+
+CI success verifies implementation and tested invariants; it does not establish empirical alpha, independent vendor data authenticity, production certification or investment suitability.
