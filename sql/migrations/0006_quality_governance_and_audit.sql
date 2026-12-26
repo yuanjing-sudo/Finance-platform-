@@ -1,6 +1,8 @@
 -- Durable audit evidence and independent governance review history.
 -- No row in this migration grants production promotion or order execution.
 
+ALTER TABLE model_registry_versions ADD COLUMN IF NOT EXISTS registered_by TEXT REFERENCES users(id);
+
 CREATE TABLE IF NOT EXISTS quantitative_data_quality_runs (
   id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
   tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
@@ -55,6 +57,9 @@ CREATE TABLE IF NOT EXISTS model_drift_alerts (
 );
 CREATE INDEX IF NOT EXISTS model_drift_tenant_status_time_idx
   ON model_drift_alerts (tenant_id, alert_status, opened_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS model_drift_one_open_metric_uq
+  ON model_drift_alerts (tenant_id, model_id, model_version, metric_name)
+  WHERE alert_status IN ('OPEN','ACKNOWLEDGED');
 
 -- Prevent mutation of the evidentiary audit and review records.
 CREATE OR REPLACE FUNCTION reject_quantitative_audit_mutation() RETURNS trigger AS $$
