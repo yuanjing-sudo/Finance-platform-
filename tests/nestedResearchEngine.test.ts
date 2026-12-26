@@ -72,7 +72,7 @@ assert.ok(result.outOfSample.fillRatioPct!==null&&result.outOfSample.fillRatioPc
 assert.ok(result.outOfSample.maximumGrossExposurePctObserved<=100.000001);
 assert.ok(result.outOfSample.maximumSingleNameWeightPctObserved<=100.000001);
 assert.ok(result.outOfSample.maximumSectorExposurePctObserved<=100.000001);
-assert.ok(result.outerFolds.every(f=>!f.selectedSymbols.some(x=>x.symbol==="FUTURE")));
+assert.ok(result.outerFolds.every(f=>!f.heldSymbols.some(x=>x.symbol==="FUTURE")));
 assert.equal(result.dataLineage.pointInTimeMembershipRequired,true);
 
 // Perturbing the first outer test fold must change its OOS result, never its inner candidate ranking.
