@@ -10,7 +10,8 @@ const iconByModule = {
   portfolio: BarChart3,
   risk: Gauge,
   registry: ClipboardList,
-  multiasset: Boxes,\n  platform: Layers,
+  multiasset: Boxes,
+  platform: Layers,
 };
 
 function getResultSummary(value: unknown): Array<{ label: string; value: string }> {
