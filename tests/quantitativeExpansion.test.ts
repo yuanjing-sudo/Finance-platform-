@@ -1,0 +1,18 @@
+import assert from "node:assert/strict";
+import {runRobustnessGrid,optimizeLongOnlyPortfolio,calculateAdvancedRisk,validateModelManifest,analyzeMultiAssetUniverse,analyzeFactorIndependence} from "../server/quant/quantitativeExpansion.ts";
+const rows=Array.from({length:120},(_,i)=>({time:new Date(Date.UTC(2024,0,1+i)).toISOString(),value:Math.sin(i*.2)*.01+.0005}));
+const robust=runRobustnessGrid(rows,{costBps:[2,5],slippageBps:[1],windows:[60,120]});
+assert.equal(robust.combinations,4);
+const a=rows.map(x=>x.value),b=rows.map((x,i)=>x.value*.5+Math.cos(i*.17)*.004);
+const opt=optimizeLongOnlyPortfolio([{symbol:"EQ",assetClass:"equity",returns:a},{symbol:"FI",assetClass:"fixed_income",returns:b}],{periodsPerYear:252,maxWeight:.8});
+assert.ok(Math.abs(opt.weights.reduce((s,x)=>s+x.weight,0)-1)<1e-8);
+assert.ok(opt.weights.every(x=>x.weight>=0&&x.weight<=.8+1e-8));
+const risk=calculateAdvancedRisk(a,252);assert.ok(risk.historicalExpectedShortfallPct>=risk.historicalVaRPct);
+const manifest=validateModelManifest({modelId:"rf",version:"1",featureSchema:"v1",targetDefinition:"t1",trainingStart:"2024-01-01T00:00:00Z",trainingEnd:"2024-06-01T00:00:00Z",createdAt:"2024-06-02T00:00:00Z",dataFingerprint:"1234567890123456",codeRevision:"abcdef1",metrics:{auc:.61,brier:.2,calibrationError:.04},validationFolds:3});
+assert.equal(manifest.eligible,true);
+const multi=analyzeMultiAssetUniverse([{symbol:"EQ",assetClass:"equity",baseCurrency:"USD",returns:rows},{symbol:"FI",assetClass:"fixed_income",baseCurrency:"USD",returns:rows}],252);
+assert.equal(multi.commonObservations,120);
+const factors=analyzeFactorIndependence(rows.map((r,i)=>({time:r.time,factors:{market:r.value,quality:r.value*.8+Math.cos(i)*.01}})),["market","quality"]);
+assert.equal(factors.pairs.length,1);
+assert.throws(()=>analyzeMultiAssetUniverse([{symbol:"A",assetClass:"equity",baseCurrency:"USD",returns:rows},{symbol:"B",assetClass:"crypto",baseCurrency:"EUR",returns:rows}],252));
+console.log("✓ Quantitative expansion tests passed.");
