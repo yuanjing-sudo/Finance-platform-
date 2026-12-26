@@ -45,11 +45,11 @@ assert.equal(bl.posteriorExpectedReturns.length,2);
 assert.ok(bl.posteriorExpectedReturns.every(x=>Number.isFinite(x.annualizedPct)));
 assert.ok(Math.abs(bl.illustrativeLongOnlyWeights.reduce((s,x)=>s+(x.weight??0),0)-1)<1e-8);
 
-const predictions=Array.from({length:200},(_,i)=>({probability:i%2?.75:.25,outcome:(i%2) as 0|1}));
+const predictions=[...Array.from({length:100},(_,i)=>({probability:.25,outcome:(i<25?1:0) as 0|1})),...Array.from({length:100},(_,i)=>({probability:.75,outcome:(i<75?1:0) as 0|1}))];
 const calibration=evaluateProbabilityCalibration(predictions,10);
-assert.ok(calibration.auc>.99);
+assert.ok(calibration.auc>.7);
 assert.ok(calibration.brierScore<.1);
-assert.ok(calibration.expectedCalibrationError<.1);
+assert.ok(calibration.expectedCalibrationError<1e-10);
 assert.equal(calibration.reliability.length,10);
 
 const returns=Array.from({length:180},(_,i)=>({time:iso(i+1),return:Math.sin(i*.37)*.012+Math.cos(i*.13)*.004}));
