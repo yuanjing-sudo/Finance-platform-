@@ -123,7 +123,13 @@ const mixedCurrency=structuredClone(input);
 mixedCurrency.assets[0].currency="EUR";
 assert.throws(()=>runEndToEndNestedResearch(mixedCurrency),/share one reporting currency/);
 const excessiveWork=structuredClone(input);
-excessiveWork.assets=Array.from({length:100},(_,i)=>({...structuredClone(input.assets[i%input.assets.length]),permanentId:"BUDGET-"+i,symbol:"BUDGET"+i}));
+excessiveWork.assets=Array.from({length:100},(_,i)=>{
+  const asset=structuredClone(input.assets[i%input.assets.length]);
+  asset.permanentId="BUDGET-"+i;asset.symbol="BUDGET"+i;
+  asset.bars=asset.bars.map((bar,j)=>({...bar,sourceRecordId:"budget-"+i+"-"+j}));
+  asset.memberships=asset.memberships.map((m,j)=>({...m,sourceRecordId:"budget-membership-"+i+"-"+j}));
+  return asset;
+});
 excessiveWork.candidates=Array.from({length:30},(_,i)=>({...input.candidates[i%input.candidates.length],id:"budget-"+i}));
 excessiveWork.outer={trainWindow:800,testWindow:20,step:20,purge:0};
 excessiveWork.inner={minimumTrainingObservations:60,validationWindow:15,step:15};
