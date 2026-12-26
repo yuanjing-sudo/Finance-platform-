@@ -15,7 +15,7 @@ researchPlatformRouter.use(requireAuth,requireRole(['admin','analyst']),limit);
 const timestamp=z.string().datetime({offset:true});
 const pitRow=z.object({symbol:z.string().min(1).max(32),field:z.string().min(1).max(100),observationTime:timestamp,availableAt:timestamp,value:z.number().finite().nullable(),source:z.string().min(1).max(200),currency:z.string().length(3).optional(),adjustmentBasis:z.string().max(80).optional()});
 const alphaRow=z.object({time:timestamp,symbol:z.string().min(1).max(32),signal:z.number().finite(),forwardReturn:z.number().finite().gt(-1)});
-const portfolioAsset=z.object({symbol:z.string().min(1).max(32),weight:z.number().finite().min(-5).max(5),returns:z.array(z.number().finite().gt(-1)).min(30).max(10000)});
+const portfolioAsset=z.object({symbol:z.string().min(1).max(32),weight:z.number().finite().min(-5).max(5),timestamps:z.array(timestamp).min(30).max(10000),returns:z.array(z.number().finite().gt(-1)).min(30).max(10000)});
 const regimeRow=z.object({time:timestamp,return:z.number().finite().gt(-1)});
 const prediction=z.object({probability:z.number().min(0).max(1),label:z.union([z.literal(0),z.literal(1)])});
 const multiAsset=z.object({symbol:z.string().min(1).max(32),assetClass:z.string().min(1).max(80),observations:z.array(z.object({time:timestamp,value:z.number().finite().gt(-1)})).min(10).max(10000)});
