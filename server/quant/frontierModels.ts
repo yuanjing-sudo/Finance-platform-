@@ -48,7 +48,7 @@ function logSumExp(values: number[]) {
   return m + Math.log(values.reduce((s, v) => s + Math.exp(v - m), 0) + EPS);
 }
 
-export interface HMMConfig { states?: number; maxIterations?: number; tolerance?: number; }
+export interface HMMConfig { states?: number; maxIterations?: number; tolerance?: number; initializationSeed?: number; }
 export function fitGaussianHiddenMarkovModel(rows: FrontierObservation[], config: HMMConfig = {}) {
   validateObservations(rows);
   const k = config.states ?? 3, maxIterations = config.maxIterations ?? 250, tolerance = config.tolerance ?? 1e-7;
@@ -57,10 +57,12 @@ export function fitGaussianHiddenMarkovModel(rows: FrontierObservation[], config
   }
   const raw = rows.map(r => r.return), center = mean(raw), x = raw.map(v => v - center);
   const globalVar = Math.max(variance(x), 1e-8);
-  let means = Array.from({ length: k }, (_, i) => quantile(x, (i + .5) / k));
-  let variances = Array.from({ length: k }, () => globalVar);
-  let initial = Array.from({ length: k }, () => 1 / k);
-  let transition = Array.from({ length: k }, (_, i) => Array.from({ length: k }, (_, j) => i === j ? .88 : .12 / (k - 1)));
+  let randomState = ((config.initializationSeed ?? 0) + 1) >>> 0;
+  const random = () => { randomState = (1664525 * randomState + 1013904223) >>> 0; return randomState / 4294967296; };
+  let means = Array.from({ length: k }, (_, i) => quantile(x, (i + .5) / k) + (random() - .5) * .35 * Math.sqrt(globalVar));
+  let variances = Array.from({ length: k }, () => globalVar * (.65 + random() * .7));
+  let initial = normalize(Array.from({ length: k }, () => .5 + random()));
+  let transition = Array.from({ length: k }, (_, i) => { const persistence = .78 + random() * .17; return Array.from({ length: k }, (_, j) => i === j ? persistence : (1 - persistence) / (k - 1)); });
   const emission = () => x.map(v => means.map((m, s) => Math.max(normalPdf(v, m, Math.sqrt(Math.max(variances[s], 1e-10))), 1e-300)));
   let previousLL = -Infinity, logLikelihood = -Infinity, iterations = 0;
   const runForwardBackward = (emissions: number[][]) => {
@@ -116,7 +118,6 @@ export function fitGaussianHiddenMarkovModel(rows: FrontierObservation[], config
   }
   const final = runForwardBackward(emission());
   const order = Array.from({ length: k }, (_, i) => i).sort((a, b) => variances[a] - variances[b]);
-  const remap = new Map(order.map((old, next) => [old, next]));
   const sortedMeans = order.map(i => means[i] + center), sortedVars = order.map(i => variances[i]);
   const sortedTransition = order.map(i => order.map(j => transition[i][j]));
   const filtered = normalize(order.map(i => final.alpha[final.alpha.length - 1][i]));
@@ -138,6 +139,27 @@ export function fitGaussianHiddenMarkovModel(rows: FrontierObservation[], config
     observations: rows.length, iterations: Math.min(iterations, maxIterations), converged: iterations <= maxIterations,
     lastObservation: rows[rows.length - 1].time,
     diagnostics: { meanReversion: 'Gaussian emissions; state probabilities are conditional on the supplied sample.', labelOrder: 'States sorted by fitted volatility, not economic identity.', convergenceNote: 'EM can converge to local optima; rerun across initializations before model selection.' },
+  };
+}
+
+
+/** Deterministic multi-start HMM fit; selects the converged candidate with the highest likelihood. */
+export function fitGaussianHiddenMarkovModelMultiStart(rows: FrontierObservation[], config: HMMConfig & { starts?: number } = {}) {
+  const starts = config.starts ?? 5;
+  if (!Number.isInteger(starts) || starts < 2 || starts > 12) throw new Error('HMM multi-start count must be between 2 and 12.');
+  const candidates = Array.from({ length: starts }, (_, seed) =>
+    fitGaussianHiddenMarkovModel(rows, { ...config, initializationSeed: seed + (config.initializationSeed ?? 0) }),
+  );
+  const selectedIndex = candidates.reduce((best, candidate, index) =>
+    candidate.logLikelihood > candidates[best].logLikelihood ? index : best, 0);
+  const selected = candidates[selectedIndex];
+  const likelihoods = candidates.map(x => x.logLikelihood);
+  return {
+    ...selected,
+    multiStart: { starts, selectedInitialization: selectedIndex, logLikelihoodRange: {
+      minimum: Math.min(...likelihoods), maximum: Math.max(...likelihoods), spread: Math.max(...likelihoods) - Math.min(...likelihoods),
+    }, candidateConvergence: candidates.map((x, index) => ({ initialization: index, converged: x.converged, iterations: x.iterations, logLikelihood: x.logLikelihood })) },
+    diagnostics: { ...selected.diagnostics, initialization: 'Deterministic multi-start; highest in-sample likelihood selected. This reduces but does not eliminate local-optimum risk.' },
   };
 }
 
@@ -246,7 +268,7 @@ export function runFrontierModelSuite(rows: FrontierObservation[], config: {
   hmmStates?: number; garchAnnualization?: number; evtConfidence?: number; evtThresholdQuantile?: number;
 } = {}) {
   validateObservations(rows);
-  const hmm = fitGaussianHiddenMarkovModel(rows, { states: config.hmmStates });
+  const hmm = fitGaussianHiddenMarkovModelMultiStart(rows, { states: config.hmmStates, starts: 5 });
   const garch = fitGarch11(rows, { annualization: config.garchAnnualization });
   const evt = fitPeaksOverThresholdEVT(rows, { confidence: config.evtConfidence, thresholdQuantile: config.evtThresholdQuantile });
   return {
