@@ -460,9 +460,9 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
   const estimatedOuterFolds=Math.floor((sessions.length-input.outer.trainWindow-input.outer.purge)/input.outer.testWindow);
   const estimatedInnerFolds=Math.floor((input.outer.trainWindow-input.inner.minimumTrainingObservations-input.inner.validationWindow)/input.inner.step)+1;
   const estimatedWorkUnits=estimatedOuterFolds*candidates.length*
-    (estimatedInnerFolds*input.inner.validationWindow+input.outer.testWindow)*assets.length;
+    (estimatedInnerFolds*input.inner.validationWindow+input.outer.testWindow)*assets.length*maxLookback;
   if(!Number.isSafeInteger(estimatedWorkUnits)||estimatedWorkUnits>MAX_RESEARCH_WORK_UNITS)
-    throw new Error(`Research request exceeds the deterministic compute budget (${estimatedWorkUnits.toLocaleString()} estimated asset-session evaluations; maximum ${MAX_RESEARCH_WORK_UNITS.toLocaleString()}). Reduce the universe, candidate grid or validation windows.`);
+    throw new Error(`Research request exceeds the deterministic compute budget (${estimatedWorkUnits.toLocaleString()} estimated feature-window asset-session operations; maximum ${MAX_RESEARCH_WORK_UNITS.toLocaleString()}). Reduce the universe, candidate grid or validation windows.`);
   if(estimatedOuterFolds<3||estimatedInnerFolds<2)
     throw new Error("The requested windows cannot produce at least three outer folds and two inner validation folds.");
 
@@ -522,7 +522,7 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
   return {
     methodology:"Nested chronological walk-forward. Inner validation selects a fixed candidate per outer fold; features, membership, weights and execution are regenerated from point-in-time OHLCV in every inner and outer simulation.",
     reproducibility:{engineVersion:"nested-research-v2",inputSha256:inputFingerprint,deterministic:true,hashMethod:"SHA-256 over canonical JSON input with recursively sorted object keys; array order preserved."},
-    computeBudget:{estimatedAssetSessionEvaluations:estimatedWorkUnits,maximumAssetSessionEvaluations:MAX_RESEARCH_WORK_UNITS,estimatedOuterFolds,estimatedInnerFolds},
+    computeBudget:{estimatedFeatureWindowAssetSessionOperations:estimatedWorkUnits,maximumFeatureWindowAssetSessionOperations:MAX_RESEARCH_WORK_UNITS,maximumFeatureLookback: maxLookback,estimatedOuterFolds,estimatedInnerFolds},
     foldCount:outerFolds.length,outerFolds,
     outOfSample:{...aggregate,benchmarkTotalReturnPct:benchmarkAggregate.totalReturnPct,
       excessTotalReturnPct:aggregate.totalReturnPct-benchmarkAggregate.totalReturnPct,
