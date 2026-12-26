@@ -97,7 +97,7 @@ export function fitGaussianHiddenMarkovModel(rows: FrontierObservation[], config
       }
       if (total > EPS) for (let i = 0; i < k; i++) for (let j = 0; j < k; j++) xiSum[i][j] += terms[i][j] / total;
     }
-    return { alpha, gamma, xiSum, ll: -scales.reduce((s: number, v: number) => s + Math.log(Math.max(v, EPS)), 0) };
+    return { alpha, gamma, xiSum, ll: scales.reduce((s: number, v: number) => s + Math.log(Math.max(v, EPS)), 0) };
   };
   for (iterations = 1; iterations <= maxIterations; iterations++) {
     const fb = runForwardBackward(emission());
@@ -111,7 +111,7 @@ export function fitGaussianHiddenMarkovModel(rows: FrontierObservation[], config
       means[i] = weightedMean;
       variances[i] = Math.max(fb.gamma.reduce((s: number, row: number[], t: number) => s + row[i] * (x[t] - weightedMean) ** 2, 0) / Math.max(mass, EPS), globalVar * 1e-5);
     }
-    if (Math.abs(logLikelihood - previousLL) <= tolerance * (1 + Math.abs(previousLL))) break;
+    if (Number.isFinite(previousLL) && Math.abs(logLikelihood - previousLL) <= tolerance * (1 + Math.abs(previousLL))) break;
     previousLL = logLikelihood;
   }
   const final = runForwardBackward(emission());
@@ -224,7 +224,7 @@ export function fitPeaksOverThresholdEVT(rows: FrontierObservation[], config: EV
   const quantileExcess = Math.abs(shape) < 1e-6 ? -scale * Math.log(ratio) : scale / shape * (Math.pow(ratio, -shape) - 1);
   const varLoss = threshold + quantileExcess;
   const expectedShortfall = shape < 1
-    ? (varLoss + (scale - shape * threshold) / (1 - shape))
+    ? (varLoss + (scale + shape * quantileExcess) / (1 - shape))
     : null;
   return {
     model: 'Peaks-over-threshold GPD (method of moments)', confidence, thresholdQuantile,
