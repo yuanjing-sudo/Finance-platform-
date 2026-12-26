@@ -40,7 +40,7 @@ function validModelMonitorCronSecret(req: import('express').Request): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 quantResearchRouter.use((req, res, next) => {
-  if (req.path.toLowerCase().replace(/\\/+$/, '') === '/jobs/model-drift-monitor') {
+  if (req.path.toLowerCase().replace(/\/+$/, '') === '/jobs/model-drift-monitor') {
     if (!process.env.CRON_SECRET || process.env.CRON_SECRET.length < 32) return res.status(503).json({ error: 'Scheduled monitoring requires a CRON_SECRET of at least 32 characters.' });
     if (!validModelMonitorCronSecret(req)) return res.status(401).json({ error: 'A valid scheduled-job credential is required.' });
     return next();
