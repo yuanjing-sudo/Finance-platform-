@@ -91,6 +91,7 @@ Apply the research migrations in order after the weekly-email migration:
 
 1. `sql/migrations/0002_pit_research_archive.sql` — point-in-time fundamentals metadata, bitemporal universe membership, valuation / revision / guidance / catalyst archives and versioned research OHLCV bars.
 2. `sql/migrations/0003_live_research_pipeline.sql` — idempotent adjusted-bar vintage key and durable live research signal snapshots.
+3. `sql/migrations/0004_model_intelligence_feature_store.sql` — immutable versioned ML feature snapshots, separately matured outcome labels and tenant-scoped model-validation reports.
 
 Existing fundamental rows are assigned `LEGACY:<ticker>` identifiers during migration. These are compatibility placeholders, not verified permanent identifiers. Reconcile them with a vendor's security master before historical ticker-change or delisted-security studies. New historical backfills must preserve the actual publication, availability and ingestion timestamps; do not replace them with today's date.
 
@@ -101,3 +102,17 @@ The Live Research page scans only current securities whose Yahoo Finance daily h
 To enable SEC-filed fundamental context, set `SEC_EDGAR_USER_AGENT` to an application identifier plus a real, monitored contact address (for example, `MeridianTerminal/1.0 research@your-domain.com`). Do not leave the example address unchanged. With PostgreSQL configured, the server ingests complete 10-K / 10-Q XBRL fact groups from the public SEC CompanyFacts API after boot and daily thereafter. It skips incomplete groups, retains accession / filing / availability timestamps, and records later comparative revisions. No SEC ingestion occurs without the configured user-agent or a reachable database.
 
 The dashboard may still operate as a live technical screen when PostgreSQL is unavailable, but then it cannot persist OHLCV / signal history or display SEC fundamentals. Yahoo public chart data is not a substitute for licensed point-in-time fundamentals, analyst revisions, historical guidance, catalyst archives or a survivorship-free security master. The composite backtest endpoint remains a bounded caller-supplied-data API; it does not yet load an institutionally complete historical universe from SQL.
+
+
+### Tree-ensemble model archive
+
+Migration 0004 is required for the model intelligence endpoints. The live research refresh appends one technical feature snapshot per completed session for CIK-reconciled securities. A separate label-maturation query creates a versioned 20-session security-versus-SPY excess-return label only after all 20 subsequent sessions are present. Feature and label availability/ingestion timestamps are stored separately; do not manually fabricate historical timestamps or overwrite existing source records.
+
+The model endpoints are authenticated under `/api/research`:
+- `POST /model-feature-archive/features` and `POST /model-feature-archive/labels` are restricted to admin/analyst roles for controlled archive ingestion.
+- `POST /tree-ensembles/archive-walk-forward` loads one named feature-schema / target-definition pair, runs repeated purged walk-forward comparison and stores a tenant-scoped report.
+- `GET /tree-ensembles/runs` and `GET /tree-ensembles/runs/:id` retrieve the authenticated tenant's run history.
+
+The archive is forward-built, not historically backfilled. With a 20-session target, 120 usable training dates after purging, two 20-date OOS windows and the final 20-session label-maturation delay, allow roughly 200 completed sessions before expecting a meaningful first comparison. Actual readiness also depends on CIK-reconciled coverage, enough examples of both classes, and the configured Python runtime. Install the optional worker with `python3 -m pip install -r requirements-ml.txt`.
+
+The model report compares Random Forest, XGBoost and CatBoost using raw/calibrated metrics, fold stability, date-block confidence intervals and Holm-adjusted paired Brier-score comparisons. This is not evidence of predictive efficacy until a sufficiently large real archive has accumulated and the results have been independently reviewed.
