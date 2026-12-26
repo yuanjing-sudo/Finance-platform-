@@ -9,6 +9,7 @@ import {
 } from "../quant/institutionalResearch.ts";
 import { runFrontierModelSuite, fitGaussianHiddenMarkovModelMultiStart, fitGarch11, fitPeaksOverThresholdEVT } from "../quant/frontierModels.ts";
 import { runEndToEndNestedResearch, type EndToEndNestedInput } from "../quant/nestedResearchEngine.ts";
+import { normalizeMultiAssetReturnsToBaseCurrency } from "../quant/multiAssetResearch.ts";
 
 export const institutionalResearchRouter = Router();
 const expensiveResearchLimit = createDistributedRateLimit({
@@ -59,6 +60,7 @@ institutionalResearchRouter.post("/alpha-discovery", (req, res) => {
     minimumCrossSection: z.number().int().min(5).max(500).optional(),
     quantileBuckets: z.number().int().min(2).max(10).optional(),
     hacLag: z.number().int().min(0).max(50).optional(),
+    evaluationAsOf: timestamp.optional(),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid alpha discovery request.", details: parsed.error.flatten() });
@@ -71,6 +73,7 @@ institutionalResearchRouter.post("/portfolio/hrp", (req, res) => {
     assets: z.array(assetReturns).min(2).max(40),
     periodsPerYear: z.number().int().min(1).max(366).optional(),
     maxWeight: z.number().positive().max(1).optional(),
+    shrinkage: z.number().min(0).max(1).optional(),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid HRP request.", details: parsed.error.flatten() });
@@ -86,11 +89,12 @@ institutionalResearchRouter.post("/portfolio/black-litterman", (req, res) => {
     })).min(2).max(30),
     views: z.array(z.object({
       name: z.string().min(1).max(100), weights: z.array(z.number().finite()).min(2).max(30),
-      expectedReturn: z.number().finite().gt(-1).max(10), confidenceVariance: z.number().positive().finite(),
+      expectedReturn: z.number().finite().gt(-1).max(10), confidenceVariance: z.number().positive().max(100).finite(),
     })).min(1).max(30),
     tau: z.number().positive().max(1).optional(),
     riskAversion: z.number().positive().max(100).optional(),
     periodsPerYear: z.number().int().min(1).max(366).optional(),
+    shrinkage: z.number().min(0).max(1).optional(),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid Black–Litterman request.", details: parsed.error.flatten() });
@@ -171,5 +175,27 @@ institutionalResearchRouter.post("/backtest/nested-portfolio", (req, res) => {
     return res.json({ result, researchOnly: true, execution: "SIMULATED_OPEN_PROXY_NOT_BROKER_EXECUTION" });
   } catch (error) {
     return res.status(422).json({ error: error instanceof Error ? error.message : "Nested portfolio research failed." });
+  }
+});
+
+/** Convert local-currency returns using explicit, matured FX fixings and exact timestamp intersection. */
+institutionalResearchRouter.post("/multiasset/fx-normalize", (req, res) => {
+  const timedReturn = z.object({ time: timestamp, return: z.number().finite().gt(-1).max(10), availableAt: timestamp, ingestedAt: timestamp });
+  const fxLevel = z.object({ time: timestamp, basePerLocal: z.number().positive().finite(), availableAt: timestamp, ingestedAt: timestamp });
+  const schema = z.object({
+    baseCurrency: z.string().regex(/^[A-Z]{3}$/),
+    evaluationAsOf: timestamp,
+    periodsPerYear: z.number().int().min(1).max(366).optional(),
+    minimumCommonObservations: z.number().int().min(30).max(10000).optional(),
+    assets: z.array(z.object({ symbol: z.string().min(1).max(30), currency: z.string().regex(/^[A-Z]{3}$/), observations: z.array(timedReturn).min(2).max(20000) })).min(2).max(40),
+    fxRates: z.array(z.object({ currency: z.string().regex(/^[A-Z]{3}$/), observations: z.array(fxLevel).min(2).max(20000) })).max(39),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid multi-asset FX normalization request.", details: parsed.error.flatten() });
+  try {
+    const result = normalizeMultiAssetReturnsToBaseCurrency(parsed.data);
+    return res.json({ result, researchOnly: true, persistence: "NOT_PERSISTED_BY_THIS_ENDPOINT" });
+  } catch (error) {
+    return res.status(422).json({ error: error instanceof Error ? error.message : "Multi-asset FX normalization failed." });
   }
 });

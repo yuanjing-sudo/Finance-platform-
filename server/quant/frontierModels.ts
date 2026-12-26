@@ -123,7 +123,7 @@ export function fitGaussianHiddenMarkovModel(rows: FrontierObservation[], config
   const filtered = normalize(order.map(i => final.alpha[final.alpha.length - 1][i]));
   const predicted = normalize(order.map((i, oldIndex) => order.reduce((s, j, newIndex) => s + filtered[newIndex] * transition[i][j], 0)));
   const states = order.map((old, index) => ({
-    state: index, label: index === 0 ? 'Low volatility' : index === k - 1 ? 'High volatility' : 'Intermediate volatility',
+    state: index, effectiveOccupancy: final.gamma.reduce((s,row)=>s+row[old],0), label: index === 0 ? 'Low volatility' : index === k - 1 ? 'High volatility' : 'Intermediate volatility',
     meanReturnPerPeriod: sortedMeans[index], volatilityPerPeriod: Math.sqrt(sortedVars[index]),
     annualizedVolatility: Math.sqrt(sortedVars[index] * annualization),
     persistence: sortedTransition[index][index],
@@ -138,7 +138,7 @@ export function fitGaussianHiddenMarkovModel(rows: FrontierObservation[], config
     bic: -2 * final.ll + Math.log(rows.length) * parameterCount, parameterCount,
     observations: rows.length, iterations: Math.min(iterations, maxIterations), converged: iterations <= maxIterations,
     lastObservation: rows[rows.length - 1].time,
-    diagnostics: { meanReversion: 'Gaussian emissions; state probabilities are conditional on the supplied sample.', labelOrder: 'States sorted by fitted volatility, not economic identity.', convergenceNote: 'EM can converge to local optima; rerun across initializations before model selection.' },
+    diagnostics: { filteredStateEntropy: -filtered.reduce((s,p)=>s+(p>0?p*Math.log(p):0),0), effectiveOccupancyMinimum: Math.min(...states.map(s=>s.effectiveOccupancy)), stateCollapseWarning: states.some(s=>s.effectiveOccupancy<Math.max(5,rows.length*.01)), meanReversion: 'Gaussian emissions; state probabilities are conditional on the supplied sample.', labelOrder: 'States sorted by fitted volatility, not economic identity.', convergenceNote: 'EM can converge to local optima; rerun across initializations before model selection.' },
   };
 }
 
@@ -156,12 +156,13 @@ export function fitGaussianHiddenMarkovModelMultiStart(rows: FrontierObservation
     candidates[index].logLikelihood > candidates[best].logLikelihood ? index : best, selectionPool[0]);
   const selected = candidates[selectedIndex];
   const likelihoods = candidates.map(x => x.logLikelihood);
+  const convergedCount = convergedIndices.length;
   return {
     ...selected,
-    multiStart: { starts, selectedInitialization: selectedIndex, logLikelihoodRange: {
+    multiStart: { starts, convergedCount, convergenceRatePct: convergedCount/starts*100, selectionBasis: convergedCount ? "highest likelihood among converged initializations" : "highest likelihood among non-converged initializations; do not treat as a stable fit", logLikelihoodRange: {
       minimum: Math.min(...likelihoods), maximum: Math.max(...likelihoods), spread: Math.max(...likelihoods) - Math.min(...likelihoods),
     }, candidateConvergence: candidates.map((x, index) => ({ initialization: index, converged: x.converged, iterations: x.iterations, logLikelihood: x.logLikelihood })) },
-    diagnostics: { ...selected.diagnostics, initialization: 'Deterministic multi-start; highest in-sample likelihood selected. This reduces but does not eliminate local-optimum risk.' },
+    diagnostics: { ...selected.diagnostics, initialization: 'Deterministic multi-start; highest in-sample likelihood selected. This reduces but does not eliminate local-optimum risk.', convergenceWarning: convergedCount===0 ? "No initialization converged; selected fit is provisional." : convergedCount<starts ? "Some initializations failed to converge; inspect fit stability." : null },
   };
 }
 
@@ -207,8 +208,12 @@ export function fitGarch11(rows: FrontierObservation[], config: GarchConfig = {}
   const halfLife = persistence > 0 && persistence < 1 ? Math.log(.5) / Math.log(persistence) : null;
   const z = x.map((v, i) => v / Math.sqrt(best.h[i]));
   const z2 = z.map(v => v * v);
-  const lag1 = z2.length > 2 ? z2.slice(1).reduce((s, v, i) => s + (v - mean(z2)) * (z2[i] - mean(z2)), 0) /
-    Math.max(z2.reduce((s, v) => s + (v - mean(z2)) ** 2, 0), EPS) : 0;
+  const autocorrelation=(values:number[],lag:number)=>{const m=mean(values),den=values.reduce((s,v)=>s+(v-m)**2,0);if(den<=EPS||values.length<=lag)return 0;let num=0;for(let i=lag;i<values.length;i++)num+=(values[i]-m)*(values[i-lag]-m);return num/den;};
+  const residualAcf=Array.from({length:10},(_,i)=>({lag:i+1,acf:autocorrelation(z,i+1)}));
+  const squaredResidualAcf=Array.from({length:10},(_,i)=>({lag:i+1,acf:autocorrelation(z2,i+1)}));
+  const ljungBox=(acf:{lag:number;acf:number}[])=>acf.reduce((s,item)=>s+item.acf*item.acf/(z.length-item.lag),0)*z.length*(z.length+2);
+  const residualQ=ljungBox(residualAcf),squaredResidualQ=ljungBox(squaredResidualAcf);
+  const lag1=squaredResidualAcf[0].acf;
   const parameterCount = 4; // mean, omega, alpha and beta; the first observation is used for initialization.
   const likelihoodObservations = rows.length - 1;
   return {
@@ -220,10 +225,10 @@ export function fitGarch11(rows: FrontierObservation[], config: GarchConfig = {}
     volatilityHalfLifePeriods: halfLife, negativeLogLikelihood: best.nll,
     aic: 2 * best.nll + 2 * parameterCount, bic: 2 * best.nll + Math.log(likelihoodObservations) * parameterCount, parameterCount, likelihoodObservations,
     standardizedResidualMean: mean(z), standardizedResidualVariance: variance(z),
-    squaredResidualLag1Correlation: lag1, observations: rows.length,
+    squaredResidualLag1Correlation: lag1, residualAutocorrelation: residualAcf, squaredResidualAutocorrelation: squaredResidualAcf, residualLjungBoxQ10: residualQ, squaredResidualLjungBoxQ10: squaredResidualQ, fittedLongRunVarianceToSampleVariance: (best.omega/Math.max(1-persistence,EPS))/sampleVar, observations: rows.length,
     diagnostics: {
       convergence: 'Constrained three-parameter grid initialization plus direct omega/alpha/beta coordinate refinement; not a global-optimum certificate.',
-      residualCheck: Math.abs(lag1) > .15 ? 'Residual volatility clustering may remain.' : 'No large lag-1 squared-residual correlation detected.',
+      residualCheck: Math.abs(lag1) > .15 || squaredResidualQ > 18.307 ? 'Residual volatility clustering may remain; inspect squared-residual ACF and Ljung–Box Q(10).' : 'No large lag-1 or Q(10) squared-residual diagnostic detected.',
       distribution: 'Gaussian QMLE; heavy tails can invalidate Gaussian tail probabilities. Pair with EVT or Student-t likelihood.',
     },
   };
@@ -232,40 +237,46 @@ export function fitGarch11(rows: FrontierObservation[], config: GarchConfig = {}
 export interface EVTConfig { confidence?: number; thresholdQuantile?: number; }
 export function fitPeaksOverThresholdEVT(rows: FrontierObservation[], config: EVTConfig = {}) {
   validateObservations(rows);
-  const confidence = config.confidence ?? .99, thresholdQuantile = config.thresholdQuantile ?? .90;
-  if (!Number.isFinite(confidence) || confidence <= .90 || confidence >= .9999 || !Number.isFinite(thresholdQuantile) || thresholdQuantile < .80 || thresholdQuantile > .97) {
-    throw new Error('EVT requires confidence in (0.90, 0.9999) and threshold quantile in [0.80, 0.97].');
-  }
-  const losses = rows.map(r => -r.return), threshold = quantile(losses, thresholdQuantile);
-  const excesses = losses.filter(v => v > threshold).map(v => v - threshold);
-  if (excesses.length < 30) throw new Error('At least 30 threshold exceedances are required; lower the threshold quantile or provide more history.');
-  const m = mean(excesses), v = variance(excesses);
-  if (v <= EPS || m <= EPS) throw new Error('Tail exceedances have insufficient variation for a stable GPD estimate.');
-  // Method-of-moments GPD estimate; constrain the shape for finite variance and report this explicitly.
-  const shapeRaw = .5 * (1 - (m * m) / v);
-  const shape = clamp(shapeRaw, -.45, .45);
-  const scale = Math.max(m * (1 - shape), EPS);
-  const tailProbability = 1 - confidence, exceedanceRate = excesses.length / losses.length;
-  const ratio = tailProbability / exceedanceRate;
-  if (ratio >= 1) throw new Error('Requested confidence lies below the fitted threshold exceedance probability.');
-  const quantileExcess = Math.abs(shape) < 1e-6 ? -scale * Math.log(ratio) : scale / shape * (Math.pow(ratio, -shape) - 1);
-  const varLoss = threshold + quantileExcess;
-  const expectedShortfall = shape < 1
-    ? (varLoss + (scale + shape * quantileExcess) / (1 - shape))
-    : null;
+  const confidence=config.confidence??.99,thresholdQuantile=config.thresholdQuantile??.90;
+  if(!Number.isFinite(confidence)||confidence<=.90||confidence>=.9999||!Number.isFinite(thresholdQuantile)||thresholdQuantile<.80||thresholdQuantile>.97)
+    throw new Error("EVT requires confidence in (0.90, 0.9999) and threshold quantile in [0.80, 0.97].");
+  const losses=rows.map(r=>-r.return),threshold=quantile(losses,thresholdQuantile),excesses=losses.filter(v=>v>threshold).map(v=>v-threshold);
+  if(excesses.length<30)throw new Error("At least 30 threshold exceedances are required; lower the threshold quantile or provide more history.");
+  const estimate=(u:number,q:number)=>{
+    const xs=losses.filter(v=>v>u).map(v=>v-u);if(xs.length<30)return null;
+    const m=mean(xs),v=variance(xs);if(v<=EPS||m<=EPS)return null;
+    const raw=.5*(1-(m*m)/v),shape=clamp(raw,-.45,.45),scale=Math.max(m*(1-shape),EPS);
+    const ratio=(1-confidence)/(xs.length/losses.length);if(ratio>=1||ratio<=0)return null;
+    const excess=Math.abs(shape)<1e-6?-scale*Math.log(ratio):scale/shape*(Math.pow(ratio,-shape)-1);
+    return {threshold:u,thresholdQuantile:q,exceedances:xs.length,shape,unconstrainedShape:raw,scale,valueAtRiskLoss:u+excess};
+  };
+  const m=mean(excesses),v=variance(excesses);if(v<=EPS||m<=EPS)throw new Error("Tail exceedances have insufficient variation for a stable GPD estimate.");
+  const shapeRaw=.5*(1-(m*m)/v),shape=clamp(shapeRaw,-.45,.45),scale=Math.max(m*(1-shape),EPS);
+  const tailProbability=1-confidence,exceedanceRate=excesses.length/losses.length,ratio=tailProbability/exceedanceRate;
+  if(ratio>=1||ratio<=0)throw new Error("Requested confidence lies below the fitted threshold exceedance probability.");
+  const quantileExcess=Math.abs(shape)<1e-6?-scale*Math.log(ratio):scale/shape*(Math.pow(ratio,-shape)-1);
+  const varLoss=threshold+quantileExcess,expectedShortfall=shape<1?varLoss+(scale+shape*quantileExcess)/(1-shape):null;
+  const sensitivityQuantiles=[Math.max(.80,thresholdQuantile-.05),thresholdQuantile,Math.min(.97,thresholdQuantile+.03)];
+  const thresholdSensitivity=sensitivityQuantiles.filter((q,i,a)=>a.indexOf(q)===i).map(q=>estimate(quantile(losses,q),q)).filter((x):x is NonNullable<typeof x>=>x!==null);
+  const sensitivityVaRs=thresholdSensitivity.map(x=>x.valueAtRiskLoss);
+  const sensitivitySpread=sensitivityVaRs.length>1?Math.max(...sensitivityVaRs)-Math.min(...sensitivityVaRs):null;
+  const empiricalVaR=quantile(losses,confidence);
   return {
-    model: 'Peaks-over-threshold GPD (method of moments)', confidence, thresholdQuantile,
-    lossThreshold: threshold, exceedances: excesses.length, exceedanceRate,
-    shape, scale, valueAtRiskLoss: varLoss, expectedShortfallLoss: expectedShortfall,
-    empiricalValueAtRiskLoss: quantile(losses, confidence),
-    observations: rows.length,
-    diagnostics: {
-      shapeUnconstrained: shapeRaw, shapeWasClamped: shape !== shapeRaw,
-      estimator: 'Method of moments, not maximum likelihood; estimates are sensitive to threshold selection.',
-      thresholdSensitivity: 'Refit at multiple thresholds and require parameter/quantile stability before relying on extrapolation.',
-      tailSupport: shape < 0 ? 'Finite upper endpoint implied by fitted GPD.' : shape > 0 ? 'Heavy-tail extrapolation.' : 'Exponential-tail limit.',
-      warning: 'Expected shortfall is only reported for shape < 1; tail estimates are unstable when exceedance count is small.',
+    model:"Peaks-over-threshold GPD (method of moments)",confidence,thresholdQuantile,lossThreshold:threshold,
+    exceedances:excesses.length,exceedanceRate,shape,scale,valueAtRiskLoss:varLoss,expectedShortfallLoss:expectedShortfall,
+    empiricalValueAtRiskLoss:empiricalVaR,evtMinusEmpiricalVaRPct:(varLoss-empiricalVaR)*100,observations:rows.length,
+    diagnostics:{
+      shapeUnconstrained:shapeRaw,shapeWasClamped:shape!==shapeRaw,
+      estimator:"Method of moments, not maximum likelihood; estimates are sensitive to threshold selection.",
+      thresholdSensitivity,thresholdVaRSpreadPct:sensitivitySpread===null?null:sensitivitySpread*100,
+      thresholdSensitivityWarning:sensitivitySpread!==null&&Math.abs(varLoss)>EPS&&sensitivitySpread/Math.abs(varLoss)>.25,
+      estimatorStability:"Compare exceedance counts, shape and extrapolated quantiles across thresholds; no single threshold is authoritative.",
+      tailSupport:shape<0?"Finite upper endpoint implied by fitted GPD.":shape>0?"Heavy-tail extrapolation.":"Exponential-tail limit.",
+      warning:"Tail estimates are unstable when exceedance count is small; the method-of-moments shape is clamped to keep fitted variance finite."
     },
+    warnings:["Use multiple thresholds and rolling windows; a stable-looking in-sample fit does not establish future tail stability.",
+      "The method-of-moments estimator is less statistically efficient than carefully constrained likelihood alternatives and can be biased in small samples.",
+      "Expected shortfall and VaR extrapolations are diagnostics, not guaranteed loss bounds."]
   };
 }
 

@@ -7,6 +7,11 @@ const institutionalRoutes = readFileSync("server/routes/institutionalResearchRou
 const allRoutes = routes + "\n" + institutionalRoutes.replaceAll("institutionalResearchRouter", "quantResearchRouter");
 const app = readFileSync("src/App.tsx", "utf8");
 const component = readFileSync("src/components/QuantResearchView.tsx", "utf8");
+const institutionalEngine = readFileSync("server/quant/institutionalResearch.ts", "utf8");
+const frontierEngine = readFileSync("server/quant/frontierModels.ts", "utf8");
+const nestedEngine = readFileSync("server/quant/nestedResearchEngine.ts", "utf8");
+const multiAssetEngine = readFileSync("server/quant/multiAssetResearch.ts", "utf8");
+const server = readFileSync("server.ts", "utf8");
 
 assert.equal(QUANT_RESEARCH_MODULES.length, 9, "the workbench must expose the six core capabilities plus data, alpha and frontier groups");
 assert.equal(new Set(QUANT_RESEARCH_MODULES.map(module => module.id)).size, 9);
@@ -41,11 +46,11 @@ assert.match(routes, /},researchLimit\)/, "cron and user research routes must re
 assert.match(routes, /jobs\/model-drift-monitor/, "scheduled monitoring must expose its cron-only endpoint");
 assert.match(routes, /foldWindows:z\.array\(z\.object\(\{start:timestamp,end:timestamp\}\)\)\.min\(3\)\.max\(20\)/, "challenger/governance review requires multiple non-overlapping OOS folds");
 for (const endpoint of ["/model-registry/governance-review", "/model-registry/drift-alerts/:id/acknowledge", "/model-registry/drift-alerts/:id/resolve"]) {
-  const route = routes.split("\\n").find(line => line.includes(`'${endpoint}'`));
+  const route = routes.split("\n").find(line => line.includes(`'${endpoint}'`));
   assert.ok(route?.includes("requireRole(['admin'])"), `${endpoint} must be admin-only`);
 }
 for (const endpoint of ["/model-registry/challenger-review", "/quality/extreme-tail-risk"]) {
-  const route = routes.split("\\n").find(line => line.includes(`'${endpoint}'`));
+  const route = routes.split("\n").find(line => line.includes(`'${endpoint}'`));
   assert.ok(route?.includes("requireRole(['admin','analyst'])"), `${endpoint} must require analyst/admin role`);
 }
 assert.match(component, /replace\(":id"/, "alert lifecycle actions must resolve the selected alert UUID into the route");
@@ -54,11 +59,11 @@ assert.match(routes, /foldWindows:z\.array\(z\.object\(\{start:timestamp,end:tim
 assert.match(routes, /sampleCount:z\.number\(\)\.int\(\)\.min\(100\)/, "monitoring snapshots must meet the minimum 100-observation sample size");
 assert.match(routes, /const snapshotGate=validateMonitoringSnapshot/, "the scheduled worker must revalidate persisted snapshots before alerting");
 for (const endpoint of ["/model-registry/governance-review", "/model-registry/drift-alerts/:id/acknowledge", "/model-registry/drift-alerts/:id/resolve"]) {
-  const route = routes.split("\\n").find(line => line.includes(`'${endpoint}'`));
+  const route = routes.split("\n").find(line => line.includes(`'${endpoint}'`));
   assert.ok(route?.includes("requireRole(['admin'])"), `${endpoint} must be admin-only`);
 }
 for (const endpoint of ["/model-registry/challenger-review", "/quality/extreme-tail-risk"]) {
-  const route = routes.split("\\n").find(line => line.includes(`'${endpoint}'`));
+  const route = routes.split("\n").find(line => line.includes(`'${endpoint}'`));
   assert.ok(route?.includes("requireRole(['admin','analyst'])"), `${endpoint} must require analyst/admin role`);
 }
 assert.match(component, /replace\(":id"/, "alert lifecycle actions must resolve the selected alert UUID into the route");
@@ -71,12 +76,35 @@ assert.match(app, /id:\s*'quant'/, "the workbench must be reachable from desktop
 assert.match(component, /authFetch\(/, "workbench requests must use the authenticated fetch client");
 assert.match(component, /requestId !== sequence\.current/, "stale async responses must not overwrite newer workbench state");
 assert.match(component, /response\.status/, "HTTP failures must remain visible to the user");
+assert.match(component, /Import JSON dataset/, "large point-in-time datasets must be importable without manual JSON pasting");
+assert.match(component, /exportResult/, "research responses must be exportable as reproducible JSON artifacts");
+assert.match(component, /exactRequestPayload/, "exported research artifacts must retain the exact submitted request");
+assert.match(component, /Recent research runs/, "the workbench must expose recent successful operation results");
+assert.match(component, /24 MB/, "the UI must expose its bounded dataset import size");
+assert.match(server, /express\.json\(\{ limit: '25mb' \}\)/, "the server parser must accept the bounded research dataset upload size");
+assert.match(institutionalEngine, /eligibleObservations/);
+assert.match(institutionalEngine, /rankICInformationRatio/);
+assert.match(institutionalEngine, /observedRateWilson95/);
+assert.match(institutionalEngine, /O\(n log n\)/);
+assert.match(institutionalEngine, /posteriorViewResidualPct/);
+assert.match(frontierEngine, /effectiveOccupancy/);
+assert.match(frontierEngine, /squaredResidualLjungBoxQ10/);
+assert.match(frontierEngine, /thresholdSensitivity/);
+assert.match(nestedEngine, /annualizedSortino/);
+assert.match(nestedEngine, /historicalExpectedShortfall95LossPct/);
+assert.match(nestedEngine, /maxDrawdownDurationPeriods/);
+assert.match(multiAssetEngine, /basePerLocal/);
+assert.match(multiAssetEngine, /no forward filling/i);
+assert.match(multiAssetEngine, /meanFXReturnPct/);
+assert.match(institutionalRoutes, /multiasset\/fx-normalize/);
 
 const valid = parseWorkbenchPayload('{"ok":true}');
 assert.equal(valid.ok, true);
 const invalid = parseWorkbenchPayload('{"ok":');
 assert.equal(invalid.ok, false);
-const oversized = parseWorkbenchPayload(" ".repeat(1_000_001));
+const overOneMb = parseWorkbenchPayload(JSON.stringify({ blob: "a".repeat(1_000_001) }));
+assert.equal(overOneMb.ok, true, "the research workbench must accept datasets larger than the previous 1 MB limit");
+const oversized = parseWorkbenchPayload(" ".repeat(25 * 1024 * 1024 + 1));
 assert.equal(oversized.ok, false);
 
-console.log("✓ Quantitative workbench integration contract passed: nine modules, route mapping, authentication, RBAC, JSON templates and async state safety.");
+console.log("✓ Quantitative workbench integration contract passed: nine modules, route mapping, authentication, RBAC, statistical diagnostics, large-dataset interaction and async state safety.");

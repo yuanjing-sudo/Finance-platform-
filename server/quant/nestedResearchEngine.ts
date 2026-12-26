@@ -56,6 +56,7 @@ type FoldResult = {
   fold:number; selectedCandidate:string; startingCapital:number; endingCapital:number; trainingStart:string; trainingEnd:string;
   purgeStart:string|null; purgeEnd:string|null; testStart:string; testEnd:string;
   innerValidationWindows:{start:string;end:string}[]; candidateRanking:CandidateScore[];
+  runnerUpCandidate:string|null; selectionScoreMargin:number|null;
   performance:ReturnType<typeof metrics>; benchmark:ReturnType<typeof metrics>;
   excessTotalReturnPct:number; averageDailyTurnoverPct:number; totalEstimatedTradingCostPct:number;
   requestedOrderNotional:number; filledOrderNotional:number; fillRatioPct:number|null;
@@ -83,23 +84,44 @@ function quantile(x: number[], p: number): number {
 function metrics(returns: number[], periods: number, annualRf: number) {
   if (!returns.length) throw new Error("A validation/test segment produced no daily returns.");
   if (returns.some(x=>!finite(x)||x<=-1)) throw new Error("Simulation produced an invalid daily return.");
-  let nav=1, peak=1, maxDd=0;
-  const navPath=[1];
-  for(const r of returns){nav*=1+r;if(!finite(nav)||nav<=0)throw new Error('Portfolio NAV overflowed or became non-positive.');peak=Math.max(peak,nav);maxDd=Math.min(maxDd,nav/peak-1);navPath.push(nav);}
-  const vol=Math.sqrt(variance(returns)), rf=Math.pow(1+annualRf,1/periods)-1;
-  const excess=returns.map(x=>x-rf), excessVol=Math.sqrt(variance(excess));
-  const gains=returns.filter(x=>x>0).reduce((s,x)=>s+x,0);
-  const losses=-returns.filter(x=>x<0).reduce((s,x)=>s+x,0);
+  let nav=1,peak=1,maxDd=0,currentUnderwater=0,maxUnderwater=0,ulcerSquares=0;
+  const navPath=[1],drawdowns:number[]=[];
+  for(const r of returns){
+    nav*=1+r;if(!finite(nav)||nav<=0)throw new Error("Portfolio NAV overflowed or became non-positive.");
+    peak=Math.max(peak,nav);const dd=nav/peak-1;maxDd=Math.min(maxDd,dd);drawdowns.push(dd);
+    currentUnderwater=dd< -1e-12?currentUnderwater+1:0;maxUnderwater=Math.max(maxUnderwater,currentUnderwater);
+    ulcerSquares+=dd*dd;navPath.push(nav);
+  }
+  const vol=Math.sqrt(variance(returns)),rf=Math.pow(1+annualRf,1/periods)-1;
+  const excess=returns.map(x=>x-rf),excessVol=Math.sqrt(variance(excess));
+  const downside=Math.sqrt(mean(excess.map(x=>Math.min(x,0)**2)));
+  const grossGains=returns.filter(x=>x>0).reduce((s,x)=>s+x,0);
+  const grossLosses=-returns.filter(x=>x<0).reduce((s,x)=>s+x,0);
+  const gains=returns.filter(x=>x>rf).reduce((s,x)=>s+x-rf,0);
+  const losses=-returns.filter(x=>x<rf).reduce((s,x)=>s+x-rf,0);
+  const centered=returns.map(x=>x-mean(returns)),m2=mean(centered.map(x=>x*x)),m3=mean(centered.map(x=>x*x*x)),m4=mean(centered.map(x=>x**4));
+  const skew=m2>0?m3/Math.pow(m2,1.5):null,kurt=m2>0?m4/(m2*m2)-3:null;
+  const p05=quantile(returns,.05),p95=quantile(returns,.95),p01=quantile(returns,.01),p99=quantile(returns,.99);
+  const tailMean=(threshold:number)=>{const tail=returns.filter(x=>x<=threshold);return tail.length?mean(tail):threshold;};
+  const cagr=Math.pow(nav,periods/returns.length)-1,maxDrawdown=-maxDd;
   return {
-    observations:returns.length, totalReturnPct:(nav-1)*100,
-    cagrPct:(Math.pow(nav,periods/returns.length)-1)*100,
+    observations:returns.length,totalReturnPct:(nav-1)*100,cagrPct:cagr*100,
     annualizedVolatilityPct:vol*Math.sqrt(periods)*100,
     annualizedSharpe:excessVol>0?mean(excess)/excessVol*Math.sqrt(periods):null,
-    maxDrawdownPct:-maxDd*100, hitRatePct:returns.filter(x=>x>0).length/returns.length*100,
-    profitFactor:losses>0?gains/losses:gains>0?null:0,
-    bestDayPct:Math.max(...returns)*100, worstDayPct:Math.min(...returns)*100,
-    dailyReturnP05Pct:quantile(returns,.05)*100, dailyReturnP95Pct:quantile(returns,.95)*100,
-    endingNav:nav, navPath,
+    annualizedSortino:downside>0?mean(excess)/downside*Math.sqrt(periods):null,
+    maxDrawdownPct:maxDrawdown*100,maxDrawdownDurationPeriods:maxUnderwater,ulcerIndexPct:Math.sqrt(ulcerSquares/returns.length)*100,
+    calmarRatio:maxDrawdown>0?cagr/maxDrawdown:null,recoveryFactor:maxDrawdown>0?(nav-1)/maxDrawdown:null,
+    hitRatePct:returns.filter(x=>x>0).length/returns.length*100,
+    profitFactor:grossLosses>0?grossGains/grossLosses:grossGains>0?null:0,omegaRatio:losses>0?gains/losses:gains>0?null:0,
+    bestDayPct:Math.max(...returns)*100,worstDayPct:Math.min(...returns)*100,
+    dailyReturnP01Pct:p01*100,dailyReturnP05Pct:p05*100,dailyReturnP95Pct:p95*100,dailyReturnP99Pct:p99*100,
+    historicalVaR95LossPct:-p05*100,historicalExpectedShortfall95LossPct:-tailMean(p05)*100,
+    historicalVaR99LossPct:-p01*100,historicalExpectedShortfall99LossPct:-tailMean(p01)*100,
+    returnSkewness:skew,returnExcessKurtosis:kurt,tailRatio95:Math.abs(p05)>1e-12?Math.abs(p95/p05):null,
+    endingNav:nav,navPath,
+    diagnostics:{riskFreeRatePerPeriod:rf,downsideDeviationPerPeriod:downside,
+      historicalTailMethod:"Empirical left-tail quantiles and conditional means; finite-sample estimates, not tail guarantees.",
+      drawdownDuration:"Maximum consecutive observations below the prior NAV high; recovery at the next new high."},
   };
 }
 function capWeights(features: Feature[], candidate: ResearchCandidate): Map<string,number> {
@@ -515,7 +537,8 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
       purgeEnd:input.outer.purge?sessions[testStart-1].closeTime:null,
       testStart:sessions[testStart].openTime,testEnd:sessions[testEnd-1].closeTime,
       innerValidationWindows:innerStarts.map(s=>({start:sessions[s].openTime,end:sessions[s+input.inner.validationWindow-1].closeTime})),
-      candidateRanking:candidateScores,performance:m,benchmark:bm,
+      candidateRanking:candidateScores,runnerUpCandidate:candidateScores[1]?.candidateId??null,
+      selectionScoreMargin:candidateScores.length>1?candidateScores[0].selectionScore-candidateScores[1].selectionScore:null,performance:m,benchmark:bm,
       excessTotalReturnPct:m.totalReturnPct-bm.totalReturnPct,
       averageDailyTurnoverPct:mean(test.turnover)*100,
       totalEstimatedTradingCostPct:(1-test.costs.reduce((factor,x)=>factor*(1-x),1))*100,
@@ -538,6 +561,23 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
   const active=allOos.map((x,i)=>x-allBenchmark[i]);
   const covariance=allOos.length>1?allOos.reduce((s,x,i)=>s+(x-mean(allOos))*(allBenchmark[i]-mean(allBenchmark)),0)/(allOos.length-1):0;
   const benchmarkVariance=variance(allBenchmark);
+  const candidateSelectionCounts=candidates.map(candidate=>({candidateId:candidate.id,outerFoldsSelected:outerFolds.filter(f=>f.selectedCandidate===candidate.id).length}));
+  const selectionProbabilities=candidateSelectionCounts.map(x=>x.outerFoldsSelected/outerFolds.length).filter(x=>x>0);
+  const selectionEntropy=-selectionProbabilities.reduce((s,p)=>s+p*Math.log(p),0);
+  const foldSharpes=outerFolds.map(f=>f.performance.annualizedSharpe).filter((x):x is number=>x!==null&&Number.isFinite(x));
+  const foldExcess=outerFolds.map(f=>f.excessTotalReturnPct);
+  const foldMargins=outerFolds.map(f=>f.selectionScoreMargin).filter((x):x is number=>x!==null&&Number.isFinite(x));
+  const foldConsistency={
+    meanOuterFoldSharpe:foldSharpes.length?mean(foldSharpes):null,
+    outerFoldSharpeDispersion:foldSharpes.length>1?Math.sqrt(variance(foldSharpes)):null,
+    medianOuterFoldExcessReturnPct:quantile(foldExcess,.5),
+    meanOuterFoldExcessReturnPct:mean(foldExcess),
+    positiveExcessFoldSharePct:foldExcess.filter(x=>x>0).length/foldExcess.length*100,
+    worstOuterFoldExcessReturnPct:Math.min(...foldExcess),
+    medianSelectionScoreMargin:foldMargins.length?quantile(foldMargins,.5):null,
+    normalizedCandidateSelectionEntropy:candidates.length>1?selectionEntropy/Math.log(candidates.length):0,
+    candidateSelectionInterpretation:"Higher normalized entropy means candidate selection varied more across outer folds; lower entropy means one candidate dominated. Neither is proof of robustness."
+  };
   return {
     methodology:"Nested chronological walk-forward. Inner validation selects a fixed candidate per outer fold; features, membership, weights and execution are regenerated from point-in-time OHLCV in every inner and outer simulation.",
     foldCount:outerFolds.length,outerFolds,
@@ -559,7 +599,7 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
       maximumSingleNameWeightPctObserved:Math.max(...outerFolds.map(f=>f.maximumSingleNameWeight))*100,
       maximumSectorExposurePctObserved:Math.max(...outerFolds.map(f=>f.maximumSectorExposure))*100},
     benchmark:{symbol:benchmark.symbol,currency,performance:benchmarkAggregate},
-    candidateSelectionCounts:candidates.map(c=>({candidateId:c.id,outerFoldsSelected:outerFolds.filter(f=>f.selectedCandidate===c.id).length})),
+    candidateSelectionCounts,foldConsistency,
     dataLineage:{assetCount:assets.length,sessionCount:sessions.length,barCount:assets.reduce((s,a)=>s+a.bars.length,0)+benchmark.bars.length,
       pointInTimeMembershipRequired:true,sourceRecordIdentityValidated:true,currency},
     assumptions:{outer:input.outer,inner:input.inner,periodsPerYear:input.periodsPerYear,
