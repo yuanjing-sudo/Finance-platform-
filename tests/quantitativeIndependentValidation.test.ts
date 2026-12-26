@@ -196,7 +196,10 @@ function solveRef(matrix:number[][],rhs:number[]){
  const p=drift.referenceShares,q=drift.currentShares;
  const psi=p.reduce((s,v,i)=>s+(q[i]-v)*Math.log(q[i]/v),0);
  close(drift.populationStabilityIndex,psi);
- assert.ok(drift.kolmogorovSmirnovStatistic>0.5);
+ const support=[...new Set([...reference,...current])].sort((a,b)=>a-b);
+ const ks=Math.max(...support.map(value=>Math.abs(reference.filter(x=>x<=value).length/reference.length-current.filter(x=>x<=value).length/current.length)));
+ close(drift.kolmogorovSmirnovStatistic,ks);
+ assert.ok(drift.kolmogorovSmirnovStatistic>0.9);
  const constant=calculateFeatureDrift(Array(120).fill(0),Array(60).fill(1),10);
  assert.equal(constant.effectiveBins,2);
  assert.ok(constant.populationStabilityIndex>0.1);
