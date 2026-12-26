@@ -192,7 +192,8 @@ function trailingLiquidity(map:Map<number,ResearchBar>,decisionIndex:number,deci
   }
   const adv=mean(bars.map(b=>b.close*b.volume));
   const dailyReturns=bars.slice(1).map((b,i)=>b.close/bars[i].close-1);
-  return {averageDollarVolume:adv,dailyVolatility:Math.sqrt(variance(dailyReturns))};
+  const dailyVolatility=Math.sqrt(variance(dailyReturns));
+  return finite(adv)&&adv>0&&finite(dailyVolatility)?{averageDollarVolume:adv,dailyVolatility}:null;
 }
 function simulate(
   start:number,endExclusive:number,candidate:ResearchCandidate,assets:ResearchAsset[],
@@ -222,7 +223,6 @@ function simulate(
     }
     if(!finite(openFactor)||openFactor<=0)throw new Error("Portfolio value became non-positive before open execution.");
     for(const [symbol,value] of preTrade)preTrade.set(symbol,value/openFactor);
-    const preCash=cashWeight/openFactor;
     const rebalance=(i-start)%candidate.rebalanceEvery===0;
     const desired=rebalance
       ? capWeights(buildFeatures(assets,barMaps,sessions,decisionIndex,candidate),candidate)
@@ -238,9 +238,11 @@ function simulate(
       }
     }
     const capitalAtOpen=execution.initialCapital*nav*openFactor;
+    if(!finite(capitalAtOpen)||capitalAtOpen<=0)throw new Error('Portfolio capital overflowed before execution.');
     const requestedAtThisOpen=[...new Set([...preTrade.keys(),...desiredBeforeOpenChecks.keys()])]
       .reduce((s,symbol)=>s+Math.abs((desiredBeforeOpenChecks.get(symbol)??0)-(preTrade.get(symbol)??0))*capitalAtOpen,0);
     requestedOrderNotional+=requestedAtThisOpen;
+    if(!finite(requestedOrderNotional))throw new Error('Requested order notional overflowed the numeric range.');
     const actual=new Map(preTrade);
     let filledAtThisOpen=0,executionCostNotional=0;
     const symbols=[...new Set([...preTrade.keys(),...desired.keys()])];
@@ -315,7 +317,7 @@ function simulate(
   let terminalCostNotional=0;
   for(const [symbol,weight] of closeWeights){
     const asset=assetBySymbol.get(symbol)!;
-    const liquidity=trailingLiquidity(asset,barMaps.get(asset.permanentId)!,endExclusive-1,sessions[endExclusive-1].close);
+    const liquidity=trailingLiquidity(barMaps.get(asset.permanentId)!,endExclusive-1,sessions[endExclusive-1].close);
     const notional=weight*terminalCapital,adv=liquidity?.averageDollarVolume??0;
     const participation=adv>0?notional/adv:1;
     const impactBps=execution.impactCoefficient*(liquidity?.dailyVolatility??0)*Math.sqrt(participation)*10000;
