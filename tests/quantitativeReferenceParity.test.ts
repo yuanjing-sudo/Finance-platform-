@@ -128,7 +128,7 @@ const assets = [
   { symbol: 'BBB', weight: 0.4, returns: b },
   { symbol: 'CASH', weight: 0.1, returns: flat },
 ];
-const risk = calculatePortfolioRisk(assets, { periodsPerYear: 252, covarianceShrinkage: 0, ewmaLambda: 0.94 });
+const risk = calculatePortfolioRisk(assets, { periodsPerYear: 252, covarianceShrinkage: 0, ewmaLambda: 0.94, varConfidence: 0.95 });
 const cov = (x: number[], y: number[]) => {
   const mx = mean(x), my = mean(y);
   return x.reduce((s, value, i) => s + (value - mx) * (y[i] - my), 0) / (x.length - 1);
