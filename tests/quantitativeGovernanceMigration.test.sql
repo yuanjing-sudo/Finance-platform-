@@ -7,7 +7,7 @@ DO $$ BEGIN
   END IF;
 END $$;
 
-INSERT INTO tenants(id) VALUES ('quant-governance-test');
+INSERT INTO tenants(id,slug,name) VALUES ('quant-governance-test','quant-governance-test','Quant Governance Test');
 
 -- A valid model manifest and monitoring snapshot must persist.
 INSERT INTO model_registry_versions (
