@@ -53,8 +53,16 @@ jobs:
           PGPASSWORD: postgres
         run: |
           psql -h 127.0.0.1 -U postgres -d finance_test -v ON_ERROR_STOP=1 <<'SQL'
-          CREATE TABLE tenants (id TEXT PRIMARY KEY);
-          CREATE TABLE users (id TEXT PRIMARY KEY, tenant_id TEXT REFERENCES tenants(id));
+          CREATE TABLE tenants (
+            id TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+            plan TEXT NOT NULL DEFAULT 'institutional', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          );
+          CREATE TABLE users (
+            id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id), email TEXT NOT NULL,
+            email_verified BOOLEAN NOT NULL DEFAULT FALSE, display_name TEXT NOT NULL,
+            role TEXT NOT NULL DEFAULT 'trader', is_active BOOLEAN NOT NULL DEFAULT TRUE,
+            last_login_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          );
           CREATE TABLE pit_fundamentals (
             id TEXT PRIMARY KEY, ticker TEXT NOT NULL, fiscal_period TEXT NOT NULL,
             revision_number INTEGER NOT NULL, filing_date DATE NOT NULL,
