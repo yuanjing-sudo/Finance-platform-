@@ -1,0 +1,192 @@
+export type WorkbenchModuleId = "returns" | "robustness" | "portfolio" | "risk" | "registry" | "multiasset";
+export type WorkbenchOperation = {
+  id: string;
+  label: string;
+  method: "GET" | "POST";
+  endpoint: string;
+  description: string;
+  requirements: string;
+  template?: string;
+};
+export type WorkbenchModule = {
+  id: WorkbenchModuleId;
+  title: string;
+  subtitle: string;
+  description: string;
+  operations: WorkbenchOperation[];
+};
+
+const json = (value: unknown) => JSON.stringify(value, null, 2);
+
+const manifest = {
+  modelId: "example-factor-model",
+  version: "1.0.0",
+  featureSchema: "features-v1",
+  targetDefinition: "next-20d-excess-return",
+  trainingStart: "2024-01-01T00:00:00.000Z",
+  trainingEnd: "2024-09-30T00:00:00.000Z",
+  createdAt: "2024-10-02T00:00:00.000Z",
+  dataFingerprint: "replace-with-real-source-fingerprint",
+  codeRevision: "abcdef1234567",
+  metrics: { auc: 0.56, brier: 0.22, calibrationError: 0.04 },
+  validationFolds: 5,
+};
+
+export const QUANT_RESEARCH_MODULES: WorkbenchModule[] = [
+  {
+    id: "returns",
+    title: "Independent return sources",
+    subtitle: "Factor overlap, VIF and incremental OOS value",
+    description: "Tests whether candidate factors add information beyond an intercept-only baseline. Correlation and VIF are redundancy diagnostics, not proof of economic independence or causality.",
+    operations: [
+      {
+        id: "factor-structure",
+        label: "Factor structure",
+        method: "POST",
+        endpoint: "/api/research/factor-structure",
+        description: "Chronological train/test split, standardized factor design, ridge-stabilized VIF and incremental out-of-sample R².",
+        requirements: "At least 80 timestamp-ordered observations; 2–12 factors; each row needs target and all factor values.",
+        template: json({ factors: ["market", "quality", "momentum"], trainFraction: 0.7, ridge: 0.000001, observations: [] }),
+      },
+      {
+        id: "factor-independence",
+        label: "Correlation & overlap",
+        method: "POST",
+        endpoint: "/api/research/factor-independence",
+        description: "Pairwise correlation matrix and overlap flags for the supplied factor series.",
+        requirements: "At least 30 timestamp-ordered observations and 2–12 non-constant factors.",
+        template: json({ factors: ["market", "quality"], observations: [] }),
+      },
+    ],
+  },
+  {
+    id: "robustness",
+    title: "Robustness testing",
+    subtitle: "Moving-block bootstrap, costs and parameter sensitivity",
+    description: "Tests the supplied return stream under explicit implementation costs and contiguous-block resampling. It does not regenerate strategy signals or undo prior parameter-selection bias.",
+    operations: [
+      {
+        id: "block-bootstrap",
+        label: "Block bootstrap",
+        method: "POST",
+        endpoint: "/api/research/robustness-block-bootstrap",
+        description: "Seeded moving-block bootstrap of net log growth and its empirical interval.",
+        requirements: "At least 80 chronological returns; block length no greater than half the sample; 200–10,000 replicates.",
+        template: json({ observations: [], costBps: 3, slippageBps: 2, blockLength: 5, replicates: 2000, seed: 42, annualization: 252 }),
+      },
+      {
+        id: "robustness-grid",
+        label: "Cost & window grid",
+        method: "POST",
+        endpoint: "/api/research/robustness-grid",
+        description: "Sensitivity of supplied returns to multiple windows, round-trip costs and slippage assumptions.",
+        requirements: "At least 60 chronological returns; up to 100 parameter combinations.",
+        template: json({ observations: [], costBps: [2, 5, 10], slippageBps: [1, 3], windows: [60, 120] }),
+      },
+    ],
+  },
+  {
+    id: "portfolio",
+    title: "Portfolio optimisation",
+    subtitle: "Risk parity and constrained mean–variance",
+    description: "Constructs long-only allocations from aligned historical return series. Solver diagnostics, feasibility and concentration matter as much as the resulting weights.",
+    operations: [
+      {
+        id: "risk-parity",
+        label: "Equal risk contribution",
+        method: "POST",
+        endpoint: "/api/research/portfolio-risk-parity",
+        description: "Covariance-shrunk equal-risk-contribution allocation with weight caps and convergence diagnostics.",
+        requirements: "2–30 assets; at least 80 aligned observations per asset; positive variance for every asset; feasible caps.",
+        template: json({ assets: [{ symbol: "ASSET_A", assetClass: "equity", weightCap: 0.7, returns: [] }, { symbol: "ASSET_B", assetClass: "fixed_income", weightCap: 0.7, returns: [] }], periodsPerYear: 252, maxWeight: 0.7, shrinkage: 0.15, iterations: 3000 }),
+      },
+      {
+        id: "mean-variance",
+        label: "Mean–variance",
+        method: "POST",
+        endpoint: "/api/research/portfolio-optimization",
+        description: "Long-only constrained mean–variance heuristic with per-name caps and convergence diagnostics.",
+        requirements: "2–40 assets; at least 60 aligned observations; weights must be feasible under the selected caps.",
+        template: json({ assets: [{ symbol: "ASSET_A", assetClass: "equity", weightCap: 0.7, returns: [] }, { symbol: "ASSET_B", assetClass: "fixed_income", weightCap: 0.7, returns: [] }], periodsPerYear: 252, maxWeight: 0.7, iterations: 2500 }),
+      },
+    ],
+  },
+  {
+    id: "risk",
+    title: "Advanced risk modelling",
+    subtitle: "Tail risk, stress scenarios and component risk",
+    description: "Separates empirical historical risk from Gaussian diagnostics and user-specified scenario shocks. A historical estimate is not a forward-looking loss bound.",
+    operations: [
+      {
+        id: "advanced-risk",
+        label: "Return-series risk",
+        method: "POST",
+        endpoint: "/api/research/advanced-risk",
+        description: "Historical VaR/expected shortfall, drawdown, downside deviation, skew and excess kurtosis.",
+        requirements: "60–10,000 chronological simple returns, each greater than −100%.",
+        template: json({ returns: [], periodsPerYear: 252, confidence: 0.975 }),
+      },
+      {
+        id: "portfolio-stress",
+        label: "Portfolio stress",
+        method: "POST",
+        endpoint: "/api/research/portfolio-stress",
+        description: "Portfolio covariance, Gaussian one-period VaR diagnostics, component variance and explicit instantaneous shocks.",
+        requirements: "1–40 assets; at least 60 aligned observations; weights sum to one; shock values are decimal returns, not percentage points.",
+        template: json({ assets: [{ symbol: "EQUITY", weight: 0.6, returns: [] }, { symbol: "BONDS", weight: 0.4, returns: [] }], scenarios: [{ name: "risk-off", shocks: { EQUITY: -0.2, BONDS: -0.08 } }], periodsPerYear: 252 }),
+      },
+    ],
+  },
+  {
+    id: "registry",
+    title: "Model registry & monitoring",
+    subtitle: "Version lineage, validation evidence and drift",
+    description: "Tenant-scoped model inventory, manifest validation, immutable monitoring snapshots and feature-drift diagnostics. Registration is not approval, deployment or promotion.",
+    operations: [
+      { id: "registry-list", label: "Inventory", method: "GET", endpoint: "/api/research/model-registry", description: "List registered model versions in the authenticated tenant.", requirements: "Requires analyst or admin role." },
+      { id: "registry-validate", label: "Validate manifest", method: "POST", endpoint: "/api/research/model-registry/validate-manifest", description: "Validate model metadata and minimum out-of-sample evidence without persisting it.", requirements: "Requires analyst or admin role; use a real immutable data fingerprint and Git revision.", template: json(manifest) },
+      { id: "registry-register", label: "Register version", method: "POST", endpoint: "/api/research/model-registry/register", description: "Append an eligible immutable model version for independent review.", requirements: "Requires analyst or admin role; duplicate versions are not a replacement workflow.", template: json(manifest) },
+      { id: "registry-monitor", label: "Record monitoring", method: "POST", endpoint: "/api/research/model-registry/monitor", description: "Append an out-of-sample monitoring observation for an already registered version.", requirements: "Requires analyst or admin role; label definition must match the registered target and source fingerprint must identify the measured data.", template: json({ modelId: manifest.modelId, version: manifest.version, evaluationWindowStart: "2024-10-01T00:00:00.000Z", evaluationWindowEnd: "2024-11-01T00:00:00.000Z", sampleCount: 500, auc: 0.55, brier: 0.22, calibrationError: 0.04, featureDriftScore: 0.08, labelDefinition: manifest.targetDefinition, sourceFingerprint: "replace-with-real-source-fingerprint" }) },
+      { id: "registry-history", label: "Monitoring history", method: "GET", endpoint: "/api/research/model-registry/{modelId}/{version}/monitoring", description: "Retrieve recorded monitoring observations for a model version.", requirements: "Requires analyst or admin role; provide modelId and version in the JSON editor.", template: json({ modelId: manifest.modelId, version: manifest.version }) },
+      { id: "feature-drift", label: "Feature drift", method: "POST", endpoint: "/api/research/model-registry/feature-drift", description: "Compute PSI from reference-derived quantile bins for one feature.", requirements: "Requires analyst or admin role; at least 100 reference and 50 current values.", template: json({ reference: [], current: [], bins: 10 }) },
+      { id: "drift-alerts", label: "Drift alerts", method: "GET", endpoint: "/api/research/model-registry/drift-alerts", description: "List tenant-scoped drift alerts and their lifecycle status.", requirements: "Requires analyst or admin role." },
+      { id: "data-audit-history", label: "Data audit history", method: "GET", endpoint: "/api/research/quality/data-audit", description: "Retrieve persisted point-in-time data quality audit evidence.", requirements: "Requires analyst or admin role and migration 0006." },
+    ],
+  },
+  {
+    id: "multiasset",
+    title: "Multi-asset infrastructure",
+    subtitle: "Exact timestamp alignment and cross-asset dependence",
+    description: "Compares synchronized total-return series in a common reporting currency. Missing timestamps are not forward-filled; stale and non-synchronous marks remain a material limitation.",
+    operations: [
+      {
+        id: "multiasset-dependence",
+        label: "Dependence & rolling correlation",
+        method: "POST",
+        endpoint: "/api/research/multi-asset-dependence",
+        description: "Annualized covariance, correlation and high-correlation pair diagnostics on the exact common timestamp sample.",
+        requirements: "2–40 assets; at least 30 common timestamp observations; all returns already converted into the same base currency.",
+        template: json({ periodsPerYear: 252, assets: [{ symbol: "EQUITY", assetClass: "equity", baseCurrency: "USD", returns: [] }, { symbol: "BONDS", assetClass: "fixed_income", baseCurrency: "USD", returns: [] }, { symbol: "GOLD", assetClass: "commodity", baseCurrency: "USD", returns: [] }] }),
+      },
+      {
+        id: "multiasset-summary",
+        label: "Asset-class summary",
+        method: "POST",
+        endpoint: "/api/research/multi-asset-analysis",
+        description: "Common-sample total return and annualized volatility summaries by asset and asset class.",
+        requirements: "2–40 assets; at least 30 common timestamps; same base currency and return convention.",
+        template: json({ periodsPerYear: 252, assets: [{ symbol: "EQUITY", assetClass: "equity", baseCurrency: "USD", returns: [] }, { symbol: "BONDS", assetClass: "fixed_income", baseCurrency: "USD", returns: [] }] }),
+      },
+    ],
+  },
+];
+
+export function parseWorkbenchPayload(source: string): { ok: true; value: unknown } | { ok: false; message: string } {
+  if (source.length > 1_000_000) return { ok: false, message: "Request payload exceeds the 1 MB editor limit." };
+  try {
+    return { ok: true, value: JSON.parse(source) as unknown };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Invalid JSON.";
+    return { ok: false, message: `JSON parse error: ${message}` };
+  }
+}
