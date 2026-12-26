@@ -49,9 +49,12 @@ def parse_time(value: str) -> datetime:
 
 def row_key(row):
     symbol = row.get("symbol")
+    permanent_id = row.get("permanentId")
     if not isinstance(symbol, str) or not symbol.strip() or len(symbol.strip()) > 20:
         raise ValueError("Every observation requires a non-empty symbol of at most 20 characters.")
-    return (symbol.strip().upper(), parse_time(row.get("asOf")).isoformat())
+    if permanent_id is not None and (not isinstance(permanent_id, str) or not permanent_id.strip() or len(permanent_id) > 120):
+        raise ValueError("permanentId must be a non-empty string of at most 120 characters.")
+    return ((permanent_id.strip() if permanent_id else symbol.strip().upper()), parse_time(row.get("asOf")).isoformat())
 
 
 def _feature_value_type(value, feature_name):
@@ -467,7 +470,7 @@ def run(payload):
                 "calibratedProbability": round(calibrate(calibrators[name], [final_raw[name][i]])[0], 6),
                 "role": MODEL_ROLES[name],
             }
-        results.append({"symbol": row["symbol"].upper(), "asOf": row["asOf"], "models": models})
+        results.append({"permanentId": row.get("permanentId"), "symbol": row["symbol"].upper(), "asOf": row["asOf"], "models": models})
 
     fingerprint_payload = json.dumps(training, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     prediction_fingerprint_payload = json.dumps(prediction, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
@@ -529,10 +532,265 @@ def run(payload):
     }
 
 
+def run_walk_forward(payload):
+    """Repeated, expanding-window, purged OOS evaluation of all three model families."""
+    import numpy as np
+    from datetime import timedelta
+    if not isinstance(payload, dict):
+        raise ValueError("Walk-forward request must be an object.")
+    rows = payload.get("observations")
+    if not isinstance(rows, list) or len(rows) < 300 or len(rows) > 10000:
+        raise ValueError("Provide 300–10,000 labelled point-in-time feature observations.")
+    cutoff = parse_time(payload.get("evaluationCutoff"))
+    minimum_dates = int(payload.get("minimumTrainingDates", 120))
+    test_dates = int(payload.get("testWindowDates", 20))
+    step_dates = int(payload.get("stepDates", test_dates))
+    max_folds = int(payload.get("maximumFolds", 4))
+    seed = int(payload.get("seed", 20261226))
+    if minimum_dates < 60 or minimum_dates > 2000 or test_dates < 10 or test_dates > 126:
+        raise ValueError("Use 60–2,000 initial training dates and 10–126 dates per test window.")
+    if step_dates < test_dates or step_dates > 252 or max_folds < 2 or max_folds > 8:
+        raise ValueError("Walk-forward folds must be non-overlapping; use 2–8 folds and stepDates >= testWindowDates.")
+    if seed < 0 or seed > 2147483647:
+        raise ValueError("seed must be between 0 and 2,147,483,647.")
+
+    seen, feature_names, feature_types = set(), None, {}
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError("Every archive observation must be an object.")
+        key = row_key(row)
+        if key in seen:
+            raise ValueError("Duplicate permanent-security/asOf observation in feature archive.")
+        seen.add(key)
+        asof = parse_time(row.get("asOf"))
+        available = parse_time(row.get("featureAvailableAt"))
+        label_available = parse_time(row.get("labelAvailableAt"))
+        if available > asof:
+            raise ValueError("Point-in-time violation: feature became available after observation.")
+        if label_available <= asof or label_available > cutoff:
+            raise ValueError("Every evaluated label must become available after its observation and by evaluationCutoff.")
+        if row.get("target") not in (0, 1) or isinstance(row.get("target"), bool):
+            raise ValueError("Every archived outcome must have a binary target.")
+        features = row.get("features")
+        if not isinstance(features, dict) or not features or len(features) > 100:
+            raise ValueError("Each observation requires 1–100 feature columns.")
+        names = tuple(sorted(features))
+        if feature_names is None:
+            feature_names = names
+        elif names != feature_names:
+            raise ValueError("Feature archive contains mixed schemas; select one featureSchemaVersion.")
+        for name, value in features.items():
+            kind = _feature_value_type(value, name)
+            if kind is not None:
+                prior = feature_types.get(name)
+                if prior and prior != kind:
+                    raise ValueError("Feature column mixes numeric and categorical values: " + name)
+                feature_types[name] = kind
+    rows = sorted(rows, key=lambda r: (parse_time(r["asOf"]), row_key(r)[0]))
+    dates = sorted({parse_time(r["asOf"]) for r in rows})
+    if len(dates) < minimum_dates + 2 * test_dates:
+        raise ValueError("Insufficient distinct dates for the requested independent walk-forward windows.")
+    starts = list(range(minimum_dates, len(dates) - test_dates + 1, step_dates))
+    starts = starts[-max_folds:]
+    if len(starts) < 2:
+        raise ValueError("At least two complete non-overlapping out-of-sample folds are required.")
+
+    predictions = {name: [] for name in MODEL_ORDER}
+    fold_metrics = {name: [] for name in MODEL_ORDER}
+    fold_diagnostics = []
+    for fold_index, start_index in enumerate(starts):
+        test_start = dates[start_index]
+        test_end_index = start_index + test_dates
+        test_end = dates[test_end_index] if test_end_index < len(dates) else cutoff + timedelta(microseconds=1)
+        train = [r for r in rows if parse_time(r["asOf"]) < test_start and parse_time(r["labelAvailableAt"]) < test_start]
+        test = [r for r in rows if test_start <= parse_time(r["asOf"]) < test_end]
+        if len(train) < 100 or len(test) < 20:
+            raise ValueError("Fold " + str(fold_index + 1) + " has insufficient purged training or test observations.")
+        train_counts = Counter(r["target"] for r in train)
+        if min(train_counts.get(0, 0), train_counts.get(1, 0)) < 20:
+            raise ValueError("Fold " + str(fold_index + 1) + " requires at least 20 examples of each training class.")
+        test_counts = Counter(r["target"] for r in test)
+        if min(test_counts.get(0, 0), test_counts.get(1, 0)) < 2:
+            raise ValueError("Fold " + str(fold_index + 1) + " requires both target classes in its OOS sample.")
+        prediction_rows = []
+        for row in test:
+            prediction_rows.append({k: v for k, v in row.items() if k not in ("target", "labelAvailableAt")})
+        fold_cutoff = (test_start - timedelta(microseconds=1)).isoformat()
+        fold_result = run({
+            "training": train,
+            "prediction": prediction_rows,
+            "trainingCutoff": fold_cutoff,
+            "seed": (seed + fold_index * 1009) % 2147483647,
+        })
+        actual_by_key = {row_key(r): int(r["target"]) for r in test}
+        date_by_key = {row_key(r): parse_time(r["asOf"]).date().isoformat() for r in test}
+        prediction_by_key = {}
+        for prediction in fold_result["predictions"]:
+            key = ((prediction.get("permanentId") or prediction["symbol"]), parse_time(prediction["asOf"]).isoformat())
+            prediction_by_key[key] = prediction
+        if set(prediction_by_key) != set(actual_by_key):
+            raise ValueError("OOS prediction/label alignment failed in fold " + str(fold_index + 1) + ".")
+        labels = []
+        fold_dates = []
+        per_model = {name: [] for name in MODEL_ORDER}
+        for key in sorted(actual_by_key, key=lambda k: (k[1], k[0])):
+            labels.append(actual_by_key[key])
+            fold_dates.append(date_by_key[key])
+            for name in MODEL_ORDER:
+                per_model[name].append(float(prediction_by_key[key]["models"][name]["calibratedProbability"]))
+                predictions[name].append({
+                    "fold": fold_index + 1, "permanentId": key[0],
+                    "asOf": key[1], "target": actual_by_key[key],
+                    "date": date_by_key[key],
+                    "rawProbability": float(prediction_by_key[key]["models"][name]["rawProbability"]),
+                    "calibratedProbability": float(prediction_by_key[key]["models"][name]["calibratedProbability"]),
+                })
+        for name in MODEL_ORDER:
+            fold_metrics[name].append(metrics(labels, per_model[name]))
+        fold_diagnostics.append({
+            "fold": fold_index + 1,
+            "trainingCutoff": fold_cutoff,
+            "testStart": test_start.isoformat(),
+            "testEndExclusive": test_end.isoformat(),
+            "trainingRowsAfterLabelPurge": len(train),
+            "testRows": len(test),
+            "purgedRows": sum(1 for r in rows if parse_time(r["asOf"]) < test_start and parse_time(r["labelAvailableAt"]) >= test_start),
+            "distinctTrainingDates": len({parse_time(r["asOf"]).date() for r in train}),
+            "labelAvailabilityPurging": True,
+            "calibratorFitOnlyOnEarlierOOF": True,
+        })
+
+    all_rows = {name: predictions[name] for name in MODEL_ORDER}
+    labels = [row["target"] for row in predictions[MODEL_ORDER[0]]]
+    dates_for_metrics = [row["date"] for row in predictions[MODEL_ORDER[0]]]
+    calibrated_metrics = {}
+    confidence = {}
+    raw_metrics = {}
+    for model_index, name in enumerate(MODEL_ORDER):
+        calibrated = [row["calibratedProbability"] for row in all_rows[name]]
+        raw = [row["rawProbability"] for row in all_rows[name]]
+        calibrated_metrics[name] = metrics(labels, calibrated)
+        raw_metrics[name] = metrics(labels, raw)
+        confidence[name] = block_bootstrap_intervals(
+            labels, calibrated, dates_for_metrics, seed + 5000 + model_index,
+            iterations=60 if os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1" else 300,
+        )
+
+    # Paired, date-block bootstrap differences avoid treating same-day securities as IID.
+    unique_dates = sorted(set(dates_for_metrics))
+    date_indices = {d: [i for i, v in enumerate(dates_for_metrics) if v == d] for d in unique_dates}
+    rng = np.random.default_rng(seed + 9000)
+    block_length = max(2, int(math.sqrt(len(unique_dates))))
+    pairwise = []
+    raw_p_values = []
+    for i in range(len(MODEL_ORDER)):
+        for j in range(i + 1, len(MODEL_ORDER)):
+            a, b = MODEL_ORDER[i], MODEL_ORDER[j]
+            pa = np.asarray([r["calibratedProbability"] for r in all_rows[a]], dtype=float)
+            pb = np.asarray([r["calibratedProbability"] for r in all_rows[b]], dtype=float)
+            yy = np.asarray(labels, dtype=int)
+            observed = float(np.mean((pa - yy) ** 2) - np.mean((pb - yy) ** 2))
+            samples = []
+            iterations = 60 if os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1" else 300
+            for _ in range(iterations):
+                chosen = []
+                while len(chosen) < len(unique_dates):
+                    start = int(rng.integers(0, len(unique_dates)))
+                    chosen.extend(unique_dates[(start + k) % len(unique_dates)] for k in range(block_length))
+                idx = [n for d in chosen[:len(unique_dates)] for n in date_indices[d]]
+                samples.append(float(np.mean((pa[idx] - yy[idx]) ** 2) - np.mean((pb[idx] - yy[idx]) ** 2)))
+            lower, upper = float(np.quantile(samples, .025)), float(np.quantile(samples, .975))
+            pvalue = min(1.0, 2 * min(float(np.mean(np.asarray(samples) <= 0)), float(np.mean(np.asarray(samples) >= 0))))
+            raw_p_values.append(pvalue)
+            pairwise.append({"modelA": a, "modelB": b, "metric": "calibratedBrierDifference(A-B; negative favours A)",
+                             "observedDifference": round(observed, 6), "bootstrapCI95": [round(lower, 6), round(upper, 6)],
+                             "rawBootstrapPValue": round(pvalue, 6)})
+    order = np.argsort(raw_p_values) if raw_p_values else []
+    adjusted = [1.0] * len(raw_p_values)
+    running = 0.0
+    for rank, idx in enumerate(order):
+        value = min(1.0, (len(order) - rank) * raw_p_values[int(idx)])
+        running = max(running, value)
+        adjusted[int(idx)] = running
+    for i, row in enumerate(pairwise):
+        row["holmAdjustedPValue"] = round(adjusted[i], 6)
+        row["statisticallyDistinguishableAt5Pct"] = adjusted[i] < 0.05 and not (row["bootstrapCI95"][0] <= 0 <= row["bootstrapCI95"][1])
+
+    stability = {}
+    for name in MODEL_ORDER:
+        stability[name] = {}
+        for metric_name in ("rocAuc", "averagePrecision", "brierScore", "logLoss", "balancedAccuracyAt50Pct", "expectedCalibrationError10Bins"):
+            vals = [m[metric_name] for m in fold_metrics[name] if m[metric_name] is not None]
+            stability[name][metric_name] = {
+                "foldsAvailable": len(vals),
+                "mean": round(float(np.mean(vals)), 6) if vals else None,
+                "standardDeviation": round(float(np.std(vals, ddof=1)), 6) if len(vals) > 1 else None,
+                "minimum": round(float(np.min(vals)), 6) if vals else None,
+                "maximum": round(float(np.max(vals)), 6) if vals else None,
+            }
+
+    metric_directions = {"rocAuc": 1, "averagePrecision": 1, "brierScore": -1, "logLoss": -1,
+                         "balancedAccuracyAt50Pct": 1, "expectedCalibrationError10Bins": -1}
+    ranks = {name: [] for name in MODEL_ORDER}
+    for metric_name, direction in metric_directions.items():
+        values = [(name, calibrated_metrics[name].get(metric_name)) for name in MODEL_ORDER]
+        values = [(name, value) for name, value in values if value is not None]
+        ordered = sorted(values, key=lambda x: x[1], reverse=direction == 1)
+        for rank, (name, _) in enumerate(ordered, 1):
+            ranks[name].append(rank)
+    comparison = []
+    for name in MODEL_ORDER:
+        comparison.append({
+            "model": name, "role": MODEL_ROLES[name],
+            "meanMetricRank": round(float(np.mean(ranks[name])), 4) if ranks[name] else None,
+            "foldStability": stability[name],
+            "overallRawMetrics": raw_metrics[name],
+            "overallCalibratedMetrics": calibrated_metrics[name],
+            "calibratedMetricConfidenceIntervals": confidence[name],
+        })
+    comparison.sort(key=lambda x: (x["meanMetricRank"] if x["meanMetricRank"] is not None else 99, x["model"]))
+    fingerprint = hashlib.sha256(json.dumps(rows, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+    return {
+        "modelVersion": "tree-ensemble-walk-forward-1.0.0",
+        "comparison": comparison,
+        "pairwiseTests": pairwise,
+        "foldDiagnostics": fold_diagnostics,
+        "evaluation": {
+            "method": "Expanding-window, non-overlapping outer OOS folds; label-availability purge at each fold boundary; each fold independently refits models and OOF calibrators.",
+            "evaluationCutoff": cutoff.isoformat(),
+            "outOfSampleObservations": len(labels),
+            "outOfSampleDates": len(set(dates_for_metrics)),
+            "foldCount": len(fold_diagnostics),
+            "minimumTrainingDates": minimum_dates,
+            "testWindowDates": test_dates,
+            "stepDates": step_dates,
+            "primaryComparisonMetric": "calibrated Brier score; lower is better, with paired date-block bootstrap and Holm adjustment",
+            "ranking": "Descriptive mean rank across six calibration/discrimination metrics; not a model-selection guarantee.",
+        },
+        "dataLineage": {
+            "observations": len(rows), "distinctDates": len(dates),
+            "trainingArchiveSha256": fingerprint, "featureColumns": list(feature_names or []),
+            "categoricalColumns": [k for k, v in feature_types.items() if v == "categorical"],
+            "numericColumns": [k for k, v in feature_types.items() if v == "numeric"],
+            "targetDefinitionMustBeVersioned": True,
+        },
+        "warnings": [
+            "Only records whose labels were available by evaluationCutoff are evaluated; each fold additionally purges labels not available before its test start.",
+            "Every outer fold is independently fitted and calibrated; test-fold labels are never used for model fitting or calibration.",
+            "Paired date-block bootstrap preserves cross-sectional clustering by date; Holm adjustment covers the three pairwise model comparisons.",
+            "A lower mean rank is descriptive, not proof of superiority. Prefer consistent fold performance and uncertainty intervals over a single winner.",
+            "The binary target is caller-defined; a positive class is not automatically a profitable outcome.",
+            "Historical validity still depends on complete point-in-time security identifiers, membership, feature availability, corporate-action and source-vintage coverage.",
+            "This is research validation only; no orders, position sizing or personalized investment recommendations are produced.",
+        ],
+    }
+
+
 if __name__ == "__main__":
     try:
         request = json.load(sys.stdin)
-        print(json.dumps(run(request), allow_nan=False, separators=(",", ":")))
+        result = run_walk_forward(request) if request.get("mode") == "walk_forward" else run(request)
+        print(json.dumps(result, allow_nan=False, separators=(",", ":")))
     except Exception as exc:
         print(json.dumps({"error": str(exc)}))
         sys.exit(1)
