@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
-import { ARENA_MODELS, calculateArenaWeights, combineArenaForecasts, type ArenaRealization } from '../server/quant/modelArena.ts';
+import { ARENA_MODELS, calculateArenaWeights, combineArenaForecasts, type ArenaRealization, type ArenaForecast, type ArenaModelId } from '../server/quant/modelArena.ts';
 
 const close=(a:number,b:number,t=1e-8)=>assert.ok(Math.abs(a-b)<=t*Math.max(1,Math.abs(b)),`expected ${b}, got ${a}`);
 const now=Date.now();
 const asOf=new Date(now).toISOString();
 const history:ArenaRealization[]=[];
+function forecast(modelId:ArenaModelId,forecastAt:string,expectedExcessReturnPct:number,probabilityPositive:number,extra:Partial<ArenaForecast>={}):ArenaForecast{
+ return {modelId,modelVersion:'1.0.0',targetDefinition:'EXCESS_RETURN_V1',benchmarkId:'SPY',baseCurrency:'USD',
+  sourceFingerprint:'sha256:'+'a'.repeat(64),codeRevision:'abcdef1234567',instrument:'AAA',horizonDays:1,forecastAt,
+  expectedExcessReturnPct,probabilityPositive,...extra};
+}
 for(let i=0;i<80;i++){
  const forecastAt=new Date(now-(90-i)*86400000).toISOString();
  const realizedAt=new Date(now-(89-i)*86400000).toISOString();
@@ -44,8 +49,8 @@ assert.ok(allocation.weights.filter(x=>x.status==='INSUFFICIENT_EVIDENCE').lengt
 
 const forecastAt=new Date(now-1000).toISOString();
 const ensemble=combineArenaForecasts([
- {modelId:'xgboost',instrument:'AAA',horizonDays:1,forecastAt,expectedExcessReturnPct:4,probabilityPositive:.8},
- {modelId:'random_forest',instrument:'AAA',horizonDays:1,forecastAt,expectedExcessReturnPct:-8,probabilityPositive:.1},
+ forecast('xgboost',forecastAt,4,.8),
+ forecast('random_forest',forecastAt,-8,.1),
 ],allocation);
 assert.equal(ensemble.status,'ENSEMBLE_AVAILABLE');
 const combined=ensemble.instruments[0];
@@ -59,17 +64,17 @@ assert.equal(ensemble.weights.length,16);
 const cold=calculateArenaWeights([],asOf);
 assert.equal(cold.status,'COLD_START');
 assert.ok(cold.weights.every(x=>x.weight===0));
-assert.equal(combineArenaForecasts([{modelId:'xgboost',instrument:'AAA',horizonDays:1,forecastAt,expectedExcessReturnPct:3,probabilityPositive:.8}],cold).status,'COLD_START');
+assert.equal(combineArenaForecasts([forecast('xgboost',forecastAt,3,.8)],cold).status,'COLD_START');
 
 assert.throws(()=>calculateArenaWeights([history[0],history[0]],asOf),/Duplicate/);
 assert.throws(()=>calculateArenaWeights([{...history[0],realizedAt:new Date(now+10000).toISOString()}],asOf),/no later/);
 assert.throws(()=>combineArenaForecasts([
- {modelId:'xgboost',instrument:'AAA',horizonDays:1,forecastAt,expectedExcessReturnPct:3,probabilityPositive:.8},
- {modelId:'xgboost',instrument:'AAA',horizonDays:1,forecastAt,expectedExcessReturnPct:4,probabilityPositive:.7},
+ forecast('xgboost',forecastAt,3,.8),
+ forecast('xgboost',forecastAt,4,.7),
 ],allocation),/Duplicate/);
 assert.throws(()=>calculateArenaWeights(history.map(x=>({...x,horizonDays:2})).concat(history.slice(0,1)),asOf),/Duplicate|horizons/);
 assert.throws(()=>combineArenaForecasts([
- {modelId:'xgboost',instrument:'AAA',horizonDays:1,forecastAt,expectedExcessReturnPct:3,probabilityPositive:.8},
- {modelId:'catboost',modelVersion:'1.0.0',targetDefinition:'EXCESS_RETURN_V1',benchmarkId:'SPY',baseCurrency:'USD',sourceFingerprint:'sha256:'+'a'.repeat(64),codeRevision:'abcdef1234567',instrument:'AAA',horizonDays:1,forecastAt:new Date(now-2000).toISOString(),expectedExcessReturnPct:2,probabilityPositive:.7},
+ forecast('xgboost',forecastAt,3,.8),
+ forecast('catboost',new Date(now-2000).toISOString(),2,.7),
 ],allocation),/share the same forecastAt/);
 console.log('Alpha Arena tests passed.');
