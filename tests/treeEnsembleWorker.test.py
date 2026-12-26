@@ -76,6 +76,13 @@ class WorkerValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unique"):
             worker.validate(self.payload(rows))
 
+    def test_rejects_labels_in_prediction_rows(self):
+        prediction = self.prediction()
+        prediction[0]["target"] = 1
+        prediction[0]["labelAvailableAt"] = datetime(2025, 5, 2, tzinfo=timezone.utc).isoformat()
+        with self.assertRaisesRegex(ValueError, "must not contain target labels"):
+            worker.validate(self.payload(prediction=prediction))
+
     def test_rejects_prediction_before_training_cutoff(self):
         with self.assertRaisesRegex(ValueError, "at or after trainingCutoff"):
             worker.validate(self.payload(prediction=self.prediction(datetime(2024, 12, 31, tzinfo=timezone.utc))))
