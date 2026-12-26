@@ -1,0 +1,118 @@
+# Quantitative quality and accuracy programme
+
+This programme adds explicit, testable controls across six areas. It is a research-engineering hardening milestone, not an institutional certification or a guarantee of investment performance.
+
+## 1. Data integrity and point-in-time lineage
+
+### Implemented
+- `POST /api/research/quality/data-audit` checks permanent security IDs, unique security/session keys, strict per-security chronology, timezone-qualified timestamps, source and ISO currency metadata, OHLC relationships, positive adjusted close, non-negative volume, and both publication/availability and ingestion cutoffs against a decision timestamp.
+- The audit reports point-in-time violations, malformed bars, duplicate bars, warnings and coverage.
+- Existing point-in-time feature, label and membership archives remain the foundation for historical research.
+- Audit evidence can be persisted to `quantitative_data_quality_runs` after migration 0006 is applied.
+
+### Acceptance gates
+- Zero duplicate permanent-ID/session keys.
+- Zero feature or label records available after the simulated decision timestamp.
+- Zero unexplained missing or stale observations in the evaluated sample.
+- Every price series must state currency, source, adjustment basis and adjustment vintage.
+- No current-constituent universe may be described as survivorship-free.
+
+### Still external
+The code cannot manufacture missing historical data, permanent-ID reconciliation, distributions, delisted-security coverage or licensed vendor provenance. The current Yahoo public chart integration is not a licensed institutional history. The audit checks submitted metadata; it cannot independently prove a vendor's claims.
+
+## 2. Statistical validation and selection bias
+
+### Implemented
+- `POST /api/research/quality/nested-walk-forward` selects among predeclared candidate return streams using training data only, inserts a configurable purge, and scores non-overlapping future test windows.
+- Fold-level selection, train/test boundaries, costs, slippage and aggregate OOS metrics are reported.
+- The existing platform retains expanding walk-forward evaluation, label-availability purging, multiple-testing corrections and block-bootstrap research.
+
+### Acceptance gates
+- At least three non-overlapping OOS folds.
+- All candidate series aligned to the same timestamp calendar.
+- No test window used for parameter choice or candidate ranking.
+- Purge length must cover the maximum overlapping label/holding horizon plus execution delay.
+- Results reported net of conservative costs and slippage, with benchmark, cash and delisted assets where relevant.
+
+### Important boundary
+This new endpoint selects among supplied candidate return streams. It cannot undo look-ahead or full-sample tuning that was used to create those streams. A true end-to-end nested evaluation must regenerate features, signals, portfolio weights and execution from raw point-in-time data inside each fold. That remains a separate gate.
+
+## 3. Mathematical and numerical verification
+
+### Implemented
+- `POST /api/research/quality/matrix-check` uses a Jacobi eigenvalue routine to report symmetry, eigenvalues, positive-semidefinite status and conditioning for matrices up to 50×50.
+- The intercept-only factor baseline no longer attempts to build a zero-column covariance matrix.
+- Covariance construction rejects non-finite, unaligned and undersized inputs.
+- Deterministic tests cover positive-semidefinite and invalid matrices, chronology, edge cases and numerical invariants.
+
+### Acceptance gates
+- Compare core outputs against an independent trusted implementation over deterministic fixtures.
+- Add property-based tests for scale invariance, translation invariance where appropriate, symmetry, weight sums, non-negative variance and return compounding.
+- Fail closed on singular/ill-conditioned inputs rather than silently returning unstable weights.
+- Record tolerances and solver convergence status in optimizer outputs.
+
+### Still required
+The Jacobi check is a diagnostic, not a full numerical library. The current mean-variance and risk-parity optimizers still need convergence residuals, objective traces, condition-number guards, turnover-aware constraints and independent solver parity tests.
+
+## 4. Risk modelling
+
+### Implemented
+- `POST /api/research/quality/extreme-tail-risk` adds empirical VaR/expected-shortfall plus a Hill/peaks-over-threshold tail diagnostic when there are enough exceedances.
+- Existing risk engines include historical tail metrics, covariance risk decomposition, Gaussian VaR diagnostics and explicit scenario shocks.
+
+### Acceptance gates
+- Report empirical and model-based tail estimates separately.
+- Withhold EVT outputs when exceedance samples are too small.
+- Test across crisis and calm regimes and across multiple thresholds.
+- Add liquidity, gap, concentration, FX, funding, counterparty and market-impact scenarios before any operational risk use.
+
+### Important boundary
+The current EVT implementation is a screening estimate, not filtered EVT, a stable calibrated tail forecast, or a guarantee. Volatility clustering, threshold sensitivity and regime shifts can materially invalidate it.
+
+## 5. Model governance and monitoring
+
+### Implemented
+- `POST /api/research/model-registry/challenger-review` checks paired OOS returns, drawdown tolerance, PSI drift, data completeness and independent fold count.
+- A passing result is labelled `REVIEW_REQUIRED_NOT_PROMOTED`; the code does not automatically replace a champion.
+- Migration 0006 adds append-only data-quality evidence and model review history, plus a durable drift-alert table.
+- Tenant isolation is applied to persisted governance records by schema.
+
+### Acceptance gates
+- Independent reviewer distinct from the model submitter.
+- Champion/challenger evidence with immutable model/data/code fingerprints.
+- Drift thresholds calibrated per feature and model; no universal PSI threshold is assumed sufficient.
+- Canary deployment, monitoring SLOs, rollback artifact and documented kill switch before promotion.
+
+### Still required
+The new drift-alert table is a persistence foundation. Scheduled evaluation, alert creation/deduplication, acknowledgement workflows, reviewer UI and tested rollback orchestration must be wired and operationally exercised before this is considered a live governance system.
+
+## 6. Production engineering and CI
+
+### Implemented
+- CI now runs the new quality tests and static migration-order checks.
+- CI provisions PostgreSQL 16, creates the minimum pre-existing application schema required by the SQL migration chain, applies migrations 0001–0006, and repeats the sequence to test idempotency.
+- Type-check, backend/data-integrity tests, ML integration and production build remain required CI gates.
+
+### Deployment requirements
+1. Back up the target PostgreSQL database.
+2. Apply migrations 0001–0006 in order using a migration identity.
+3. Verify schema and indexes, then run tenant-isolation and append-only tests.
+4. Configure secrets and monitored vendor user-agent details in the deployment environment.
+5. Run health, restore, load, rate-limit and security tests before production rollout.
+
+### Still required
+CI's disposable PostgreSQL fixture proves SQL syntax and migration idempotency against a minimal prerequisite schema. It does not prove compatibility with the actual production database, existing row distributions, permissions, backups, restore procedures or deployment topology. No production migration has been run by this change.
+
+## New endpoints
+
+All are mounted below `/api/research` and require authentication; quality and governance endpoints additionally require analyst/admin roles.
+
+- `POST /quality/data-audit`
+- `POST /quality/nested-walk-forward`
+- `POST /quality/matrix-check`
+- `POST /quality/extreme-tail-risk`
+- `POST /model-registry/challenger-review`
+
+## Release policy
+
+A green CI run is necessary but not sufficient. Do not describe the platform as institutional-grade, production-approved, fully accurate or predictive until licensed point-in-time data, full end-to-end nested validation, independent numerical parity, production database integration, security review, restore testing and model governance operations have all passed documented acceptance gates.
