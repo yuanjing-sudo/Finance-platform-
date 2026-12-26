@@ -66,7 +66,7 @@ export default function LiveResearchView({onSelectTicker}:{onSelectTicker:(ticke
     {error&&<div className="border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">{error}</div>}
     {!data&&!error&&<div className="border border-slate-800 bg-[#0F1522] p-8 text-center text-xs text-slate-400">Loading live market data and evaluating current setups…</div>}
     {data&&<>
-      <div className="grid grid-cols-2 gap-2 lg:grid-cols-6">
+      <div className="grid grid-cols-2 gap-2 lg:grid-cols-7">
         {[
           ['Market regime',data.marketRegime],
           ['Live coverage',data.coverage.live+'/'+data.coverage.universe],
