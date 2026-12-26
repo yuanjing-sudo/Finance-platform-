@@ -31,6 +31,7 @@ for(const method of ['MOMENTUM_TREND','MEAN_REVERSION','BREAKOUT'] as const){
 }
 assert.ok(result.diagnostics.warnings.some(x=>x.includes('fundamental/catalyst')));
 assert.throws(()=>validateStockSelectionMethods({...{symbol:'TEST',bars,benchmarkBars},transactionCostBpsPerSide:999}));
+assert.throws(()=>validateStockSelectionMethods({symbol:'TEST',bars,benchmarkBars,testBars:60,stepBars:30}),/stepBars must be at least testBars/);
 assert.throws(()=>validateStockSelectionMethods({symbol:'TEST',bars,benchmarkBars:benchmarkBars.map((b,i)=>i===5?{...b,time:'2030-01-01T00:00:00.000Z'}:b)}));
 assert.throws(()=>validateStockSelectionMethods({symbol:'TEST',bars:bars.slice(0,200),benchmarkBars:benchmarkBars.slice(0,200)}));
 console.log('✓ Independent expanding walk-forward validation, next-open execution, costs, regimes and OOS metrics passed.');
