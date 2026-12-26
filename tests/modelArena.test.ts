@@ -64,6 +64,18 @@ assert.ok(combined.probabilityPositive!==null);
 assert.ok(combined.probabilityPositive!<.8); // Unallocated weight contributes a neutral 50% prior.
 assert.equal(ensemble.weights.length,16);
 
+const overlapping20d:ArenaRealization[]=Array.from({length:40},(_,i)=>{
+ const forecastAt=new Date(now-(60-i)*86400000).toISOString();
+ const actual=i%2===0?1.5:-1.5;
+ return {...forecast('xgboost',forecastAt,actual,actual>0?.85:.15,{horizonDays:20}),actualExcessReturnPct:actual,realizedAt:new Date(Date.parse(forecastAt)+20*86400000).toISOString()};
+});
+const overlapGuard=calculateArenaWeights(overlapping20d,asOf,{minimumObservations:10,decayHalfLifeDays:600});
+const overlapModel=overlapGuard.weights.find(x=>x.modelId==='xgboost')!;
+assert.equal(overlapModel.observations,40);
+assert.equal(overlapModel.independentCohorts,2,'forty daily 20-day forecasts collapse to only two non-overlapping time cohorts');
+assert.equal(overlapModel.status,'INSUFFICIENT_EVIDENCE','overlapping daily forecasts cannot create false independent sample size');
+assert.equal(overlapModel.weight,0);
+
 const cold=calculateArenaWeights([],asOf);
 assert.equal(cold.status,'COLD_START');
 assert.ok(cold.weights.every(x=>x.weight===0));
