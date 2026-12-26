@@ -46,11 +46,11 @@ assert.match(routes, /},researchLimit\)/, "cron and user research routes must re
 assert.match(routes, /jobs\/model-drift-monitor/, "scheduled monitoring must expose its cron-only endpoint");
 assert.match(routes, /foldWindows:z\.array\(z\.object\(\{start:timestamp,end:timestamp\}\)\)\.min\(3\)\.max\(20\)/, "challenger/governance review requires multiple non-overlapping OOS folds");
 for (const endpoint of ["/model-registry/governance-review", "/model-registry/drift-alerts/:id/acknowledge", "/model-registry/drift-alerts/:id/resolve"]) {
-  const route = routes.split("\\n").find(line => line.includes(`'${endpoint}'`));
+  const route = routes.split("\n").find(line => line.includes(`'${endpoint}'`));
   assert.ok(route?.includes("requireRole(['admin'])"), `${endpoint} must be admin-only`);
 }
 for (const endpoint of ["/model-registry/challenger-review", "/quality/extreme-tail-risk"]) {
-  const route = routes.split("\\n").find(line => line.includes(`'${endpoint}'`));
+  const route = routes.split("\n").find(line => line.includes(`'${endpoint}'`));
   assert.ok(route?.includes("requireRole(['admin','analyst'])"), `${endpoint} must require analyst/admin role`);
 }
 assert.match(component, /replace\(":id"/, "alert lifecycle actions must resolve the selected alert UUID into the route");
@@ -59,11 +59,11 @@ assert.match(routes, /foldWindows:z\.array\(z\.object\(\{start:timestamp,end:tim
 assert.match(routes, /sampleCount:z\.number\(\)\.int\(\)\.min\(100\)/, "monitoring snapshots must meet the minimum 100-observation sample size");
 assert.match(routes, /const snapshotGate=validateMonitoringSnapshot/, "the scheduled worker must revalidate persisted snapshots before alerting");
 for (const endpoint of ["/model-registry/governance-review", "/model-registry/drift-alerts/:id/acknowledge", "/model-registry/drift-alerts/:id/resolve"]) {
-  const route = routes.split("\\n").find(line => line.includes(`'${endpoint}'`));
+  const route = routes.split("\n").find(line => line.includes(`'${endpoint}'`));
   assert.ok(route?.includes("requireRole(['admin'])"), `${endpoint} must be admin-only`);
 }
 for (const endpoint of ["/model-registry/challenger-review", "/quality/extreme-tail-risk"]) {
-  const route = routes.split("\\n").find(line => line.includes(`'${endpoint}'`));
+  const route = routes.split("\n").find(line => line.includes(`'${endpoint}'`));
   assert.ok(route?.includes("requireRole(['admin','analyst'])"), `${endpoint} must require analyst/admin role`);
 }
 assert.match(component, /replace\(":id"/, "alert lifecycle actions must resolve the selected alert UUID into the route");
