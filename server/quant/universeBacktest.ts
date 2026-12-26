@@ -30,7 +30,7 @@ function validateBars(bars:UniverseBacktestBar[],label:string){
 }
 function summarize(values:number[],periodsPerYear=252,riskFree=0){
   if(!values.length)throw new Error('Insufficient aligned return observations.');
-  const analytics=calculatePerformanceAnalytics(values.map((r,i)=>({time:String(i).padStart(6,'0'),return:r})),{periodsPerYear,annualRiskFreeRate:riskFree,minimumObservations:30});
+  const analytics=calculatePerformanceAnalytics(values.map((r,i)=>({time:new Date(Date.UTC(2000,0,i+1)).toISOString(),return:r})),{periodsPerYear,annualRiskFreeRate:riskFree,minimumObservations:30});
   const wins=values.filter(x=>x>0).length, gains=values.filter(x=>x>0).reduce((a,b)=>a+b,0),losses=-values.filter(x=>x<0).reduce((a,b)=>a+b,0);
   return {...analytics,hitRatePct:wins/values.length*100,profitFactor:losses?gains/losses:gains?null:0,expectancyPct:values.reduce((a,b)=>a+b,0)/values.length*100};
 }
