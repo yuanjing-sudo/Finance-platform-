@@ -1,9 +1,9 @@
 \set ON_ERROR_STOP on
 
--- The SQL migration runner has already applied 0001–0008 transactionally.
+-- The SQL migration runner has already applied 0001–0009 transactionally.
 DO $$ BEGIN
-  IF (SELECT COUNT(*) FROM app_sql_migrations) <> 8 THEN
-    RAISE EXCEPTION 'Expected all eight numbered SQL migrations to be recorded.';
+  IF (SELECT COUNT(*) FROM app_sql_migrations) <> 9 THEN
+    RAISE EXCEPTION 'Expected all nine numbered SQL migrations to be recorded.';
   END IF;
 END $$;
 
@@ -172,5 +172,29 @@ BEGIN
   RAISE EXCEPTION 'Expected premature realization to be rejected.';
  EXCEPTION WHEN check_violation THEN NULL; END;
 END $$;
+
+
+-- Automation runs are mutable operational state; weight snapshots are immutable evidence.
+INSERT INTO model_arena_pipeline_runs
+ (status,trigger,completed_at,horizon_days,benchmark_id,base_currency,code_revision,universe_requested,universe_loaded,training_rows,forecast_attempts,forecasts_inserted)
+VALUES ('SUCCEEDED','migration-test',NOW(),20,'SPY','USD','abcdef1234567',20,18,500,250,250);
+
+INSERT INTO model_arena_weight_snapshots
+ (tenant_id,horizon_days,target_definition,benchmark_id,base_currency,as_of,code_revision,source_fingerprint,allocation,total_matured_observations,status)
+VALUES ('quant-governance-test',20,'EXCESS_RETURN_20_CALENDAR_DAY_V1','SPY','USD',NOW()-INTERVAL '1 minute','abcdef1234567','sha256:'||repeat('c',64),'{"status":"COLD_START","weights":[]}'::jsonb,0,'COLD_START');
+
+DO $
+DECLARE snapshot_key TEXT;
+BEGIN
+ SELECT id INTO snapshot_key FROM model_arena_weight_snapshots WHERE tenant_id='quant-governance-test';
+ BEGIN
+  UPDATE model_arena_weight_snapshots SET total_matured_observations=1 WHERE id=snapshot_key;
+  RAISE EXCEPTION 'Expected immutable weight snapshot update to be rejected.';
+ EXCEPTION WHEN check_violation THEN NULL; END;
+ BEGIN
+  DELETE FROM model_arena_weight_snapshots WHERE id=snapshot_key;
+  RAISE EXCEPTION 'Expected immutable weight snapshot deletion to be rejected.';
+ EXCEPTION WHEN check_violation THEN NULL; END;
+END $;
 
 SELECT '✓ Governance and Alpha Arena migrations/database constraints passed.' AS result;
