@@ -66,7 +66,7 @@ assert.throws(()=>analyzeSynchronousMultiAsset([
 const integrated=runIntegratedResearch({
  asOf:iso(300),pointInTimeRows:pit,timestamps:times,alphaObservations:alpha,
  portfolioAssets:[{symbol:"A",weight:.6,timestamps:times.slice(0,80),returns:returnsA},{symbol:"B",weight:.4,timestamps:times.slice(0,80),returns:returnsB}],
- periodsPerYear:252,regimeReturns:times.slice(0,90).map((time,i)=>({time,return:returnsA[i]})),
+ periodsPerYear:252,regimeReturns:times.slice(0,80).map((time,i)=>({time,return:returnsA[i]})),
  modelPredictions:Array.from({length:100},(_,i)=>({probability:i/100,label:(i>=50?1:0) as 0|1})),
  multiAssetSeries:[
   {symbol:"A",assetClass:"equity",observations:times.slice(0,80).map((time,i)=>({time,value:returnsA[i]}))},
@@ -80,7 +80,7 @@ assert.ok(integrated.components.folds.folds.length>0);
 assert.throws(()=>runIntegratedResearch({...({
  asOf:iso(1),pointInTimeRows:[{...pit[0],availableAt:iso(2)}],timestamps:times,alphaObservations:alpha,
  portfolioAssets:[{symbol:"A",weight:.6,timestamps:times.slice(0,80),returns:returnsA},{symbol:"B",weight:.4,timestamps:times.slice(0,80),returns:returnsB}],
- periodsPerYear:252,regimeReturns:times.slice(0,90).map((time,i)=>({time,return:returnsA[i]})),
+ periodsPerYear:252,regimeReturns:times.slice(0,80).map((time,i)=>({time,return:returnsA[i]})),
  modelPredictions:Array.from({length:100},(_,i)=>({probability:i/100,label:(i>=50?1:0) as 0|1})),
  multiAssetSeries:[
   {symbol:"A",assetClass:"equity",observations:times.slice(0,80).map((time,i)=>({time,value:returnsA[i]}))},
