@@ -80,7 +80,7 @@ export function calculateAdvancedRisk(returns:number[],periodsPerYear:number,con
  return {observations:returns.length,confidence,annualizedArithmeticReturnPct:m*periodsPerYear*100,geometricAnnualizedReturnPct,annualizedVolatilityPct:vol*Math.sqrt(periodsPerYear)*100,historicalVaRPct:-q*100,historicalExpectedShortfallPct:-es*100,empiricalTailProbabilityPct:tailProbability*100,empiricalTailEquivalentObservations:tailProbability*returns.length,maximumDrawdownPct:-maxDd*100,maximumUnderwaterPeriods:maxUnderwater,ulcerIndexPct:Math.sqrt(sumSquaredDrawdown/returns.length)*100,downsideDeviationPct:downside*Math.sqrt(periodsPerYear)*100,sortinoAssumingZeroRiskFree:downside?m/downside*Math.sqrt(periodsPerYear):null,skewness:skew,kurtosisExcess:kurt,worstObservationsPct:worst.map(x=>x*100),positiveObservationRatePct:returns.filter(x=>x>0).length/returns.length*100,observedBestReturnPct:Math.max(...returns)*100,observedWorstReturnPct:Math.min(...returns)*100,warnings:["Historical VaR and expected shortfall are empirical, not forecasts; fractional tail weighting is used when the requested tail contains a non-integer number of observations.","Drawdown and underwater duration require strictly chronological returns; the supplied array order is treated as time order.","Annualized arithmetic return is not compounded CAGR; geometric annualized return is also reported.","Sortino uses a zero periodic minimum acceptable return; choose an economically appropriate hurdle before interpreting it.","No liquidity, counterparty, funding, FX-basis, optionality, gap, intraday or valuation-staleness risk is inferred from a single return stream."]};
 }
 
-export interface ModelManifest { modelId:string; version:string; featureSchema:string; targetDefinition:string; trainingStart:string; trainingEnd:string; createdAt:string; dataFingerprint:string; codeRevision:string; metrics:{auc?:number;brier?:number;calibrationError?:number}; foldMetrics:Array<{auc?:number;brier?:number;calibrationError?:number}>; validationFolds:number; }
+export interface ModelManifest { modelId:string; version:string; featureSchema:string; targetDefinition:string; trainingStart:string; trainingEnd:string; createdAt:string; dataFingerprint:string; codeRevision:string; metrics:{auc?:number;brier?:number;calibrationError?:number}; foldMetrics:Array<{evaluationWindowStart:string;evaluationWindowEnd:string;sampleCount:number;auc?:number;brier?:number;calibrationError?:number}>; validationFolds:number; }
 export function validateModelManifest(m:ModelManifest,now=Date.now()){
  const errors:string[]=[];
  for(const k of ["modelId","version","featureSchema","targetDefinition","dataFingerprint","codeRevision"] as const)if(!m[k]?.trim())errors.push(`Missing ${k}.`);
@@ -94,10 +94,14 @@ export function validateModelManifest(m:ModelManifest,now=Date.now()){
  if(!Object.values(metrics).some(v=>v!==undefined))errors.push("At least one measured aggregate evaluation metric is required.");
  if(folds.length<3||folds.length>20||folds.length!==m.validationFolds)errors.push("Persisted fold metrics must contain 3–20 entries and match validationFolds exactly.");
  for(const [k,v] of Object.entries(metrics))if(v!==undefined&&(!finite(v)||v<0||v>1))errors.push(`Aggregate metric ${k} must be within [0,1].`);
+ let priorFoldEnd=end;
  for(let i=0;i<folds.length;i++){
-  const fold=folds[i];
-  if(!Object.values(fold??{}).some(v=>v!==undefined))errors.push(`Fold ${i+1} contains no measured metric.`);
-  for(const [k,v] of Object.entries(fold??{}))if(v!==undefined&&(!finite(v as number)||(v as number)<0||(v as number)>1))errors.push(`Fold ${i+1} metric ${k} must be within [0,1].`);
+  const fold=folds[i],foldStart=Date.parse(fold.evaluationWindowStart),foldEnd=Date.parse(fold.evaluationWindowEnd);
+  if(!finite(foldStart)||!finite(foldEnd)||foldEnd<=foldStart||foldStart<end||foldStart<priorFoldEnd||foldEnd>created)errors.push(`Fold ${i+1} must be a non-overlapping out-of-sample window after training and before model creation.`);
+  if(!Number.isInteger(fold.sampleCount)||fold.sampleCount<1)errors.push(`Fold ${i+1} requires a positive sampleCount.`);
+  if(!["evaluationWindowStart","evaluationWindowEnd","sampleCount"].some(k=>(fold as any)[k]===undefined)&&!["auc","brier","calibrationError"].some(k=>(fold as any)[k]!==undefined))errors.push(`Fold ${i+1} contains no measured metric.`);
+  for(const key of ["auc","brier","calibrationError"] as const){const v=fold[key];if(v!==undefined&&(!finite(v)||v<0||v>1))errors.push(`Fold ${i+1} metric ${key} must be within [0,1].`);}
+  if(finite(foldEnd))priorFoldEnd=foldEnd;
  }
  for(const key of ["auc","brier","calibrationError"] as const){
   if(metrics[key]!==undefined&&folds.some(f=>f[key]===undefined))errors.push(`Every validation fold must include ${key} when it is reported in aggregate metrics.`);
