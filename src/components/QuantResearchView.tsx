@@ -51,6 +51,7 @@ export default function QuantResearchView() {
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [loadedFileName, setLoadedFileName] = useState<string | null>(null);
   const sequence = useRef(0);
 
   const module = useMemo(() => QUANT_RESEARCH_MODULES.find(item => item.id === active)!, [active]);
@@ -69,6 +70,7 @@ export default function QuantResearchView() {
     setNotice(null);
   }
   function updatePayload(value: string) {
+    setLoadedFileName(null);
     setPayloads(previous => ({ ...previous, [operation.id]: value }));
     setError(null);
     setNotice(null);
@@ -78,6 +80,38 @@ export default function QuantResearchView() {
     setError(null);
     setNotice("Example request restored. Replace placeholder data with real, correctly timestamped observations before running.");
   }
+  async function importDataset(event: { currentTarget: HTMLInputElement }) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (!file) return;
+    if (file.size > 24 * 1024 * 1024) {
+      setError("Dataset file exceeds the 24 MB workbench import limit.");
+      return;
+    }
+    try {
+      const source = await file.text();
+      const parsed = parseWorkbenchPayload(source);
+      if (!parsed.ok) throw new Error(parsed.message);
+      setPayloads(previous => ({ ...previous, [operation.id]: JSON.stringify(parsed.value, null, 2) }));
+      setLoadedFileName(file.name);
+      setError(null);
+      setNotice(`Imported ${file.name}. Review the payload and server-side validation before running.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not import this JSON dataset.");
+    }
+  }
+
+  function exportResult() {
+    if (!currentResult) return;
+    const blob = new Blob([JSON.stringify(currentResult.result, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `quant-research-${currentResult.key}-${currentResult.completedAt.replace(/[:.]/g, "-")}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
   function formatPayload() {
     const parsed = parseWorkbenchPayload(currentPayload);
     if (!parsed.ok) {
@@ -153,12 +187,12 @@ export default function QuantResearchView() {
         <div>
           <div className="flex items-center gap-2 text-[10px] uppercase tracking-[0.2em] text-sky-400"><Sparkles className="h-3.5 w-3.5" /> Quantitative research infrastructure</div>
           <h1 className="mt-1 text-xl font-semibold text-white">Quantitative Research Workbench</h1>
-          <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-400">Six connected research capabilities, routed to the platform's authenticated quantitative APIs. Supply reproducible datasets, inspect server-calculated outputs and retain methodology caveats alongside every result.</p>
+          <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-400">Nine connected research groups, routed to the platform's authenticated quantitative APIs. Supply reproducible datasets, inspect server-calculated outputs and retain methodology caveats alongside every result.</p>
         </div>
         <div className="flex items-center gap-2 border border-slate-800 bg-[#0D1320] px-3 py-2 text-[10px] text-slate-400"><Database className="h-3.5 w-3.5 text-sky-400" /> Authenticated · tenant-scoped APIs</div>
       </header>
 
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6">
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-3">
         {QUANT_RESEARCH_MODULES.map(item => {
           const Icon = iconByModule[item.id];
           const selected = active === item.id;
@@ -196,6 +230,13 @@ export default function QuantResearchView() {
             {operation.method === "POST" || operation.template ? (
               <>
                 <label htmlFor="quant-research-json" className="mb-2 block text-[10px] font-semibold uppercase tracking-wider text-slate-500">Request payload · JSON</label>
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <label className="inline-flex cursor-pointer items-center gap-2 border border-slate-700 px-3 py-2 text-[10px] text-slate-300 hover:border-sky-500/60">
+                    <Database className="h-3.5 w-3.5" /> Import JSON dataset
+                    <input type="file" accept=".json,application/json" onChange={importDataset} className="sr-only" />
+                  </label>
+                  <span className="text-[10px] text-slate-500">{loadedFileName ? `Loaded: ${loadedFileName}` : `Up to 24 MB · ${new TextEncoder().encode(currentPayload).length.toLocaleString()} bytes`}</span>
+                </div>
                 <textarea id="quant-research-json" aria-label="Research request JSON" value={currentPayload} onChange={event => updatePayload(event.target.value)}
                   spellCheck={false} autoCapitalize="off" autoCorrect="off"
                   className="min-h-[340px] w-full resize-y border border-slate-800 bg-[#080C14] p-3 font-mono text-[10px] leading-5 text-slate-300 outline-none focus:border-sky-500/60" />
@@ -220,7 +261,7 @@ export default function QuantResearchView() {
         <section className="min-w-0 border border-slate-800 bg-[#0D1320]">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-4 py-3">
             <div><div className="text-sm font-semibold text-white">Research output</div><div className="mt-0.5 text-[10px] text-slate-500">{currentResult ? `${currentResult.endpoint} · HTTP ${currentResult.status}` : operation.id}</div></div>
-            <FileJson className="h-4 w-4 text-slate-500" />
+            <div className="flex items-center gap-2"><button type="button" onClick={exportResult} disabled={!currentResult} className="border border-slate-700 px-2 py-1 text-[10px] text-slate-300 disabled:opacity-40">Export JSON</button><FileJson className="h-4 w-4 text-slate-500" /></div>
           </div>
           <div className="p-4">
             {currentResult ? (
