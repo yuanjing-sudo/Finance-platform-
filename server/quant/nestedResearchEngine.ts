@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 /**
  * End-to-end nested, point-in-time portfolio research engine.
  *
@@ -48,6 +49,21 @@ type Feature = { symbol: string; momentum: number; volatility: number; averageDo
 type SimResult = { returns: number[]; turnover: number[]; costs: number[]; selectedCounts: Map<string,number>; requestedOrderNotional: number; filledOrderNotional: number; partialFillCount: number };
 
 const finite = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
+const MAX_RESEARCH_WORK_UNITS = 25_000_000;
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([key, v]) => [key, canonicalize(v)]));
+  }
+  return value;
+}
+function fingerprintInput(input: EndToEndNestedInput): string {
+  return createHash("sha256").update(JSON.stringify(canonicalize(input))).digest("hex");
+}
+
 function ms(value: string, label: string): number {
   const n = Date.parse(value);
   if (!Number.isFinite(n) || !/^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/i.test(value))
@@ -437,6 +453,20 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
   if(input.inner.minimumTrainingObservations<maxLookback+2)throw new Error("Inner training history must exceed every candidate feature lookback.");
   const penalty=input.drawdownPenalty??0.25;
   if(!finite(penalty)||penalty<0||penalty>10)throw new Error("drawdownPenalty must be finite and between 0 and 10.");
+
+  // Bound worst-case work before beginning any simulation. The estimate deliberately
+  // over-counts outer-test candidate work so an untrusted request cannot monopolize
+  // the research worker with a huge candidate × fold × universe Cartesian product.
+  const estimatedOuterFolds=Math.floor((sessions.length-input.outer.trainWindow-input.outer.purge)/input.outer.testWindow);
+  const estimatedInnerFolds=Math.floor((input.outer.trainWindow-input.inner.minimumTrainingObservations-input.inner.validationWindow)/input.inner.step)+1;
+  const estimatedWorkUnits=estimatedOuterFolds*candidates.length*
+    (estimatedInnerFolds*input.inner.validationWindow+input.outer.testWindow)*assets.length;
+  if(!Number.isSafeInteger(estimatedWorkUnits)||estimatedWorkUnits>MAX_RESEARCH_WORK_UNITS)
+    throw new Error(`Research request exceeds the deterministic compute budget (${estimatedWorkUnits.toLocaleString()} estimated asset-session evaluations; maximum ${MAX_RESEARCH_WORK_UNITS.toLocaleString()}). Reduce the universe, candidate grid or validation windows.`);
+  if(estimatedOuterFolds<3||estimatedInnerFolds<2)
+    throw new Error("The requested windows cannot produce at least three outer folds and two inner validation folds.");
+
+  const inputFingerprint=fingerprintInput(input);
   const outerFolds:any[]=[],allOos:number[]=[],allBenchmark:number[]=[],allTurnover:number[]=[],allCosts:number[]=[];
   let testStart=input.outer.trainWindow+input.outer.purge;
   while(testStart+input.outer.testWindow<=sessions.length){
@@ -491,6 +521,8 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
   const benchmarkVariance=variance(allBenchmark);
   return {
     methodology:"Nested chronological walk-forward. Inner validation selects a fixed candidate per outer fold; features, membership, weights and execution are regenerated from point-in-time OHLCV in every inner and outer simulation.",
+    reproducibility:{engineVersion:"nested-research-v2",inputSha256:inputFingerprint,deterministic:true,hashMethod:"SHA-256 over canonical JSON input with recursively sorted object keys; array order preserved."},
+    computeBudget:{estimatedAssetSessionEvaluations:estimatedWorkUnits,maximumAssetSessionEvaluations:MAX_RESEARCH_WORK_UNITS,estimatedOuterFolds,estimatedInnerFolds},
     foldCount:outerFolds.length,outerFolds,
     outOfSample:{...aggregate,benchmarkTotalReturnPct:benchmarkAggregate.totalReturnPct,
       excessTotalReturnPct:aggregate.totalReturnPct-benchmarkAggregate.totalReturnPct,
