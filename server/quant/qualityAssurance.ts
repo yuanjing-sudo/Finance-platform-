@@ -259,11 +259,13 @@ export function evaluateModelChallenger(input: {
       !Array.isArray(input.foldWindows) || input.foldWindows.length > 100)
     throw new Error("Invalid paired OOS challenger evaluation inputs.");
   let priorFoldEnd = -Infinity;
+  const foldIntervals: { start: number; end: number }[] = [];
   for (const fold of input.foldWindows) {
     const start = timestamp(fold.start), end = timestamp(fold.end);
-    if (!Number.isFinite(start) || !Number.isFinite(end) || start >= end || start < priorFoldEnd)
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start >= end || start <= priorFoldEnd)
       throw new Error("OOS fold windows must be timezone-qualified, chronological and non-overlapping.");
     priorFoldEnd = end;
+    foldIntervals.push({start,end});
   }
   let prior = -Infinity;
   for (let i = 0; i < n; i++) {
@@ -274,6 +276,8 @@ export function evaluateModelChallenger(input: {
       throw new Error("Champion and challenger returns must be finite, strictly chronological and exactly timestamp-aligned.");
     prior = ct;
   }
+  if (foldIntervals.some(f => !input.championReturns.some(r => { const t=timestamp(r.time); return t>=f.start && t<=f.end; })) || input.championReturns.some(r => { const t=timestamp(r.time); return !foldIntervals.some(f=>t>=f.start&&t<=f.end); }))
+    throw new Error('Every paired OOS return must belong to exactly one declared non-overlapping fold window.');
   const diff = input.challengerReturns.map((x, i) => x.value - input.championReturns[i].value);
   const meanDiff = average(diff), sdDiff = Math.sqrt(sampleVariance(diff));
   const tLike = sdDiff > 0 ? meanDiff / (sdDiff / Math.sqrt(n)) : meanDiff > 0 ? null : 0;
