@@ -106,8 +106,8 @@ export function buildPurgedWalkForwardFolds(times:string[],cfg:WalkForwardConfig
 export type AlphaObservation={time:string;symbol:string;signal:number;forwardReturn:number};
 export function evaluateCrossSectionalAlpha(rows:AlphaObservation[]){
   if(rows.length<60||rows.length>250000||rows.some(r=>!r.symbol?.trim()||!finite(instant(r.time))||!finite(r.signal)||!finite(r.forwardReturn)||r.forwardReturn<=-1))throw new Error("Alpha evaluation requires 60–250,000 valid observations with finite signals and forward returns.");
-  const grouped=new Map<string,AlphaObservation[]>();
-  for(const r of rows){const a=grouped.get(r.time)??[];a.push(r);grouped.set(r.time,a);}
+  const grouped=new Map<string,AlphaObservation[]>(),seen=new Set<string>();
+  for(const r of rows){const key=r.time+"|"+r.symbol.toUpperCase();if(seen.has(key))throw new Error("Alpha panel contains duplicate symbol/timestamp observations.");seen.add(key);const a=grouped.get(r.time)??[];a.push(r);grouped.set(r.time,a);}
   const dates=[...grouped.keys()].sort((a,b)=>instant(a)-instant(b));
   const daily=dates.map(time=>{const g=grouped.get(time)!;if(g.length<5)return {time,n:g.length,ic:null,rankIc:null,hitRate:null};const s=g.map(x=>x.signal),y=g.map(x=>x.forwardReturn);return {time,n:g.length,ic:Number.isFinite(pearson(s,y))?pearson(s,y):null,rankIc:Number.isFinite(pearson(ranks(s),ranks(y)))?pearson(ranks(s),ranks(y)):null,hitRate:g.filter(x=>(x.signal-mean(s))*(x.forwardReturn-mean(y))>0).length/g.length};});
   const valid=daily.filter(x=>x.ic!==null),ics=valid.map(x=>x.ic as number),rankIcs=valid.map(x=>x.rankIc as number),m=mean(ics),se=ics.length>1?std(ics)/Math.sqrt(ics.length):NaN;
@@ -116,10 +116,13 @@ export function evaluateCrossSectionalAlpha(rows:AlphaObservation[]){
   return {observations:rows.length,dates:dates.length,validCrossSections:valid.length,meanInformationCoefficient:m,meanRankInformationCoefficient:mean(rankIcs),icTStatistic:se>0?m/se:null,positiveIcDateShare:ics.length?ics.filter(x=>x>0).length/ics.length:null,meanCrossSectionalHitRate:mean(valid.map(x=>x.hitRate as number)),signalDispersion:dispersion.length?mean(dispersion):null,interpretation:"Descriptive cross-sectional association only; not a causal estimate or proof of tradable alpha.",warnings:["Forward-return construction, delisting returns, overlapping labels, universe membership and publication lags must be independently validated.","The reported IC t-statistic is an unadjusted descriptive statistic; use HAC/Newey–West or block bootstrap for dependent dates.","Turnover, borrow, market impact, capacity and multiple-testing corrections are not inferred from this input."]};
 }
 
-export type PortfolioAssetInput={symbol:string;weight:number;returns:number[]};
+export type PortfolioAssetInput={symbol:string;weight:number;timestamps:string[];returns:number[]};
 export function decomposePortfolioRisk(assets:PortfolioAssetInput[],periodsPerYear:number){
   if(assets.length<2||assets.length>50||new Set(assets.map(a=>a.symbol.toUpperCase())).size!==assets.length||!Number.isInteger(periodsPerYear)||periodsPerYear<1||periodsPerYear>366)throw new Error("Provide 2–50 unique assets and a valid annualization frequency.");
-  const n=assets[0].returns.length;if(n<30||assets.some(a=>!finite(a.weight)||a.returns.length!==n||a.returns.some(x=>!finite(x)||x<=-1)))throw new Error("Portfolio assets require aligned finite returns with at least 30 observations.");
+  const n=assets[0].returns.length,referenceTimes=assets[0].timestamps;
+  if(n<30||assets.some(a=>!finite(a.weight)||a.returns.length!==n||a.timestamps.length!==n||a.returns.some(x=>!finite(x)||x<=-1)))throw new Error("Portfolio assets require timestamped finite returns with at least 30 observations.");
+  assertStrictTimes(referenceTimes,"Portfolio return timestamps");
+  if(assets.some(a=>a.timestamps.some((t,i)=>t!==referenceTimes[i])))throw new Error("Portfolio assets must have exactly aligned timestamps; do not align by array position alone.");
   const weights=assets.reduce((s,a)=>s+a.weight,0);if(Math.abs(weights-1)>1e-6)throw new Error("Portfolio weights must sum to one within 1e-6.");
   const mu=assets.map(a=>mean(a.returns)),cov=assets.map((a,i)=>assets.map((b,j)=>a.returns.reduce((s,x,t)=>s+(x-mu[i])*(b.returns[t]-mu[j]),0)/(n-1)));
   const w=assets.map(a=>a.weight),marginal=cov.map(row=>row.reduce((s,x,j)=>s+x*w[j],0)),variance=w.reduce((s,x,i)=>s+x*marginal[i],0);
