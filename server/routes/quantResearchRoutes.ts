@@ -830,6 +830,20 @@ quantResearchRouter.post('/model-arena/realizations', async (req:AuthRequest,res
  finally{client.release();}
 });
 
+quantResearchRouter.get('/model-arena/pending-forecasts', async (req:AuthRequest,res)=>{
+ const horizon=Number(req.query.horizonDays??20);
+ const limit=Math.min(500,Math.max(1,Number(req.query.limit??100)));
+ if(!Number.isInteger(horizon)||horizon<1||horizon>365||!Number.isInteger(limit))return res.status(400).json({error:'Invalid horizonDays or limit.'});
+ try{
+  const rows=await pool.query(`SELECT f.id AS "forecastId",f.model_id AS "modelId",f.instrument,f.horizon_days AS "horizonDays",
+   f.forecast_at AS "forecastAt",f.expected_excess_return_pct AS "expectedExcessReturnPct",f.probability_positive AS "probabilityPositive"
+   FROM model_arena_forecasts f LEFT JOIN model_arena_realizations r ON r.forecast_id=f.id AND r.tenant_id=f.tenant_id
+   WHERE f.tenant_id=$1 AND f.horizon_days=$2 AND r.id IS NULL
+   ORDER BY f.forecast_at DESC LIMIT $3`,[req.auth!.tenantId,horizon,limit]);
+  return res.json({items:rows.rows.map((row:any)=>({...row,forecastAt:new Date(row.forecastAt).toISOString(),horizonDays:Number(row.horizonDays)}))});
+ }catch(e){return res.status(503).json({error:'Pending forecast ledger unavailable.'});}
+});
+
 quantResearchRouter.get('/model-arena/dashboard', async (req:AuthRequest,res)=>{
  const horizon=Number(req.query.horizonDays??20);
  const parsed=arenaConfigSchema.safeParse({minimumObservations:req.query.minimumObservations===undefined?undefined:Number(req.query.minimumObservations),decayHalfLifeDays:req.query.decayHalfLifeDays===undefined?undefined:Number(req.query.decayHalfLifeDays)});
