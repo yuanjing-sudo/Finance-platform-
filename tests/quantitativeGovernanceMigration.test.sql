@@ -131,7 +131,7 @@ INSERT INTO model_arena_forecasts
  (tenant_id,model_id,model_version,target_definition,benchmark_id,base_currency,source_fingerprint,code_revision,instrument,horizon_days,forecast_at,expected_excess_return_pct,probability_positive)
 VALUES ('quant-governance-test','xgboost','1.0.0','EXCESS_RETURN_V1','SPY','USD','sha256:'||repeat('a',64),'abcdef1234567','AAA',1,NOW()-INTERVAL '1 day',1.5,0.72);
 INSERT INTO model_arena_realizations (tenant_id,forecast_id,actual_excess_return_pct,realized_at)
-SELECT 'quant-governance-test',id,1.2,NOW()-INTERVAL '1 day' FROM model_arena_forecasts
+SELECT 'quant-governance-test',id,1.2,NOW() FROM model_arena_forecasts
 WHERE tenant_id='quant-governance-test' AND model_id='xgboost' AND instrument='AAA';
 
 DO $$
