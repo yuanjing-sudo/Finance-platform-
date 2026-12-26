@@ -50,6 +50,9 @@ const tail=calculateExtremeTailRisk(tailReturns,.99,20);
 assert.ok(tail.empiricalVaRPct>=0);
 assert.ok(tail.exceedanceCount>0);
 assert.equal(tail.observations,600);
+const noLossTail=calculateExtremeTailRisk(Array.from({length:300},()=>.001),.99,20);
+assert.equal(noLossTail.evtAvailable,false);
+assert.equal(noLossTail.empiricalVaRPct,0);
 
 const champion=Array.from({length:150},(_,i)=>Math.sin(i*.31)*.002);
 const challenger=champion.map(x=>x+.0002);
