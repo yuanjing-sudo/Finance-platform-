@@ -150,8 +150,10 @@ export function fitGaussianHiddenMarkovModelMultiStart(rows: FrontierObservation
   const candidates = Array.from({ length: starts }, (_, seed) =>
     fitGaussianHiddenMarkovModel(rows, { ...config, initializationSeed: seed + (config.initializationSeed ?? 0) }),
   );
-  const selectedIndex = candidates.reduce((best, candidate, index) =>
-    candidate.logLikelihood > candidates[best].logLikelihood ? index : best, 0);
+  const convergedIndices = candidates.map((candidate, index) => candidate.converged ? index : -1).filter(index => index >= 0);
+  const selectionPool = convergedIndices.length ? convergedIndices : candidates.map((_, index) => index);
+  const selectedIndex = selectionPool.reduce((best, index) =>
+    candidates[index].logLikelihood > candidates[best].logLikelihood ? index : best, selectionPool[0]);
   const selected = candidates[selectedIndex];
   const likelihoods = candidates.map(x => x.logLikelihood);
   return {
