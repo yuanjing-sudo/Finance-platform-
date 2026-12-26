@@ -66,7 +66,7 @@ export function discoverAlphaSignals(signals:Record<string,AlphaObservation[]>,o
  const minimum=options.minimumCrossSection??10,buckets=options.quantileBuckets??5;
  const evaluationAsOf=options.evaluationAsOf??new Date().toISOString(),evaluationTime=Date.parse(evaluationAsOf);
  if(!finite(evaluationTime)||!/^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/i.test(evaluationAsOf))throw new Error("evaluationAsOf must be a timezone-qualified ISO-8601 timestamp.");
- if(!Number.isInteger(minimum)||minimum<5||minimum>500||!Number.isInteger(buckets)||buckets<2||buckets>10)throw new Error("Invalid cross-section or quantile configuration.");
+ if(!Number.isInteger(minimum)||minimum<5||minimum>500||!Number.isInteger(buckets)||buckets<2||buckets>10||options.hacLag!==undefined&&(!Number.isInteger(options.hacLag)||options.hacLag<0||options.hacLag>50))throw new Error("Invalid cross-section, quantile or HAC-lag configuration.");
  const results=names.map(name=>{
   const rows=signals[name];if(!Array.isArray(rows)||rows.length<minimum*3||rows.length>100000)throw new Error(`Signal ${name} has insufficient or excessive observations.`);
   const dates=new Map<string,AlphaObservation[]>(),seen=new Set<string>();
@@ -148,8 +148,8 @@ function multiply(a:number[][],b:number[][]){return a.map(row=>b[0].map((_,j)=>r
 function transpose(a:number[][]){return a[0].map((_,j)=>a.map(r=>r[j]));}
 export function calculateBlackLitterman(assets:{symbol:string;marketCapWeight:number;returns:number[]}[],views:{name:string;weights:number[];expectedReturn:number;confidenceVariance:number}[],options:{tau?:number;riskAversion?:number;periodsPerYear?:number;shrinkage?:number}={}){
  const {cov,len,shrinkage}=matrixFromReturns(assets,options.shrinkage??.05),n=assets.length,tau=options.tau??.05,delta=options.riskAversion??2.5,periods=options.periodsPerYear??252;
- if(assets.some(a=>!finite(a.marketCapWeight)||a.marketCapWeight<=0)||Math.abs(assets.reduce((s,a)=>s+a.marketCapWeight,0)-1)>1e-5||views.length<1||views.length>30||views.some(v=>v.weights.length!==n||!v.weights.some(x=>Math.abs(x)>1e-12)||!finite(v.expectedReturn)||!finite(v.confidenceVariance)||v.confidenceVariance<=0||v.confidenceVariance>100||v.weights.some(x=>!finite(x)))||!finite(tau)||tau<=0||!finite(delta)||delta<=0||!Number.isInteger(periods)||periods<1||periods>366)throw new Error("Invalid market-cap prior, views, tau, risk aversion or annualization.");
- const sigma=cov.map(row=>row.map(v=>v*periods)),pi=sigma.map(row=>delta*row.reduce((s,v,j)=>s+v*assets[j].marketCapWeight,0));
+ if(assets.some(a=>!finite(a.marketCapWeight)||a.marketCapWeight<=0)||Math.abs(assets.reduce((s,a)=>s+a.marketCapWeight,0)-1)>1e-5||views.length<1||views.length>30||views.some(v=>v.weights.length!==n||!v.weights.some(x=>Math.abs(x)>1e-12)||!finite(v.expectedReturn)||!finite(v.confidenceVariance)||v.confidenceVariance<=0||v.confidenceVariance>100||v.weights.some(x=>!finite(x)||Math.abs(x)>100))||!finite(tau)||tau<=0||tau>1||!finite(delta)||delta<=0||delta>100||!Number.isInteger(periods)||periods<1||periods>366)throw new Error("Invalid market-cap prior, views, tau, risk aversion or annualization.");
+ if(cov.some((row,i)=>row[i]<=1e-14))throw new Error("Black–Litterman requires strictly positive asset variances.");\n const sigma=cov.map(row=>row.map(v=>v*periods)),pi=sigma.map(row=>delta*row.reduce((s,v,j)=>s+v*assets[j].marketCapWeight,0));
  const p=views.map(v=>v.weights),pt=transpose(p),omega=views.map((v,i)=>views.map((_,j)=>i===j?v.confidenceVariance:0)),tauSigma=sigma.map(row=>row.map(v=>v*tau));
  const invTau=invert(tauSigma),invOmega=invert(omega),viewPrecision=multiply(multiply(pt,invOmega),p),precision=invTau.map((row,i)=>row.map((v,j)=>v+viewPrecision[i][j]));
  const rhs1=multiply(invTau,pi.map(v=>[v])),rhs2=multiply(multiply(pt,invOmega),views.map(v=>[v.expectedReturn]));
