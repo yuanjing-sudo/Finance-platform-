@@ -698,7 +698,7 @@ quantResearchRouter.post('/multi-asset-dependence', (req,res)=>{
 
 // Quality & accuracy gates v1: data provenance, nested selection validation,
 // independent numerical checks, tail diagnostics and conservative model review.
-quantResearchRouter.post('/quality/data-audit', requireRole(['admin','analyst']), (req,res)=>{
+quantResearchRouter.post('/quality/data-audit', requireRole(['admin','analyst']), async (req,res)=>{
   const bar=z.object({
     securityId:z.string().min(1).max(80),ticker:z.string().min(1).max(20),time:timestamp,
     availableAt:timestamp,ingestedAt:timestamp,open:z.number().positive().finite(),
@@ -706,7 +706,7 @@ quantResearchRouter.post('/quality/data-audit', requireRole(['admin','analyst'])
     adjustedClose:z.number().positive().finite(),volume:z.number().finite().nonnegative(),
     currency:z.string().regex(/^[A-Z]{3}$/),source:z.string().min(1).max(120)
   });
-  const schema=z.object({decisionAsOf:timestamp,observations:z.array(bar).min(1).max(100000)});
+  const schema=z.object({decisionAsOf:timestamp,sourceName:z.string().min(1).max(120),observations:z.array(bar).min(1).max(100000)});
   const p=schema.safeParse(req.body);
   if(!p.success)return res.status(400).json({error:'Invalid point-in-time data-audit request.',details:p.error.flatten()});
   try{return res.json({result:auditMarketData(p.data.observations,p.data.decisionAsOf)});}
