@@ -120,3 +120,16 @@ All are mounted below `/api/research` and require authentication; quality and go
 ## Release policy
 
 A green CI run is necessary but not sufficient. Do not describe the platform as institutional-grade, production-approved, fully accurate or predictive until licensed point-in-time data, full end-to-end nested validation, independent numerical parity, production database integration, security review, restore testing and model governance operations have all passed documented acceptance gates.
+
+
+## Automated monitoring follow-through
+
+The separate `MODEL_MONITORING_OPERATIONS.md` runbook now documents the scheduled
+model-drift evaluator. Registry submissions can declare explicit per-model AUC,
+Brier, calibration-error and feature-PSI thresholds. A four-hour GitHub Actions job
+evaluates the latest immutable monitoring snapshot and writes tenant-scoped,
+deduplicated drift alerts with observation IDs and threshold evidence.
+
+This closes the scheduling and alert-generation plumbing gap only. It does not
+replace the upstream matured-label evaluation process, establish that submitted
+metrics are correct, or automate retraining, promotion, rollback or order execution.
