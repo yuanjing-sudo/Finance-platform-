@@ -84,6 +84,12 @@ const futureResult=runEndToEndNestedResearch(futureChanged);
 assert.ok(Math.abs(futureResult.outOfSample.totalReturnPct-result.outOfSample.totalReturnPct)<1e-10);
 assert.deepEqual(futureResult.outerFolds.map(f=>f.selectedCandidate),result.outerFolds.map(f=>f.selectedCandidate));
 
+// Delayed close data is not visible to the next-open decision until it is ingested.
+const delayedClose=structuredClone(input);
+delayedClose.assets[0].bars[164].closeAvailableAt=sessionDates[166].openTime;
+delayedClose.assets[0].bars[164].closeIngestedAt=sessionDates[166].openTime;
+assert.doesNotThrow(()=>runEndToEndNestedResearch(delayedClose));
+
 // Capacity constraints create partial fills rather than silently assuming unlimited liquidity.
 const capacityLimited=structuredClone(input);
 capacityLimited.initialCapital=1e10;capacityLimited.maximumParticipationPct=1;
