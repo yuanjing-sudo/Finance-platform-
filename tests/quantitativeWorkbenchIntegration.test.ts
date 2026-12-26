@@ -95,7 +95,9 @@ const valid = parseWorkbenchPayload('{"ok":true}');
 assert.equal(valid.ok, true);
 const invalid = parseWorkbenchPayload('{"ok":');
 assert.equal(invalid.ok, false);
-const oversized = parseWorkbenchPayload(" ".repeat(1_000_001));
+const overOneMb = parseWorkbenchPayload(JSON.stringify({ blob: "a".repeat(1_000_001) }));
+assert.equal(overOneMb.ok, true, "the research workbench must accept datasets larger than the previous 1 MB limit");
+const oversized = parseWorkbenchPayload(" ".repeat(25 * 1024 * 1024 + 1));
 assert.equal(oversized.ok, false);
 
 console.log("✓ Quantitative workbench integration contract passed: nine modules, route mapping, authentication, RBAC, statistical diagnostics, large-dataset interaction and async state safety.");
