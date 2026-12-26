@@ -76,7 +76,7 @@ assert.throws(()=>combineArenaForecasts([
  forecast('xgboost',forecastAt,3,.8),
  forecast('xgboost',forecastAt,4,.7),
 ],allocation),/Duplicate/);
-assert.throws(()=>calculateArenaWeights(history.map(x=>({...x,horizonDays:2})).concat(history.slice(0,1)),asOf),/Duplicate|horizons/);
+assert.throws(()=>calculateArenaWeights(history.map(x=>({...x,horizonDays:2,realizedAt:new Date(Date.parse(x.forecastAt)+2*86400000).toISOString()})).concat(history.slice(0,1)),asOf),/Duplicate|horizons/);
 assert.throws(()=>combineArenaForecasts([
  forecast('xgboost',forecastAt,3,.8),
  forecast('catboost',new Date(now-2000).toISOString(),2,.7),
