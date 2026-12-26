@@ -247,28 +247,31 @@ export async function applyLiveModelResearch(setups: LiveSetup[], marketRegime: 
       apply(assessment);
       return assessment.summary;
     }
-    const existingRun = inFlightAssessments.get(key);
-    if (!existingRun) {
-      const run = calculateAssessment(key, setups, training, prediction, evaluatedAt);
-      inFlightAssessments.set(key, run);
-      void run.then(assessment => {
-        cachedAssessment = assessment;
-        failedAssessment = null;
-      }).catch(error => {
-        failedAssessment = {
-          key, failedAt: Date.now(),
-          reason: error instanceof Error ? error.message : 'Tree-ensemble model fitting failed.',
-        };
-      }).finally(() => inFlightAssessments.delete(key));
-    }
     const fittingReason = 'Historical model evaluation and three-family fitting are running in the background. The technical scanner remains available; validated probabilities will appear after the run completes.';
-    for (const setup of setups) setup.modelSignal = emptySignal('MODEL_FITTING', fittingReason);
-    return {
+    const fittingSummary: LiveModelResearchSummary = {
       status: 'MODEL_FITTING', featureSchemaVersion: LIVE_MODEL_FEATURE_SCHEMA,
       targetDefinitionVersion: LIVE_MODEL_TARGET, evaluatedAt, trainingObservations: training.length,
       distinctTrainingDates: dates.size, positiveClassPct: classCounts[1] / training.length * 100,
       validatedModels: 0, warning: fittingReason,
     };
+    const existingRun = inFlightAssessments.get(key);
+    const run = existingRun ?? calculateAssessment(key, setups, training, prediction, evaluatedAt);
+    if (!existingRun) inFlightAssessments.set(key, run);
+    void run.then(assessment => {
+      cachedAssessment = assessment;
+      failedAssessment = null;
+      apply(assessment);
+      Object.assign(fittingSummary, assessment.summary);
+    }).catch(error => {
+      const reason = error instanceof Error ? error.message : 'Tree-ensemble model fitting failed.';
+      failedAssessment = { key, failedAt: Date.now(), reason };
+      Object.assign(fittingSummary, {
+        status: 'RUNTIME_UNAVAILABLE', warning: reason, validatedModels: 0,
+      });
+      for (const setup of setups) setup.modelSignal = emptySignal('RUNTIME_UNAVAILABLE', reason);
+    }).finally(() => inFlightAssessments.delete(key));
+    for (const setup of setups) setup.modelSignal = emptySignal('MODEL_FITTING', fittingReason);
+    return fittingSummary;
   } catch (error) {
     const reason = error instanceof Error ? error.message : 'Tree-ensemble inference is unavailable.';
     const summary: LiveModelResearchSummary = {
