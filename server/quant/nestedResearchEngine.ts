@@ -47,7 +47,7 @@ export interface EndToEndNestedInput {
 }
 type ParsedSession = { open: number; close: number };
 type Feature = { symbol: string; momentum: number; volatility: number; averageDollarVolume: number; score: number };
-type SimResult = { returns: number[]; turnover: number[]; costs: number[]; selectedCounts: Map<string,number>; requestedOrderNotional: number; filledOrderNotional: number; partialFillCount: number; maximumGrossExposure: number; maximumSingleNameWeight: number; maximumSectorExposure: number };
+type SimResult = { returns: number[]; turnover: number[]; costs: number[]; heldExposureCounts: Map<string,number>; requestedOrderNotional: number; filledOrderNotional: number; partialFillCount: number; maximumGrossExposure: number; maximumSingleNameWeight: number; maximumSectorExposure: number };
 type CandidateScore = {
   candidateId:string; innerFoldCount:number; innerFoldSharpes:number[];
   meanInnerSharpe:number; worstInnerDrawdownPct:number; selectionScore:number;
@@ -59,7 +59,7 @@ type FoldResult = {
   performance:ReturnType<typeof metrics>; benchmark:ReturnType<typeof metrics>;
   excessTotalReturnPct:number; averageDailyTurnoverPct:number; totalEstimatedTradingCostPct:number;
   requestedOrderNotional:number; filledOrderNotional:number; fillRatioPct:number|null;
-  partialFillCount:number; selectedSymbols:{symbol:string;rebalances:number}[];
+  partialFillCount:number; heldSymbols:{symbol:string;rebalances:number}[];
   maximumGrossExposure:number; maximumSingleNameWeight:number; maximumSectorExposure:number;
   executionModel:string;
 };
@@ -219,7 +219,7 @@ function simulate(
   const assetBySymbol=new Map(assets.map(a=>[a.symbol,a]));
   let closeWeights=new Map<string,number>(),cashWeight=1;
   const returns:number[]=[],turnovers:number[]=[],costs:number[]=[];
-  const selectedCounts=new Map<string,number>();
+  const heldExposureCounts=new Map<string,number>();
   let nav=1,requestedOrderNotional=0,filledOrderNotional=0,partialFillCount=0;
   let maximumGrossExposure=0,maximumSingleNameWeight=0,maximumSectorExposure=0;
   const baseCostBps=execution.transactionCostBpsPerSide+execution.slippageBpsPerSide;
@@ -300,7 +300,7 @@ function simulate(
     filledOrderNotional+=filledAtThisOpen;
     if(!finite(filledOrderNotional))throw new Error('Filled order notional overflowed the numeric range.');
     const target=actual;
-    if(rebalance)for(const symbol of target.keys())selectedCounts.set(symbol,(selectedCounts.get(symbol)??0)+1);
+    if(rebalance)for(const symbol of target.keys())heldExposureCounts.set(symbol,(heldExposureCounts.get(symbol)??0)+1);
     const targetGross=[...target.values()].reduce((s,x)=>s+x,0);
     if(targetGross>1+1e-9)throw new Error("Portfolio construction exceeded 100% gross exposure.");
     maximumGrossExposure=Math.max(maximumGrossExposure,targetGross);
@@ -366,7 +366,7 @@ function simulate(
     turnovers[turnovers.length-1]+=grossAtEnd;
     costs[costs.length-1]+=liquidationCost;
   }
-  return {returns,turnover:turnovers,costs,selectedCounts,requestedOrderNotional,filledOrderNotional,partialFillCount,maximumGrossExposure,maximumSingleNameWeight,maximumSectorExposure};
+  return {returns,turnover:turnovers,costs,heldExposureCounts,requestedOrderNotional,filledOrderNotional,partialFillCount,maximumGrossExposure,maximumSingleNameWeight,maximumSectorExposure};
 }
 function benchmarkReturns(start:number,end:number,benchmark:ResearchBar[]):number[] {
   const map=new Map(benchmark.map((b,i)=>[i,b]));
@@ -524,7 +524,7 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
       partialFillCount:test.partialFillCount,
       maximumGrossExposure:test.maximumGrossExposure,maximumSingleNameWeight:test.maximumSingleNameWeight,
       maximumSectorExposure:test.maximumSectorExposure,
-      selectedSymbols:[...test.selectedCounts.entries()].sort((a,b)=>b[1]-a[1]).slice(0,20).map(([symbol,rebalances])=>({symbol,rebalances})),
+      heldSymbols:[...test.heldExposureCounts.entries()].sort((a,b)=>b[1]-a[1]).slice(0,20).map(([symbol,rebalances])=>({symbol,rebalances})),
       executionModel:"Next-session open proxy; total-return-adjusted OHLC; raw-close ADV capacity, partial fills, fixed per-side friction and stylised square-root impact."
     };
     outerFolds.push(fold);allOos.push(...test.returns);allBenchmark.push(...benchmarkReturnsForFold);
