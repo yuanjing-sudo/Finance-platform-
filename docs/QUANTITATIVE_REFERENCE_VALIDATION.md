@@ -29,6 +29,10 @@ and reproduce.
   model.
 - **Monte Carlo:** Independently reproduced seeded circular moving-block resampling,
   terminal-value quantiles, maximum-drawdown quantiles and event probabilities.
+- **Strategy research:** Independent checks of the module's simple-average RSI and ATR
+  conventions, momentum, realized volatility, Bollinger z-score, relative volume,
+  breakout score and cross-sectional z-score ranking. This explicitly keeps its
+  simple-average conventions distinct from Wilder-smoothed technical-page indicators.
 - **Degenerate risk input:** Constant-return assets have zero variance, so their
   pairwise correlation is mathematically undefined. The engine now returns a finite
   zero placeholder off-diagonal and emits an explicit warning rather than returning
