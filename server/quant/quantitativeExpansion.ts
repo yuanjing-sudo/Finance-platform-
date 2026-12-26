@@ -33,7 +33,8 @@ export function optimizeLongOnlyPortfolio(assets:OptimizerAsset[],opts:{periodsP
  const n=assets[0].returns.length;if(n<60||assets.some(a=>a.returns.length!==n||a.returns.some(x=>!finite(x)||x<=-1)))throw new Error("Aligned finite return histories with at least 60 observations are required.");
  if(!Number.isInteger(opts.periodsPerYear)||opts.periodsPerYear<1||opts.periodsPerYear>366||!finite(opts.maxWeight)||opts.maxWeight<=0||opts.maxWeight>1||assets.length*opts.maxWeight<1)throw new Error("Infeasible portfolio constraints.");
  const caps=assets.map(a=>Math.min(opts.maxWeight,a.weightCap??1));if(caps.some(x=>x<=0)||caps.reduce((s,x)=>s+x,0)<1-1e-10)throw new Error("Weight caps cannot accommodate a fully invested portfolio.");
- const mu=assets.map(a=>mean(a.returns)),cov=assets.map((a,i)=>assets.map((b,j)=>a.returns.reduce((s,x,t)=>s+(x-mu[i])*(b.returns[t]-mu[j]),0)/(n-1)));\n const covarianceDiagnostics=verifySymmetricMatrix(cov,1e-8);if(!covarianceDiagnostics.positiveSemidefinite)throw new Error("Estimated covariance matrix is not positive semidefinite.");
+ const mu=assets.map(a=>mean(a.returns)),cov=assets.map((a,i)=>assets.map((b,j)=>a.returns.reduce((s,x,t)=>s+(x-mu[i])*(b.returns[t]-mu[j]),0)/(n-1)));
+ const covarianceDiagnostics=verifySymmetricMatrix(cov,1e-8);if(!covarianceDiagnostics.positiveSemidefinite)throw new Error("Estimated covariance matrix is not positive semidefinite.");
  // Projected-gradient maximization of mean return minus a conservative variance penalty.
  const maxDiag=Math.max(...cov.map((r,i)=>r[i]));const step=0.15/Math.max(1e-8,maxDiag*assets.length);
  let w=assets.map(()=>1/assets.length),iterationsRun=0,maxWeightDelta=Infinity;
