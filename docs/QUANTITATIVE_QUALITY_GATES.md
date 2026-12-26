@@ -171,3 +171,5 @@ Each outer fold now retains aligned, net-of-cost returns for every candidate acr
 The diagnostics operate only on synchronised inner-validation streams and are reported per outer fold. They do not replace chronological outer out-of-sample results. CSCV's exchangeability assumption, finite-sample moment estimation, bootstrap block choice, candidate-family dependence and data-vendor/cost-model dependence are explicit caveats. A low p-value or high deflated-Sharpe probability is not a guarantee and is not a standalone deployment gate.
 
 The deterministic compute budget includes feature reconstruction and bootstrap work; the 25,000,000-operation ceiling is checked before simulations begin.
+
+The inference audit record also includes the selected candidate identifier for the DSR calculation and the unsigned deterministic bootstrap seed derived from the canonical input fingerprint. This allows the reported trial count, candidate ordering and resampling stream to be reconstructed from the experiment record.
