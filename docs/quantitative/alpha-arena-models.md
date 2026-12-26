@@ -27,11 +27,11 @@ The detailed algorithm identifier, model version, minimum sample and preferred f
 
 ## Data contract and leakage controls
 
-Training rows provide `asOf`, `instrument`, point-in-time numeric `features`, optional `category`, and a matured benchmark-relative `targetExcessReturnPct`. The forecast input is a separate unlabeled observation with its own timestamp and feature map. Every training timestamp must be strictly earlier than the forecast timestamp; duplicate instrument/timestamp rows are rejected.
+Training rows provide `asOf`, `labelAvailableAt`, `instrument`, point-in-time numeric `features`, optional `category`, and benchmark-relative `targetExcessReturnPct`. Both feature time and label availability are checked: every label must have matured before the forecast timestamp. The forecast input is a separate unlabeled observation with its own timestamp and feature map. Every training timestamp must be strictly earlier than the forecast timestamp; duplicate instrument/timestamp rows are rejected.
 
-For Cross-sectional Rank, supply a `peerFeatures` panel from the exact same forecast timestamp. The training data must contain at least five usable same-timestamp cohorts with five or more securities each. The forecast panel must contain at least four peers excluding the target instrument.
+For Cross-sectional Rank, supply a `peerFeatures` panel with an explicit `asOf` matching the exact forecast timestamp. The training data must contain at least five usable same-timestamp cohorts with five or more securities each. The forecast panel must contain at least four peers excluding the target instrument; missing peer features are rejected rather than silently imputed.
 
-ARIMA and HMM consume a separate chronological `targetHistory` vector when provided. HMM requires at least 120 observations and uses multiple EM initializations. The adapter does not infer a missing price history from unrelated securities.
+ARIMA, Kalman and HMM consume a separate chronological, timestamped `targetHistory` containing `asOf`, `labelAvailableAt` and `targetExcessReturnPct`. Every historical label must be mature before the current forecast timestamp. HMM requires at least 120 observations and uses multiple EM initializations. The adapter does not infer a missing price history from unrelated securities.
 
 The adapter standardizes numeric features using training-row statistics and intersects training feature names with the forecast feature schema. Callers remain responsible for point-in-time feature availability, benchmark alignment, corporate actions, delisted securities, survivorship-free universes, calendar correctness, and purging/embargo of overlapping forward labels.
 
@@ -39,7 +39,7 @@ The adapter standardizes numeric features using training-row statistics and inte
 
 All endpoints are authenticated and restricted to admin/analyst roles, with a dedicated rate limit.
 
-- `POST /api/research/model-arena/forecast`: runs one specialist. Required fields: `modelId`, `trainingRows`, and separate unlabeled `input`; optional `options.seed` and `options.targetHistory`.
+- `POST /api/research/model-arena/forecast`: runs one specialist. Required fields: `modelId`, `trainingRows`, and separate unlabeled `input`; optional `options.seed` and timestamped `options.targetHistory` (required by ARIMA, Kalman and HMM).
 - `POST /api/research/model-arena/forecast-all`: runs the complete 16-model roster against the same training rows and forecast input. Every model must satisfy its own minimum data/history requirements.
 - Both endpoints return `publishedToArenaLedger: false`. They do not silently submit forecasts to the competition ledger.
 
