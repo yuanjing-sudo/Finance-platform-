@@ -40,6 +40,9 @@ close(good.returnMaeSkill!,1);
 close(good.compositeSkill!,0.974);
 assert.ok(good.skillLower90!>0);
 assert.equal(good.modelVersion,'1.0.0');
+const newVersionOnly=calculateArenaWeights(history,asOf,{minimumObservations:20,decayHalfLifeDays:365,modelVersions:{xgboost:'2.0.0'}});
+assert.equal(newVersionOnly.weights.find(x=>x.modelId==='xgboost')?.weight,0);
+assert.equal(newVersionOnly.weights.find(x=>x.modelId==='xgboost')?.observations,0);
 assert.ok(good.weight>0&&good.weight<=.2+1e-10);
 assert.equal(bad.status,'UNDERPERFORMING_BASELINE');
 assert.equal(bad.weight,0);
@@ -66,6 +69,7 @@ assert.equal(cold.status,'COLD_START');
 assert.ok(cold.weights.every(x=>x.weight===0));
 assert.equal(combineArenaForecasts([forecast('xgboost',forecastAt,3,.8)],cold).status,'COLD_START');
 
+assert.throws(()=>calculateArenaWeights([history[0],{...history[1],benchmarkId:'QQQ'}],asOf),/benchmark/);
 assert.throws(()=>calculateArenaWeights([history[0],history[0]],asOf),/Duplicate/);
 assert.throws(()=>calculateArenaWeights([{...history[0],realizedAt:new Date(now+10000).toISOString()}],asOf),/no later/);
 assert.throws(()=>combineArenaForecasts([
@@ -77,4 +81,8 @@ assert.throws(()=>combineArenaForecasts([
  forecast('xgboost',forecastAt,3,.8),
  forecast('catboost',new Date(now-2000).toISOString(),2,.7),
 ],allocation),/share the same forecastAt/);
+assert.throws(()=>combineArenaForecasts([
+ forecast('xgboost',forecastAt,3,.8),
+ forecast('xgboost',forecastAt,3,.8,{modelVersion:'2.0.0',instrument:'BBB'}),
+],allocation),/mix model versions/);
 console.log('Alpha Arena tests passed.');
