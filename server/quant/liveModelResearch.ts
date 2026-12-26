@@ -190,8 +190,10 @@ export function buildLiveModelSignals(
   return { byPermanentId, validatedModels, positiveRatePct: Number.isFinite(positiveRatePct) ? positiveRatePct : null };
 }
 async function calculateAssessment(
-  key: string, setups: LiveSetup[], training: Awaited<ReturnType<typeof loadPITModelTrainingRows>>,
+  dataKey: string, tenantId: string, setups: LiveSetup[],
+  training: Awaited<ReturnType<typeof loadPITModelTrainingRows>>,
   prediction: Array<TreeEnsembleObservation & { permanentId: string }>, evaluatedAt: string,
+  latestValidationRun: any,
 ): Promise<CachedAssessment> {
   const cutoff = evaluatedAt;
   const dates = new Set(training.map(row => row.asOf.slice(0, 10)));
@@ -200,7 +202,7 @@ async function calculateAssessment(
   let byPermanentId = new Map<string, LiveSetupModelSignal>();
   if (training.length < MIN_TRAINING_OBSERVATIONS || dates.size < MIN_TRAINING_DATES ||
       classCounts[0] < MIN_CLASS_OBSERVATIONS || classCounts[1] < MIN_CLASS_OBSERVATIONS || prediction.length === 0) {
-    const reason = 'Requires at least 500 labelled observations, 60 UTC dates, 40 examples of each target class and one current CIK-reconciled prediction.';
+    const reason = 'Repeated walk-forward validation requires at least 500 labelled observations, 180 UTC dates, 40 examples of each class and one current completed-session CIK prediction.';
     for (const row of prediction) byPermanentId.set(row.permanentId, emptySignal('INSUFFICIENT_HISTORY', reason));
     summary = {
       status: 'INSUFFICIENT_HISTORY', featureSchemaVersion: LIVE_MODEL_FEATURE_SCHEMA,
@@ -208,26 +210,73 @@ async function calculateAssessment(
       distinctTrainingDates: dates.size, positiveClassPct: training.length ? classCounts[1] / training.length * 100 : null,
       validatedModels: 0, warning: reason,
     };
-  } else {
-    const result = await runTreeEnsembleModels({
-      training, prediction, trainingCutoff: cutoff, seed: 20261226,
-    }) as any;
-    const scored = buildLiveModelSignals(result, prediction, new Map(setups.map(setup => [setup.symbol, setup.score])));
-    byPermanentId = scored.byPermanentId;
-    const status = scored.validatedModels >= 2 ? 'VALIDATED_CONSENSUS'
-      : scored.validatedModels === 1 ? 'LIMITED_VALIDATION' : 'NO_MODEL_PASSES_VALIDATION';
-    summary = {
-      status, featureSchemaVersion: LIVE_MODEL_FEATURE_SCHEMA, targetDefinitionVersion: LIVE_MODEL_TARGET,
-      evaluatedAt, trainingObservations: training.length, distinctTrainingDates: dates.size,
-      positiveClassPct: scored.positiveRatePct, validatedModels: scored.validatedModels,
-      ...(scored.validatedModels < 2 ? { warning: 'Model probabilities are displayed for diagnostics, but no multi-model research-rank adjustment is applied because fewer than two model families passed all validation gates.' } : {}),
-    };
+    return { key: stableHash({ dataKey, validationRunId: latestValidationRun?.id ?? null }), createdAt: Date.now(), summary, byPermanentId };
   }
-  return { key, createdAt: Date.now(), summary, byPermanentId };
+
+  const reportAgeMs = latestValidationRun?.createdAt
+    ? Date.now() - new Date(latestValidationRun.createdAt).getTime() : Number.POSITIVE_INFINITY;
+  const latestResult = typeof latestValidationRun?.result === 'string'
+    ? JSON.parse(latestValidationRun.result) : latestValidationRun?.result;
+  const hasRecentReport = Array.isArray(latestResult?.comparison) &&
+    latestResult.comparison.length === MODEL_NAMES.length && reportAgeMs >= 0 && reportAgeMs <= 14 * 24 * 60 * 60 * 1000;
+  let validationResult = latestResult;
+  let validationRunId = String(latestValidationRun?.id ?? '');
+  let validationCutoff = latestValidationRun?.evaluationCutoff
+    ? new Date(latestValidationRun.evaluationCutoff).toISOString() : '';
+  if (!hasRecentReport) {
+    validationResult = await runTreeEnsembleModels({
+      mode: 'walk_forward', observations: training, evaluationCutoff: cutoff,
+      targetDefinitionVersion: LIVE_MODEL_TARGET, minimumTrainingDates: 120,
+      testWindowDates: 20, stepDates: 20, maximumFolds: 2, seed: 20261226,
+    }) as any;
+    validationRunId = await saveModelValidationRun({
+      tenantId, featureSchemaVersion: LIVE_MODEL_FEATURE_SCHEMA,
+      targetDefinitionVersion: LIVE_MODEL_TARGET, evaluationCutoff: cutoff,
+      trainingFingerprint: String(validationResult?.dataLineage?.trainingArchiveSha256 ?? 'unavailable'),
+      result: validationResult as Record<string, unknown>,
+    });
+    validationCutoff = cutoff;
+  }
+
+  const inferenceResult = await runTreeEnsembleModels({
+    training, prediction, trainingCutoff: cutoff, seed: 20261226,
+  }) as any;
+  const inferenceFingerprint = String(inferenceResult?.dataLineage?.trainingRowsSha256 ?? '');
+  const validationFingerprint = String(validationResult?.dataLineage?.trainingArchiveSha256 ?? '');
+  const validationMatchesCurrentTraining = Boolean(inferenceFingerprint && validationFingerprint && inferenceFingerprint === validationFingerprint);
+  const scored = buildLiveModelSignals(
+    inferenceResult, validationResult, prediction,
+    new Map(setups.map(setup => [setup.symbol, setup.score])), validationRunId,
+  );
+  byPermanentId = scored.byPermanentId;
+  const status = scored.validatedModels >= 2 ? 'VALIDATED_CONSENSUS'
+    : scored.validatedModels === 1 ? 'LIMITED_VALIDATION' : 'NO_MODEL_PASSES_VALIDATION';
+  const warnings: string[] = [];
+  if (scored.validatedModels < 2) warnings.push('Fewer than two model families passed repeated out-of-sample validation; no blended research-rank adjustment is applied.');
+  if (!validationMatchesCurrentTraining) warnings.push('The recent walk-forward report was generated from a different archive fingerprint; its reliability metrics are prior-period evidence, not an exact same-snapshot validation.');
+  summary = {
+    status, featureSchemaVersion: LIVE_MODEL_FEATURE_SCHEMA, targetDefinitionVersion: LIVE_MODEL_TARGET,
+    evaluatedAt, trainingObservations: training.length, distinctTrainingDates: dates.size,
+    positiveClassPct: scored.positiveRatePct, validatedModels: scored.validatedModels,
+    validationRunId, validationCutoff, validationMatchesCurrentTraining,
+    ...(warnings.length ? { warning: warnings.join(' ') } : {}),
+  };
+  return { key: stableHash({ dataKey, validationRunId }), createdAt: Date.now(), summary, byPermanentId };
 }
 
-export async function applyLiveModelResearch(setups: LiveSetup[], marketRegime: string): Promise<LiveModelResearchSummary> {
+export async function applyLiveModelResearch(
+  setups: LiveSetup[], marketRegime: string, tenantId?: string,
+): Promise<LiveModelResearchSummary> {
   const evaluatedAt = new Date().toISOString();
+  if (!tenantId) {
+    const warning = 'Sign in to use tenant-scoped repeated walk-forward model validation. The technical scanner remains available.';
+    for (const setup of setups) setup.modelSignal = emptySignal('INSUFFICIENT_HISTORY', warning);
+    return {
+      status: 'INSUFFICIENT_HISTORY', featureSchemaVersion: LIVE_MODEL_FEATURE_SCHEMA,
+      targetDefinitionVersion: LIVE_MODEL_TARGET, evaluatedAt, trainingObservations: 0,
+      distinctTrainingDates: 0, positiveClassPct: null, validatedModels: 0, warning,
+    };
+  }
   try {
     const training = await loadPITModelTrainingRows({
       featureSchemaVersion: LIVE_MODEL_FEATURE_SCHEMA, targetDefinitionVersion: LIVE_MODEL_TARGET,
@@ -235,13 +284,17 @@ export async function applyLiveModelResearch(setups: LiveSetup[], marketRegime: 
     });
     const predictionBuild = await buildPredictionRows(setups, marketRegime, evaluatedAt);
     const prediction = predictionBuild.rows;
-    const key = stableHash({
-      training,
+    const latestValidationRun = await getLatestModelValidationRun({
+      tenantId, featureSchemaVersion: LIVE_MODEL_FEATURE_SCHEMA, targetDefinitionVersion: LIVE_MODEL_TARGET,
+    });
+    const dataKey = stableHash({
+      tenantId, training,
       prediction: prediction.map(row => ({
         permanentId: row.permanentId, symbol: row.symbol, features: row.features,
         technicalScore: setups.find(setup => setup.symbol === row.symbol)?.score ?? null,
       })),
     });
+    const key = stableHash({ dataKey, validationRunId: latestValidationRun?.id ?? null });
     const apply = (assessment: CachedAssessment) => applySignals(setups, assessment, predictionBuild.permanentIdBySymbol);
     if (cachedAssessment && cachedAssessment.key === key && Date.now() - cachedAssessment.createdAt < CACHE_TTL_MS) {
       apply(cachedAssessment);
@@ -263,12 +316,12 @@ export async function applyLiveModelResearch(setups: LiveSetup[], marketRegime: 
     const enoughHistory = training.length >= MIN_TRAINING_OBSERVATIONS && dates.size >= MIN_TRAINING_DATES &&
       classCounts[0] >= MIN_CLASS_OBSERVATIONS && classCounts[1] >= MIN_CLASS_OBSERVATIONS && prediction.length > 0;
     if (!enoughHistory) {
-      const assessment = await calculateAssessment(key, setups, training, prediction, evaluatedAt);
+      const assessment = await calculateAssessment(dataKey, tenantId, setups, training, prediction, evaluatedAt, latestValidationRun);
       cachedAssessment = assessment;
       apply(assessment);
       return assessment.summary;
     }
-    const fittingReason = 'Historical model evaluation and three-family fitting are running in the background. The technical scanner remains available; validated probabilities will appear after the run completes.';
+    const fittingReason = 'Repeated walk-forward validation and three-family inference are running in the background. The technical scanner remains available while this completes.';
     const fittingSummary: LiveModelResearchSummary = {
       status: 'MODEL_FITTING', featureSchemaVersion: LIVE_MODEL_FEATURE_SCHEMA,
       targetDefinitionVersion: LIVE_MODEL_TARGET, evaluatedAt, trainingObservations: training.length,
@@ -276,7 +329,7 @@ export async function applyLiveModelResearch(setups: LiveSetup[], marketRegime: 
       validatedModels: 0, warning: fittingReason,
     };
     const existingRun = inFlightAssessments.get(key);
-    const run = existingRun ?? calculateAssessment(key, setups, training, prediction, evaluatedAt);
+    const run = existingRun ?? calculateAssessment(dataKey, tenantId, setups, training, prediction, evaluatedAt, latestValidationRun);
     if (!existingRun) inFlightAssessments.set(key, run);
     void run.then(assessment => {
       cachedAssessment = assessment;
@@ -286,9 +339,7 @@ export async function applyLiveModelResearch(setups: LiveSetup[], marketRegime: 
     }).catch(error => {
       const reason = error instanceof Error ? error.message : 'Tree-ensemble model fitting failed.';
       failedAssessment = { key, failedAt: Date.now(), reason };
-      Object.assign(fittingSummary, {
-        status: 'RUNTIME_UNAVAILABLE', warning: reason, validatedModels: 0,
-      });
+      Object.assign(fittingSummary, { status: 'RUNTIME_UNAVAILABLE', warning: reason, validatedModels: 0 });
       for (const setup of setups) setup.modelSignal = emptySignal('RUNTIME_UNAVAILABLE', reason);
     }).finally(() => inFlightAssessments.delete(key));
     for (const setup of setups) setup.modelSignal = emptySignal('MODEL_FITTING', fittingReason);
