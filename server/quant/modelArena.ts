@@ -94,6 +94,7 @@ function validateForecast(row:ArenaForecast):void {
   if(!Number.isFinite(row.expectedExcessReturnPct)||row.expectedExcessReturnPct < -100 || row.expectedExcessReturnPct > 500) throw new Error('Expected excess return must be between -100 and 500 percent.');
   if(!Number.isFinite(row.probabilityPositive)||row.probabilityPositive<0||row.probabilityPositive>1) throw new Error('probabilityPositive must be between zero and one.');
 }
+const arithmeticMean=(values:number[])=>values.length?values.reduce((sum,value)=>sum+value,0)/values.length:0;
 function weightedMean(values:number[],weights:number[]):number|null {
   const total=weights.reduce((s,w)=>s+w,0);
   return total>0?values.reduce((s,v,i)=>s+v*weights[i],0)/total:null;
@@ -185,7 +186,7 @@ export function calculateArenaWeights(
     for(const cohort of independent){
       const n=cohort.rows.length,localSkills=rowSkills.slice(cursor,cursor+n),localDecay=decay.slice(cursor,cursor+n);
       clusterSkills.push(weightedMean(localSkills,localDecay)??0);
-      clusterWeights.push(localDecay.length?mean(localDecay):0);
+      clusterWeights.push(arithmeticMean(localDecay));
       cursor+=n;
     }
     const effective=clusterWeights.reduce((s,w)=>s+w,0)**2/Math.max(1e-15,clusterWeights.reduce((s,w)=>s+w*w,0));
@@ -215,7 +216,7 @@ export function calculateArenaWeights(
     compositeSkill:x.compositeSkill===null?null:Number(x.compositeSkill.toFixed(6)),
     skillLower90:x.skillLower90===null?null:Number(x.skillLower90.toFixed(6)),
     reliability:Number(x.reliability.toFixed(4)),
-    reason:x.status==='WEIGHTED'?'Positive benchmark-relative OOS skill; its approximate one-sided 90% lower bound is also above zero.':x.status==='INSUFFICIENT_EVIDENCE'?'Not enough matured, decayed OOS evidence to receive a weight.':'Evidence does not establish positive benchmark-relative skill at the configured confidence threshold.',
+    reason:x.status==='WEIGHTED'?'Positive benchmark-relative skill across non-overlapping forecast-date cohorts; its one-sided 90% cohort lower bound is above zero.':x.status==='INSUFFICIENT_EVIDENCE'?'Not enough matured, decayed OOS evidence to receive a weight.':'Evidence does not establish positive benchmark-relative skill at the configured confidence threshold.',
   }));
   const totalWeight=weights.reduce((s,x)=>s+x.weight,0);
   const hasSufficientModelEvidence=modelStats.some(x=>x.rows.length>=minimum&&x.independentCohorts>=minimum&&x.effective>=minimum*.65);
