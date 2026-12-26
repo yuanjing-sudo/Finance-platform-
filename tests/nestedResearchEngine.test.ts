@@ -69,6 +69,9 @@ assert.ok(result.outOfSample.endingNav>0);
 assert.ok(Math.abs(result.outOfSample.endingNav-result.outerFolds.at(-1)!.endingCapital/input.initialCapital)<1e-9);
 assert.ok(result.outOfSample.totalEstimatedTradingCostPct>=0);
 assert.ok(result.outOfSample.fillRatioPct!==null&&result.outOfSample.fillRatioPct<=100.000001);
+assert.ok(result.outOfSample.maximumGrossExposurePctObserved<=100.000001);
+assert.ok(result.outOfSample.maximumSingleNameWeightPctObserved<=100.000001);
+assert.ok(result.outOfSample.maximumSectorExposurePctObserved<=100.000001);
 assert.ok(result.outerFolds.every(f=>!f.selectedSymbols.some(x=>x.symbol==="FUTURE")));
 assert.equal(result.dataLineage.pointInTimeMembershipRequired,true);
 
