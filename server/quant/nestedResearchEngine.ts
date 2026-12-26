@@ -239,6 +239,7 @@ function simulate(
     }
     if(!finite(openFactor)||openFactor<=0)throw new Error("Portfolio value became non-positive before open execution.");
     for(const [symbol,value] of preTrade)preTrade.set(symbol,value/openFactor);
+    const preCash=cashWeight/openFactor;
     const rebalance=(i-start)%candidate.rebalanceEvery===0;
     const desired=rebalance
       ? capWeights(buildFeatures(assets,barMaps,decisionIndex,candidate,decisionTime),candidate)
@@ -302,6 +303,7 @@ function simulate(
     let absoluteWeightChange=0;
     for(const symbol of new Set([...preTrade.keys(),...target.keys()]))
       absoluteWeightChange+=Math.abs((target.get(symbol)??0)-(preTrade.get(symbol)??0));
+    absoluteWeightChange+=Math.abs(targetCash-preCash);
     const turnover=absoluteWeightChange/2;
     const costFraction=executionCostNotional/capitalAtOpen;
     if(!finite(costFraction)||costFraction>=1)throw new Error("Execution friction consumes the entire portfolio value.");
@@ -346,7 +348,7 @@ function simulate(
     const priorNav=nav/(1+returns[returns.length-1]);
     nav*=1-liquidationCost;
     returns[returns.length-1]=nav/priorNav-1;
-    turnovers[turnovers.length-1]+=grossAtEnd/2;
+    turnovers[turnovers.length-1]+=grossAtEnd;
     costs[costs.length-1]+=liquidationCost;
   }
   return {returns,turnover:turnovers,costs,selectedCounts,requestedOrderNotional,filledOrderNotional,partialFillCount};
