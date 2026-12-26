@@ -37,6 +37,7 @@ class TreeEnsembleWalkForwardTests(unittest.TestCase):
             "mode": "walk_forward",
             "observations": self.rows,
             "evaluationCutoff": datetime(2025, 1, 1, tzinfo=timezone.utc).isoformat(),
+            "targetDefinitionVersion": "SYNTHETIC_MOMENTUM_SIGN_V1",
             "minimumTrainingDates": 80,
             "testWindowDates": 15,
             "stepDates": 15,
