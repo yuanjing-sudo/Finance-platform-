@@ -43,6 +43,10 @@ assert.throws(()=>runNestedWalkForward(mismatched,{trainWindow:100,testWindow:30
 const psd=verifySymmetricMatrix([[1,.5],[.5,1]]);
 assert.equal(psd.positiveSemidefinite,true);
 assert.ok(psd.minEigenvalue>0);
+const analyticEigen=verifySymmetricMatrix([[2,1],[1,2]]);
+assert.ok(Math.abs(analyticEigen.minEigenvalue-1)<1e-8);
+assert.ok(Math.abs(analyticEigen.maxEigenvalue-3)<1e-8);
+assert.ok(Math.abs((analyticEigen.conditionNumber??0)-3)<1e-8);
 const nonPsd=verifySymmetricMatrix([[1,2],[2,1]]);
 assert.equal(nonPsd.positiveSemidefinite,false);
 assert.throws(()=>verifySymmetricMatrix([[1,2],[0,1]]));
