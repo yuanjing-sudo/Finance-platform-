@@ -15,7 +15,7 @@ const market = Array.from({ length: n }, (_, i) => 0.0003 + Math.sin(i * 0.17) *
 const quality = Array.from({ length: n }, (_, i) => market[i] * 0.2 + Math.sin(i * 0.071) * 0.004);
 const momentum = Array.from({ length: n }, (_, i) => Math.cos(i * 0.113) * 0.005 + market[i] * 0.1);
 const target = Array.from({ length: n }, (_, i) => 0.35 * market[i] + 0.2 * quality[i] + Math.sin(i * 0.41) * 0.0015);
-const factorRows = times.map((time, i) => ({ time, target: target[i], factors: { market: market[i], quality: quality[i], momentum: momentum[i] } }));
+const factorRows = times.map((time, i) => ({ time, featureAvailableAt:time, labelAvailableAt:new Date(Date.parse(time)+20*86400000).toISOString(), target: target[i], factors: { market: market[i], quality: quality[i], momentum: momentum[i] } }));
 
 // Factor validation must use multiple expanding, strictly chronological folds and
 // expose conditional factor contribution rather than one lucky holdout score.
