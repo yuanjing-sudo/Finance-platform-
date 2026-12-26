@@ -152,7 +152,7 @@ export function evaluateSequentialForecastDrift(input:{
     pageHinkley+=z-.1;minPageHinkley=Math.min(minPageHinkley,pageHinkley);
     const ph=pageHinkley-minPageHinkley;
     if(firstCusum===null&&cusum>=input.cusumThreshold)firstCusum=i+1;
-    if(firstEwma===null&&Math.abs(ewma)>=input.ewmaThreshold)firstEwma=i+1;
+    if(firstEwma===null&&ewma>=input.ewmaThreshold)firstEwma=i+1;
     if(firstPageHinkley===null&&ph>=input.cusumThreshold)firstPageHinkley=i+1;
     maxCusum=Math.max(maxCusum,cusum);
     if(i===residuals.length-1||((i+1)%Math.max(1,Math.floor(residuals.length/100))===0))trace.push({index:i+1,cusum,ewma,pageHinkley:ph});
