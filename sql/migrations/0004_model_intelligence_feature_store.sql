@@ -32,8 +32,7 @@ CREATE TABLE IF NOT EXISTS pit_model_labels (
   target_definition_version TEXT NOT NULL,
   source_vendor TEXT NOT NULL,
   source_record_id TEXT NOT NULL,
-  ingested_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  CHECK (label_available_at > (SELECT observed_at FROM pit_model_feature_snapshots WHERE id = snapshot_id))
+  ingested_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS pit_model_label_version_uq
   ON pit_model_labels (snapshot_id, target_definition_version, source_vendor, source_record_id);
