@@ -87,13 +87,16 @@ function emptyReport(ticker:string,bars:OHLCVBar[]):TechnicalIndicatorReport {
 export function buildTechnicalIndicatorReport(ticker:string,input:OHLCVBar[]):TechnicalIndicatorReport {
   // Normalize chronology and duplicate sessions before calculating anything.
   const byTime=new Map<string,OHLCVBar>();
+  const seenTimes=new Set<string>();
   const duplicateTimes=new Set<string>();
   for(const x of input??[]){
     if(!x||typeof x.time!=='string'||!x.time.trim()||!Number.isFinite(Date.parse(x.time)))continue;
+    // Detect duplicate timestamps before OHLC validation: an invalid duplicate
+    // must not silently allow another observation for the same session through.
+    if(seenTimes.has(x.time)){byTime.delete(x.time);duplicateTimes.add(x.time);continue;}
+    seenTimes.add(x.time);
     if(![x.open,x.high,x.low,x.close,x.volume].every(finite))continue;
     if(x.open<=0||x.close<=0||x.low<=0||x.high<x.low||x.high<Math.max(x.open,x.close)||x.low>Math.min(x.open,x.close)||x.volume<0)continue;
-    if(duplicateTimes.has(x.time))continue;
-    if(byTime.has(x.time)){byTime.delete(x.time);duplicateTimes.add(x.time);continue;}
     byTime.set(x.time,{...x});
   }
   const b=[...byTime.values()].sort((a,z)=>a.time.localeCompare(z.time));
