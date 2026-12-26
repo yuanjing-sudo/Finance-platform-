@@ -49,7 +49,7 @@ function solveRef(matrix:number[][],rhs:number[]){
   close(actual.folds[fold].fullModelMSE,f/test.length);
   close(actual.folds[fold].incrementalOosR2,1-f/b);
  }
- close(actual.incrementalOutOfSampleR2,1-fullSse/baseSse);
+ close(actual.incrementalOutOfSampleR2!,1-fullSse/baseSse);
  assert.equal(actual.foldCount,5);
  assert.equal(actual.testObservations,80);
  assert.equal(actual.factorIncrementalOosR2.length,2);
@@ -77,7 +77,7 @@ function solveRef(matrix:number[][],rhs:number[]){
  close(actual.bootstrapSharpeMedian,quantileRef(sharpes,.5));
  close(actual.bootstrapMaximumDrawdown95Pct,quantileRef(dds,.95));
  close(actual.realizedMaximumDrawdownPct,drawdown(net));
- close(actual.realizedAnnualizedSharpe,(avg(net)-rf/annualization)/Math.sqrt(sampleVar(net))*Math.sqrt(annualization));
+ close(actual.realizedAnnualizedSharpe!,(avg(net)-rf/annualization)/Math.sqrt(sampleVar(net))*Math.sqrt(annualization));
  assert.equal(actual.seed,seed);
  assert.throws(()=>runBlockRobustness(rows,{costBps,slippageBps,turnover:turnover.slice(1),blockLength:block,replicates:paths,seed,annualization}));
 }
@@ -115,7 +115,7 @@ function solveRef(matrix:number[][],rhs:number[]){
  let nav=1,peak=1,worst=0;for(const x of r){nav*=1+x;peak=Math.max(peak,nav);worst=Math.min(worst,nav/peak-1);}
  close(metrics.maximumDrawdownPct,-worst*100);
  const geometric=Math.expm1(r.reduce((s,x)=>s+Math.log1p(x),0)/r.length*periods)*100;
- close(metrics.geometricAnnualizedReturnPct,geometric);
+ close(metrics.geometricAnnualizedReturnPct!,geometric);
  assert.ok(metrics.historicalExpectedShortfallPct>=metrics.historicalVaRPct);
  assert.equal(metrics.empiricalTailEquivalentObservations,5.05);
 }
@@ -175,7 +175,7 @@ function solveRef(matrix:number[][],rhs:number[]){
  assert.equal(result.rollingCorrelations.short[0].observations,60);
  assert.equal(result.rollingCorrelations.long[0].observations,126);
  const x60=cx.slice(-60),y60=cy.slice(-60),corr60=covarianceRef(x60,y60)/Math.sqrt(sampleVar(x60)*sampleVar(y60));
- close(result.rollingCorrelations.short[0].rollingCorrelation,corr60);
+ close(result.rollingCorrelations.short[0].rollingCorrelation!,corr60);
  assert.throws(()=>calculateCrossAssetDependence([
   {symbol:"EQ",assetClass:"equity",baseCurrency:"USD",returns:rowsA},
   {symbol:"CRYPTO",assetClass:"crypto",baseCurrency:"EUR",returns:rowsB},
