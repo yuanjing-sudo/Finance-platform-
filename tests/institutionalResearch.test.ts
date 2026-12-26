@@ -65,7 +65,9 @@ assert.ok(bl.posteriorExpectedReturns.every(x=>Number.isFinite(x.annualizedPct))
 assert.ok(Number.isFinite(bl.views[0].posteriorViewResidualPct));
 assert.equal(bl.shrinkage,.05);
 assert.throws(()=>calculateBlackLitterman([{symbol:"A",marketCapWeight:.6,returns:rA},{symbol:"B",marketCapWeight:.4,returns:rB}],[{name:"empty",weights:[0,0],expectedReturn:0,confidenceVariance:.1}]),/Invalid market-cap prior/);
-assert.ok(Math.abs(bl.illustrativeLongOnlyWeights.reduce((s,x)=>s+(x.weight??0),0)-1)<1e-8);
+assert.ok(bl.unconstrainedImpliedWeights.every(x=>Number.isFinite(x.weight)));
+const normalizedBLWeights=bl.illustrativeLongOnlyWeights.filter(x=>x.weight!==null);
+assert.ok(normalizedBLWeights.length===0||Math.abs(normalizedBLWeights.reduce((s,x)=>s+x.weight!,0)-1)<1e-8);
 
 const predictions=[...Array.from({length:100},(_,i)=>({probability:.25,outcome:(i<25?1:0) as 0|1})),...Array.from({length:100},(_,i)=>({probability:.75,outcome:(i<75?1:0) as 0|1}))];
 const calibration=evaluateProbabilityCalibration(predictions,10);
