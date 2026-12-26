@@ -85,3 +85,29 @@ BEGIN
 END $$;
 
 SELECT 'PostgreSQL governance integration checks passed.' AS result;
+
+-- Migration 0007: each source observation has one immutable evaluation ledger row.
+INSERT INTO model_monitoring_observations (
+  tenant_id,model_id,model_version,evaluation_window_start,evaluation_window_end,
+  sample_count,auc,brier,calibration_error,feature_drift_score,label_definition,source_fingerprint
+) VALUES (
+  'qa-tenant-a','qa-model','1.0',NOW()-INTERVAL '2 days',NOW()-INTERVAL '1 day',
+  120,0.61,0.19,0.12,0.31,'target-v1','abcdef0123456789abcdef0123456789'
+) ON CONFLICT DO NOTHING;
+INSERT INTO model_monitoring_evaluations (
+  tenant_id,model_id,model_version,observation_id,alerts_created,evidence_json
+)
+SELECT 'qa-tenant-a','qa-model','1.0',id,2,'{"breachCount":2}'
+FROM model_monitoring_observations WHERE tenant_id='qa-tenant-a' AND model_id='qa-model' AND model_version='1.0'
+ON CONFLICT (tenant_id,model_id,model_version,observation_id) DO NOTHING;
+
+DO $$
+DECLARE blocked BOOLEAN := FALSE;
+BEGIN
+  BEGIN
+    UPDATE model_monitoring_evaluations SET alerts_created=9 WHERE model_id='qa-model';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM='quantitative audit records are append-only' THEN blocked := TRUE; ELSE RAISE; END IF;
+  END;
+  IF NOT blocked THEN RAISE EXCEPTION 'monitoring evaluation ledger mutation was not blocked'; END IF;
+END $$;

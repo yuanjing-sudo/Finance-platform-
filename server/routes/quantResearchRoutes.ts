@@ -1,11 +1,12 @@
 import { Router } from 'express';
-import { createHash } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { auditMarketData, runNestedWalkForward, verifySymmetricMatrix, calculateExtremeTailRisk, evaluateModelChallenger } from '../quant/qualityAssurance.ts';
 import { pool } from '../../src/db/index.ts';
 import { runRobustnessGrid, optimizeLongOnlyPortfolio, calculateAdvancedRisk, validateModelManifest, analyzeMultiAssetUniverse, analyzeFactorIndependence, analyzeFactorStructure, runBlockRobustness, optimizeRiskParity, calculatePortfolioStress, calculateFeatureDrift, calculateCrossAssetDependence, validateMonitoringSnapshot } from '../quant/quantitativeExpansion.ts';
 
 import { z } from 'zod';
 import { requireAuth, requireRole, type AuthRequest } from '../../src/middleware/auth.ts';
+import { evaluateMonitoringSnapshot, validateMonitoringThresholds, type ModelMonitoringThresholds } from '../quant/modelMonitoring.ts';
 import { createDistributedRateLimit } from '../../src/db/rateLimiter.ts';
 import { calculatePerformanceAnalytics } from '../quant/performanceAnalytics.ts';
 import { calculatePortfolioRisk } from '../quant/portfolioRisk.ts';
@@ -29,7 +30,20 @@ import { LIVE_RESEARCH_UNIVERSE } from '../data/liveResearchUniverse.ts';
 export const quantResearchRouter = Router();
 const researchLimit = createDistributedRateLimit({ namespace: 'quant-research', limit: 30, windowSeconds: 60 });
 const treeEnsembleLimit = createDistributedRateLimit({ namespace: 'tree-ensemble', limit: 3, windowSeconds: 600 });
-quantResearchRouter.use(requireAuth, researchLimit);
+function validModelMonitorCronSecret(req: import('express').Request): boolean {
+ const expected=process.env.CRON_SECRET??'',supplied=req.header('X-Cron-Secret')??'';
+ if(!expected||!supplied)return false;
+ const expectedBytes=Buffer.from(expected),suppliedBytes=Buffer.from(supplied);
+ return expectedBytes.length===suppliedBytes.length&&timingSafeEqual(expectedBytes,suppliedBytes);
+}
+quantResearchRouter.use((req,res,next)=>{
+ const cronPath=req.path.replace(/\/+$/,'')==='/jobs/model-drift-monitor';
+ if(cronPath){
+  if(validModelMonitorCronSecret(req))return next();
+  return res.status(401).json({error:'A valid scheduled-monitoring credential is required.'});
+ }
+ return requireAuth(req,res,next);
+},researchLimit);
 
 const timestamp = z.string().datetime({ offset: true });
 const periodicReturn = z.object({ time: timestamp, return: z.number().finite().gt(-1) });
@@ -627,7 +641,7 @@ quantResearchRouter.post('/advanced-risk', (req,res)=>{
  try{return res.json({result:calculateAdvancedRisk(p.data.returns,p.data.periodsPerYear,p.data.confidence)});}catch(e){return res.status(400).json({error:e instanceof Error?e.message:'Risk analysis failed.'});}
 });
 quantResearchRouter.post('/model-registry/validate-manifest', requireRole(['admin','analyst']), (req,res)=>{
- const schema=z.object({modelId:z.string().min(1).max(120),version:z.string().min(1).max(80),featureSchema:z.string().min(1).max(120),targetDefinition:z.string().min(1).max(120),trainingStart:timestamp,trainingEnd:timestamp,createdAt:timestamp,dataFingerprint:z.string().min(16).max(256),codeRevision:z.string().min(7).max(80),metrics:z.object({auc:z.number().min(0).max(1).optional(),brier:z.number().min(0).max(1).optional(),calibrationError:z.number().min(0).max(1).optional()}),foldMetrics:z.array(z.object({windowStart:timestamp,windowEnd:timestamp,auc:z.number().min(0).max(1).optional(),brier:z.number().min(0).max(1).optional(),calibrationError:z.number().min(0).max(1).optional()})).min(3).max(20),validationFolds:z.number().int().min(3).max(20)});
+ const schema=z.object({modelId:z.string().min(1).max(120),version:z.string().min(1).max(80),featureSchema:z.string().min(1).max(120),targetDefinition:z.string().min(1).max(120),trainingStart:timestamp,trainingEnd:timestamp,createdAt:timestamp,dataFingerprint:z.string().min(16).max(256),codeRevision:z.string().min(7).max(80),metrics:z.object({auc:z.number().min(0).max(1).optional(),brier:z.number().min(0).max(1).optional(),calibrationError:z.number().min(0).max(1).optional()}),foldMetrics:z.array(z.object({windowStart:timestamp,windowEnd:timestamp,auc:z.number().min(0).max(1).optional(),brier:z.number().min(0).max(1).optional(),calibrationError:z.number().min(0).max(1).optional()})).min(3).max(20),validationFolds:z.number().int().min(3).max(20),monitoringThresholds:z.object({maxAucDrop:z.number().gt(0).lte(1).optional(),maxBrierIncrease:z.number().gt(0).lte(1).optional(),maxCalibrationError:z.number().gt(0).lte(1).optional(),maxFeatureDriftPsi:z.number().gt(0).lte(10).optional()}).refine(v=>Object.values(v).some(x=>x!==undefined),{message:'At least one monitoring threshold is required.'}).optional()});
  const p=schema.safeParse(req.body);if(!p.success)return res.status(400).json({error:'Invalid model manifest.',details:p.error.flatten()});
  return res.json({result:validateModelManifest(p.data),persistence:'Manifest validation only; durable registry persistence and promotion workflow are separate operational gates.'});
 });
@@ -643,17 +657,17 @@ quantResearchRouter.post('/factor-independence', (req,res)=>{
  try{return res.json({result:analyzeFactorIndependence(p.data.observations,p.data.factors)});}catch(e){return res.status(400).json({error:e instanceof Error?e.message:'Factor independence analysis failed.'});}
 });
 quantResearchRouter.post('/model-registry/register', requireRole(['admin','analyst']), async (req:AuthRequest,res)=>{
- const schema=z.object({modelId:z.string().min(1).max(120),version:z.string().min(1).max(80),featureSchema:z.string().min(1).max(120),targetDefinition:z.string().min(1).max(120),trainingStart:timestamp,trainingEnd:timestamp,createdAt:timestamp,dataFingerprint:z.string().min(16).max(256),codeRevision:z.string().min(7).max(80),metrics:z.object({auc:z.number().min(0).max(1).optional(),brier:z.number().min(0).max(1).optional(),calibrationError:z.number().min(0).max(1).optional()}),foldMetrics:z.array(z.object({windowStart:timestamp,windowEnd:timestamp,auc:z.number().min(0).max(1).optional(),brier:z.number().min(0).max(1).optional(),calibrationError:z.number().min(0).max(1).optional()})).min(3).max(20),validationFolds:z.number().int().min(3).max(20)});
+ const schema=z.object({modelId:z.string().min(1).max(120),version:z.string().min(1).max(80),featureSchema:z.string().min(1).max(120),targetDefinition:z.string().min(1).max(120),trainingStart:timestamp,trainingEnd:timestamp,createdAt:timestamp,dataFingerprint:z.string().min(16).max(256),codeRevision:z.string().min(7).max(80),metrics:z.object({auc:z.number().min(0).max(1).optional(),brier:z.number().min(0).max(1).optional(),calibrationError:z.number().min(0).max(1).optional()}),foldMetrics:z.array(z.object({windowStart:timestamp,windowEnd:timestamp,auc:z.number().min(0).max(1).optional(),brier:z.number().min(0).max(1).optional(),calibrationError:z.number().min(0).max(1).optional()})).min(3).max(20),validationFolds:z.number().int().min(3).max(20),monitoringThresholds:z.object({maxAucDrop:z.number().gt(0).lte(1).optional(),maxBrierIncrease:z.number().gt(0).lte(1).optional(),maxCalibrationError:z.number().gt(0).lte(1).optional(),maxFeatureDriftPsi:z.number().gt(0).lte(10).optional()}).refine(v=>Object.values(v).some(x=>x!==undefined),{message:'At least one monitoring threshold is required.'}).optional()});
  const p=schema.safeParse(req.body);if(!p.success)return res.status(400).json({error:'Invalid model manifest.',details:p.error.flatten()});
  const result=validateModelManifest(p.data);if(!result.eligible)return res.status(422).json({error:'Model is not eligible for registry review.',result});
  try{const saved=await pool.query('INSERT INTO model_registry_versions (tenant_id,registered_by,model_id,model_version,feature_schema,target_definition,training_start,training_end,created_at,data_fingerprint,code_revision,metrics,validation_folds,manifest_json) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14::jsonb) RETURNING id,created_at',[req.auth!.tenantId,req.auth!.userId,p.data.modelId,p.data.version,p.data.featureSchema,p.data.targetDefinition,p.data.trainingStart,p.data.trainingEnd,p.data.createdAt,p.data.dataFingerprint,p.data.codeRevision,JSON.stringify(p.data.metrics),p.data.validationFolds,JSON.stringify(p.data)]);return res.status(201).json({result:{...result,record:saved.rows[0],status:'REGISTERED_FOR_REVIEW',promotion:'NOT_AUTOMATIC'}});}catch(e){return res.status(503).json({error:'Model registry storage unavailable; no registration was recorded.'});}
 });
 quantResearchRouter.get('/model-registry', requireRole(['admin','analyst']), async (req:AuthRequest,res)=>{
- try{const rows=await pool.query('SELECT id,registered_by,model_id,model_version,feature_schema,target_definition,training_start,training_end,created_at,data_fingerprint,code_revision,metrics,validation_folds FROM model_registry_versions WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 100',[req.auth!.tenantId]);return res.json({items:rows.rows});}catch(e){return res.status(503).json({error:'Model registry storage unavailable.'});}
+ try{const rows=await pool.query("SELECT id,registered_by,model_id,model_version,feature_schema,target_definition,training_start,training_end,created_at,data_fingerprint,code_revision,metrics,validation_folds,manifest_json->'monitoringThresholds' AS monitoring_thresholds FROM model_registry_versions WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 100",[req.auth!.tenantId]);return res.json({items:rows.rows});}catch(e){return res.status(503).json({error:'Model registry storage unavailable.'});}
 });
 
 quantResearchRouter.post('/model-registry/monitor', requireRole(['admin','analyst']), async (req:AuthRequest,res)=>{
- const schema=z.object({modelId:z.string().min(1).max(120),version:z.string().min(1).max(80),evaluationWindowStart:timestamp,evaluationWindowEnd:timestamp,sampleCount:z.number().int().min(1).max(1000000),auc:z.number().min(0).max(1).nullable().optional(),brier:z.number().min(0).max(1).nullable().optional(),calibrationError:z.number().min(0).max(1).nullable().optional(),featureDriftScore:z.number().min(0).nullable().optional(),labelDefinition:z.string().min(1).max(120),sourceFingerprint:z.string().regex(/^sha256:[a-f0-9]{64}$/i)});
+ const schema=z.object({modelId:z.string().min(1).max(120),version:z.string().min(1).max(80),evaluationWindowStart:timestamp,evaluationWindowEnd:timestamp,sampleCount:z.number().int().min(100).max(1000000),auc:z.number().min(0).max(1).nullable().optional(),brier:z.number().min(0).max(1).nullable().optional(),calibrationError:z.number().min(0).max(1).nullable().optional(),featureDriftScore:z.number().min(0).nullable().optional(),labelDefinition:z.string().min(1).max(120),sourceFingerprint:z.string().regex(/^sha256:[a-f0-9]{64}$/i)});
  const p=schema.safeParse(req.body);if(!p.success)return res.status(400).json({error:'Invalid model monitoring observation.',details:p.error.flatten()});
  if(Date.parse(p.data.evaluationWindowStart)>=Date.parse(p.data.evaluationWindowEnd))return res.status(400).json({error:'Monitoring window start must precede end.'});
  try{const exists=await pool.query('SELECT target_definition,training_end,created_at FROM model_registry_versions WHERE tenant_id=$1 AND model_id=$2 AND model_version=$3 LIMIT 1',[req.auth!.tenantId,p.data.modelId,p.data.version]);if(!exists.rowCount)return res.status(404).json({error:'Registered model version not found.'});
@@ -763,7 +777,7 @@ quantResearchRouter.post('/model-registry/challenger-review', requireRole(['admi
     periodsPerYear:z.number().int().min(1).max(366),
     championMaxDrawdownPct:z.number().min(0).max(100),challengerMaxDrawdownPct:z.number().min(0).max(100),
     featureDriftPsi:z.number().min(0).max(100),dataCompleteness:z.number().min(0).max(1),
-    foldWindows:z.array(z.object({start:timestamp,end:timestamp})).max(100)
+    foldWindows:z.array(z.object({start:timestamp,end:timestamp})).min(3).max(20)
   });
   const p=schema.safeParse(req.body);
   if(!p.success)return res.status(400).json({error:'Invalid challenger-review request.',details:p.error.flatten()});
@@ -782,7 +796,7 @@ quantResearchRouter.post('/model-registry/governance-review', requireRole(['admi
     periodsPerYear:z.number().int().min(1).max(366),
     championMaxDrawdownPct:z.number().min(0).max(100),challengerMaxDrawdownPct:z.number().min(0).max(100),
     featureDriftPsi:z.number().min(0).max(100),dataCompleteness:z.number().min(0).max(1),
-    foldWindows:z.array(z.object({start:timestamp,end:timestamp})).max(100)
+    foldWindows:z.array(z.object({start:timestamp,end:timestamp})).min(3).max(20)
   });
   const p=schema.safeParse(req.body);
   if(!p.success)return res.status(400).json({error:'Invalid governance review.',details:p.error.flatten()});
@@ -864,4 +878,91 @@ quantResearchRouter.get('/model-registry/:modelId/:version/reviews', requireRole
     const rows=await pool.query('SELECT id,review_status,created_by,reviewed_by,rationale,evidence_json,created_at,reviewed_at FROM model_governance_reviews WHERE tenant_id=$1 AND model_id=$2 AND model_version=$3 ORDER BY created_at DESC LIMIT 100',[req.auth!.tenantId,req.params.modelId,req.params.version]);
     return res.json({reviews:rows.rows});
   }catch(e){return res.status(503).json({error:'Model governance review history unavailable; apply migration 0006.'});}
+});
+
+/** Scheduled monitor: compare producer-supplied snapshots to explicitly registered thresholds. */
+quantResearchRouter.post('/jobs/model-drift-monitor', async (req,res)=>{
+ if(!validModelMonitorCronSecret(req))return res.status(401).json({error:'A valid scheduled-monitoring credential is required.'});
+ if(!process.env.CRON_SECRET)return res.status(503).json({error:'Scheduled monitoring is not configured.'});
+ let snapshotsEvaluated=0,alertsCreated=0,alreadyEvaluated=0,invalidThresholdConfigs=0,invalidMonitoringSnapshots=0;
+ try{
+  const rows=await pool.query(`
+   SELECT r.tenant_id,r.model_id,r.model_version,r.metrics,r.target_definition,r.training_end,r.created_at,
+          r.manifest_json->'monitoringThresholds' AS monitoring_thresholds,
+          o.id AS observation_id,o.evaluation_window_start,o.evaluation_window_end,
+          o.sample_count,o.auc,o.brier,o.calibration_error,o.feature_drift_score,
+          o.label_definition,o.source_fingerprint
+   FROM model_registry_versions r
+   JOIN model_monitoring_observations o
+     ON o.tenant_id=r.tenant_id AND o.model_id=r.model_id AND o.model_version=r.model_version
+   WHERE r.manifest_json ? 'monitoringThresholds'
+     AND NOT EXISTS (
+       SELECT 1 FROM model_monitoring_evaluations e
+       WHERE e.tenant_id=o.tenant_id AND e.model_id=o.model_id
+         AND e.model_version=o.model_version AND e.observation_id=o.id
+     )
+   ORDER BY o.recorded_at ASC,o.id ASC
+   LIMIT 5000
+  `);
+  for(const row of rows.rows){
+   const thresholds=row.monitoring_thresholds as ModelMonitoringThresholds|undefined;
+   const client=await pool.connect();
+   try{
+    await client.query('BEGIN');
+    const lockKey=[row.tenant_id,row.model_id,row.model_version,row.observation_id].join('|');
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',[lockKey]);
+    const prior=await client.query('SELECT 1 FROM model_monitoring_evaluations WHERE tenant_id=$1 AND model_id=$2 AND model_version=$3 AND observation_id=$4',[row.tenant_id,row.model_id,row.model_version,row.observation_id]);
+    if(prior.rowCount){await client.query('COMMIT');alreadyEvaluated++;continue;}
+    if(!validateMonitoringThresholds(thresholds)){
+     await client.query('INSERT INTO model_monitoring_evaluations (tenant_id,model_id,model_version,observation_id,alerts_created,evidence_json) VALUES ($1,$2,$3,$4,0,$5::jsonb)',[
+      row.tenant_id,row.model_id,row.model_version,row.observation_id,
+      JSON.stringify({status:'INVALID_MONITORING_THRESHOLDS',monitoringThresholds:thresholds??null,evaluatedAt:new Date().toISOString()})
+     ]);
+     await client.query('COMMIT');snapshotsEvaluated++;invalidThresholdConfigs++;continue;
+    }
+    const monitoringSnapshot={
+     labelDefinition:row.label_definition,evaluationWindowStart:new Date(row.evaluation_window_start).toISOString(),
+     evaluationWindowEnd:new Date(row.evaluation_window_end).toISOString(),sampleCount:row.sample_count,
+     sourceFingerprint:row.source_fingerprint,auc:row.auc,brier:row.brier,
+     calibrationError:row.calibration_error,featureDriftScore:row.feature_drift_score
+    };
+    const lineage={targetDefinition:row.target_definition,trainingEnd:new Date(row.training_end).toISOString(),createdAt:new Date(row.created_at).toISOString()};
+    const snapshotGate=validateMonitoringSnapshot(lineage,monitoringSnapshot);
+    if(!snapshotGate.eligible){
+     await client.query('INSERT INTO model_monitoring_evaluations (tenant_id,model_id,model_version,observation_id,alerts_created,evidence_json) VALUES ($1,$2,$3,$4,0,$5::jsonb)',[
+      row.tenant_id,row.model_id,row.model_version,row.observation_id,
+      JSON.stringify({status:'INVALID_MONITORING_SNAPSHOT',errors:snapshotGate.errors,evaluatedAt:new Date().toISOString()})
+     ]);
+     await client.query('COMMIT');snapshotsEvaluated++;invalidMonitoringSnapshots++;continue;
+    }
+    const baseline=(row.metrics??{}) as {auc?:number|null;brier?:number|null};
+    const breaches=evaluateMonitoringSnapshot(baseline,monitoringSnapshot,thresholds);
+    let observationAlerts=0;
+    for(const breach of breaches){
+     const evidence={
+      observationId:row.observation_id,evaluationWindowStart:row.evaluation_window_start,
+      evaluationWindowEnd:row.evaluation_window_end,sampleCount:row.sample_count,
+      labelDefinition:row.label_definition,sourceFingerprint:row.source_fingerprint,
+      baselineValue:breach.metric==='auc'?baseline.auc:breach.metric==='brier'?baseline.brier:null,
+      observedValue:breach.observed,threshold:breach.threshold,direction:breach.direction,
+      evaluatorVersion:'registered-thresholds-v1',evaluatedAt:new Date().toISOString()
+     };
+     const saved=await client.query(`INSERT INTO model_drift_alerts
+      (tenant_id,model_id,model_version,metric_name,observed_value,threshold_value,severity,evidence_json)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb)
+      ON CONFLICT (tenant_id,model_id,model_version,metric_name)
+       WHERE alert_status IN ('OPEN','ACKNOWLEDGED') DO NOTHING
+      RETURNING id`,[row.tenant_id,row.model_id,row.model_version,breach.metric,breach.observed,breach.threshold,breach.severity,JSON.stringify(evidence)]);
+     if(saved.rowCount)observationAlerts++;
+    }
+    await client.query('INSERT INTO model_monitoring_evaluations (tenant_id,model_id,model_version,observation_id,alerts_created,evidence_json) VALUES ($1,$2,$3,$4,$5,$6::jsonb)',[
+     row.tenant_id,row.model_id,row.model_version,row.observation_id,observationAlerts,
+     JSON.stringify({status:'EVALUATED',breachCount:breaches.length,breaches,sourceFingerprint:row.source_fingerprint,evaluatorVersion:'registered-thresholds-v1'})
+    ]);
+    await client.query('COMMIT');snapshotsEvaluated++;alertsCreated+=observationAlerts;
+   }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}
+   finally{client.release();}
+  }
+  return res.json({status:'COMPLETED',snapshotsEvaluated,alertsCreated,alreadyEvaluated,invalidThresholdConfigs,invalidMonitoringSnapshots,pendingAtLeast:rows.rows.length===5000});
+ }catch{return res.status(503).json({error:'Scheduled model monitoring failed; completed snapshot transactions remain durable and can be safely retried.'});}
 });

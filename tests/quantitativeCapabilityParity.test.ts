@@ -182,11 +182,13 @@ const quantile = (values: number[], probability: number) => {
       { windowStart: "2024-05-01T00:00:00.000Z", windowEnd: "2024-06-30T00:00:00.000Z", auc: 0.62, brier: 0.18, calibrationError: 0.03 },
     ],
     validationFolds: 3,
+    monitoringThresholds: { maxAucDrop: 0.05, maxBrierIncrease: 0.03, maxCalibrationError: 0.08, maxFeatureDriftPsi: 0.25 },
   };
   assert.equal(validateModelManifest(manifest).eligible, true);
   assert.equal(validateModelManifest({ ...manifest, trainingStart: "2024-08-01T00:00:00.000Z" }).eligible, false);
   assert.equal(validateModelManifest({ ...manifest, metrics: { auc: 0.5 } }).eligible, false);
   assert.equal(validateModelManifest({ ...manifest, validationFolds: 1 }).eligible, false);
+  assert.equal(validateModelManifest({ ...manifest, monitoringThresholds: { maxAucDrop: 0 } }).eligible, false);
   assert.equal(validateModelManifest({ ...manifest, dataFingerprint: "not-a-source-hash" }).eligible, false);
   assert.equal(validateModelManifest({ ...manifest, codeRevision: "release-latest" }).eligible, false);
   assert.equal(validateModelManifest({ ...manifest, metrics: {} }).eligible, false);
@@ -201,6 +203,7 @@ const quantile = (values: number[], probability: number) => {
   assert.equal(validateMonitoringSnapshot(lineage, { ...monitoring, labelDefinition: "wrong-target" }, fixedNow).eligible, false);
   assert.equal(validateMonitoringSnapshot(lineage, { ...monitoring, evaluationWindowStart: "2024-06-01T00:00:00.000Z" }, fixedNow).eligible, false);
   assert.equal(validateMonitoringSnapshot(lineage, { ...monitoring, sourceFingerprint: "not-a-hash" }, fixedNow).eligible, false);
+  assert.equal(validateMonitoringSnapshot(lineage, { ...monitoring, sampleCount: 99 }, fixedNow).eligible, false);
   assert.equal(validateMonitoringSnapshot(lineage, { ...monitoring, evaluationWindowEnd: "2025-02-01T00:00:00.000Z" }, fixedNow).eligible, false);
 }
 

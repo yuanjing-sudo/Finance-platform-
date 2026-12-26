@@ -37,6 +37,7 @@ const manifest = {
     { windowStart: "2024-07-01T00:00:00.000Z", windowEnd: "2024-09-30T00:00:00.000Z", auc: 0.58, brier: 0.20, calibrationError: 0.035 },
   ],
   validationFolds: 5,
+  monitoringThresholds: { maxAucDrop: 0.05, maxBrierIncrease: 0.03, maxCalibrationError: 0.08, maxFeatureDriftPsi: 0.25 },
 };
 
 export const QUANT_RESEARCH_MODULES: WorkbenchModule[] = [
@@ -134,6 +135,15 @@ export const QUANT_RESEARCH_MODULES: WorkbenchModule[] = [
         template: json({ returns: [], periodsPerYear: 252, confidence: 0.975 }),
       },
       {
+        id: "extreme-tail-risk",
+        label: "Extreme-tail EVT",
+        method: "POST",
+        endpoint: "/api/research/quality/extreme-tail-risk",
+        description: "Peaks-over-threshold tail diagnostics with exceedance-count and fit-quality warnings.",
+        requirements: "At least 250 chronological returns; confidence 95%–99.9%; at least 20 exceedances. EVT estimates are highly sample- and threshold-sensitive.",
+        template: json({ returns: [], confidence: 0.99, minimumExceedances: 30 }),
+      },
+      {
         id: "portfolio-stress",
         label: "Portfolio stress",
         method: "POST",
@@ -148,7 +158,7 @@ export const QUANT_RESEARCH_MODULES: WorkbenchModule[] = [
     id: "registry",
     title: "Model registry & monitoring",
     subtitle: "Version lineage, validation evidence and drift",
-    description: "Tenant-scoped model inventory, manifest validation, immutable monitoring snapshots and feature-drift diagnostics. Registration is not approval, deployment or promotion.",
+    description: "Tenant-scoped model inventory, fold-evidence manifests, immutable monitoring snapshots, threshold-based drift alerts, independent challenger review and admin governance decisions. Registration is not approval, deployment or promotion.",
     operations: [
       { id: "registry-list", label: "Inventory", method: "GET", endpoint: "/api/research/model-registry", description: "List registered model versions in the authenticated tenant.", requirements: "Requires analyst or admin role." },
       { id: "registry-validate", label: "Validate manifest", method: "POST", endpoint: "/api/research/model-registry/validate-manifest", description: "Validate model metadata and minimum out-of-sample evidence without persisting it.", requirements: "Requires analyst or admin role; use a real immutable data fingerprint and Git revision.", template: json(manifest) },
@@ -157,6 +167,11 @@ export const QUANT_RESEARCH_MODULES: WorkbenchModule[] = [
       { id: "registry-history", label: "Monitoring history", method: "GET", endpoint: "/api/research/model-registry/:modelId/:version/monitoring", description: "Retrieve recorded monitoring observations for a model version.", requirements: "Requires analyst or admin role; provide modelId and version in the JSON editor.", template: json({ modelId: manifest.modelId, version: manifest.version }) },
       { id: "feature-drift", label: "Feature drift", method: "POST", endpoint: "/api/research/model-registry/feature-drift", description: "Compute PSI from reference-derived quantile bins for one feature.", requirements: "Requires analyst or admin role; at least 100 reference and 50 current values.", template: json({ reference: [], current: [], bins: 10 }) },
       { id: "drift-alerts", label: "Drift alerts", method: "GET", endpoint: "/api/research/model-registry/drift-alerts", description: "List tenant-scoped drift alerts and their lifecycle status.", requirements: "Requires analyst or admin role." },
+      { id: "drift-alert-acknowledge", label: "Acknowledge alert", method: "POST", endpoint: "/api/research/model-registry/drift-alerts/:id/acknowledge", description: "Acknowledge an open alert to record that an administrator has accepted ownership.", requirements: "Admin only. Supply the alert UUID; acknowledgement does not resolve the underlying breach.", template: json({ alertId: "" }) },
+      { id: "drift-alert-resolve", label: "Resolve alert", method: "POST", endpoint: "/api/research/model-registry/drift-alerts/:id/resolve", description: "Resolve an active alert after the underlying issue has been reviewed.", requirements: "Admin only. Supply the alert UUID; resolution is an audit action, not proof that a model is safe.", template: json({ alertId: "" }) },
+      { id: "challenger-review", label: "Challenger comparison", method: "POST", endpoint: "/api/research/model-registry/challenger-review", description: "Compare champion/challenger paired out-of-sample returns with fold-aware block bootstrap and risk/quality gates.", requirements: "At least 100 exactly aligned chronological return pairs; 3–20 non-overlapping fold windows; at least 10 observations per fold.", template: json({ championReturns: [], challengerReturns: [], periodsPerYear: 252, championMaxDrawdownPct: 12, challengerMaxDrawdownPct: 11, featureDriftPsi: 0.08, dataCompleteness: 0.995, foldWindows: [] }) },
+      { id: "governance-review", label: "Independent governance review", method: "POST", endpoint: "/api/research/model-registry/governance-review", description: "Persist an independent admin review, with submitter/reviewer separation and evidence fingerprinting. Canary approval remains review-only.", requirements: "Admin only; reviewer must differ from model submitter; at least 100 paired returns and 3–20 fold windows. Default status is REJECTED until an authorized reviewer deliberately changes it.", template: json({ modelId: "example-factor-model", version: "1.0.0", status: "REJECTED", rationale: "Placeholder rationale: replace with an evidence-based independent review.", championReturns: [], challengerReturns: [], periodsPerYear: 252, championMaxDrawdownPct: 12, challengerMaxDrawdownPct: 11, featureDriftPsi: 0.08, dataCompleteness: 0.995, foldWindows: [] }) },
+      { id: "review-history", label: "Governance review history", method: "GET", endpoint: "/api/research/model-registry/:modelId/:version/reviews", description: "Retrieve independent governance decisions and their persisted evidence.", requirements: "Requires analyst or admin role; provide modelId and version in the JSON editor.", template: json({ modelId: "example-factor-model", version: "1.0.0" }) },
       { id: "data-audit-history", label: "Data audit history", method: "GET", endpoint: "/api/research/quality/data-audit", description: "Retrieve persisted point-in-time data quality audit evidence.", requirements: "Requires analyst or admin role and migration 0006." },
     ],
   },

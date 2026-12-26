@@ -91,14 +91,22 @@ export default function QuantResearchView() {
     try {
       let endpoint = operation.endpoint;
       const options: RequestInit = { method: operation.method };
-      if (operation.method === "GET" && operation.id === "registry-history") {
+      if (operation.method === "GET" && (operation.id === "registry-history" || operation.id === "review-history")) {
         const parsed = parseWorkbenchPayload(currentPayload);
         if (!parsed.ok) throw new Error(parsed.message);
         const params = parsed.value as { modelId?: unknown; version?: unknown };
         if (typeof params.modelId !== "string" || !params.modelId.trim() || typeof params.version !== "string" || !params.version.trim()) {
-          throw new Error("Monitoring history requires non-empty modelId and version strings.");
+          throw new Error("History lookup requires non-empty modelId and version strings.");
         }
         endpoint = endpoint.replace(":modelId", encodeURIComponent(params.modelId)).replace(":version", encodeURIComponent(params.version));
+      } else if (operation.id === "drift-alert-acknowledge" || operation.id === "drift-alert-resolve") {
+        const parsed = parseWorkbenchPayload(currentPayload);
+        if (!parsed.ok) throw new Error(parsed.message);
+        const params = parsed.value as { alertId?: unknown };
+        if (typeof params.alertId !== "string" || !/^[0-9a-f-]{36}$/i.test(params.alertId)) {
+          throw new Error("Enter the 36-character alert UUID from the drift-alert inventory.");
+        }
+        endpoint = endpoint.replace(":id", encodeURIComponent(params.alertId));
       } else if (operation.method === "POST") {
         const parsed = parseWorkbenchPayload(currentPayload);
         if (!parsed.ok) throw new Error(parsed.message);
