@@ -88,7 +88,7 @@ institutionalResearchRouter.post("/portfolio/black-litterman", (req, res) => {
     })).min(2).max(30),
     views: z.array(z.object({
       name: z.string().min(1).max(100), weights: z.array(z.number().finite()).min(2).max(30),
-      expectedReturn: z.number().finite().gt(-1).max(10), confidenceVariance: z.number().positive().finite(),
+      expectedReturn: z.number().finite().gt(-1).max(10), confidenceVariance: z.number().positive().max(100).finite(),
     })).min(1).max(30),
     tau: z.number().positive().max(1).optional(),
     riskAversion: z.number().positive().max(100).optional(),
