@@ -234,7 +234,7 @@ Migration `sql/migrations/0004_model_intelligence_feature_store.sql` creates:
 - `pit_model_labels`: separately stored binary outcomes with a versioned target definition, source record, label-availability timestamp and ingestion timestamp.
 - `model_validation_runs`: tenant-scoped, append-only model comparison reports and training fingerprints.
 
-The live research refresh now appends one technical feature snapshot per completed daily security session for securities with reconciled SEC CIK identities. The versioned `live-tech-v1` schema includes momentum, relative strength, relative volume, liquidity, ATR, volatility compression, moving-average distance, breakout proximity, drawdown, scanner score/state, sector, market regime and the reference security / SPY prices and bar date. Provisional ticker-only identities are deliberately excluded. Repeated refreshes for the same source record are idempotent.
+The live research refresh now appends one technical feature snapshot per completed daily security session for securities with reconciled SEC CIK identities. The versioned `live-tech-v2` model contract includes 12 numeric technical features (momentum, benchmark-relative strength, relative volume, dollar liquidity, ATR, volatility compression, moving-average distance, breakout proximity and drawdown) plus sector and market-regime categories. It deliberately excludes the scanner's own score, confidence, price level and derived setup labels to avoid circular model reinforcement. Reference security / SPY prices and bar date remain stored as label-maturation metadata but are removed from model inputs. Provisional ticker-only identities are deliberately excluded. Repeated refreshes for the same source record are idempotent.
 
 A label-maturation routine creates `EXCESS_RETURN_POSITIVE_20D_V1` only after 20 subsequent completed security sessions and a matching SPY observation have been archived. The target is whether the security's split-and-distribution-adjusted return exceeded SPY over that horizon. The routine uses future-vintage adjusted baselines and suppresses labels when a material restatement changed the saved base price, rather than silently mixing incompatible adjusted-price vintages. Labels are not visible to training until their outcome and ingestion timestamps are no later than the requested evaluation cutoff.
 
@@ -242,6 +242,19 @@ Research ingestion endpoints are restricted to admin roles:
 - `POST /api/research/model-feature-archive/features` appends source-versioned feature snapshots.
 - `POST /api/research/model-feature-archive/labels` appends matured, separately versioned labels.
 - The live scanner itself writes its eligible snapshots during the scheduled refresh; the public route does not accept arbitrary historical observation or ingestion timestamps.
+
+
+### Live model inference and research ranking
+
+The live scanner now calls `applyLiveModelResearch` after each completed refresh. It loads only matured `live-tech-v2` observations with `EXCESS_RETURN_POSITIVE_20D_V1`, builds current prediction rows with the exact same feature builder, and passes permanent security identifiers through the Python worker. The live prediction feature schema must match the archived training schema exactly. Current prediction rows contain no target or label-availability field.
+
+For resource control, live inference requires at least 500 labelled observations, 60 UTC observation dates and 40 examples of each class. Identical training and current-feature fingerprints reuse a 24-hour in-process result cache. A changed feature set or newly matured label invalidates that cache. The scanner continues to operate when the optional Python runtime or archive is unavailable; it reports the model layer as unavailable rather than blocking technical research.
+
+Each model is independently screened on the worker's chronological holdout. A model passes only when all conditions hold: calibrated ROC-AUC > 0.52; the date-block 95% lower ROC-AUC bound > 0.50; calibrated Brier score and its 95% upper confidence bound both beat the holdout prevalence-only Brier baseline; and 10-bin expected calibration error <= 0.15. The gates are deliberately conservative. Failure means its probability is diagnostic only and it does not influence ranking.
+
+If at least two model families pass, the scanner computes an equal-weight mean of their calibrated probabilities for the target "positive 20-session excess return versus SPY". It separately computes a research-rank score = 80% existing technical score + 20% validated model consensus. This only affects ordering within the existing technical-priority status bucket; it does not change the technical score, qualification state, entry references or any order. A single passing model is displayed as limited validation but does not change ranking. If none pass, no consensus or blended rank is published.
+
+The `GET /api/research/live-setups` response now includes a top-level `modelResearch` summary and a per-security `modelSignal` with each model's calibrated probability, validation state, holdout metrics, confidence-bound gates, consensus dispersion and optional blended research rank. The Live Research view displays these alongside the technical evidence. The probability is not a probability of positive absolute return or profit, and must not be interpreted as a personalized recommendation.
 
 ### Operational and statistical boundaries
 
