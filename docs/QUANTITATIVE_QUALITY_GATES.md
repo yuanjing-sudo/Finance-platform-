@@ -5,7 +5,7 @@ This programme adds explicit, testable controls across six areas. It is a resear
 ## 1. Data integrity and point-in-time lineage
 
 ### Implemented
-- `POST /api/research/quality/data-audit` checks permanent security IDs, unique security/session keys, strict per-security chronology, timezone-qualified timestamps, source and ISO currency metadata, OHLC relationships, positive adjusted close, non-negative volume, and both publication/availability and ingestion cutoffs against a decision timestamp.
+- `POST /api/research/quality/data-audit` checks permanent security IDs, unique timezone-normalized security/session keys, strict per-security chronology, timezone-qualified timestamps, source and ISO currency metadata, OHLC relationships, positive adjusted close, non-negative volume, split-and-distribution adjustment basis/vintage, and bar/availability/ingestion cutoffs against a decision timestamp. Optional exchange-calendar expectations expose missing sessions.
 - The audit reports point-in-time violations, malformed bars, duplicate bars, warnings and coverage.
 - Existing point-in-time feature, label and membership archives remain the foundation for historical research.
 - Audit evidence can be persisted to `quantitative_data_quality_runs` after migration 0006 is applied.
@@ -13,12 +13,12 @@ This programme adds explicit, testable controls across six areas. It is a resear
 ### Acceptance gates
 - Zero duplicate permanent-ID/session keys.
 - Zero feature or label records available after the simulated decision timestamp.
-- Zero unexplained missing or stale observations in the evaluated sample.
-- Every price series must state currency, source, adjustment basis and adjustment vintage.
+- Zero unexplained missing or stale observations in the evaluated sample; supply expected sessions by permanent ID to measure calendar completeness.
+- Every price series must state currency, source, adjustment basis and adjustment vintage; the audit requires split-and-distribution-adjusted prices for total-return analysis.
 - No current-constituent universe may be described as survivorship-free.
 
 ### Still external
-The code cannot manufacture missing historical data, permanent-ID reconciliation, distributions, delisted-security coverage or licensed vendor provenance. The current Yahoo public chart integration is not a licensed institutional history. The audit checks submitted metadata; it cannot independently prove a vendor's claims.
+The code cannot manufacture missing historical data, exchange calendars, permanent-ID reconciliation, distributions, delisted-security coverage or licensed vendor provenance. If expected sessions are not supplied, calendar gap completeness is explicitly marked unassessed. The current Yahoo public chart integration is not a licensed institutional history. The audit checks submitted metadata; it cannot independently prove a vendor's claims.
 
 ## 2. Statistical validation and selection bias
 
@@ -96,7 +96,7 @@ Scheduled feature/label evaluation and alert creation must be connected to the l
 
 ### Deployment requirements
 1. Back up the target PostgreSQL database.
-2. Apply migrations 0001–0006 in order using a migration identity.
+2. Apply migrations 0001–0006 in order using a migration identity. Migration 0006 is now required for durable data-audit history, submitter provenance, governance reviews and drift-alert lifecycle.
 3. Verify schema and indexes, then run tenant-isolation and append-only tests.
 4. Configure secrets and monitored vendor user-agent details in the deployment environment.
 5. Run health, restore, load, rate-limit and security tests before production rollout.
