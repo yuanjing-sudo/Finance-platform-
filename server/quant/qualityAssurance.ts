@@ -285,7 +285,39 @@ export function evaluateModelChallenger(input: {
   const foldSegments = foldIntervals.map(f => diff.filter((_,i)=>{const t=timestamp(input.championReturns[i].time);return t>=f.start&&t<=f.end;}));
   if (foldSegments.some(s => s.length < 10)) throw new Error('Each independent OOS fold must contain at least ten paired observations.');
   const meanDiff = average(diff), sdDiff = Math.sqrt(sampleVariance(diff));
-  const tLike = sdDiff > 0 ? meanDiff / (sdDiff / Math.sqrt(n)) : meanDiff > 0 ? null : 0;
+  // Newey-West HAC variance of the mean. Autocovariances are accumulated
+  // within each outer fold only; no artificial adjacency is introduced at fold boundaries.
+  const hacBandwidth = Math.min(
+    Math.max(0, Math.floor(4 * Math.pow(n / 100, 2 / 9))),
+    Math.max(0, ...foldSegments.map(segment => segment.length - 1)),
+  );
+  const centeredSegments = foldSegments.map(segment => segment.map(value => value - meanDiff));
+  let longRunVariance = centeredSegments.reduce((sum, segment) =>
+    sum + segment.reduce((acc, value) => acc + value * value, 0), 0) / n;
+  for (let lag = 1; lag <= hacBandwidth; lag++) {
+    let covariance = 0;
+    for (const segment of centeredSegments) {
+      for (let i = lag; i < segment.length; i++) covariance += segment[i] * segment[i - lag];
+    }
+    covariance /= n;
+    const bartlettWeight = 1 - lag / (hacBandwidth + 1);
+    longRunVariance += 2 * bartlettWeight * covariance;
+  }
+  // Finite-sample correction; tiny negative estimates from round-off are floored at zero.
+  longRunVariance = Math.max(0, longRunVariance) * n / (n - 1);
+  const hacStandardError = Math.sqrt(longRunVariance / n);
+  const hacStatistic = hacStandardError > 0 ? meanDiff / hacStandardError : meanDiff > 0 ? null : 0;
+  const hacConfidenceInterval95 = [
+    meanDiff - 1.959963984540054 * hacStandardError,
+    meanDiff + 1.959963984540054 * hacStandardError,
+  ];
+  const foldDiagnostics = foldSegments.map((segment, index) => ({
+    fold: index + 1,
+    observations: segment.length,
+    meanDifferenceBps: average(segment) * 10000,
+    positiveObservationPct: segment.filter(value => value > 0).length / segment.length * 100,
+    compoundedDifferencePct: (segment.reduce((nav, value) => nav * (1 + value), 1) - 1) * 100,
+  }));
   let rngState = 0x6d2b79f5;
   const random = () => { rngState = Math.imul(rngState ^ (rngState >>> 15), rngState | 1); rngState ^= rngState + Math.imul(rngState ^ (rngState >>> 7), rngState | 61); return ((rngState ^ (rngState >>> 14)) >>> 0) / 4294967296; };
   const blockLength = Math.max(1, Math.min(Math.floor(Math.sqrt(n)), ...foldSegments.map(s=>s.length))), bootstrapMeans: number[] = [];
@@ -313,11 +345,26 @@ export function evaluateModelChallenger(input: {
   ];
   return {
     eligibleForIndependentReview: checks.every(x => x.passed), checks,
-    pairedMeanReturnDifferenceBps: meanDiff * 10000, pairedDifferenceBootstrap95PctIntervalBps: bootstrapInterval.map(x=>x*10000), bootstrapBlockLength: blockLength, bootstrapReplicates: bootstrapMeans.length, nonInferiorityMarginBpsPerObservation: nonInferiorityMargin*10000, pairedTStatisticDiagnostic: tLike,
+    pairedMeanReturnDifferenceBps: meanDiff * 10000,
+    pairedDifferenceBootstrap95PctIntervalBps: bootstrapInterval.map(x=>x*10000),
+    bootstrapBlockLength: blockLength, bootstrapReplicates: bootstrapMeans.length,
+    nonInferiorityMarginBpsPerObservation: nonInferiorityMargin*10000,
+    pairedHacInference: {
+      method: "Newey-West HAC with Bartlett kernel",
+      bandwidth: hacBandwidth,
+      standardErrorBps: hacStandardError * 10000,
+      zStatistic: hacStatistic,
+      approximate95PctConfidenceIntervalBps: hacConfidenceInterval95.map(x=>x*10000),
+      varianceEstimate: longRunVariance,
+      foldBoundaryTreatment: "Autocovariances are computed within each declared outer OOS fold and never bridge fold boundaries.",
+      caveat: "Normal critical values are asymptotic; with few folds, structural breaks or heavy tails this interval may be unreliable."
+    },
+    foldDiagnostics,
+    positiveMeanFoldPct: foldDiagnostics.filter(fold => fold.meanDifferenceBps > 0).length / foldDiagnostics.length * 100,
     sampleCount: n, independentOosFolds: input.foldWindows.length, decision: checks.every(x => x.passed) ? "REVIEW_REQUIRED_NOT_PROMOTED" : "REJECT_OR_REMEDIATE",
     warnings: [
       "The paired moving-block bootstrap is conditional on supplied returns and does not remove selection bias; its non-inferiority margin is a governance heuristic.",
-      "The paired t-statistic is not HAC-adjusted and is not a significance certificate.",
+      "The HAC interval is an asymptotic dependence-robust diagnostic, not a finite-sample significance certificate or automatic approval.";
       "No automatic champion replacement occurs. Independent validation, governance approval, canary deployment and rollback testing are mandatory."
     ]
   };
