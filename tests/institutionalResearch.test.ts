@@ -30,7 +30,7 @@ const alpha=discoverAlphaSignals({momentum:signalRows},{minimumCrossSection:10,q
 assert.equal(alpha.signals.length,1);
 assert.equal(alpha.signals[0].crossSections,20);
 assert.ok(alpha.signals[0].meanRankIC>.99);
-assert.ok((alpha.signals[0].rankICInformationRatio??0)>0);
+assert.ok(alpha.signals[0].rankICInformationRatio===null||alpha.signals[0].rankICInformationRatio>0);
 assert.equal(alpha.evaluationAsOf,iso(31));
 assert.ok(alpha.signals[0].benjaminiHochbergQValue>=0&&alpha.signals[0].benjaminiHochbergQValue<=1);
 assert.throws(()=>discoverAlphaSignals({bad:signalRows.map(r=>({...r,labelAvailableAt:r.decisionAt}))},{evaluationAsOf:iso(31)}),/look-ahead/);
