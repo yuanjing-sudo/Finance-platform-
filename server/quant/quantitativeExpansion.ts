@@ -90,7 +90,8 @@ export function validateModelManifest(m:ModelManifest,now=Date.now()){
  const aucFolds=folds.map(f=>f.auc).filter((v):v is number=>v!==undefined);
  if(metrics.auc!==undefined&&metrics.auc<=.5)errors.push("Aggregate AUC does not exceed chance-level discrimination.");
  if(aucFolds.length>=3&&quantile(aucFolds,.5)<=.5)errors.push("Median out-of-sample fold AUC does not exceed chance-level discrimination.");
- const foldMetricSummary={foldCount:folds.length,meanAuc:aucFolds.length?mean(aucFolds):null,medianAuc:aucFolds.length?quantile(aucFolds,.5):null,positiveAucFoldSharePct:aucFolds.length?aucFolds.filter(x=>x>.5).length/aucFolds.length*100:null};
+ const summarize=(key:"auc"|"brier"|"calibrationError")=>{const values=folds.map(f=>f[key]).filter((v):v is number=>v!==undefined);return {foldCount:values.length,mean:values.length?mean(values):null,median:values.length?quantile(values,.5):null,minimum:values.length?Math.min(...values):null,maximum:values.length?Math.max(...values):null};};
+ const foldMetricSummary={foldCount:folds.length,auc:summarize("auc"),brier:summarize("brier"),calibrationError:summarize("calibrationError"),positiveAucFoldSharePct:aucFolds.length?aucFolds.filter(x=>x>.5).length/aucFolds.length*100:null};
  return {eligible:errors.length===0,errors,foldMetricSummary,canonicalManifest:errors.length?null:JSON.stringify(m),governance:["Immutable model/version and feature/target contracts required.","At least three persisted fold-level out-of-sample metric records, aggregate metrics and a source-verifiable SHA-256 training-data fingerprint are required.","Persist fold-level metrics, package versions, seed schedule, target/feature contracts and evaluation cutoffs before production promotion.","Promotion requires independent review, drift thresholds, rollback version and tenant-scoped access controls."]};
 }
 
