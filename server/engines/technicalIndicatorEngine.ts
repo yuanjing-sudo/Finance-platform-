@@ -80,7 +80,7 @@ function assessment(s:number,n:number):Assessment {
 function emptyReport(ticker:string,bars:OHLCVBar[]):TechnicalIndicatorReport {
   return {ticker,timeframe:'1D',asOf:last(bars)?.time??'',barCount:bars.length,coverage:'Insufficient',
     overall:{bullish:0,neutral:0,bearish:0,nonDirectional:0,unavailable:0,score:0,assessment:'Insufficient data',categoryAgreement:0},
-    families:FAMILIES.map(family=>({family,bullish:0,neutral:0,bearish:0,nonDirectional:0,score:0,assessment:'Insufficient data'})),
+    families:FAMILIES.map(family=>({family,bullish:0,neutral:0,bearish:0,nonDirectional:0,unavailable:0,score:0,assessment:'Insufficient data'})),
     indicators:[],methodology:['At least 30 valid, chronologically ordered daily OHLCV bars are required.']};
 }
 
