@@ -103,8 +103,6 @@ export function runUniverseBacktest(input:UniverseBacktestInput){
   let benchEquity=initial,sectorBenchEquity=initial;
   const splitIndex=Math.floor((dates.length-1)*split/100);
   for(let i=1;i<bars.length;i++){
-    const overnight=bars[i].prices.map((_,j)=>bars[i].prices[j]===0?0:bars[i].prices[j] /* placeholder */);
-    const overnightReturns=bars[i].prices.map((_,j)=>bars[i].prices[j] /* replaced below */);
     const priorCloseToOpen=chosen.map((a,j)=>bars[i].prices[j]===0?0:maps[j].get(bars[i].date)!.open/maps[j].get(bars[i-1].date)!.close-1);
     const overnightGross=weights.reduce((sum,w,j)=>sum+w*priorCloseToOpen[j],0);
     const overnightValue=Math.max(1e-12,1+overnightGross);
@@ -147,7 +145,7 @@ export function runUniverseBacktest(input:UniverseBacktestInput){
     regimeAnalysis:regimeRows(dates.slice(1),benchmarkClose,daily),
     constituentPerformance:breadth,sectorConcentration:[...sectorCounts].map(([sector,count])=>({sector,count,weightPct:chosen.filter(a=>a.sector===sector).reduce((sum,a)=>sum+target[chosen.indexOf(a)],0)*100})),
     equityCurve:curve,
-    integrity:{checks:['Chronological OHLCV validation and common-date alignment','No future bars used to calculate prior-day returns','Transaction costs and slippage deducted on portfolio turnover','SPY benchmark uses the same aligned observation dates',...(sectorBenchmarkMap?['Sector ETF benchmark uses the same aligned observation dates']:[]),'In-sample / out-of-sample split reported separately'],
+    integrity:{checks:['Chronological OHLCV validation and common-date alignment','No future bars used to calculate prior-day returns','Overnight holdings and next-open rebalancing are separated; estimated spread/slippage deducted on turnover','SPY benchmark uses the same aligned observation dates',...(sectorBenchmarkMap?['Sector ETF benchmark uses the same aligned observation dates']:[]),'In-sample / out-of-sample split reported separately'],
       warnings:['Historical series are supplied by the caller; vendor lineage and corporate-action total-return adjustment must be verified.','Sector constituents are selected from the current research universe unless historical point-in-time membership is supplied; survivorship bias may remain.','Rebalance friction is an estimate applied at the next open to absolute target-weight turnover; this is not an order-level fill simulator.','Regime labels use a descriptive 50-session benchmark trend and are not latent-state estimates.','This is a long-only research simulation, not a trade recommendation.']}
   };
 }
