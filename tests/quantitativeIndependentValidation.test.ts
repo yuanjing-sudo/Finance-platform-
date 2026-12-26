@@ -176,6 +176,13 @@ function solveRef(matrix:number[][],rhs:number[]){
  assert.equal(result.rollingCorrelations.long[0].observations,126);
  const x60=cx.slice(-60),y60=cy.slice(-60),corr60=covarianceRef(x60,y60)/Math.sqrt(sampleVar(x60)*sampleVar(y60));
  close(result.rollingCorrelations.short[0].rollingCorrelation!,corr60);
+ const zero=allTimes.map(time=>({time,value:0}));
+ const undefinedCorr=calculateCrossAssetDependence([
+  {symbol:"EQ",assetClass:"equity",baseCurrency:"USD",returns:rowsA},
+  {symbol:"CASH",assetClass:"fixed_income",baseCurrency:"USD",returns:zero},
+ ],252);
+ assert.equal(undefinedCorr.correlationMatrix[0][1],null);
+ assert.equal(undefinedCorr.diversificationDiagnostics.undefinedCorrelationPairCount,1);
  assert.throws(()=>calculateCrossAssetDependence([
   {symbol:"EQ",assetClass:"equity",baseCurrency:"USD",returns:rowsA},
   {symbol:"CRYPTO",assetClass:"crypto",baseCurrency:"EUR",returns:rowsB},
