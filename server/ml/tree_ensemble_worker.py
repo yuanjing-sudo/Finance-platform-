@@ -75,6 +75,14 @@ def validate(payload):
                 raise ValueError("Non-finite feature value rejected.")
     if not feature_names:
         raise ValueError("No model features supplied.")
+    for name in feature_names:
+        non_null = [r["features"].get(name) for r in training]
+        if not any(value is not None for value in non_null):
+            raise ValueError("Feature column is entirely missing: " + name)
+        if any(isinstance(value, str) for value in non_null):
+            cardinality = len({str(value) for value in non_null if value is not None})
+            if cardinality > 500:
+                raise ValueError("Categorical feature exceeds 500 distinct values: " + name)
     for row in prediction:
         asof = parse_time(row["asOf"])
         if parse_time(row["featureAvailableAt"]) > asof or asof > cutoff:
@@ -177,7 +185,7 @@ def fit_and_predict(train_rows, test_rows, feature_names, categorical_names, see
         cat_test[name] = cat_test[name].astype(str)
     cat = CatBoostClassifier(
         iterations=400, depth=5, learning_rate=0.025, loss_function="Logloss",
-        eval_metric="AUC", l2_leaf_reg=7.0, random_seed=seed,
+        eval_metric="AUC", l2_leaf_reg=7.0, random_seed=seed, boosting_type="Ordered",
         verbose=False, allow_writing_files=False, auto_class_weights="Balanced",
         thread_count=2, random_strength=0.8,
     )
@@ -231,7 +239,6 @@ def run(payload):
             models[name] = {
                 "probability": round(final_predictions[name][i], 6),
                 "role": ROLE[name],
-                "holdoutMetrics": evaluation[name],
             }
         results.append({"symbol": row["symbol"].upper(), "asOf": row["asOf"], "models": models})
     return {
