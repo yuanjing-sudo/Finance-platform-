@@ -42,6 +42,7 @@ import { emailRouter } from './server/routes/emailRoutes.ts';
 import { enterpriseRouter } from './server/routes/enterpriseRoutes.ts';
 import { liveRouter } from './server/routes/liveRoutes.ts';
 import { quantResearchRouter } from './server/routes/quantResearchRoutes.ts';
+import { institutionalResearchRouter } from './server/routes/institutionalResearchRoutes.ts';
 import { getPublicReferencePortfolio } from './server/store.ts';
 import { createDistributedRateLimit } from './src/db/rateLimiter.ts';
 import {
@@ -98,6 +99,7 @@ app.use('/api', emailRouter);
 app.use('/api', enterpriseRouter);
 app.use('/api', liveRouter);
 app.use('/api/research', quantResearchRouter);
+app.use('/api/research/institutional', institutionalResearchRouter);
 
 // ---------- Market Overview & Regime ----------
 app.get('/api/market/overview', optionalAuth, async (req: AuthRequest, res) => {
