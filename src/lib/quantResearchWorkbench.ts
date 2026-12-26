@@ -219,7 +219,9 @@ export const QUANT_RESEARCH_MODULES: WorkbenchModule[] = [
       { id: "platform-orchestrate", label: "Run integrated diagnostics", method: "POST", endpoint: "/api/research-platform/orchestrate", description: "Run all research components behind a point-in-time data gate and produce one versioned evidence report.", requirements: "Provide complete valid inputs for all component engines. This composes diagnostics; it does not fit a model inside each fold.", template: json({ asOf: "2025-12-31T00:00:00.000Z", pointInTimeRows: [], timestamps: [], alphaObservations: [], portfolioAssets: [], periodsPerYear: 252, regimeReturns: [], modelPredictions: [], multiAssetSeries: [] }) },
     ],
   },
-];\n\nexport function parseWorkbenchPayload(source: string): { ok: true; value: unknown } | { ok: false; message: string } {
+];
+
+export function parseWorkbenchPayload(source: string): { ok: true; value: unknown } | { ok: false; message: string } {
   if (source.length > 1_000_000) return { ok: false, message: "Request payload exceeds the 1 MB editor limit." };
   try {
     return { ok: true, value: JSON.parse(source) as unknown };
