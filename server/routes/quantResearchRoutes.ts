@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { pool } from '../../src/db/index.ts';
-import { runRobustnessGrid, optimizeLongOnlyPortfolio, calculateAdvancedRisk, validateModelManifest, analyzeMultiAssetUniverse, analyzeFactorIndependence } from '../quant/quantitativeExpansion.ts';
+import { runRobustnessGrid, optimizeLongOnlyPortfolio, calculateAdvancedRisk, validateModelManifest, analyzeMultiAssetUniverse, analyzeFactorIndependence, analyzeFactorStructure, runBlockRobustness, optimizeRiskParity, calculatePortfolioStress, calculateFeatureDrift, calculateCrossAssetDependence } from '../quant/quantitativeExpansion.ts';
 
 import { z } from 'zod';
 import { requireAuth, requireRole, type AuthRequest } from '../../src/middleware/auth.ts';
@@ -659,4 +659,37 @@ quantResearchRouter.post('/model-registry/monitor', requireRole(['admin','analys
 });
 quantResearchRouter.get('/model-registry/:modelId/:version/monitoring', requireRole(['admin','analyst']), async (req:AuthRequest,res)=>{
  try{const rows=await pool.query('SELECT evaluation_window_start,evaluation_window_end,recorded_at,sample_count,auc,brier,calibration_error,feature_drift_score,label_definition,source_fingerprint FROM model_monitoring_observations WHERE tenant_id=$1 AND model_id=$2 AND model_version=$3 ORDER BY evaluation_window_end DESC LIMIT 200',[req.auth!.tenantId,req.params.modelId,req.params.version]);return res.json({items:rows.rows});}catch(e){return res.status(503).json({error:'Model monitoring storage unavailable.'});}
+});
+
+
+// Advanced v2 endpoints: deeper diagnostics for each of the six research capabilities.
+quantResearchRouter.post('/factor-structure', (req,res)=>{
+ const schema=z.object({factors:z.array(z.string().min(1).max(60)).min(2).max(12),observations:z.array(z.object({time:timestamp,target:z.number().finite().gt(-1),factors:z.record(z.string(),z.number().finite())})).min(80).max(5000),trainFraction:z.number().gt(.5).lt(.9).optional(),ridge:z.number().min(0).max(1).optional()});
+ const p=schema.safeParse(req.body);if(!p.success)return res.status(400).json({error:'Invalid factor structure request.',details:p.error.flatten()});
+ try{return res.json({result:analyzeFactorStructure(p.data.observations,p.data.factors,p.data)});}catch(e){return res.status(400).json({error:e instanceof Error?e.message:'Factor structure failed.'});}
+});
+quantResearchRouter.post('/robustness-block-bootstrap', (req,res)=>{
+ const schema=z.object({observations:z.array(periodicReturn).min(80).max(10000),costBps:z.number().min(0).max(500),slippageBps:z.number().min(0).max(500),blockLength:z.number().int().min(1).max(500),replicates:z.number().int().min(200).max(10000),seed:z.number().int().min(0).max(2147483647),annualization:z.number().int().min(1).max(366)});
+ const p=schema.safeParse(req.body);if(!p.success)return res.status(400).json({error:'Invalid block bootstrap request.',details:p.error.flatten()});
+ try{return res.json({result:runBlockRobustness(p.data.observations.map(x=>({time:x.time,value:x.return})),p.data)});}catch(e){return res.status(400).json({error:e instanceof Error?e.message:'Block bootstrap failed.'});}
+});
+quantResearchRouter.post('/portfolio-risk-parity', (req,res)=>{
+ const schema=z.object({assets:z.array(z.object({symbol:z.string().min(1).max(20),assetClass:z.string().min(1).max(40),weightCap:z.number().gt(0).lte(1).optional(),returns:z.array(z.number().finite().gt(-1)).min(80).max(5000)})).min(2).max(30),periodsPerYear:z.number().int().min(1).max(366),maxWeight:z.number().gt(0).lte(1),shrinkage:z.number().min(0).max(1),iterations:z.number().int().min(100).max(10000).optional()});
+ const p=schema.safeParse(req.body);if(!p.success)return res.status(400).json({error:'Invalid risk-parity request.',details:p.error.flatten()});
+ try{return res.json({result:optimizeRiskParity(p.data.assets,p.data)});}catch(e){return res.status(400).json({error:e instanceof Error?e.message:'Risk parity failed.'});}
+});
+quantResearchRouter.post('/portfolio-stress', (req,res)=>{
+ const schema=z.object({assets:z.array(z.object({symbol:z.string().min(1).max(20),weight:z.number().min(0).max(1),returns:z.array(z.number().finite().gt(-1)).min(60).max(5000)})).min(1).max(40),scenarios:z.array(z.object({name:z.string().min(1).max(80),shocks:z.record(z.string(),z.number().finite().gt(-1).lt(10))})).max(50),periodsPerYear:z.number().int().min(1).max(366)});
+ const p=schema.safeParse(req.body);if(!p.success)return res.status(400).json({error:'Invalid portfolio stress request.',details:p.error.flatten()});
+ try{return res.json({result:calculatePortfolioStress(p.data.assets,p.data.scenarios,p.data.periodsPerYear)});}catch(e){return res.status(400).json({error:e instanceof Error?e.message:'Portfolio stress failed.'});}
+});
+quantResearchRouter.post('/model-registry/feature-drift', requireRole(['admin','analyst']), (req,res)=>{
+ const schema=z.object({reference:z.array(z.number().finite()).min(100).max(100000),current:z.array(z.number().finite()).min(50).max(100000),bins:z.number().int().min(4).max(20).optional()});
+ const p=schema.safeParse(req.body);if(!p.success)return res.status(400).json({error:'Invalid feature drift request.',details:p.error.flatten()});
+ try{return res.json({result:calculateFeatureDrift(p.data.reference,p.data.current,p.data.bins)});}catch(e){return res.status(400).json({error:e instanceof Error?e.message:'Feature drift failed.'});}
+});
+quantResearchRouter.post('/multi-asset-dependence', (req,res)=>{
+ const schema=z.object({periodsPerYear:z.number().int().min(1).max(366),assets:z.array(z.object({symbol:z.string().min(1).max(30),assetClass:z.enum(['equity','fixed_income','commodity','crypto','fx','real_estate','other']),baseCurrency:z.string().length(3),returns:z.array(periodicReturn).min(30).max(10000)})).min(2).max(40)});
+ const p=schema.safeParse(req.body);if(!p.success)return res.status(400).json({error:'Invalid cross-asset dependence request.',details:p.error.flatten()});
+ try{return res.json({result:calculateCrossAssetDependence(p.data.assets.map(a=>({...a,returns:a.returns.map(x=>({time:x.time,value:x.return}))})),p.data.periodsPerYear)});}catch(e){return res.status(400).json({error:e instanceof Error?e.message:'Cross-asset dependence failed.'});}
 });
