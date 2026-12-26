@@ -94,11 +94,20 @@ BEGIN
         USING ERRCODE = '23514';
     END IF;
 
-    IF (fold_record ? 'auc' AND (jsonb_typeof(fold_record->'auc') <> 'number' OR (fold_record->>'auc')::double precision < 0 OR (fold_record->>'auc')::double precision > 1))
-       OR (fold_record ? 'brier' AND (jsonb_typeof(fold_record->'brier') <> 'number' OR (fold_record->>'brier')::double precision < 0 OR (fold_record->>'brier')::double precision > 1))
-       OR (fold_record ? 'calibrationError' AND (jsonb_typeof(fold_record->'calibrationError') <> 'number' OR (fold_record->>'calibrationError')::double precision < 0 OR (fold_record->>'calibrationError')::double precision > 1)) THEN
-      RAISE EXCEPTION 'Fold metrics must be within [0,1].'
-        USING ERRCODE = '23514';
+    IF fold_record ? 'auc' THEN
+      IF jsonb_typeof(fold_record->'auc') IS DISTINCT FROM 'number' OR (fold_record->>'auc')::double precision NOT BETWEEN 0 AND 1 THEN
+        RAISE EXCEPTION 'Fold AUC must be numeric and within [0,1].' USING ERRCODE = '23514';
+      END IF;
+    END IF;
+    IF fold_record ? 'brier' THEN
+      IF jsonb_typeof(fold_record->'brier') IS DISTINCT FROM 'number' OR (fold_record->>'brier')::double precision NOT BETWEEN 0 AND 1 THEN
+        RAISE EXCEPTION 'Fold Brier score must be numeric and within [0,1].' USING ERRCODE = '23514';
+      END IF;
+    END IF;
+    IF fold_record ? 'calibrationError' THEN
+      IF jsonb_typeof(fold_record->'calibrationError') IS DISTINCT FROM 'number' OR (fold_record->>'calibrationError')::double precision NOT BETWEEN 0 AND 1 THEN
+        RAISE EXCEPTION 'Fold calibration error must be numeric and within [0,1].' USING ERRCODE = '23514';
+      END IF;
     END IF;
 
     prior_fold_end := fold_end;
