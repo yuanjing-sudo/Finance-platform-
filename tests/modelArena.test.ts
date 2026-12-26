@@ -10,12 +10,12 @@ for(let i=0;i<80;i++){
  const realizedAt=new Date(now-(89-i)*86400000).toISOString();
  const actual=i%2===0?2:-2;
  history.push({
-  modelId:'xgboost',instrument:'AAA',horizonDays:1,forecastAt,
+  modelId:'xgboost',modelVersion:'1.0.0',targetDefinition:'EXCESS_RETURN_V1',benchmarkId:'SPY',baseCurrency:'USD',sourceFingerprint:'sha256:'+'a'.repeat(64),codeRevision:'abcdef1234567',instrument:'AAA',horizonDays:1,forecastAt,
   expectedExcessReturnPct:actual,probabilityPositive:actual>0?.9:.1,
   actualExcessReturnPct:actual,realizedAt,
  });
  history.push({
-  modelId:'random_forest',instrument:'AAA',horizonDays:1,forecastAt,
+  modelId:'random_forest',modelVersion:'1.0.0',targetDefinition:'EXCESS_RETURN_V1',benchmarkId:'SPY',baseCurrency:'USD',sourceFingerprint:'sha256:'+'a'.repeat(64),codeRevision:'abcdef1234567',instrument:'AAA',horizonDays:1,forecastAt,
   expectedExcessReturnPct:-actual,probabilityPositive:actual>0?.1:.9,
   actualExcessReturnPct:actual,realizedAt,
  });
@@ -69,6 +69,6 @@ assert.throws(()=>combineArenaForecasts([
 assert.throws(()=>calculateArenaWeights(history.map(x=>({...x,horizonDays:2})).concat(history.slice(0,1)),asOf),/Duplicate|horizons/);
 assert.throws(()=>combineArenaForecasts([
  {modelId:'xgboost',instrument:'AAA',horizonDays:1,forecastAt,expectedExcessReturnPct:3,probabilityPositive:.8},
- {modelId:'catboost',instrument:'AAA',horizonDays:1,forecastAt:new Date(now-2000).toISOString(),expectedExcessReturnPct:2,probabilityPositive:.7},
+ {modelId:'catboost',modelVersion:'1.0.0',targetDefinition:'EXCESS_RETURN_V1',benchmarkId:'SPY',baseCurrency:'USD',sourceFingerprint:'sha256:'+'a'.repeat(64),codeRevision:'abcdef1234567',instrument:'AAA',horizonDays:1,forecastAt:new Date(now-2000).toISOString(),expectedExcessReturnPct:2,probabilityPositive:.7},
 ],allocation),/share the same forecastAt/);
 console.log('Alpha Arena tests passed.');
