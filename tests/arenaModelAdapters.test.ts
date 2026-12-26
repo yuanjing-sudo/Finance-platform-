@@ -31,7 +31,7 @@ assert.throws(()=>fitArenaModel('cross_sectional_rank',rows,{...input,peerFeatur
 assert.throws(()=>fitArenaModel('hmm_regime',rows,input),/at least 120 chronological return observations/);
 assert.throws(()=>fitArenaModel('arima',rows,input,{targetHistory:history.slice(0,3)}),/at least 12/);
 assert.throws(()=>fitArenaModel('momentum',rows,{...input,asOf:'2024-01-01T00:00:00.000Z'}),/strictly earlier/);
-assert.throws(()=>fitArenaModel('ridge_factor',rows.map(r=>({...r,labelAvailableAt:'2026-02-01T00:00:00.000Z'})),input),/fully matured and observable/);
+assert.throws(()=>fitArenaModel('ridge_factor',rows.map(r=>({...r,labelAvailableAt:'2026-02-01T00:00:00.000Z'})),input),/mature after its feature timestamp/);
 assert.throws(()=>fitArenaModel('cross_sectional_rank',rows,{...input,peerFeatures:input.peerFeatures!.map(p=>({...p,asOf:'2025-12-31T00:00:00.000Z'}))}),/exact forecast timestamp/);
 
 console.log('Alpha Arena 16 specialized model adapter tests passed.');
