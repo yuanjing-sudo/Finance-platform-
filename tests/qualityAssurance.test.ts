@@ -1,0 +1,47 @@
+import assert from "node:assert/strict";
+import { auditMarketData, runNestedWalkForward, verifySymmetricMatrix, calculateExtremeTailRisk, evaluateModelChallenger } from "../server/quant/qualityAssurance.ts";
+
+const dates = (n:number) => Array.from({length:n},(_,i)=>new Date(Date.UTC(2023,0,1+i)).toISOString());
+const marketRows = dates(120).map((time,i)=>({
+  securityId:"US0378331005",ticker:"AAPL",time,availableAt:time,ingestedAt:time,
+  open:100+i*.1,high:102+i*.1,low:99+i*.1,close:101+i*.1,adjustedClose:101+i*.1,
+  volume:1000000,currency:"USD",source:"test-fixture"
+}));
+const dataAudit=auditMarketData(marketRows,"2024-01-01T00:00:00.000Z");
+assert.equal(dataAudit.passed,true);
+const futureAudit=auditMarketData([{...marketRows[0],availableAt:"2025-01-01T00:00:00.000Z"}],"2024-01-01T00:00:00.000Z");
+assert.equal(futureAudit.passed,false);
+assert.equal(futureAudit.counts.pointInTimeViolations,1);
+const duplicateAudit=auditMarketData([marketRows[0],marketRows[0]],"2024-01-01T00:00:00.000Z");
+assert.equal(duplicateAudit.counts.duplicateBars,1);
+
+const allDates=dates(320);
+const candidates=[
+ {id:"trend",returns:allDates.map((time,i)=>({time,value:i<120?0.0005+(i%5)*.0001:(i%2===0?0.001:-.0002)}))},
+ {id:"reversal",returns:allDates.map((time,i)=>({time,value:i<120?0.0001:(i%2===0?-.0003:0.0002)}))}
+];
+const nested=runNestedWalkForward(candidates,{trainWindow:100,testWindow:30,step:30,purge:5,periodsPerYear:252,costBps:2,slippageBps:1});
+assert.ok(nested.foldCount>=3);
+assert.ok(nested.folds.every(f=>Date.parse(f.testStart)>Date.parse(f.trainEnd)));
+assert.ok(nested.folds.every(f=>f.purgeObservations===5));
+assert.equal(nested.outOfSampleObservations,nested.foldCount*30);
+
+const psd=verifySymmetricMatrix([[1,.5],[.5,1]]);
+assert.equal(psd.positiveSemidefinite,true);
+assert.ok(psd.minEigenvalue>0);
+const nonPsd=verifySymmetricMatrix([[1,2],[2,1]]);
+assert.equal(nonPsd.positiveSemidefinite,false);
+assert.throws(()=>verifySymmetricMatrix([[1,2],[0,1]]));
+
+const tailReturns=Array.from({length:600},(_,i)=>-(.001+(i%13)*.0002));
+const tail=calculateExtremeTailRisk(tailReturns,.99,20);
+assert.ok(tail.empiricalVaRPct>=0);
+assert.ok(tail.exceedanceCount>0);
+assert.equal(tail.observations,600);
+
+const champion=Array.from({length:150},(_,i)=>Math.sin(i*.31)*.002);
+const challenger=champion.map(x=>x+.0002);
+const review=evaluateModelChallenger({championReturns:champion,challengerReturns:challenger,periodsPerYear:252,championMaxDrawdownPct:12,challengerMaxDrawdownPct:12.5,featureDriftPsi:.08,dataCompleteness:.999,independentOosFolds:4});
+assert.equal(review.eligibleForIndependentReview,true);
+assert.equal(review.decision,"REVIEW_REQUIRED_NOT_PROMOTED");
+console.log("✓ Quantitative quality-assurance tests passed.");
