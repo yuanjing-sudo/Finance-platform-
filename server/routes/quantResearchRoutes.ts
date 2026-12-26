@@ -16,6 +16,7 @@ import { analyzeStockSelection, rankStockSelectionUniverse } from '../quant/stoc
 import { validateStockSelectionMethods } from '../quant/stockSelectionValidation.ts';
 import { backtestCompositeSetupSelection } from '../quant/compositeSelectionBacktest.ts';
 import { runUniverseBacktest } from '../quant/universeBacktest.ts';
+import { runTreeEnsembleModels } from '../quant/treeEnsembleRunner.ts';
 import { fetchYahooChart } from '../data/liveMarketService.ts';
 import { LIVE_RESEARCH_UNIVERSE } from '../data/liveResearchUniverse.ts';
 
@@ -271,6 +272,45 @@ quantResearchRouter.post('/stock-selection/rank', (req,res) => {
   catch(error){return res.status(400).json({error:error instanceof Error?error.message:'Stock-selection ranking failed.'});}
 });
 
+
+// Optional Python-backed tree ensembles. The worker fails closed when the ML runtime is absent.
+const treeModelRow = z.object({
+  symbol: z.string().min(1).max(20),
+  asOf: timestamp,
+  featureAvailableAt: timestamp,
+  labelAvailableAt: timestamp.optional(),
+  target: z.union([z.literal(0), z.literal(1)]).optional(),
+  features: z.record(z.string().min(1).max(80), z.union([z.number().finite(), z.string().max(120), z.null()]))
+    .refine((value) => Object.keys(value).length > 0 && Object.keys(value).length <= 200, 'Provide 1–200 feature columns.'),
+});
+quantResearchRouter.post('/tree-ensembles', async (req,res) => {
+  const schema = z.object({
+    training: z.array(treeModelRow).min(100).max(20000),
+    prediction: z.array(treeModelRow).min(1).max(1000),
+    trainingCutoff: timestamp,
+    seed: z.number().int().min(0).max(2147483647).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid tree-ensemble research request.', details: parsed.error.flatten() });
+  if (parsed.data.training.some(row => row.target === undefined || row.labelAvailableAt === undefined)) {
+    return res.status(400).json({ error: 'Every training row must include a binary target and labelAvailableAt timestamp.' });
+  }
+  if (parsed.data.prediction.some(row => row.target !== undefined || row.labelAvailableAt !== undefined)) {
+    return res.status(400).json({ error: 'Prediction rows must not include labels or label-availability timestamps.' });
+  }
+  try {
+    const result = await runTreeEnsembleModels(parsed.data);
+    return res.json({ result });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Tree-ensemble analysis failed.';
+    const unavailable = message.includes('No module named') || message.includes('Unable to start the optional ML runtime') ||
+      message.includes('Install requirements-ml.txt');
+    return res.status(unavailable ? 503 : 422).json({
+      error: message,
+      setup: unavailable ? 'Install the optional Python runtime with: python3 -m pip install -r requirements-ml.txt' : undefined,
+    });
+  }
+});
 
 quantResearchRouter.post('/stock-selection/validate', (req,res) => {
   const validationBar=z.object({
