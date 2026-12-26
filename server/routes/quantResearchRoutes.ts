@@ -965,7 +965,7 @@ quantResearchRouter.post('/jobs/model-drift-monitor', async (_req, res) => {
         }
         await client.query(
           'INSERT INTO model_monitoring_evaluations (tenant_id,model_id,model_version,observation_id,alerts_created,evidence_json) VALUES ($1,$2,$3,$4,$5,$6::jsonb)',
-          [row.tenant_id,row.model_id,row.model_version,row.observation_id,observationAlerts,JSON.stringify({breachCount:breaches.length,sourceFingerprint:row.source_fingerprint,evaluatorVersion:'registered-thresholds-v1'})]
+          [row.tenant_id,row.model_id,row.model_version,row.observation_id,observationAlerts,JSON.stringify({breachCount:breaches.length,breaches,sourceFingerprint:row.source_fingerprint,evaluatorVersion:'registered-thresholds-v1'})]
         );
         await client.query('COMMIT');
         snapshotsEvaluated++;
