@@ -35,10 +35,17 @@ export function runTreeEnsembleModels(input: TreeEnsembleRequest): Promise<unkno
     }
     activeWorkers += 1;
     const executable = process.env.ML_PYTHON_EXECUTABLE || 'python3';
-    const child = spawn(executable, [workerPath], {
-      stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env, PYTHONUNBUFFERED: '1' },
-    });
+    let child;
+    try {
+      child = spawn(executable, [workerPath], {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env: { ...process.env, PYTHONUNBUFFERED: '1', OMP_NUM_THREADS: '2', OPENBLAS_NUM_THREADS: '1', MKL_NUM_THREADS: '1', NUMEXPR_NUM_THREADS: '1' },
+      });
+    } catch (error) {
+      activeWorkers = Math.max(0, activeWorkers - 1);
+      reject(new Error('Unable to create the ML worker process: ' + (error instanceof Error ? error.message : 'unknown error')));
+      return;
+    }
     let stdout = '';
     let stderr = '';
     let settled = false;
