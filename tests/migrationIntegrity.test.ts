@@ -40,3 +40,5 @@ const m7 = readFileSync("sql/migrations/0007_model_monitoring_evaluations.sql", 
 assert.match(m7, /model_monitoring_evaluations/);
 assert.match(m7, /UNIQUE \(tenant_id, model_id, model_version, observation_id\)/);
 assert.match(m7, /model_monitoring_evaluations_append_only/);
+assert.match(m7, /FOREIGN KEY \(tenant_id, model_id, model_version\)/);
+assert.match(m7, /FOREIGN KEY \(tenant_id, observation_id\)/);
