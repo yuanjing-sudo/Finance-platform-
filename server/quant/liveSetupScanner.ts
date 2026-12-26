@@ -21,7 +21,9 @@ export interface LiveSetup {
     models:Record<'random_forest'|'xgboost'|'catboost',{
       calibratedProbabilityPct:number|null;validationPassed:boolean;rocAuc:number|null;rocAucLower95:number|null;
       brierScore:number|null;baselineBrierScore:number|null;brierUpper95:number|null;calibrationError:number|null;validationReason:string;
+      foldRocAucMean:number|null;foldRocAucStdDev:number|null;foldBrierMean:number|null;foldBrierStdDev:number|null;
     }>;
+    validationRunId?:string;
   };
 }
 const mean=(x:number[])=>x.reduce((a,b)=>a+b,0)/Math.max(1,x.length);
