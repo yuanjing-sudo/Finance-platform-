@@ -4,7 +4,7 @@ import { evaluateForecastCalibration, evaluateRegimeTransfer, evaluateSequential
 const dates=(n:number)=>Array.from({length:n},(_,i)=>new Date(Date.UTC(2024,0,1+i)).toISOString());
 const rows=dates(400).map((time,i)=>{
   const bucket=Math.floor(i/40), probability=.05+bucket*.1;
-  const outcome=(i%40)<probability*40?1:0;
+  const outcome=(i%40)<Math.round(probability*40)?1:0;
   return {time,predictionAvailableAt:time,labelAvailableAt:new Date(Date.parse(time)+86400000).toISOString(),probability,outcome:outcome as 0|1,regime:bucket<5?"low_vol":"high_vol"};
 });
 const evaluatedAt="2026-01-01T00:00:00.000Z";
