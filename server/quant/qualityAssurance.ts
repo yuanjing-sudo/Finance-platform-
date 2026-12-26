@@ -6,7 +6,8 @@
  * production-approved automatically.
  */
 export type QAObservation = {
-  securityId: string; ticker: string; time: string; availableAt: string; ingestedAt: string; adjustmentAsOf: string;\n  adjustmentBasis: 'SPLIT_AND_DISTRIBUTION_ADJUSTED' | 'SPLIT_ADJUSTED' | 'UNADJUSTED' | 'UNKNOWN';
+  securityId: string; ticker: string; time: string; availableAt: string; ingestedAt: string; adjustmentAsOf: string;
+  adjustmentBasis: 'SPLIT_AND_DISTRIBUTION_ADJUSTED' | 'SPLIT_ADJUSTED' | 'UNADJUSTED' | 'UNKNOWN';
   open: number; high: number; low: number; close: number; adjustedClose: number;
   volume: number; currency: string; source: string;
 };
@@ -32,7 +33,8 @@ export function auditMarketData(rows: QAObservation[], decisionAsOf: string, exp
   if (!Number.isFinite(cutoff) || !Array.isArray(rows) || rows.length === 0 || rows.length > 500000)
     throw new Error("A valid decision timestamp and 1–500,000 observations are required.");
   const errors: string[] = [], warnings: string[] = [], seen = new Set<string>();
-  const lastBySecurity = new Map<string, number>();\n  const observedBySecurity = new Map<string, number>();
+  const lastBySecurity = new Map<string, number>();
+  const observedBySecurity = new Map<string, number>();
   let pointInTimeViolations = 0, malformedBars = 0, duplicateBars = 0;
   for (const [i, r] of rows.entries()) {
     const label = `${r.ticker || "?"}[${i}]`;
@@ -45,10 +47,12 @@ export function auditMarketData(rows: QAObservation[], decisionAsOf: string, exp
     if (![t, available, ingested, adjusted].every(Number.isFinite)) {
       malformedBars++; errors.push(`${label}: invalid timestamp; use timezone-qualified ISO-8601.`);
     } else {
-      if (t > cutoff || available > cutoff || ingested > cutoff || adjusted > cutoff || available < t || ingested < available) { pointInTimeViolations++; errors.push(`${label}: bar, availability, ingestion or adjustment vintage violates point-in-time ordering.`); }\n      if (r.adjustmentBasis !== 'SPLIT_AND_DISTRIBUTION_ADJUSTED') errors.push(`${label}: total-return analysis requires split-and-distribution-adjusted prices.`);
+      if (t > cutoff || available > cutoff || ingested > cutoff || adjusted > cutoff || available < t || ingested < available) { pointInTimeViolations++; errors.push(`${label}: bar, availability, ingestion or adjustment vintage violates point-in-time ordering.`); }
+      if (r.adjustmentBasis !== 'SPLIT_AND_DISTRIBUTION_ADJUSTED') errors.push(`${label}: total-return analysis requires split-and-distribution-adjusted prices.`);
       const prior = lastBySecurity.get(r.securityId);
       if (prior !== undefined && t <= prior) errors.push(`${label}: sessions are not strictly chronological for permanent security ID.`);
-      lastBySecurity.set(r.securityId, t);\n      observedBySecurity.set(r.securityId, (observedBySecurity.get(r.securityId) ?? 0) + 1);
+      lastBySecurity.set(r.securityId, t);
+      observedBySecurity.set(r.securityId, (observedBySecurity.get(r.securityId) ?? 0) + 1);
     }
     const nums = [r.open, r.high, r.low, r.close, r.adjustedClose, r.volume];
     if (nums.some(x => !isFiniteNumber(x)) || r.open <= 0 || r.high <= 0 || r.low <= 0 ||
