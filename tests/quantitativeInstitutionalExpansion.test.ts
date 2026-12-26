@@ -89,7 +89,7 @@ const manifest = validateModelManifest({
   modelId: "demo", version: "1.0.0", featureSchema: "v1", targetDefinition: "target-v1",
   trainingStart: "2024-01-01T00:00:00.000Z", trainingEnd: "2024-06-01T00:00:00.000Z",
   createdAt: "2024-06-02T00:00:00.000Z", dataFingerprint: "sha256:0123456789abcdef",
-  codeRevision: "abcdef1234567", metrics: { auc: 0.5 }, validationFolds: 3,
+  codeRevision: "abcdef1234567", metrics: { auc: 0.5 }, foldMetrics: [{auc:0.55},{auc:0.56},{auc:0.54}], validationFolds: 3,
 });
 assert.equal(manifest.eligible, false);
 assert.ok(manifest.errors.some((x: string) => x.includes("AUC")));
