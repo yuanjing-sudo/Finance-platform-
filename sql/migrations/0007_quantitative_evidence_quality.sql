@@ -18,6 +18,11 @@ BEGIN
       ADD CONSTRAINT model_registry_git_revision_ck
       CHECK (code_revision ~* '^[0-9a-f]{7,64}$') NOT VALID;
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='model_registry_created_not_future_ck' AND conrelid='model_registry_versions'::regclass) THEN
+    ALTER TABLE model_registry_versions
+      ADD CONSTRAINT model_registry_created_not_future_ck
+      CHECK (created_at <= registered_at) NOT VALID;
+  END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='model_registry_has_metric_ck' AND conrelid='model_registry_versions'::regclass) THEN
     ALTER TABLE model_registry_versions
       ADD CONSTRAINT model_registry_has_metric_ck
