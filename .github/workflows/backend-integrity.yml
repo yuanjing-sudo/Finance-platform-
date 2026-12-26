@@ -47,6 +47,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y postgresql-client
+          psql -h localhost -U postgres -d quant_test -v ON_ERROR_STOP=1 -f tests/quantitativeSqlMigrationPrerequisites.sql
+          SQL_HOST=localhost SQL_PORT=5432 SQL_USER=postgres SQL_PASSWORD=postgres SQL_DB_NAME=quant_test bun run db:migrate:sql
+          SQL_HOST=localhost SQL_PORT=5432 SQL_USER=postgres SQL_PASSWORD=postgres SQL_DB_NAME=quant_test bun run db:migrate:sql
           psql -h localhost -U postgres -d quant_test -v ON_ERROR_STOP=1 -f tests/quantitativeGovernanceMigration.test.sql
 
       - name: Type-check
