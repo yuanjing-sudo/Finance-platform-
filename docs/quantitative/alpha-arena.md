@@ -59,6 +59,12 @@ Returns the fixed 16-model roster.
   "forecasts": [
     {
       "modelId": "xgboost",
+      "modelVersion": "1.0.0",
+      "targetDefinition": "EXCESS_RETURN_V1",
+      "benchmarkId": "SPY",
+      "baseCurrency": "USD",
+      "sourceFingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "codeRevision": "abcdef1234567",
       "instrument": "AAPL",
       "horizonDays": 20,
       "forecastAt": "2026-12-26T00:00:00.000Z",
@@ -69,7 +75,7 @@ Returns the fixed 16-model roster.
 }
 ```
 
-Identical retries are idempotent. A conflicting forecast with the same model/instrument/horizon/timestamp identity is rejected. Forecasts are never overwritten.
+Each forecast includes model version, target definition, benchmark, currency, SHA-256 source fingerprint and Git code revision. Model weights are isolated by model version; a new model version must earn its own OOS record. Benchmark, target and currency must match across an ensemble. Identical retries are idempotent. A conflicting forecast with the same model/version/instrument/horizon/timestamp identity is rejected. Forecasts are never overwritten.
 
 ### Record realized outcomes
 
