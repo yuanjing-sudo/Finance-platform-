@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { fitGaussianHiddenMarkovModel, fitGaussianHiddenMarkovModelMultiStart, fitGarch11, fitPeaksOverThresholdEVT, runFrontierModelSuite } from '../server/quant/frontierModels.ts';
 
+const close=(actual:number,expected:number,tolerance=1e-8)=>assert.ok(Number.isFinite(actual)&&Math.abs(actual-expected)<=tolerance*Math.max(1,Math.abs(expected)),`expected ${expected}, received ${actual}`);
+
 const rows = Array.from({length:600},(_,i)=>{
   const regime = Math.floor(i/100)%2;
   const shock = Math.sin(i*1.71)*0.004 + Math.cos(i*.37)*0.002;
