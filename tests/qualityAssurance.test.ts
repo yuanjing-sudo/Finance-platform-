@@ -9,6 +9,7 @@ const marketRows = dates(120).map((time,i)=>({
 }));
 const dataAudit=auditMarketData(marketRows,"2024-01-01T00:00:00.000Z");
 assert.equal(dataAudit.passed,true);
+assert.equal(dataAudit.sourceLineage.uniqueSourceRecords,120);
 const gapAudit=auditMarketData(marketRows,"2024-01-01T00:00:00.000Z",{"US0378331005":121});
 assert.equal(gapAudit.passed,false);
 assert.equal(gapAudit.counts.missingExpectedSessions,1);
