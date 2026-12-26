@@ -1,4 +1,4 @@
-export type WorkbenchModuleId = "returns" | "robustness" | "portfolio" | "risk" | "registry" | "multiasset";
+export type WorkbenchModuleId = "returns" | "robustness" | "portfolio" | "risk" | "registry" | "multiasset" | "data" | "alpha" | "frontier";
 export type WorkbenchOperation = {
   id: string;
   label: string;
@@ -83,6 +83,14 @@ export const QUANT_RESEARCH_MODULES: WorkbenchModule[] = [
         template: json({ observations: [], costBps: 3, slippageBps: 2, blockLength: 5, replicates: 2000, seed: 42, annualization: 252 }),
       },
       {
+        id: "nested-portfolio-research",
+        label: "Nested PIT portfolio research",
+        method: "POST",
+        endpoint: "/api/research/institutional/backtest/nested-portfolio",
+        description: "End-to-end nested inner/outer walk-forward simulation rebuilding signals, membership, weights and execution from point-in-time OHLCV.",
+        requirements: "Supply complete sessions, versioned assets/membership, benchmark, predeclared candidates, nested folds and execution assumptions. The engine validates lineage, compute budget, fold isolation and fills.",
+      },
+      {
         id: "robustness-grid",
         label: "Cost & window grid",
         method: "POST",
@@ -107,6 +115,19 @@ export const QUANT_RESEARCH_MODULES: WorkbenchModule[] = [
         description: "Covariance-shrunk equal-risk-contribution allocation with weight caps and convergence diagnostics.",
         requirements: "2–30 assets; at least 80 aligned observations per asset; positive variance for every asset; feasible caps. Shrinkage 0 uses a diagonal covariance target; 1 retains the full sample covariance.",
         template: json({ assets: [{ symbol: "ASSET_A", assetClass: "equity", weightCap: 0.7, returns: [] }, { symbol: "ASSET_B", assetClass: "fixed_income", weightCap: 0.7, returns: [] }], periodsPerYear: 252, maxWeight: 0.7, shrinkage: 0.15, iterations: 3000 }),
+      },
+      {
+        id: "hierarchical-risk-parity",
+        label: "Hierarchical risk parity", method: "POST", endpoint: "/api/research/institutional/portfolio/hrp",
+        description: "Single-linkage correlation clustering and recursive bisection with long-only caps.",
+        requirements: "2–40 assets with at least 60 aligned observations and non-zero variance.",
+        template: json({ assets: [{ symbol: "ASSET_A", returns: [] }, { symbol: "ASSET_B", returns: [] }], periodsPerYear: 252, maxWeight: 0.6 }),
+      },
+      {
+        id: "black-litterman", label: "Black–Litterman posterior", method: "POST", endpoint: "/api/research/institutional/portfolio/black-litterman",
+        description: "Combines market-cap equilibrium priors, covariance and explicit linear views with confidence variances.",
+        requirements: "2–30 assets; market-cap weights sum to one; views have one coefficient per asset and positive confidence variance.",
+        template: json({ assets: [{ symbol: "ASSET_A", marketCapWeight: 0.6, returns: [] }, { symbol: "ASSET_B", marketCapWeight: 0.4, returns: [] }], views: [{ name: "A outperforms B", weights: [1, -1], expectedReturn: 0.02, confidenceVariance: 0.01 }], tau: 0.05, riskAversion: 2.5, periodsPerYear: 252 }),
       },
       {
         id: "mean-variance",
@@ -160,6 +181,7 @@ export const QUANT_RESEARCH_MODULES: WorkbenchModule[] = [
     subtitle: "Version lineage, validation evidence and drift",
     description: "Tenant-scoped model inventory, fold-evidence manifests, immutable monitoring snapshots, threshold-based drift alerts, independent challenger review and admin governance decisions. Registration is not approval, deployment or promotion.",
     operations: [
+      { id: "model-calibration", label: "Prediction calibration", method: "POST", endpoint: "/api/research/institutional/model/calibration", description: "Brier score, log loss, ECE, reliability bins and tie-aware AUC from matured out-of-sample labels.", requirements: "At least 100 matured predictions with both outcome classes; 5–30 bins.", template: json({ predictions: [], bins: 10 }) },
       { id: "registry-list", label: "Inventory", method: "GET", endpoint: "/api/research/model-registry", description: "List registered model versions in the authenticated tenant.", requirements: "Requires analyst or admin role." },
       { id: "registry-validate", label: "Validate manifest", method: "POST", endpoint: "/api/research/model-registry/validate-manifest", description: "Validate model metadata and minimum out-of-sample evidence without persisting it.", requirements: "Requires analyst or admin role; use a real immutable data fingerprint and Git revision.", template: json(manifest) },
       { id: "registry-register", label: "Register version", method: "POST", endpoint: "/api/research/model-registry/register", description: "Append an eligible immutable model version for independent review.", requirements: "Requires analyst or admin role; duplicate versions are not a replacement workflow.", template: json(manifest) },
@@ -199,6 +221,26 @@ export const QUANT_RESEARCH_MODULES: WorkbenchModule[] = [
         requirements: "2–40 assets; at least 30 common timestamps; same base currency and return convention.",
         template: json({ periodsPerYear: 252, assets: [{ symbol: "EQUITY", assetClass: "equity", baseCurrency: "USD", returns: [] }, { symbol: "BONDS", assetClass: "fixed_income", baseCurrency: "USD", returns: [] }] }),
       },
+    ],
+  },
+  {
+    id: "data", title: "Point-in-time data integrity", subtitle: "Availability, ingestion and source provenance",
+    description: "Validates whether observations were knowable at a historical decision time. It cannot authenticate vendor claims or reconstruct missing corporate-action vintages.",
+    operations: [{ id: "pit-data-audit", label: "Point-in-time audit", method: "POST", endpoint: "/api/research/institutional/data-audit", description: "Checks permanent identifiers, source-record uniqueness, currency, chronology, availability and ingestion cutoffs.", requirements: "Provide decisionAsOf and timestamped observations.", template: json({ decisionAsOf: "2025-01-31T21:00:00.000Z", observations: [] }) }],
+  },
+  {
+    id: "alpha", title: "Alpha discovery laboratory", subtitle: "Rank IC, quantile spreads and multiple testing",
+    description: "Evaluates cross-sectional signal information content, top-minus-bottom spreads, HAC uncertainty and Benjamini–Hochberg false-discovery adjustment.",
+    operations: [{ id: "alpha-discovery", label: "Signal discovery", method: "POST", endpoint: "/api/research/institutional/alpha-discovery", description: "Computes daily Spearman rank IC, quantile return spread, HAC t-statistics and cross-signal FDR q-values.", requirements: "1–100 signals; score available by decision time; labels mature after decision; at least 12 usable cross-sections.", template: json({ signals: { momentum: [], quality: [] }, minimumCrossSection: 10, quantileBuckets: 5, hacLag: 3 }) }],
+  },
+  {
+    id: "frontier", title: "Regime & frontier models", subtitle: "HMM regimes, GARCH volatility and EVT tails",
+    description: "Deterministic multi-start Gaussian HMM, Gaussian-QMLE GARCH(1,1) and peaks-over-threshold GPD diagnostics.",
+    operations: [
+      { id: "frontier-suite", label: "Unified frontier suite", method: "POST", endpoint: "/api/research/institutional/regime/frontier-suite", description: "Runs regime inference, conditional volatility and tail diagnostics on one return series.", requirements: "At least 120 chronological simple returns; EVT additionally needs 30 exceedances.", template: json({ observations: [], hmmStates: 3, garchAnnualization: 252, evtConfidence: 0.99, evtThresholdQuantile: 0.9 }) },
+      { id: "hmm-regime", label: "HMM regime inference", method: "POST", endpoint: "/api/research/institutional/regime/hmm", description: "Multi-start HMM with filtered and next-period state probabilities and information criteria.", requirements: "At least 120 chronological observations; 2–4 states and 2–12 initializations.", template: json({ observations: [], states: 3, starts: 5, maxIterations: 250, annualization: 252 }) },
+      { id: "garch-volatility", label: "GARCH volatility", method: "POST", endpoint: "/api/research/institutional/volatility/garch", description: "Constrained Gaussian QMLE GARCH(1,1) with persistence and residual diagnostics.", requirements: "At least 120 chronological simple returns.", template: json({ observations: [], annualization: 252 }) },
+      { id: "evt-tail", label: "Peaks-over-threshold EVT", method: "POST", endpoint: "/api/research/institutional/risk/evt", description: "Generalized Pareto tail extrapolation with exceedance diagnostics.", requirements: "At least 120 chronological returns and 30 exceedances.", template: json({ observations: [], confidence: 0.99, thresholdQuantile: 0.9 }) },
     ],
   },
 ];
