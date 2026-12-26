@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { pool } from '../../src/db/index.ts';
-import type { LiveSetup } from './liveSetupScanner.ts';
+import { isUsRegularSessionOpen, type LiveSetup } from './liveSetupScanner.ts';
 import { resolveSecurityPermanentId } from '../data/liveMarketService.ts';
 
 export interface PITFeatureInput {
@@ -152,7 +152,7 @@ export async function persistLiveTechnicalFeatureSnapshots(input: {
   const availableAt = new Date(Date.now() - 5000).toISOString();
   for (const setup of input.setups) {
     // Do not train on provisional ticker identities; CIK reconciliation is required.
-    if (setup.dataQuality.identity !== 'SEC_CIK' || setup.dataQuality.status !== 'LIVE') continue;
+    if (setup.dataQuality.identity !== 'SEC_CIK' || setup.dataQuality.status !== 'LIVE' || isUsRegularSessionOpen(setup.asOf)) continue;
     const identity = await resolveSecurityPermanentId(setup.symbol);
     if (identity.identity !== 'SEC_CIK') continue;
     rows.push({
