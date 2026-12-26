@@ -22,6 +22,7 @@ export type ArenaEstimatorId =
   | 'elastic_net'|'cross_sectional_rank'|'momentum'|'mean_reversion'
   | 'trend_following'|'arima'|'kalman_state_space'|'hmm_regime'
   | 'quality_momentum'|'relative_value'|'neural_sequence';
+export type ArenaCurrentObservation = { time:string; instrument:string; features:Record<string,number> };
 export type ArenaEstimatorConfig = {
   holdoutFraction?: number;
   seed?: number;
@@ -206,18 +207,21 @@ function modelFit(id:ArenaEstimatorId,x:Matrix,y:number[],rows:ArenaSample[],cfg
 }
 const MODEL_IDS:ArenaEstimatorId[]=['random_forest','xgboost','catboost','ridge_factor','bayesian_regression','elastic_net','cross_sectional_rank','momentum','mean_reversion','trend_following','arima','kalman_state_space','hmm_regime','quality_momentum','relative_value','neural_sequence'];
 /** Fit one specialist model and score its strictly later holdout before forecasting. */
-export function runArenaEstimator(id:ArenaEstimatorId,rows:ArenaSample[],config:ArenaEstimatorConfig={}):ArenaEstimatorResult{
+export function runArenaEstimator(id:ArenaEstimatorId,rows:ArenaSample[],current:ArenaCurrentObservation,config:ArenaEstimatorConfig={}):ArenaEstimatorResult{
  if(!MODEL_IDS.includes(id))throw new Error('Unsupported arena estimator.');
  const names=validate(rows),fraction=config.holdoutFraction??.2;
+ const currentTime=Date.parse(current.time);
+ if(!Number.isFinite(currentTime)||currentTime<=Date.parse(rows.at(-1)!.time))throw new Error('Current forecast timestamp must be later than every matured training label.');
+ if(!current.instrument||current.instrument.length>64||Object.keys(current.features).sort().join('|')!==names.join('|')||Object.values(current.features).some(v=>!Number.isFinite(v)))throw new Error('Current forecast instrument and feature schema must match the historical training data.');
  if(id==='hmm_regime'&&rows.length<120)throw new Error('HMM regime estimation requires at least 120 chronological observations.');
  if(!Number.isFinite(fraction)||fraction<.1||fraction>.35)throw new Error('holdoutFraction must be between 0.10 and 0.35.');
  const cut=Math.floor(rows.length*(1-fraction));if(cut<60||rows.length-cut<12)throw new Error('Chronological split requires at least 60 training and 12 holdout rows.');
  const train=rows.slice(0,cut),holdout=rows.slice(cut),all=[...train,...holdout],scaled=standardize(train,all,names),xTrain=scaled.x.slice(0,cut),xHold=scaled.x.slice(cut),yTrain=train.map(r=>r.targetReturnPct),yHold=holdout.map(r=>r.targetReturnPct);
  const fit=modelFit(id,xTrain,yTrain,train,config),predictions=xHold.map(x=>fit.predict(x));
  const errors=predictions.map((v,i)=>v-yHold[i]),mae=avg(errors.map(Math.abs)),brier=avg(predictions.map((v,i)=>(sigmoid(v/Math.max(std(yTrain),.01))-(yHold[i]>0?1:0))**2)),direction=avg(predictions.map((v,i)=>(v>=0)===(yHold[i]>0)?1:0));
- const latest=rows[rows.length-1],finalScaled=standardize(rows,rows,names),finalFit=modelFit(id,finalScaled.x,rows.map(r=>r.targetReturnPct),rows,config),latestX=finalScaled.x.at(-1)!,expected=clamp(finalFit.predict(latestX),-100,500),residualStd=Math.max(std(errors),.01),probability=clamp(sigmoid(expected/residualStd),.01,.99);
- return{modelId:id,modelVersion:'arena-estimator-v1.0.0',forecastAt:latest.time,trainingObservations:rows.length,holdoutObservations:holdout.length,featureNames:names,expectedReturnPct:expected,probabilityPositive:probability,predictiveStdPct:residualStd,holdoutMaePct:mae,holdoutBrier:brier,holdoutDirectionalAccuracy:direction,diagnostics:{...finalFit.diagnostics,holdoutFitDiagnostics:fit.diagnostics,split:'strict chronological holdout',trainingStart:train[0].time,trainingEnd:train.at(-1)!.time,holdoutStart:holdout[0].time,holdoutEnd:holdout.at(-1)!.time,preprocessing:{method:'training-only z-score standardization',means:scaled.means,scales:scaled.scales,clipping:'[-12, 12]'},holdoutResidualQuantiles:{p05:quantile(errors,.05),median:quantile(errors,.5),p95:quantile(errors,.95)},targetScale:'percentage points',warning:'Holdout metrics are a single split, not a substitute for purged nested walk-forward validation; do not use overlapping labels as independent evidence.'}};
+ const finalScaled=standardize(rows,[{...current,targetReturnPct:0,time:current.time}],names),finalFit=modelFit(id,standardize(rows,rows,names).x,rows.map(r=>r.targetReturnPct),rows,config),currentX=finalScaled.x[0],expected=clamp(finalFit.predict(currentX),-100,500),residualStd=Math.max(std(errors),.01),probability=clamp(sigmoid(expected/residualStd),.01,.99);
+ return{modelId:id,modelVersion:'arena-estimator-v1.0.0',forecastAt:current.time,trainingObservations:rows.length,holdoutObservations:holdout.length,featureNames:names,expectedReturnPct:expected,probabilityPositive:probability,predictiveStdPct:residualStd,holdoutMaePct:mae,holdoutBrier:brier,holdoutDirectionalAccuracy:direction,diagnostics:{...finalFit.diagnostics,holdoutFitDiagnostics:fit.diagnostics,split:'strict chronological holdout',trainingStart:train[0].time,trainingEnd:train.at(-1)!.time,holdoutStart:holdout[0].time,holdoutEnd:holdout.at(-1)!.time,preprocessing:{method:'training-only z-score standardization',means:scaled.means,scales:scaled.scales,clipping:'[-12, 12]'},holdoutResidualQuantiles:{p05:quantile(errors,.05),median:quantile(errors,.5),p95:quantile(errors,.95)},targetScale:'percentage points',warning:'Holdout metrics are a single split, not a substitute for purged nested walk-forward validation; do not use overlapping labels as independent evidence.'}};
 }
-export function runAllArenaEstimators(rows:ArenaSample[],config:ArenaEstimatorConfig={}):ArenaEstimatorResult[]{
- return MODEL_IDS.map(id=>runArenaEstimator(id,rows,{...config,seed:(config.seed??11)+MODEL_IDS.indexOf(id)*7919}));
+export function runAllArenaEstimators(rows:ArenaSample[],current:ArenaCurrentObservation,config:ArenaEstimatorConfig={}):ArenaEstimatorResult[]{
+ return MODEL_IDS.map(id=>runArenaEstimator(id,rows,current,{...config,seed:(config.seed??11)+MODEL_IDS.indexOf(id)*7919}));
 }
