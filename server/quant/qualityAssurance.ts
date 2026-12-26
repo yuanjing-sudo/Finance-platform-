@@ -364,7 +364,7 @@ export function evaluateModelChallenger(input: {
     sampleCount: n, independentOosFolds: input.foldWindows.length, decision: checks.every(x => x.passed) ? "REVIEW_REQUIRED_NOT_PROMOTED" : "REJECT_OR_REMEDIATE",
     warnings: [
       "The paired moving-block bootstrap is conditional on supplied returns and does not remove selection bias; its non-inferiority margin is a governance heuristic.",
-      "The HAC interval is an asymptotic dependence-robust diagnostic, not a finite-sample significance certificate or automatic approval.";
+      "The HAC interval is an asymptotic dependence-robust diagnostic, not a finite-sample significance certificate or automatic approval.",
       "No automatic champion replacement occurs. Independent validation, governance approval, canary deployment and rollback testing are mandatory."
     ]
   };
