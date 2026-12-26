@@ -15,6 +15,9 @@ The dashboard reports each reading as:
 - **Bearish**: the rule currently points in a negative direction.
 - **Non-directional**: the indicator measures volatility or range size rather
   than direction and is excluded from directional vote counts.
+- **Unavailable**: the input history or denominator is insufficient (for
+  example, zero volume for a volume ratio). It is excluded from all scores and
+  is not counted as neutral or non-directional.
 
 ## Indicator families
 
@@ -54,8 +57,8 @@ states, not automatic sell calls.
 
 Before calculation, bars are checked for finite OHLCV values, positive prices,
 valid high/low containment, and non-negative volume. Duplicate timestamps are
-collapsed deterministically (last supplied observation wins), then bars are
-sorted chronologically. Invalid rows are excluded.
+all observations sharing a duplicate timestamp are excluded, then bars are
+sorted chronologically. Invalid rows and unparseable timestamps are excluded.
 
 - SMA uses the arithmetic mean of the trailing window.
 - EMA is seeded with the first full-period SMA, then uses alpha = 2/(p+1).
@@ -71,8 +74,9 @@ sorted chronologically. Invalid rows are excluded.
   the preceding 20 completed bars and excludes the current bar.
 - The rolling 20-session VWAP is a volume-weighted typical-price average; it
   is distinct from intraday/session VWAP.
-- Undefined zero-range or zero-volume readings return `N/A` and do not cast a
-  directional vote.
+- Undefined zero-range or zero-volume readings return `N/A` with an
+  **Unavailable** status; they do not cast a directional or non-directional
+  vote. A true volatility measure such as ATR remains non-directional.
 
 ## Limitations and validation
 
@@ -90,6 +94,17 @@ sorted chronologically. Invalid rows are excluded.
 - The rules and score thresholds are transparent starting heuristics. They
   should be versioned and independently walk-forward tested before being used
   as a predictive ranking model.
+
+## Automated validation
+
+`tests/technicalIndicatorEngine.test.ts` covers data hygiene and edge cases.
+`tests/technicalIndicatorValidation.test.ts` adds metamorphic checks for
+chronological-order invariance, price-scale invariance, volume-scale invariance,
+duplicate exclusion, finite outputs, bounded consensus scores, and golden
+monotonic-series RSI / ATR / Aroon cases. Both run in the normal CI test suite.
+These are strong deterministic regression checks, but they are not a substitute
+for independently generated TA-Lib parity fixtures or validation on licensed,
+corporate-action-adjusted market data.
 
 ## API
 
