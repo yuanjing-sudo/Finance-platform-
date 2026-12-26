@@ -28,7 +28,7 @@ assert.ok(rising.indicators.length >= 20);
 assert.equal(rising.families.length, 4);
 assert.ok(rising.overall.bullish + rising.overall.neutral + rising.overall.bearish + rising.overall.nonDirectional === rising.indicators.length);
 assert.ok(rising.indicators.some(x => x.name === 'RSI 14'));
-assert.ok(rising.indicators.some(x => x.name === 'ADX 14 / Direction'));
+assert.ok(rising.indicators.some(x => x.name === 'ADX 14 / DMI'));
 assert.ok(rising.indicators.some(x => x.name === 'Bollinger bandwidth 20,2'));
 assert.equal(rising.indicators.find(x => x.name === 'ATR 14')?.bias, 'non_directional');
 assert.ok(rising.families.every(x => x.score >= -100 && x.score <= 100));
@@ -77,7 +77,7 @@ assert.equal(malformed.barCount, 35);
 
 const monotonic = Array.from({ length: 80 }, (_, i) => ({
   time: new Date(Date.UTC(2025, 0, 1 + i)).toISOString().slice(0, 10),
-  open: 50 + i, high: 51 + i, low: 49 + i, close: 50.5 + i, volume: 1000 + i,
+  open: 50 + i, high: 51 + i, low: 49, close: 50.5 + i, volume: 1000 + i,
 }));
 const monotonicReport = buildTechnicalIndicatorReport('MONO', monotonic);
 const aroon = monotonicReport.indicators.find(x => x.name === 'Aroon Up − Down');
