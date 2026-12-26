@@ -220,6 +220,7 @@ const researchDatasetSchema = z.object({
 app.post('/api/research-platform/orchestrate', optionalAuth, researchPlatformRateLimit, (req, res) => {
   const parsed=researchDatasetSchema.safeParse(req.body);
   if(!parsed.success)return res.status(400).json({error:'Invalid research dataset contract.',details:parsed.error.flatten()});
+  if(parsed.data.modelEvaluation && parsed.data.modelEvaluation.predictions.length!==parsed.data.modelEvaluation.actuals.length)return res.status(400).json({error:'Model predictions and actual labels must have equal lengths.'});
   try{res.json(runResearchOrchestrator(parsed.data));}
   catch(err){res.status(422).json({error:err instanceof Error?err.message:'Research analysis rejected.'});}
 });
