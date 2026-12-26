@@ -857,7 +857,7 @@ quantResearchRouter.get('/model-arena/dashboard', async (req:AuthRequest,res)=>{
   const history=await loadArenaRealizations(req.auth!.tenantId,horizon,target,benchmark,currency);
   const latestVersions=await pool.query(`SELECT DISTINCT ON (model_id) model_id AS "modelId",model_version AS "modelVersion"
    FROM model_arena_forecasts WHERE tenant_id=$1 AND horizon_days=$2 AND target_definition=$3 AND benchmark_id=$4 AND base_currency=$5
-   ORDER BY model_id,forecast_at DESC`,[req.auth!.tenantId,horizon,target,benchmark,currency]);
+   ORDER BY model_id,created_at DESC`,[req.auth!.tenantId,horizon,target,benchmark,currency]);
   const modelVersions=Object.fromEntries(latestVersions.rows.map((row:any)=>[row.modelId,row.modelVersion]));
   const allocation=calculateArenaWeights(history,new Date().toISOString(),{...parsed.data,modelVersions});
   return res.json({catalog:ARENA_MODELS,allocation});
