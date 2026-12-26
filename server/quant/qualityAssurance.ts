@@ -73,6 +73,7 @@ export function auditMarketData(rows: QAObservation[], decisionAsOf: string, exp
   }
   const invalidIndexes = new Set(errors.map(e => Number(e.match(/\[(\d+)\]/)?.[1])).filter(Number.isFinite));
   for (const i of duplicateFirstIndexes) invalidIndexes.add(i);
+  if (Object.keys(expectedSessionsBySecurity).length === 0) warnings.push("Expected-session calendars were not supplied; missing-session completeness was not assessed.");
   if (rows.length < 100) warnings.push("Small sample: data-quality pass does not establish historical coverage.");
   if (rows.some(r => r.volume === 0)) warnings.push("Zero-volume sessions exist; assess halts, stale marks and illiquidity.");
   return {
