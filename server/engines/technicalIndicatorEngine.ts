@@ -117,16 +117,16 @@ export function buildTechnicalIndicatorReport(ticker:string,input:OHLCVBar[]):Te
   add(out,'MACD histogram','Trend',hist,'price units',hist>0?'bullish':hist<0?'bearish':'neutral','MACD (EMA12−EMA26) minus its 9-period EMA signal line.','Histogram above zero bullish momentum; below zero bearish momentum.');
 
   // Wilder DMI / ADX. +DM and -DM are mutually exclusive and smoothed from a common TR series.
-  const tr=trueRangeSeries(b),plusDM=[0],minusDM=[0];
+  const tr=trueRangeSeries(b),dmiTr=tr.slice(1),plusDM:number[]=[],minusDM:number[]=[];
   for(let i=1;i<n;i++){const up=h[i]-h[i-1],down=l[i-1]-l[i];plusDM.push(up>down&&up>0?up:0);minusDM.push(down>up&&down>0?down:0);}
-  const atr14Series=wilderSeries(tr,14),plusSm=wilderSeries(plusDM,14),minusSm=wilderSeries(minusDM,14);
-  const dxSeries=tr.map((_,i)=>{
-    if(!finite(atr14Series[i])||atr14Series[i]===0)return NaN;
-    const p=100*plusSm[i]/atr14Series[i],m=100*minusSm[i]/atr14Series[i];
+  const atr14Series=wilderSeries(tr,14),dmiAtr=wilderSeries(dmiTr,14),plusSm=wilderSeries(plusDM,14),minusSm=wilderSeries(minusDM,14);
+  const dxSeries=dmiTr.map((_,i)=>{
+    if(!finite(dmiAtr[i])||dmiAtr[i]===0)return NaN;
+    const p=100*plusSm[i]/dmiAtr[i],m=100*minusSm[i]/dmiAtr[i];
     return p+m===0?0:100*Math.abs(p-m)/(p+m);
   });
   const adxSeries=wilderSeries(dxSeries.filter(finite),14),adx=last(adxSeries);
-  const pdi=100*(last(plusSm)/last(atr14Series)),mdi=100*(last(minusSm)/last(atr14Series));
+  const pdi=100*(last(plusSm)/last(dmiAtr)),mdi=100*(last(minusSm)/last(dmiAtr));
   if(finite(adx)&&finite(pdi)&&finite(mdi)){
     const direction=adx<20?'neutral':pdi>mdi?'bullish':pdi<mdi?'bearish':'neutral';
     add(out,'ADX 14 / DMI','Trend',adx,'ADX; +DI '+round(pdi,1)+' / −DI '+round(mdi,1),direction,
@@ -147,8 +147,8 @@ export function buildTechnicalIndicatorReport(ticker:string,input:OHLCVBar[]):Te
       'Above cloud bullish; below cloud bearish; inside cloud neutral. Conversion/base-line cross is not separately scored.');
   }
   const win=25,highSlice=h.slice(-win),lowSlice=l.slice(-win);
-  const aroonUp=100*(win-1-highSlice.lastIndexOf(Math.max(...highSlice)))/(win-1);
-  const aroonDown=100*(win-1-lowSlice.lastIndexOf(Math.min(...lowSlice)))/(win-1);
+  const aroonUp=100*(1+highSlice.lastIndexOf(Math.max(...highSlice)))/win;
+  const aroonDown=100*(1+lowSlice.lastIndexOf(Math.min(...lowSlice)))/win;
   add(out,'Aroon Up − Down','Trend',aroonUp-aroonDown,'index points',aroonUp>aroonDown?'bullish':aroonUp<aroonDown?'bearish':'neutral','Recency of the 25-session high compared with the 25-session low.','Positive difference bullish; negative difference bearish.');
 
   const rsi=last(rsiSeries(c,14));
