@@ -202,7 +202,7 @@ function solveRef(matrix:number[][],rhs:number[]){
  const common=allTimes.filter((_,i)=>i%10!==0),cx=common.map(t=>x[allTimes.indexOf(t)]),cy=common.map(t=>y[allTimes.indexOf(t)]);
  const covariance=covarianceRef(cx,cy),corr=covariance/Math.sqrt(sampleVar(cx)*sampleVar(cy));
  close(result.covarianceAnnualized[0][1],covariance*252);
- close(result.correlationMatrix[0][1],corr);
+ close(result.correlationMatrix[0][1]!,corr);
  assert.equal(result.commonObservations,180);
  assert.equal(result.rollingCorrelations.short[0].observations,60);
  assert.equal(result.rollingCorrelations.long[0].observations,126);
