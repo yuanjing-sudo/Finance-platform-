@@ -34,14 +34,14 @@ const treeEnsembleLimit = createDistributedRateLimit({ namespace: 'tree-ensemble
 function validModelMonitorCronSecret(req: import('express').Request): boolean {
   const expected = process.env.CRON_SECRET ?? '';
   const supplied = req.header('X-Cron-Secret') ?? '';
-  if (!expected || !supplied) return false;
+  if (expected.length < 32 || !supplied) return false;
   const a = Buffer.from(expected);
   const b = Buffer.from(supplied);
   return a.length === b.length && timingSafeEqual(a, b);
 }
 quantResearchRouter.use((req, res, next) => {
   if (req.path === '/jobs/model-drift-monitor') {
-    if (!process.env.CRON_SECRET) return res.status(503).json({ error: 'Scheduled monitoring is not configured.' });
+    if (!process.env.CRON_SECRET || process.env.CRON_SECRET.length < 32) return res.status(503).json({ error: 'Scheduled monitoring requires a CRON_SECRET of at least 32 characters.' });
     if (!validModelMonitorCronSecret(req)) return res.status(401).json({ error: 'A valid scheduled-job credential is required.' });
     return next();
   }
