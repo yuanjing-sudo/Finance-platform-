@@ -286,8 +286,8 @@ const treeModelRow = z.object({
 });
 quantResearchRouter.post('/tree-ensembles', treeEnsembleLimit, async (req,res) => {
   const schema = z.object({
-    training: z.array(treeModelRow).min(100).max(20000),
-    prediction: z.array(treeModelRow).min(1).max(1000),
+    training: z.array(treeModelRow).min(100).max(10000),
+    prediction: z.array(treeModelRow).min(1).max(500),
     trainingCutoff: timestamp,
     seed: z.number().int().min(0).max(2147483647).optional(),
   });
