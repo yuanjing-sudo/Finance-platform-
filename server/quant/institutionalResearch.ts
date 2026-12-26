@@ -18,7 +18,7 @@ function assertChronological(times:string[],label:string){let prior=-Infinity;fo
 export function auditPointInTimeBars(rows:PITBar[],decisionAsOf:string){
   if(!Array.isArray(rows)||rows.length<1||rows.length>100000)throw new Error("Provide 1–100,000 market observations.");
   const cutoff=Date.parse(decisionAsOf);
-  if(!finite(cutoff)||!/^\\d{4}-\\d\\d-\\d\\dT.*(?:Z|[+-]\\d\\d:\\d\\d)$/i.test(decisionAsOf))throw new Error("decisionAsOf must be a timezone-qualified ISO-8601 timestamp.");
+  if(!finite(cutoff)||!/^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/i.test(decisionAsOf))throw new Error("decisionAsOf must be a timezone-qualified ISO-8601 timestamp.");
   const errors:string[]=[],warnings:string[]=[],seenSession=new Set<string>(),seenSource=new Set<string>();
   const assetStats=new Map<string,{symbol:string;rows:number;eligible:number;firstSession:string|null;lastSession:string|null;late:number;duplicate:number}>();
   let eligible=0,late=0,future=0,duplicates=0,invalid=0;
@@ -65,7 +65,7 @@ export function discoverAlphaSignals(signals:Record<string,AlphaObservation[]>,o
  const names=Object.keys(signals);if(names.length<1||names.length>100)throw new Error("Provide 1–100 candidate signals.");
  const minimum=options.minimumCrossSection??10,buckets=options.quantileBuckets??5;
  const evaluationAsOf=options.evaluationAsOf??new Date().toISOString(),evaluationTime=Date.parse(evaluationAsOf);
- if(!finite(evaluationTime)||!/^\\d{4}-\\d\\d-\\d\\dT.*(?:Z|[+-]\\d\\d:\\d\\d)$/i.test(evaluationAsOf))throw new Error("evaluationAsOf must be a timezone-qualified ISO-8601 timestamp.");
+ if(!finite(evaluationTime)||!/^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/i.test(evaluationAsOf))throw new Error("evaluationAsOf must be a timezone-qualified ISO-8601 timestamp.");
  if(!Number.isInteger(minimum)||minimum<5||minimum>500||!Number.isInteger(buckets)||buckets<2||buckets>10)throw new Error("Invalid cross-section or quantile configuration.");
  const results=names.map(name=>{
   const rows=signals[name];if(!Array.isArray(rows)||rows.length<minimum*3||rows.length>100000)throw new Error(`Signal ${name} has insufficient or excessive observations.`);
