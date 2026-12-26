@@ -1,38 +1,61 @@
-# Alpha Arena — model-by-model research specifications
+# Alpha Arena — specialist model implementations
 
-The roster is now backed by sixteen distinct model procedures in `server/quant/arenaModelAdapters.ts`. They are not aliases to one common prediction function. Every adapter emits an expected benchmark-relative return, a calibrated-form probability transform, a predictive dispersion estimate, a 90% normal-approximation interval, selected-feature diagnostics, and explicit algorithm/version metadata.
+The implementation lives in `server/quant/arenaModelAdapters.ts`. Each roster ID dispatches to a different estimator or signal construction, with its own minimum sample, preferred feature set, model version, uncertainty estimate and diagnostics. The common output contract makes them comparable; it does not make their statistical assumptions interchangeable.
 
-## Model specifications
+## The sixteen specialists
 
-| Model | Actual procedure | What makes it distinct |
+| Model | Actual implementation | Distinctive purpose |
 |---|---|---|
-| Random Forest | 64 bootstrap CART trees, randomized feature subspaces, shallow recursive splits | Captures nonlinear thresholds/interactions; tree dispersion is retained as epistemic uncertainty. |
-| XGBoost | 100 rounds of residual CART boosting with shrinkage | Sequential residual fitting, shallow trees and a conservative learning rate. |
-| CatBoost | Chronologically ordered category target encoding with prior smoothing, then residual boosting | Category statistics use only earlier rows in the training order, reducing target-encoding leakage. |
-| Ridge Factor | Standardized multivariate ridge regression | L2 regularization stabilizes correlated factor exposures; coefficient-based attribution is exposed. |
-| Bayesian Regression | Gaussian-prior ridge posterior approximation | Posterior shrinkage and residual-based predictive uncertainty are returned rather than only a point estimate. |
-| Elastic Net | Cyclic coordinate descent with soft thresholding | L1 sparsity plus L2 grouping for correlated predictors. |
-| Cross-sectional Rank | Within-cohort percentile transformation and shrunken rank/return slope | Learns relative ordering, not a raw factor-score-to-return mapping. |
-| Momentum | Volatility-scaled 20/60/120-period momentum blend | Distinguishes medium/long persistence and scales by realized volatility. |
-| Mean Reversion | Short-horizon reversal with a medium-trend gate | Fades extreme moves only when the larger trend is not too strong. |
-| Trend Following | Multi-window trend agreement with breakout and volume confirmation | Requires directional consensus and adjusts conviction for breakout/volume confirmation. |
-| ARIMA | Regularized AR(2) fit on supplied chronological target history | Uses lagged return dynamics and clips explosive point forecasts. |
-| Kalman State Space | Adaptive local-level/local-slope Kalman filter | Updates latent level, slope and state uncertainty through observation innovations. |
-| HMM Regime | Two-state Gaussian hidden Markov approximation with iterative emission updates | Conditions the next-period mean and variance on filtered calm/stress state probabilities. |
-| Quality + Momentum | Quality-gated multi-horizon momentum with leverage and low-volatility overlays | Requires price strength to be supported by fundamental-quality inputs. |
-| Relative Value | Peer-residual/spread z-score convergence with beta and sector overlays | Models relative dislocation, not outright market direction. |
-| Neural Sequence | Small tanh sequence MLP trained by bounded SGD | Learns nonlinear interactions across explicitly lagged sequence features. |
+| Random Forest | 64-tree bootstrap CART forest with randomized feature subspaces | Captures nonlinear thresholds/interactions; retains tree-dispersion as an uncertainty proxy |
+| XGBoost | 100-round, shrinkage-controlled residual CART boosting | Sequentially fits nonlinear residual structure with shallow trees |
+| CatBoost | Chronologically ordered category target encoding plus residual boosting | Adds leakage-aware category priors (sector/industry) before boosting |
+| Ridge Factor | Standardized cross-sectional ridge regression | Controls multicollinearity and exposes factor coefficients |
+| Bayesian Regression | Gaussian-prior ridge posterior-mean approximation | Adds parameter shrinkage and predictive uncertainty proxy |
+| Elastic Net | Cyclic coordinate descent with L1/L2 penalty | Sparse factor selection while retaining grouped shrinkage |
+| Cross-sectional Rank | Same-timestamp peer cohort ranks, learned signed factor weights and cross-sectional slope | Scores a security relative to its contemporaneous peer set |
+| Momentum | Volatility-scaled 20/60/120-day momentum blend | Rewards persistent relative strength while controlling volatility |
+| Mean Reversion | Short-horizon reversal with medium-trend gate and volatility normalization | Fades stretched moves only when medium-term trend does not strongly oppose |
+| Trend Following | Multi-horizon trend agreement plus breakout/volume confirmation | Requires trend persistence and confirmation rather than a single momentum input |
+| ARIMA | Regularized AR(2) return dynamics | Models serial dependence from a separate chronological target-history vector |
+| Kalman State Space | Adaptive local-level/local-trend Kalman filter | Tracks latent level/slope and propagates state/observation uncertainty |
+| HMM Regime | Multi-start two-state Gaussian HMM using scaled forward-backward inference and Baum–Welch | Estimates calm/stress state probabilities and regime-conditioned return/volatility |
+| Quality + Momentum | Quality-gated 20/60-day momentum with leverage, profitability and low-volatility overlays | Distinguishes durable strength from fragile price momentum |
+| Relative Value | Peer-residual/spread z-score convergence with beta, sector and volatility overlays | Detects peer-relative dislocations and estimates convergence |
+| Neural Sequence | Small tanh MLP trained with shuffled stochastic-gradient updates | Learns nonlinear interactions across engineered lagged features |
 
-## Feature contract and data requirements
+The detailed algorithm identifier, model version, minimum sample and preferred features are exposed by `GET /api/research/model-arena/catalog` under `modelSpecs`.
 
-All models consume numeric features that were observable at the forecast timestamp. Training rows must be strictly earlier than the forecast timestamp, have finite targets/features, and contain unique instrument/timestamp keys. Feature columns are standardized using training-only means and standard deviations. Missing numeric values are represented as zero after standardization; production feature pipelines should additionally publish missingness flags and reject stale/unavailable source data.
+## Data contract and leakage controls
 
-Specialized models need semantically named features. The preferred feature list in `ARENA_MODEL_SPECS` is documentation and adapter guidance, not a claim that every preferred field is mandatory. Time-series estimators require explicit chronological `targetHistory`; HMM may default to the chronologically supplied training target sequence. The caller must guarantee that history is point-in-time, same instrument, same target definition and same benchmark.
+Training rows provide `asOf`, `instrument`, point-in-time numeric `features`, optional `category`, and a matured benchmark-relative `targetExcessReturnPct`. The forecast input is a separate unlabeled observation with its own timestamp and feature map. Every training timestamp must be strictly earlier than the forecast timestamp; duplicate instrument/timestamp rows are rejected.
 
-## Output and safeguards
+For Cross-sectional Rank, supply a `peerFeatures` panel from the exact same forecast timestamp. The training data must contain at least five usable same-timestamp cohorts with five or more securities each. The forecast panel must contain at least four peers excluding the target instrument.
 
-Each adapter returns model-specific version metadata, point estimate, probability-positive transform, predictive standard deviation, a 90% normal-approximation interval, selected-feature diagnostics, training sample count, regularization settings and warnings. These intervals are diagnostics, not calibrated confidence guarantees. The probability transform is not yet empirically calibrated; route it through a held-out calibration set before interpreting it as a real-world probability.
+ARIMA and HMM consume a separate chronological `targetHistory` vector when provided. HMM requires at least 120 observations and uses multiple EM initializations. The adapter does not infer a missing price history from unrelated securities.
 
-The implementations are research-grade starting estimators, not a claim of institutional validation or proven alpha. In particular, the current HMM is a compact two-state approximation, the Bayesian posterior uses a ridge/Gaussian approximation, the neural model is a small MLP rather than a transformer, and the tree learners are intentionally shallow. Each requires purged walk-forward evaluation, feature ablation, hyperparameter selection inside training folds, calibration, dependence-aware uncertainty and benchmark-relative net-of-cost scoring before any production weighting.
+The adapter standardizes numeric features using training-row statistics and intersects training feature names with the forecast feature schema. Callers remain responsible for point-in-time feature availability, benchmark alignment, corporate actions, delisted securities, survivorship-free universes, calendar correctness, and purging/embargo of overlapping forward labels.
 
-The adapters do not automatically submit to the forecast ledger. Integration must be performed by a point-in-time orchestrator that constructs a common feature snapshot, enforces identical forecast timestamps/horizons/targets/benchmark/currency, invokes each adapter, fingerprints its source data and code revision, then submits only successful forecasts. Failed models must remain absent—not silently replaced with synthetic values.
+## Forecast API
+
+All endpoints are authenticated and restricted to admin/analyst roles, with a dedicated rate limit.
+
+- `POST /api/research/model-arena/forecast`: runs one specialist. Required fields: `modelId`, `trainingRows`, and separate unlabeled `input`; optional `options.seed` and `options.targetHistory`.
+- `POST /api/research/model-arena/forecast-all`: runs the complete 16-model roster against the same training rows and forecast input. Every model must satisfy its own minimum data/history requirements.
+- Both endpoints return `publishedToArenaLedger: false`. They do not silently submit forecasts to the competition ledger.
+
+The resulting model version, expected excess return, positive probability, predictive standard deviation, 90% interval and model-specific diagnostics can be used by a separately governed adapter publisher to populate the immutable Alpha Arena ledger. That publisher must attach target definition, benchmark, currency, source fingerprint, code revision and horizon.
+
+## Limitations that must remain visible
+
+These are transparent, dependency-light research implementations, not certified replicas of proprietary libraries or proof of predictive alpha.
+
+- The XGBoost path is residual CART gradient boosting; it does not claim exact native XGBoost split-gain, histogram, sparsity-aware or distributed-training parity.
+- The CatBoost path implements ordered category target encoding with a prior and residual boosting; it does not claim the full native CatBoost ordered-boosting engine.
+- Bayesian Regression is a Gaussian-prior ridge posterior-mean approximation, not a full posterior sampler or exact posterior covariance engine.
+- The Neural Sequence model is a compact MLP over engineered lag features, not a transformer or raw-market sequence architecture.
+- Momentum, reversal, trend, quality/momentum and relative-value paths depend on the semantic correctness and units of caller-supplied feature names.
+- Cross-sectional rank depends on a genuinely synchronized, point-in-time peer panel; stale or mismatched peer data invalidates its interpretation.
+- Predictive standard deviations and 90% intervals are model residual proxies until independently calibrated on a purged, untouched calibration set.
+- A single fit is not a validation study. Production model eligibility must still depend on matured ledger outcomes, purged nested walk-forward testing, dependence-aware uncertainty, multiple-testing controls and drift monitoring.
+
+No model is automatically promoted or given allocation because it produced a finite forecast. Alpha Arena's separate performance engine remains the only source of adaptive ensemble weights.
