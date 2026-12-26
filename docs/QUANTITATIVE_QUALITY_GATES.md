@@ -108,7 +108,7 @@ CI's disposable PostgreSQL fixture proves SQL syntax and migration idempotency a
 
 All are mounted below `/api/research` and require authentication; quality and governance endpoints additionally require analyst/admin roles.
 
-- `POST /quality/data-audit`
+- `POST /quality/data-audit` and `GET /quality/data-audit`
 - `POST /quality/nested-walk-forward`
 - `POST /quality/matrix-check`
 - `POST /quality/extreme-tail-risk`
