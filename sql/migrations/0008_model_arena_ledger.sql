@@ -36,6 +36,7 @@ CREATE TRIGGER model_arena_forecast_immutable_trg
 CREATE OR REPLACE FUNCTION enforce_model_arena_forecast_time()
 RETURNS trigger LANGUAGE plpgsql AS $fn$
 BEGIN
+  NEW.created_at := NOW();
   IF NEW.forecast_at > NOW() THEN
     RAISE EXCEPTION 'Forecast timestamp cannot be in the future.' USING ERRCODE = '23514';
   END IF;
