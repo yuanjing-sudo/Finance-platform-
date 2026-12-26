@@ -79,7 +79,8 @@ function validateForecast(row:ArenaForecast):void {
   if(!ARENA_MODELS.some(m=>m.id===row.modelId)) throw new Error('Unknown arena model: '+String(row.modelId));
   if(!/^[A-Z0-9.^_:-]{1,32}$/.test(row.instrument)) throw new Error('Instrument must be a normalized symbol or permanent identifier.');
   if(!Number.isInteger(row.horizonDays)||row.horizonDays<1||row.horizonDays>365) throw new Error('horizonDays must be between 1 and 365.');
-  finiteTime(row.forecastAt,'forecastAt');
+  const forecastTime=finiteTime(row.forecastAt,'forecastAt');
+  if(forecastTime>Date.now())throw new Error('Forecast timestamps cannot be in the future.');
   if(!Number.isFinite(row.expectedExcessReturnPct)||row.expectedExcessReturnPct < -100 || row.expectedExcessReturnPct > 500) throw new Error('Expected excess return must be between -100 and 500 percent.');
   if(!Number.isFinite(row.probabilityPositive)||row.probabilityPositive<0||row.probabilityPositive>1) throw new Error('probabilityPositive must be between zero and one.');
 }
@@ -194,10 +195,11 @@ export function combineArenaForecasts(
     const rows=forecasts.filter(x=>x.instrument===instrument);
     const contributors=rows.map(row=>({modelId:row.modelId,weight:weightMap.get(row.modelId)??0,expectedExcessReturnPct:row.expectedExcessReturnPct,probabilityPositive:row.probabilityPositive})).filter(x=>x.weight>0);
     const allocatedWeight=contributors.reduce((s,x)=>s+x.weight,0);
+    const unallocatedWeight=Math.max(0,1-allocatedWeight);
     const expected=allocatedWeight>0?contributors.reduce((s,x)=>s+x.weight*x.expectedExcessReturnPct,0):null;
-    const probability=allocatedWeight>0?contributors.reduce((s,x)=>s+x.weight*x.probabilityPositive,0):null;
+    const probability=allocatedWeight>0?contributors.reduce((s,x)=>s+x.weight*x.probabilityPositive,0)+unallocatedWeight*.5:null;
     const dispersion=allocatedWeight>0?Math.sqrt(contributors.reduce((s,x)=>s+x.weight*(x.expectedExcessReturnPct-expected!)**2,0)/allocatedWeight):null;
-    return {instrument,horizonDays:rows[0].horizonDays,expectedExcessReturnPct:expected===null?null:Number(expected.toFixed(6)),probabilityPositive:probability===null?null:Number(probability.toFixed(6)),modelDispersionPct:dispersion===null?null:Number(dispersion.toFixed(6)),allocatedWeight:Number(allocatedWeight.toFixed(6)),unallocatedWeight:Number(Math.max(0,1-allocatedWeight).toFixed(6)),contributors};
+    return {instrument,horizonDays:rows[0].horizonDays,expectedExcessReturnPct:expected===null?null:Number(expected.toFixed(6)),probabilityPositive:probability===null?null:Number(clamp(probability,0,1).toFixed(6)),modelDispersionPct:dispersion===null?null:Number(dispersion.toFixed(6)),allocatedWeight:Number(allocatedWeight.toFixed(6)),unallocatedWeight:Number(unallocatedWeight.toFixed(6)),contributors};
   });
   const status=allocation.status==='COLD_START'?'COLD_START':allocation.status==='NO_VALIDATED_EDGE'||instruments.every(x=>x.allocatedWeight===0)?'NO_VALIDATED_EDGE':'ENSEMBLE_AVAILABLE';
   return {status,instruments,weights:allocation.weights};
