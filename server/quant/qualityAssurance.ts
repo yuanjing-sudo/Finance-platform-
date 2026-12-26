@@ -41,7 +41,7 @@ export function auditMarketData(rows: QAObservation[], decisionAsOf: string, exp
     const t = timestamp(r.time), available = timestamp(r.availableAt), ingested = timestamp(r.ingestedAt), adjusted = timestamp(r.adjustmentAsOf);
     if (!r.securityId?.trim() || !r.ticker?.trim() || !r.source?.trim() || !/^[A-Z]{3}$/.test(r.currency) || !r.adjustmentBasis)
       errors.push(`${label}: missing permanent ID, ticker, source or ISO currency.`);
-    const key = `${r.securityId}| ${r.time}`;
+    const key = `${r.securityId}|${Number.isFinite(t) ? new Date(t).toISOString() : r.time}`;
     const firstSeenIndex = seen.get(key);
     if (firstSeenIndex !== undefined) { duplicateBars++; duplicateFirstIndexes.add(firstSeenIndex); errors.push(`${label}: duplicate security/session key.`); }
     else seen.set(key, i);
