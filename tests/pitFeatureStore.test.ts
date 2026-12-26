@@ -13,7 +13,7 @@ validatePITLabelInput({
   snapshotId: 'snapshot-1', target: 1,
   labelAvailableAt: '2026-12-26T13:00:00.000Z', sourceRecordId: 'outcome-1',
 });
-assert.throws(() => validatePITFeatureInput({ ...validFeature, features: { flag: true } }), /Boolean feature values/);
+assert.throws(() => validatePITFeatureInput({ ...validFeature, features: { flag: true } } as any), /Boolean feature values/);
 assert.throws(() => validatePITFeatureInput({ ...validFeature, featureAvailableAt: '2026-12-26' }), /offset-aware/);
 assert.throws(() => validatePITFeatureInput({ ...validFeature, features: {} }), /1–100/);
 assert.throws(() => validatePITLabelInput({
