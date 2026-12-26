@@ -27,7 +27,7 @@ export function auditPointInTimeBars(rows:PITBar[],decisionAsOf:string){
     const rowErrors:string[]=[];
     if(!r.permanentId?.trim()||!r.symbol?.trim()||!r.source?.trim()||!r.sourceRecordId?.trim())rowErrors.push("permanent ID, symbol, source and source-record ID are required");
     if(!/^[A-Z]{3}$/.test(r.currency)||!finite(r.close)||r.close<=0||!finite(r.volume)||r.volume<0)rowErrors.push("invalid currency, close or volume");
-    if(!finite(session)||!finite(available)||!finite(ingested)||![r.sessionAt,r.availableAt,r.ingestedAt].every(v=>typeof v==="string"&&/^\\d{4}-\\d{2}-\\d{2}T.*(?:Z|[+-]\\d{2}:\\d{2})$/i.test(v)))rowErrors.push("timestamps must be valid timezone-qualified ISO-8601 values");
+    if(!finite(session)||!finite(available)||!finite(ingested)||![r.sessionAt,r.availableAt,r.ingestedAt].every(v=>typeof v==="string"&&/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/i.test(v)))rowErrors.push("timestamps must be valid timezone-qualified ISO-8601 values");
     if(finite(session)&&session>cutoff){future++;rowErrors.push("session occurs after the decision cutoff");}
     if((finite(available)&&available>cutoff)||(finite(ingested)&&ingested>cutoff)){late++;rowErrors.push("observation was not both available and ingested by the decision cutoff");}
     if(finite(session)&&finite(available)&&available<session)rowErrors.push("availability precedes the observation session");
