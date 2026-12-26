@@ -11,7 +11,9 @@
 export interface ResearchSession { openTime: string; closeTime: string }
 export interface ResearchBar {
   sessionTime: string;
-  open: number; high: number; low: number; close: number; rawClose: number; volume: number;
+  open: number; high: number; low: number; close: number;
+  /** Unadjusted raw close and raw share volume; used only for dollar-volume capacity estimates. */
+  rawClose: number; volume: number;
   currency: string; adjustmentBasis: "TOTAL_RETURN_ADJUSTED_OHLC";
   adjustmentAsOf: string;
   openAvailableAt: string; openIngestedAt: string;
@@ -542,6 +544,7 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
       "This is a deterministic research simulator, not broker execution. Total-return-adjusted OHLC open prices are synthetic proxies; raw fills, split processing and dividend cash ledgers require a corporate-action-aware execution feed.",
       "Partial fills are capped by trailing 20-session average dollar volume participation. Square-root impact is a stylised coefficient model, not calibrated market impact; order-book depth, halts, borrow, funding and taxes remain excluded. Terminal fold liquidation assumes a complete closing execution and may understate capacity risk for illiquid holdings.",
       "Point-in-time membership and vendor lineage are validated as supplied, not independently authenticated. Licensed delisted-security and historical-universe coverage remains a data-vendor responsibility.",
+      "AdjustmentAsOf timestamps are checked, but a single supplied bar version is not a fully versioned corporate-action vintage archive; independent adjusted-series parity and corporate-action cash ledgers remain external requirements.",
       "The candidate grid and strategy family are researcher-specified. Nested validation reduces but does not eliminate data-snooping, regime and model-selection risk.",
       "Only one reporting currency is supported. FX translation, cash yield, financing and corporate-action cash flows are not modelled.",
       "The output is research evidence, not an investment recommendation or guarantee of future performance."
