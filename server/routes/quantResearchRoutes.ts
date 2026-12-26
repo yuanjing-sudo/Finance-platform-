@@ -25,12 +25,14 @@ import { fetchYahooChart } from '../data/liveMarketService.ts';
 import { LIVE_RESEARCH_UNIVERSE } from '../data/liveResearchUniverse.ts';
 import { runFrontierModelSuite } from '../quant/frontierModels.ts';
 import { ARENA_MODELS, calculateArenaWeights, combineArenaForecasts, type ArenaForecast, type ArenaRealization } from '../quant/modelArena.ts';
+import { runArenaEstimator, runAllArenaEstimators, type ArenaEstimatorId } from '../quant/modelArenaEstimators.ts';
 import { reviewFrontierModelResults } from '../engines/geminiService.ts';
 
 export const quantResearchRouter = Router();
 const researchLimit = createDistributedRateLimit({ namespace: 'quant-research', limit: 30, windowSeconds: 60 });
 const treeEnsembleLimit = createDistributedRateLimit({ namespace: 'tree-ensemble', limit: 3, windowSeconds: 600 });
 const frontierReviewLimit = createDistributedRateLimit({ namespace: 'frontier-model-review', limit: 5, windowSeconds: 600 });
+const arenaEstimatorLimit = createDistributedRateLimit({ namespace: 'arena-estimators', limit: 5, windowSeconds: 60 });
 quantResearchRouter.use(requireAuth, researchLimit);
 
 const timestamp = z.string().datetime({ offset: true });
@@ -775,6 +777,34 @@ async function loadArenaRealizations(tenantId:string,horizonDays:number,targetDe
  WHERE f.tenant_id=$1 AND f.horizon_days=$2 AND f.target_definition=$3 AND f.benchmark_id=$4 AND f.base_currency=$5 ORDER BY r.realized_at DESC LIMIT $6`,[tenantId,horizonDays,targetDefinition,benchmarkId,baseCurrency,limit]);
  return rows.rows.map((row:any)=>({...row,forecastAt:new Date(row.forecastAt).toISOString(),realizedAt:new Date(row.realizedAt).toISOString(),horizonDays:Number(row.horizonDays)}));
 }
+
+
+const arenaEstimatorIds = ARENA_MODELS.map(model=>model.id) as [typeof ARENA_MODELS[number]['id'],...typeof ARENA_MODELS[number]['id'][]];
+const arenaTrainingRowSchema = z.object({
+ time:timestamp, instrument:z.string().min(1).max(64),
+ features:z.record(z.string().min(1).max(80),z.number().finite()).refine(x=>Object.keys(x).length>0&&Object.keys(x).length<=256),
+ targetReturnPct:z.number().finite().min(-100).max(1000),
+});
+const arenaEstimatorConfigSchema = z.object({
+ holdoutFraction:z.number().min(.1).max(.35).optional(), seed:z.number().int().min(0).max(2147483647).optional(),
+ regularization:z.number().min(.0001).max(1000).optional(), maxIterations:z.number().int().min(20).max(1500).optional(),
+ learningRate:z.number().min(.0001).max(.2).optional(), treeCount:z.number().int().min(10).max(300).optional(),
+ maxDepth:z.number().int().min(1).max(7).optional(),
+});
+quantResearchRouter.post('/model-arena/estimate', arenaEstimatorLimit, requireRole(['admin','analyst']), (req,res)=>{
+ const schema=z.object({modelId:z.enum(arenaEstimatorIds),observations:z.array(arenaTrainingRowSchema).min(80).max(100000),config:arenaEstimatorConfigSchema.optional()});
+ const p=schema.safeParse(req.body);
+ if(!p.success)return res.status(400).json({error:'Invalid specialist estimator request.',details:p.error.flatten()});
+ try{return res.json({result:runArenaEstimator(p.data.modelId as ArenaEstimatorId,p.data.observations,p.data.config),publishedToArenaLedger:false});}
+ catch(e){return res.status(422).json({error:e instanceof Error?e.message:'Specialist estimator failed.'});}
+});
+quantResearchRouter.post('/model-arena/estimate-all', arenaEstimatorLimit, requireRole(['admin','analyst']), (req,res)=>{
+ const schema=z.object({observations:z.array(arenaTrainingRowSchema).min(80).max(100000),config:arenaEstimatorConfigSchema.optional()});
+ const p=schema.safeParse(req.body);
+ if(!p.success)return res.status(400).json({error:'Invalid 16-model estimator request.',details:p.error.flatten()});
+ try{return res.json({results:runAllArenaEstimators(p.data.observations,p.data.config),modelCount:ARENA_MODELS.length,publishedToArenaLedger:false});}
+ catch(e){return res.status(422).json({error:e instanceof Error?e.message:'Specialist model suite failed.'});}
+});
 
 quantResearchRouter.get('/model-arena/catalog', (_req,res)=>res.json({models:ARENA_MODELS,modelCount:ARENA_MODELS.length,weighting:'Matured out-of-sample performance only'}));
 
