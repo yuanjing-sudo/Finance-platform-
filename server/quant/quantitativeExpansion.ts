@@ -8,6 +8,14 @@ const finite = (x: number) => Number.isFinite(x);
 const mean = (x: number[]) => x.reduce((s,v)=>s+v,0)/x.length;
 const variance = (x:number[]) => { const m=mean(x); return x.length>1?x.reduce((s,v)=>s+(v-m)**2,0)/(x.length-1):0; };
 const quantile = (x:number[],p:number) => { const a=[...x].sort((u,v)=>u-v),i=(a.length-1)*p,l=Math.floor(i),h=Math.ceil(i);return a[l]+(a[h]-a[l])*(i-l); };
+/** Exact empirical lower-tail mean with fractional boundary weighting. */
+function lowerTailMean(values:number[], tailProbability:number){
+ if(!values.length||!finite(tailProbability)||tailProbability<=0||tailProbability>1)throw new Error("Invalid empirical tail request.");
+ const sorted=[...values].sort((a,b)=>a-b),mass=tailProbability*sorted.length,whole=Math.floor(mass),fraction=mass-whole;
+ let total=0;for(let i=0;i<whole;i++)total+=sorted[i];
+ if(fraction>1e-12&&whole<sorted.length)total+=fraction*sorted[whole];
+ return total/mass;
+}
 function validateSeries(rows:ReturnRow[],min=30){if(!Array.isArray(rows)||rows.length<min)throw new Error(`At least ${min} observations are required.`);let prior=-Infinity;for(const r of rows){const t=Date.parse(r.time);if(!finite(t)||!finite(r.value)||r.value<=-1||t<=prior)throw new Error("Returns must be finite, greater than -100%, unique and strictly chronological.");prior=t;}}
 
 export interface RobustnessConfig { costBps:number[]; slippageBps:number[]; windows:number[]; regimes?:Record<string,string>; }
@@ -46,13 +54,15 @@ export function optimizeLongOnlyPortfolio(assets:OptimizerAsset[],opts:{periodsP
 
 export function calculateAdvancedRisk(returns:number[],periodsPerYear:number,confidence=.975){
  if(returns.length<60||returns.length>10000||returns.some(x=>!finite(x)||x<=-1)||!Number.isInteger(periodsPerYear)||periodsPerYear<1||periodsPerYear>366||!finite(confidence)||confidence<=.5||confidence>=1)throw new Error("Invalid risk series, annualization or confidence.");
- const sorted=[...returns].sort((a,b)=>a-b),q=quantile(returns,1-confidence),tail=sorted.filter(x=>x<=q),equity:number[]=[];
+ const sorted=[...returns].sort((a,b)=>a-b),tailProbability=1-confidence,q=quantile(returns,tailProbability),es=lowerTailMean(returns,tailProbability),equity:number[]=[];
  let nav=1,peak=1,maxDd=0,underwater=0,maxUnderwater=0,sumSquaredDrawdown=0;
  for(const r of returns){nav*=1+r;peak=Math.max(peak,nav);const dd=nav/peak-1;maxDd=Math.min(maxDd,dd);if(dd< -1e-12){underwater++;maxUnderwater=Math.max(maxUnderwater,underwater);}else underwater=0;sumSquaredDrawdown+=dd*dd;equity.push(nav);}
- const m=mean(returns),vol=Math.sqrt(variance(returns)),down=returns.filter(x=>x<0),downside=Math.sqrt(down.reduce((s,x)=>s+x*x,0)/returns.length);
+ const m=mean(returns),vol=Math.sqrt(variance(returns)),downside=Math.sqrt(returns.reduce((s,x)=>s+Math.min(x,0)**2,0)/returns.length);
  const skew=vol?mean(returns.map(x=>((x-m)/vol)**3)):null,kurt=vol?mean(returns.map(x=>((x-m)/vol)**4))-3:null;
+ const geometricLogGrowth=returns.reduce((s,x)=>s+Math.log1p(x),0)/returns.length*periodsPerYear;
+ const geometricAnnualizedReturnPct=geometricLogGrowth<700?Math.expm1(geometricLogGrowth)*100:null;
  const worst=sorted.slice(0,Math.min(5,sorted.length));
- return {observations:returns.length,confidence,annualizedArithmeticReturnPct:m*periodsPerYear*100,annualizedVolatilityPct:vol*Math.sqrt(periodsPerYear)*100,historicalVaRPct:-q*100,historicalExpectedShortfallPct:-(tail.length?mean(tail):q)*100,maximumDrawdownPct:-maxDd*100,maximumUnderwaterPeriods:maxUnderwater,ulcerIndexPct:Math.sqrt(sumSquaredDrawdown/returns.length)*100,downsideDeviationPct:downside*Math.sqrt(periodsPerYear)*100,downsideCaptureObservationSharePct:down.length/returns.length*100,skewness:skew,kurtosisExcess:kurt,worstObservationsPct:worst.map(x=>x*100),positiveObservationRatePct:returns.filter(x=>x>0).length/returns.length*100,observedBestReturnPct:Math.max(...returns)*100,observedWorstReturnPct:Math.min(...returns)*100,warnings:["Historical VaR and expected shortfall are empirical, not forecasts; tail estimates are unstable in short samples.","Drawdown and underwater duration require strictly chronological returns; the supplied array order is treated as time order.","Annualized arithmetic return is not compounded CAGR; use geometric growth for realized wealth comparisons.","No liquidity, counterparty, funding, FX-basis, optionality, gap, intraday or valuation-staleness risk is inferred from a single return stream."]};
+ return {observations:returns.length,confidence,annualizedArithmeticReturnPct:m*periodsPerYear*100,geometricAnnualizedReturnPct,annualizedVolatilityPct:vol*Math.sqrt(periodsPerYear)*100,historicalVaRPct:-q*100,historicalExpectedShortfallPct:-es*100,empiricalTailProbabilityPct:tailProbability*100,empiricalTailEquivalentObservations:tailProbability*returns.length,maximumDrawdownPct:-maxDd*100,maximumUnderwaterPeriods:maxUnderwater,ulcerIndexPct:Math.sqrt(sumSquaredDrawdown/returns.length)*100,downsideDeviationPct:downside*Math.sqrt(periodsPerYear)*100,sortinoAssumingZeroRiskFree:downside?m/downside*Math.sqrt(periodsPerYear):null,skewness:skew,kurtosisExcess:kurt,worstObservationsPct:worst.map(x=>x*100),positiveObservationRatePct:returns.filter(x=>x>0).length/returns.length*100,observedBestReturnPct:Math.max(...returns)*100,observedWorstReturnPct:Math.min(...returns)*100,warnings:["Historical VaR and expected shortfall are empirical, not forecasts; fractional tail weighting is used when the requested tail contains a non-integer number of observations.","Drawdown and underwater duration require strictly chronological returns; the supplied array order is treated as time order.","Annualized arithmetic return is not compounded CAGR; geometric annualized return is also reported.","Sortino uses a zero periodic minimum acceptable return; choose an economically appropriate hurdle before interpreting it.","No liquidity, counterparty, funding, FX-basis, optionality, gap, intraday or valuation-staleness risk is inferred from a single return stream."]};
 }
 
 export interface ModelManifest { modelId:string; version:string; featureSchema:string; targetDefinition:string; trainingStart:string; trainingEnd:string; createdAt:string; dataFingerprint:string; codeRevision:string; metrics:{auc?:number;brier?:number;calibrationError?:number}; validationFolds:number; }
@@ -138,34 +148,32 @@ export function analyzeFactorStructure(rows:Array<{time:string;target:number;fac
 }
 
 /** Block-bootstrap strategy uncertainty under correlated returns and configurable implementation costs. */
-export function runBlockRobustness(rows:ReturnRow[],opts:{costBps:number;slippageBps:number;blockLength:number;replicates:number;seed:number;annualization:number;turnover?:number[]}){
+export function runBlockRobustness(rows:ReturnRow[],opts:{costBps:number;slippageBps:number;blockLength:number;replicates:number;seed:number;annualization:number;turnover?:number[];annualRiskFreeRate?:number}){
  validateSeries(rows,80);
- if(!finite(opts.costBps)||opts.costBps<0||opts.costBps>500||!finite(opts.slippageBps)||opts.slippageBps<0||opts.slippageBps>500||!Number.isInteger(opts.blockLength)||opts.blockLength<1||opts.blockLength>Math.floor(rows.length/2)||!Number.isInteger(opts.replicates)||opts.replicates<200||opts.replicates>10000||!Number.isInteger(opts.seed)||opts.seed<0||!Number.isInteger(opts.annualization)||opts.annualization<1||opts.annualization>366)throw new Error("Invalid block robustness configuration.");
- if(opts.turnover&& (opts.turnover.length!==rows.length||opts.turnover.some(x=>!finite(x)||x<0||x>10)))throw new Error("Turnover must contain one finite [0,10] one-way turnover multiple per observation.");
- // If turnover is unavailable, retain the conservative legacy full round-trip cost assumption.
+ const riskFree=opts.annualRiskFreeRate??0;
+ if(!finite(opts.costBps)||opts.costBps<0||opts.costBps>500||!finite(opts.slippageBps)||opts.slippageBps<0||opts.slippageBps>500||!Number.isInteger(opts.blockLength)||opts.blockLength<1||opts.blockLength>Math.floor(rows.length/2)||!Number.isInteger(opts.replicates)||opts.replicates<200||opts.replicates>10000||!Number.isInteger(opts.seed)||opts.seed<0||!Number.isInteger(opts.annualization)||opts.annualization<1||opts.annualization>366||!finite(riskFree)||riskFree<=-1||riskFree>1)throw new Error("Invalid block robustness configuration.");
+ if(opts.turnover&&(opts.turnover.length!==rows.length||opts.turnover.some(x=>!finite(x)||x<0||x>10)))throw new Error("Turnover must contain one finite [0,10] one-way turnover multiple per observation.");
  const net=rows.map((r,i)=>r.value-(opts.turnover?opts.turnover[i]:2)*(opts.costBps+opts.slippageBps)/10000);
  if(net.some(x=>x<=-1))throw new Error("Implementation costs imply a return at or below -100%; inspect turnover and cost units.");
  const rng=seededRandom(opts.seed),totalLogs:number[]=[],sharpes:number[]=[],drawdowns:number[]=[];
  const maxDrawdown=(sample:number[])=>{let nav=1,peak=1,dd=0;for(const r of sample){nav*=1+r;peak=Math.max(peak,nav);dd=Math.min(dd,nav/peak-1);}return -dd*100;};
+ const sharpe=(sample:number[])=>{const vol=Math.sqrt(variance(sample));return vol?(mean(sample)-riskFree/opts.annualization)/vol*Math.sqrt(opts.annualization):null;};
  for(let b=0;b<opts.replicates;b++){
-   const sample:number[]=[];while(sample.length<net.length){const start=Math.floor(rng()*(net.length-opts.blockLength+1));for(let j=0;j<opts.blockLength&&sample.length<net.length;j++)sample.push(net[start+j]);}
-   const logGrowth=sample.reduce((a,x)=>a+Math.log1p(x),0),vol=Math.sqrt(variance(sample));
-   totalLogs.push(logGrowth);sharpes.push(vol>0?mean(sample)/vol*Math.sqrt(opts.annualization):0);drawdowns.push(maxDrawdown(sample));
+  const sample:number[]=[];while(sample.length<net.length){const start=Math.floor(rng()*(net.length-opts.blockLength+1));for(let j=0;j<opts.blockLength&&sample.length<net.length;j++)sample.push(net[start+j]);}
+  totalLogs.push(sample.reduce((a,x)=>a+Math.log1p(x),0));const sr=sharpe(sample);sharpes.push(sr??0);drawdowns.push(maxDrawdown(sample));
  }
  totalLogs.sort((a,b)=>a-b);sharpes.sort((a,b)=>a-b);drawdowns.sort((a,b)=>a-b);
- const q=(x:number[],p:number)=>quantile(x,p),actual=net.reduce((a,x)=>a+Math.log1p(x),0),actualVol=Math.sqrt(variance(net));
- const actualDd=maxDrawdown(net);
- return {observations:rows.length,netTotalReturnPct:Math.expm1(actual)*100,bootstrapMedianTotalReturnPct:Math.expm1(q(totalLogs,.5))*100,bootstrap95PctInterval:[Math.expm1(q(totalLogs,.025))*100,Math.expm1(q(totalLogs,.975))*100],probabilityPositiveBootstrapPct:totalLogs.filter(x=>x>0).length/totalLogs.length*100,realizedAnnualizedSharpe:actualVol?mean(net)/actualVol*Math.sqrt(opts.annualization):null,bootstrapSharpeMedian:q(sharpes,.5),bootstrapSharpe95PctInterval:[q(sharpes,.025),q(sharpes,.975)],realizedMaximumDrawdownPct:actualDd,bootstrapMaximumDrawdown95Pct:q(drawdowns,.95),blockLength:opts.blockLength,replicates:opts.replicates,seed:opts.seed,annualizedLogGrowthPct:actual/rows.length*opts.annualization*100,costModel:opts.turnover?"one-way turnover × (commission + slippage) bps":"conservative two-sided round-trip cost charged each observation",warnings:["Bootstrap distributions describe resampled historical paths, not the probability of future profitability.","The supplied strategy return series is not regenerated; parameter-selection bias and unobserved market regimes remain outside this calculation.","Turnover units must be one-way portfolio turnover multiples per period; absent turnover, a full round-trip cost is charged each period."]};
+ const actual=net.reduce((a,x)=>a+Math.log1p(x),0),actualDd=maxDrawdown(net),actualSharpe=sharpe(net);
+ return {observations:rows.length,netTotalReturnPct:Math.expm1(actual)*100,bootstrapMedianTotalReturnPct:Math.expm1(quantile(totalLogs,.5))*100,bootstrap95PctInterval:[Math.expm1(quantile(totalLogs,.025))*100,Math.expm1(quantile(totalLogs,.975))*100],probabilityPositiveBootstrapPct:totalLogs.filter(x=>x>0).length/totalLogs.length*100,realizedAnnualizedSharpe:actualSharpe,bootstrapSharpeMedian:quantile(sharpes,.5),bootstrapSharpe95PctInterval:[quantile(sharpes,.025),quantile(sharpes,.975)],realizedMaximumDrawdownPct:actualDd,bootstrapMaximumDrawdown95Pct:quantile(drawdowns,.95),blockLength:opts.blockLength,replicates:opts.replicates,seed:opts.seed,annualRiskFreeRate:riskFree,annualizedLogGrowthPct:actual/rows.length*opts.annualization*100,costModel:opts.turnover?"one-way turnover × (commission + slippage) bps":"conservative two-sided round-trip cost charged each observation",warnings:["Bootstrap distributions describe resampled historical paths, not the probability of future profitability.","The supplied strategy return series is not regenerated; parameter-selection bias and unobserved market regimes remain outside this calculation.","Turnover units must be one-way portfolio turnover multiples per period; absent turnover, a full round-trip cost is charged each period.","Sharpe ratios use the supplied annual risk-free rate converted to a per-observation arithmetic hurdle; verify that the annualization matches the return sampling frequency."]};
 }
 
-/** Covariance shrinkage, equal-risk-contribution iterative allocation and portfolio risk contributions. */
 export function optimizeRiskParity(assets:OptimizerAsset[],opts:{periodsPerYear:number;maxWeight:number;shrinkage:number;iterations?:number}){
  if(assets.length<2||assets.length>30||new Set(assets.map(a=>a.symbol.trim().toUpperCase())).size!==assets.length||assets.some(a=>!a.symbol.trim()))throw new Error("Risk parity requires 2–30 uniquely named assets.");
  if(!Number.isInteger(opts.periodsPerYear)||opts.periodsPerYear<1||opts.periodsPerYear>366||!finite(opts.maxWeight)||opts.maxWeight<=0||opts.maxWeight>1||!finite(opts.shrinkage)||opts.shrinkage<0||opts.shrinkage>1||!Number.isInteger(opts.iterations??3000)||(opts.iterations??3000)<100||(opts.iterations??3000)>10000)throw new Error("Invalid risk-parity configuration.");
  const n=assets[0].returns.length;if(n<80||assets.some(a=>a.returns.length!==n||a.returns.some(x=>!finite(x)||x<=-1)))throw new Error("Risk parity requires 80+ aligned finite observations.");
  const cols=assets.map(a=>a.returns),raw=covarianceMatrix(cols),diag=raw.map((r,i)=>r[i]);
  if(diag.some(v=>!finite(v)||v<=1e-14))throw new Error("Risk parity is undefined for zero-variance or numerically constant assets; remove or separately model cash-like assets.");
- const cov=raw.map((r,i)=>r.map((v,j)=>opts.shrinkage*v+(i===j?(1-opts.shrinkage)*diag[i]:0)));
+ const cov=raw.map((r,i)=>r.map((v,j)=>(1-opts.shrinkage)*v+(i===j?opts.shrinkage*diag[i]:0)));
  const caps=assets.map(a=>Math.min(opts.maxWeight,a.weightCap??1));
  if(caps.some(x=>!finite(x)||x<=0||x>1)||caps.reduce((a,x)=>a+x,0)<1-1e-9)throw new Error("Weight caps are infeasible.");
  const project=(v:number[])=>{let x=v.map((z,i)=>Math.max(0,Math.min(caps[i],z)));for(let k=0;k<1000;k++){const d=1-x.reduce((a,z)=>a+z,0);if(Math.abs(d)<1e-11)return x;const free=x.map((z,i)=>d>0?z<caps[i]-1e-12:z>1e-12),count=free.filter(Boolean).length;if(!count)break;const delta=d/count;x=x.map((z,i)=>free[i]?Math.max(0,Math.min(caps[i],z+delta)):z);}throw new Error("Weight projection did not converge under supplied caps.");};
@@ -204,11 +212,22 @@ export function calculatePortfolioStress(assets:Array<{symbol:string;weight:numb
 /** Population stability index for binned feature drift; bins are fixed from reference quantiles. */
 export function calculateFeatureDrift(reference:number[],current:number[],bins=10){
  if(reference.length<100||current.length<50||reference.some(x=>!finite(x))||current.some(x=>!finite(x))||!Number.isInteger(bins)||bins<4||bins>20)throw new Error("Drift analysis requires 100 reference, 50 current observations and 4–20 bins.");
- const sorted=[...reference].sort((a,b)=>a-b),edges=Array.from({length:bins-1},(_,i)=>quantile(sorted,(i+1)/bins)),counts=(values:number[])=>{const c=Array(bins).fill(0);for(const x of values){let i=0;while(i<edges.length&&x>edges[i])i++;c[i]++;}return c;},a=counts(reference),b=counts(current),eps=.5,pa=a.map(x=>(x+eps)/(reference.length+eps*bins)),pb=b.map(x=>(x+eps)/(current.length+eps*bins)),psi=pa.reduce((s,p,i)=>s+(pb[i]-p)*Math.log(pb[i]/p),0);
- return {populationStabilityIndex:psi,referenceCount:reference.length,currentCount:current.length,bins,referenceEdges:edges,referenceShares:pa,currentShares:pb,severity:psi<.1?"LOW":psi<.25?"MODERATE":"HIGH",warning:"PSI is a screening statistic sensitive to binning and sample size; investigate feature-level causes and label performance before retraining."};
+ const sorted=[...reference].sort((a,b)=>a-b),rawEdges=Array.from({length:bins-1},(_,i)=>quantile(sorted,(i+1)/bins)),edges=[...new Set(rawEdges)];
+ // Constant/near-constant reference distributions need an explicit split; otherwise PSI
+ // can misleadingly report zero drift because every quantile boundary is identical.
+ const refMin=sorted[0],refMax=sorted[sorted.length-1],scale=Math.max(1,Math.abs(refMin),Math.abs(refMax));
+ const constantReference=refMax-refMin<=1e-12*scale;
+ const effectiveEdges=constantReference?[refMin]:edges;
+ const counts=(values:number[])=>{const c=Array(effectiveEdges.length+1).fill(0);for(const x of values){let i=0;while(i<effectiveEdges.length&&x>effectiveEdges[i])i++;c[i]++;}return c;};
+ const a=counts(reference),b=counts(current),eps=.5,pa=a.map(x=>(x+eps)/(reference.length+eps*a.length)),pb=b.map(x=>(x+eps)/(current.length+eps*b.length));
+ const psi=pa.reduce((sum,p,i)=>sum+(pb[i]-p)*Math.log(pb[i]/p),0);
+ const midpoint=pa.map((p,i)=>(p+pb[i])/2),jsd=.5*pa.reduce((sum,p,i)=>sum+p*Math.log(p/midpoint[i]),0)+.5*pb.reduce((sum,p,i)=>sum+pb[i]*Math.log(pb[i]/midpoint[i]),0);
+ const combined=[...new Set([...reference,...current])].sort((x,y)=>x-y);
+ let ks=0;for(const value of combined){const fr=reference.filter(x=>x<=value).length/reference.length,fc=current.filter(x=>x<=value).length/current.length;ks=Math.max(ks,Math.abs(fr-fc));}
+ const refMean=mean(reference),curMean=mean(current),refSd=Math.sqrt(variance(reference)),curSd=Math.sqrt(variance(current));
+ return {populationStabilityIndex:psi,jensenShannonDivergence:jsd,kolmogorovSmirnovStatistic:ks,referenceMean:refMean,currentMean:curMean,meanShiftInReferenceStdDev:refSd?(curMean-refMean)/refSd:null,referenceStdDev:refSd,currentStdDev:curSd,currentToReferenceStdRatio:refSd?curSd/refSd:null,referenceCount:reference.length,currentCount:current.length,requestedBins:bins,effectiveBins:a.length,referenceEdges:effectiveEdges,referenceShares:pa,currentShares:pb,severity:psi<.1?"LOW":psi<.25?"MODERATE":"HIGH",warnings:["PSI severity thresholds are screening conventions, not statistical significance tests.","Quantile boundaries are fixed from the reference sample; tied reference quantiles reduce the effective bin count.","KS and divergence statistics are sensitive to sample size and dependence; use time-aware tests for serially correlated features.","A feature shift does not establish model-performance degradation; inspect label availability, calibration and outcome metrics."]};
 }
 
-/** Multi-asset covariance/correlation and risk contribution using synchronized total-return series. */
 export function calculateCrossAssetDependence(assets:MultiAssetSeries[],periodsPerYear:number){
  const base=analyzeMultiAssetUniverse(assets,periodsPerYear),maps=assets.map(a=>new Map(a.returns.map(r=>[new Date(r.time).toISOString(),r.value]))),times=[...maps[0].keys()].filter(t=>maps.every(m=>m.has(t))).sort(),cols=maps.map(m=>times.map(t=>m.get(t)!)),cov=covarianceMatrix(cols),sd=cov.map((r,i)=>Math.sqrt(r[i])),corr=cov.map((r,i)=>r.map((v,j)=>sd[i]&&sd[j]?v/(sd[i]*sd[j]):0));
  const pairs=assets.flatMap((a,i)=>assets.slice(i+1).map((b,k)=>({assetA:a.symbol,assetB:b.symbol,correlation:corr[i][i+1+k]})));
