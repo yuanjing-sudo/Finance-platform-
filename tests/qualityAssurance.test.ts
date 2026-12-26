@@ -24,6 +24,8 @@ const duplicateAudit=auditMarketData([marketRows[0],marketRows[0]],"2024-01-01T0
 assert.equal(duplicateAudit.counts.duplicateBars,1);
 assert.equal(duplicateAudit.counts.duplicateSourceRecords,1);
 assert.equal(duplicateAudit.counts.invalidObservations,2);
+const duplicateCoverage=auditMarketData([marketRows[0],marketRows[0]],"2024-01-01T00:00:00.000Z",{"US0378331005":2});
+assert.equal(duplicateCoverage.counts.missingExpectedSessions,1);
 
 const allDates=dates(320);
 const candidates=[
