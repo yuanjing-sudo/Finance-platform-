@@ -180,7 +180,7 @@ function validOpen(bar:ResearchBar|undefined, session:ParsedSession): bar is Res
   return !!bar&&ms(bar.openAvailableAt,"openAvailableAt")<=session.open&&
     ms(bar.openIngestedAt,"openIngestedAt")<=session.open&&ms(bar.adjustmentAsOf,"adjustmentAsOf")<=session.open;
 }
-function trailingLiquidity(asset:ResearchAsset,map:Map<number,ResearchBar>,decisionIndex:number,decisionTime:number) {
+function trailingLiquidity(map:Map<number,ResearchBar>,decisionIndex:number,decisionTime:number) {
   if(decisionIndex<19)return null;
   const bars:ResearchBar[]=[];
   for(let i=decisionIndex-19;i<=decisionIndex;i++){
@@ -233,7 +233,7 @@ function simulate(
     for(const symbol of [...desired.keys()]){
       const asset=assetBySymbol.get(symbol)!;
       if(!validOpen(barMaps.get(asset.permanentId)!.get(i),current)){
-        if(!preTrade.has(symbol)){requestedOrderNotional+=desired.get(symbol)!*execution.initialCapital*nav*openFactor;partialFillCount++;}
+        if(!preTrade.has(symbol))partialFillCount++;
         desired.delete(symbol);
       }
     }
@@ -251,7 +251,7 @@ function simulate(
       const delta=order.target-order.current;
       if(Math.abs(delta)<1e-12)continue;
       const asset=assetBySymbol.get(order.symbol)!;
-      const liquidity=trailingLiquidity(asset,barMaps.get(asset.permanentId)!,decisionIndex,decisionTime);
+      const liquidity=trailingLiquidity(barMaps.get(asset.permanentId)!,decisionIndex,decisionTime);
       const adv=liquidity?.averageDollarVolume??0;
       const maxNotional=adv*execution.maximumParticipationPct/100;
       const maxWeight=capitalAtOpen>0?maxNotional/capitalAtOpen:0;
