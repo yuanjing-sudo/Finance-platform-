@@ -71,7 +71,8 @@ function rollingExtrema(a:number[],p:number,mode:'max'|'min'):number[] {
   return a.map((_,i)=>{if(i+1<p)return NaN;const w=a.slice(i+1-p,i+1);return mode==='max'?Math.max(...w):Math.min(...w);});
 }
 function add(out:TechnicalIndicatorReading[],name:string,family:IndicatorFamily,value:number|string,unit:string,bias:IndicatorBias,explanation:string,rule:string,weight=1){
-  const usable=typeof value!=='number'||finite(value);\n  out.push({name,family,value:typeof value==='number'?(usable?round(value):'N/A'):value,unit,bias:usable?bias:'non_directional',weight,explanation:usable?explanation:'Insufficient observations to calculate this reading safely.',rule});
+  const usable=typeof value!=='number'||finite(value);
+  out.push({name,family,value:typeof value==='number'?(usable?round(value):'N/A'):value,unit,bias:usable?bias:'non_directional',weight,explanation:usable?explanation:'Insufficient observations to calculate this reading safely.',rule});
 }
 function score(rows:TechnicalIndicatorReading[]):number {
   const directional=rows.filter(x=>x.bias!=='non_directional');const w=sum(directional.map(x=>x.weight));
@@ -236,7 +237,8 @@ export function buildTechnicalIndicatorReport(ticker:string,input:OHLCVBar[]):Te
       'Bullish / neutral / bearish labels are heuristic interpretations, not probabilities, forecasts, or personalised recommendations.',
       'Overbought / oversold extremes are neutral alerts rather than automatic reversal calls.',
       'ATR and Bollinger bandwidth are non-directional and excluded from directional counts.',
-      'Indicator votes are correlated transformations of the same OHLCV history, not independent confirmations. Overall score equally weights families.',\n      'The engine does not infer missing exchange sessions or adjust raw bars for corporate actions; source data must be split-adjusted and session-complete for reliable long-horizon comparisons.',
+      'Indicator votes are correlated transformations of the same OHLCV history, not independent confirmations. Overall score equally weights families.',
+      'The engine does not infer missing exchange sessions or adjust raw bars for corporate actions; source data must be split-adjusted and session-complete for reliable long-horizon comparisons.',
       'At least 200 valid daily bars are required for full SMA200 coverage. Fewer than 30 bars returns insufficient data.',
     ]};
 }
