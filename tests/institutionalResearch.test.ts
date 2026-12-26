@@ -20,6 +20,15 @@ const duplicateAudit=auditPointInTimeBars([pitRows[0],{...pitRows[0]}],iso(4));
 assert.equal(duplicateAudit.eligible,false);
 assert.equal(duplicateAudit.eligibleObservations,1);
 assert.equal(duplicateAudit.duplicateCount,2);
+assert.equal(pit.assetCount,3);
+const outOfOrderAudit=auditPointInTimeBars([
+  {...pitRows[0],sessionAt:iso(3),availableAt:iso(3),ingestedAt:iso(3)},
+  {...pitRows[0],sessionAt:iso(2),availableAt:iso(2),ingestedAt:iso(2),sourceRecordId:"earlier-record"},
+],iso(4));
+assert.equal(outOfOrderAudit.eligible,false);
+assert.ok(outOfOrderAudit.errors.some(x=>x.includes("strictly chronological")));
+const timezoneAudit=auditPointInTimeBars([{...pitRows[0],sessionAt:"2024-01-01T00:00:00"}],iso(4));
+assert.equal(timezoneAudit.eligible,false);
 
 const signalRows: Array<{decisionAt:string;scoreAvailableAt:string;labelAvailableAt:string;symbol:string;score:number;forwardReturn:number}> = [];
 for(let d=1;d<=20;d++)for(let i=0;i<12;i++){
