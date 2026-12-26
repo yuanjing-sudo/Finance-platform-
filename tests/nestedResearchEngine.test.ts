@@ -131,7 +131,7 @@ excessiveWork.assets=Array.from({length:100},(_,i)=>{
   return asset;
 });
 excessiveWork.candidates=Array.from({length:30},(_,i)=>({...input.candidates[i%input.candidates.length],id:"budget-"+i}));
-excessiveWork.outer={trainWindow:800,testWindow:20,step:20,purge:0};
+excessiveWork.outer={trainWindow:160,testWindow:20,step:20,purge:0};
 excessiveWork.inner={minimumTrainingObservations:60,validationWindow:15,step:15};
 assert.throws(()=>runEndToEndNestedResearch(excessiveWork),/compute budget/);
 const badPurge=structuredClone(input);
