@@ -17,7 +17,7 @@ assert.equal(factors.pairs.length,1);
 assert.throws(()=>analyzeMultiAssetUniverse([{symbol:"A",assetClass:"equity",baseCurrency:"USD",returns:rows},{symbol:"B",assetClass:"crypto",baseCurrency:"EUR",returns:rows}],252));
 console.log("✓ Quantitative expansion tests passed.");
 
-const structured=rows.map((r,i)=>({time:r.time,target:r.value*.7+Math.cos(i*.13)*.001,factors:{market:r.value,quality:r.value*.3+Math.sin(i*.11)*.002,lowVol:Math.cos(i*.07)}}));
+const structured=rows.map((r,i)=>({time:r.time,featureAvailableAt:r.time,labelAvailableAt:new Date(Date.parse(r.time)+20*86400000).toISOString(),target:r.value*.7+Math.cos(i*.13)*.001,factors:{market:r.value,quality:r.value*.3+Math.sin(i*.11)*.002,lowVol:Math.cos(i*.07)}}));
 const fs=analyzeFactorStructure(structured,["market","quality","lowVol"],{trainFraction:.7,ridge:.001});
 assert.equal(fs.testObservations,36);assert.ok(fs.vif.every(x=>x.vif>=1));
 const block=runBlockRobustness(rows,{costBps:3,slippageBps:2,blockLength:5,replicates:300,seed:42,annualization:252});
