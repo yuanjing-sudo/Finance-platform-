@@ -5,7 +5,7 @@ const dates = (n:number) => Array.from({length:n},(_,i)=>new Date(Date.UTC(2023,
 const marketRows = dates(120).map((time,i)=>({
   securityId:"US0378331005",ticker:"AAPL",time,availableAt:time,ingestedAt:time,
   open:100+i*.1,high:102+i*.1,low:99+i*.1,close:101+i*.1,adjustedClose:101+i*.1,
-  volume:1000000,adjustmentAsOf:time,adjustmentBasis:"SPLIT_AND_DISTRIBUTION_ADJUSTED" as const,currency:"USD",source:"test-fixture"
+  volume:1000000,adjustmentAsOf:time,adjustmentBasis:"SPLIT_AND_DISTRIBUTION_ADJUSTED" as const,currency:"USD",source:"test-fixture",sourceDatasetId:"daily-v1",sourceRecordId:`bar-${i}`
 }));
 const dataAudit=auditMarketData(marketRows,"2024-01-01T00:00:00.000Z");
 assert.equal(dataAudit.passed,true);
