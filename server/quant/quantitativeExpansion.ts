@@ -54,7 +54,7 @@ export function optimizeLongOnlyPortfolio(assets:OptimizerAsset[],opts:{periodsP
 
 export function calculateAdvancedRisk(returns:number[],periodsPerYear:number,confidence=.975){
  if(returns.length<60||returns.length>10000||returns.some(x=>!finite(x)||x<=-1)||!Number.isInteger(periodsPerYear)||periodsPerYear<1||periodsPerYear>366||!finite(confidence)||confidence<=.5||confidence>=1)throw new Error("Invalid risk series, annualization or confidence.");
- const tailProbability=1-confidence,q=quantile(returns,tailProbability),es=lowerTailMean(returns,tailProbability);
+ const sorted=[...returns].sort((a,b)=>a-b),tailProbability=1-confidence,q=quantile(returns,tailProbability),es=lowerTailMean(returns,tailProbability);
  let nav=1,peak=1,maxDd=0,underwater=0,maxUnderwater=0,sumSquaredDrawdown=0;
  for(const r of returns){nav*=1+r;peak=Math.max(peak,nav);const dd=nav/peak-1;maxDd=Math.min(maxDd,dd);if(dd< -1e-12){underwater++;maxUnderwater=Math.max(maxUnderwater,underwater);}else underwater=0;sumSquaredDrawdown+=dd*dd;}
  const m=mean(returns),vol=Math.sqrt(variance(returns)),downside=Math.sqrt(returns.reduce((s,x)=>s+Math.min(x,0)**2,0)/returns.length);
