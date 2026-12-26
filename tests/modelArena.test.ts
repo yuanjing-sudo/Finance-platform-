@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict';
+import { ARENA_MODELS, calculateArenaWeights, combineArenaForecasts, type ArenaRealization } from '../server/quant/modelArena.ts';
+
+const now=Date.now();
+const asOf=new Date(now).toISOString();
+const history:ArenaRealization[]=[];
+for(let i=0;i<80;i++){
+ const forecastAt=new Date(now-(90-i)*86400000).toISOString();
+ const realizedAt=new Date(now-(89-i)*86400000).toISOString();
+ const actual=i%2===0?2:-2;
+ history.push({
+  modelId:'xgboost',instrument:'AAA',horizonDays:1,forecastAt,
+  expectedExcessReturnPct:actual,probabilityPositive:actual>0?.9:.1,
+  actualExcessReturnPct:actual,realizedAt,
+ });
+ history.push({
+  modelId:'random_forest',instrument:'AAA',horizonDays:1,forecastAt,
+  expectedExcessReturnPct:-actual,probabilityPositive:actual>0?.1:.9,
+  actualExcessReturnPct:actual,realizedAt,
+ });
+}
+const allocation=calculateArenaWeights(history,asOf,{minimumObservations:20,decayHalfLifeDays:365,maximumModelWeight:.2});
+assert.equal(ARENA_MODELS.length,16);
+assert.equal(allocation.weights.length,16);
+assert.equal(allocation.status,'WEIGHTED');
+const good=allocation.weights.find(x=>x.modelId==='xgboost')!;
+const bad=allocation.weights.find(x=>x.modelId==='random_forest')!;
+assert.equal(good.status,'WEIGHTED');
+assert.ok(good.weight>0&&good.weight<=.2+1e-10);
+assert.equal(bad.status,'UNDERPERFORMING_BASELINE');
+assert.equal(bad.weight,0);
+assert.ok(allocation.weights.every(x=>x.weight>=0&&x.weight<=.2+1e-10));
+assert.ok(allocation.unallocatedWeight>=0&&allocation.unallocatedWeight<=1);
+assert.ok(allocation.weights.filter(x=>x.status==='INSUFFICIENT_EVIDENCE').length>=14);
+
+const forecastAt=new Date(now-1000).toISOString();
+const ensemble=combineArenaForecasts([
+ {modelId:'xgboost',instrument:'AAA',horizonDays:1,forecastAt,expectedExcessReturnPct:4,probabilityPositive:.8},
+ {modelId:'random_forest',instrument:'AAA',horizonDays:1,forecastAt,expectedExcessReturnPct:-8,probabilityPositive:.1},
+],allocation);
+assert.equal(ensemble.status,'ENSEMBLE_AVAILABLE');
+const combined=ensemble.instruments[0];
+assert.ok(combined.allocatedWeight>0&&combined.allocatedWeight<=.2+1e-10);
+assert.ok(combined.expectedExcessReturnPct!==null);
+assert.ok(combined.expectedExcessReturnPct!<=4*.2+1e-8);
+assert.ok(combined.probabilityPositive!==null);
+assert.ok(combined.probabilityPositive!<.8); // Unallocated weight contributes a neutral 50% prior.
+assert.equal(ensemble.weights.length,16);
+
+const cold=calculateArenaWeights([],asOf);
+assert.equal(cold.status,'COLD_START');
+assert.ok(cold.weights.every(x=>x.weight===0));
+assert.equal(combineArenaForecasts([{modelId:'xgboost',instrument:'AAA',horizonDays:1,forecastAt,expectedExcessReturnPct:3,probabilityPositive:.8}],cold).status,'COLD_START');
+
+assert.throws(()=>calculateArenaWeights([history[0],history[0]],asOf),/Duplicate/);
+assert.throws(()=>calculateArenaWeights([{...history[0],realizedAt:new Date(now+10000).toISOString()}],asOf),/no later/);
+assert.throws(()=>combineArenaForecasts([
+ {modelId:'xgboost',instrument:'AAA',horizonDays:1,forecastAt,expectedExcessReturnPct:3,probabilityPositive:.8},
+ {modelId:'xgboost',instrument:'AAA',horizonDays:1,forecastAt,expectedExcessReturnPct:4,probabilityPositive:.7},
+],allocation),/Duplicate/);
+assert.throws(()=>calculateArenaWeights(history.map(x=>({...x,horizonDays:2})).concat(history.slice(0,1)),asOf),/Duplicate|horizons/);
+console.log('Alpha Arena tests passed.');
