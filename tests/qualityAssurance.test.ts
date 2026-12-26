@@ -54,11 +54,12 @@ const noLossTail=calculateExtremeTailRisk(Array.from({length:300},()=>.001),.99,
 assert.equal(noLossTail.evtAvailable,false);
 assert.equal(noLossTail.empiricalVaRPct,0);
 
-const champion=Array.from({length:150},(_,i)=>Math.sin(i*.31)*.002);
-const challenger=champion.map(x=>x+.0002);
+const champion=dates(150).map((time,i)=>({time,value:Math.sin(i*.31)*.002}));
+const challenger=champion.map(x=>({...x,value:x.value+.0002}));
 const review=evaluateModelChallenger({championReturns:champion,challengerReturns:challenger,periodsPerYear:252,championMaxDrawdownPct:12,challengerMaxDrawdownPct:12.5,featureDriftPsi:.08,dataCompleteness:.999,independentOosFolds:4});
 assert.equal(review.eligibleForIndependentReview,true);
 assert.equal(review.decision,"REVIEW_REQUIRED_NOT_PROMOTED");
-const losingReview=evaluateModelChallenger({championReturns:champion,challengerReturns:champion.map(x=>x-.0005),periodsPerYear:252,championMaxDrawdownPct:12,challengerMaxDrawdownPct:12,featureDriftPsi:.08,dataCompleteness:.999,independentOosFolds:4});
+const losingReview=evaluateModelChallenger({championReturns:champion,challengerReturns:champion.map(x=>({...x,value:x.value-.0005})),periodsPerYear:252,championMaxDrawdownPct:12,challengerMaxDrawdownPct:12,featureDriftPsi:.08,dataCompleteness:.999,independentOosFolds:4});
 assert.equal(losingReview.eligibleForIndependentReview,false);
+assert.throws(()=>evaluateModelChallenger({championReturns:champion,challengerReturns:challenger.map((x,i)=>i===0?{...x,time:"2022-12-31T00:00:00.000Z"}:x),periodsPerYear:252,championMaxDrawdownPct:12,challengerMaxDrawdownPct:12,featureDriftPsi:.08,dataCompleteness:.999,independentOosFolds:4}));
 console.log("✓ Quantitative quality-assurance tests passed.");
