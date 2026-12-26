@@ -32,6 +32,8 @@ export default function BacktestView({ history, onResultAdded }: BacktestViewPro
   const [researchTarget, setResearchTarget] = useState('NVDA');
   const [researchSector, setResearchSector] = useState('Information Technology');
   const [researchWeights, setResearchWeights] = useState('');
+  const [researchCapital, setResearchCapital] = useState(100000);
+  const [researchRebalance, setResearchRebalance] = useState(21);
   const [universeResult, setUniverseResult] = useState<any>(null);
   const [universeLoading, setUniverseLoading] = useState(false);
   const [universeError, setUniverseError] = useState<string | null>(null);
@@ -47,8 +49,8 @@ export default function BacktestView({ history, onResultAdded }: BacktestViewPro
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          scope: researchScope, ...target, initialCapital: 100000,
-          rebalanceEveryBars: 21,
+          scope: researchScope, ...target, initialCapital: researchCapital,
+          rebalanceEveryBars: researchRebalance,
           transactionCostBpsPerSide: params.transactionCostBps,
           slippageBpsPerSide: params.slippageBps,
           trainSplitPct: params.trainSplitPct,
@@ -131,6 +133,10 @@ export default function BacktestView({ history, onResultAdded }: BacktestViewPro
           </div>}
         </div>
         {researchScope === 'PORTFOLIO' && <div><label className="mb-1 block text-[11px] text-slate-400">Optional target weights (ticker:weight, comma-separated; otherwise equal-weight)</label><input value={researchWeights} onChange={(e) => setResearchWeights(e.target.value)} placeholder="NVDA:0.4, AMD:0.3, AVGO:0.3" className="w-full border border-slate-700 bg-[#090D16] px-2.5 py-2 text-xs text-white" /></div>}
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div><label className="mb-1 block text-[11px] text-slate-400">Initial capital (USD)</label><input type="number" min="1000" max="1000000000" step="1000" value={researchCapital} onChange={(e) => setResearchCapital(Math.max(1000, Number(e.target.value)))} className="w-full border border-slate-700 bg-[#090D16] px-2.5 py-2 font-mono text-xs text-white" /></div>
+          <div><label className="mb-1 block text-[11px] text-slate-400">Rebalance frequency (trading sessions)</label><input type="number" min="5" max="252" value={researchRebalance} onChange={(e) => setResearchRebalance(Math.min(252, Math.max(5, Number(e.target.value))))} className="w-full border border-slate-700 bg-[#090D16] px-2.5 py-2 font-mono text-xs text-white" /></div>
+        </div>
         <div className="text-[10px] text-slate-500">Friction and train/test split use the settings in the strategy controls below. Portfolio constituents are equal-weighted by default; sector baskets use equal weights and rebalance every 21 sessions.</div>
         {universeError && <div className="border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">{universeError}</div>}
         {universeResult && <div className="space-y-4">
