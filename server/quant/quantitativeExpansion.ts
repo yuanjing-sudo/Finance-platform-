@@ -1,3 +1,4 @@
+import { verifySymmetricMatrix } from './qualityAssurance.ts';
 /**
  * Quantitative research expansion: robustness, constrained portfolio construction,
  * tail-risk diagnostics, model governance contracts and multi-asset normalization.
@@ -32,16 +33,16 @@ export function optimizeLongOnlyPortfolio(assets:OptimizerAsset[],opts:{periodsP
  const n=assets[0].returns.length;if(n<60||assets.some(a=>a.returns.length!==n||a.returns.some(x=>!finite(x)||x<=-1)))throw new Error("Aligned finite return histories with at least 60 observations are required.");
  if(!Number.isInteger(opts.periodsPerYear)||opts.periodsPerYear<1||opts.periodsPerYear>366||!finite(opts.maxWeight)||opts.maxWeight<=0||opts.maxWeight>1||assets.length*opts.maxWeight<1)throw new Error("Infeasible portfolio constraints.");
  const caps=assets.map(a=>Math.min(opts.maxWeight,a.weightCap??1));if(caps.some(x=>x<=0)||caps.reduce((s,x)=>s+x,0)<1-1e-10)throw new Error("Weight caps cannot accommodate a fully invested portfolio.");
- const mu=assets.map(a=>mean(a.returns)),cov=assets.map((a,i)=>assets.map((b,j)=>a.returns.reduce((s,x,t)=>s+(x-mu[i])*(b.returns[t]-mu[j]),0)/(n-1)));
+ const mu=assets.map(a=>mean(a.returns)),cov=assets.map((a,i)=>assets.map((b,j)=>a.returns.reduce((s,x,t)=>s+(x-mu[i])*(b.returns[t]-mu[j]),0)/(n-1)));\n const covarianceDiagnostics=verifySymmetricMatrix(cov,1e-8);if(!covarianceDiagnostics.positiveSemidefinite)throw new Error("Estimated covariance matrix is not positive semidefinite.");
  // Projected-gradient maximization of mean return minus a conservative variance penalty.
  const maxDiag=Math.max(...cov.map((r,i)=>r[i]));const step=0.15/Math.max(1e-8,maxDiag*assets.length);
- let w=assets.map(()=>1/assets.length);
+ let w=assets.map(()=>1/assets.length),iterationsRun=0,maxWeightDelta=Infinity;
  const project=(v:number[])=>{let x=v.map((z,i)=>Math.max(0,Math.min(caps[i],z)));for(let k=0;k<200;k++){const sum=x.reduce((s,z)=>s+z,0);if(Math.abs(sum-1)<1e-10)break;const free=x.map((z,i)=>sum<1?z<caps[i]-1e-12:z>1e-12);const count=free.filter(Boolean).length;if(!count)throw new Error("Weight constraints are infeasible.");const delta=(1-sum)/count;x=x.map((z,i)=>free[i]?Math.max(0,Math.min(caps[i],z+delta)):z);}return x;};
  const riskAversion=25;
- for(let k=0;k<(opts.iterations??2500);k++){const grad=mu.map((m,i)=>m-riskAversion*2*cov[i].reduce((s,x,j)=>s+x*w[j],0));w=project(w.map((z,i)=>z+step*grad[i]));}
+ for(let k=0;k<(opts.iterations??2500);k++){const grad=mu.map((m,i)=>m-riskAversion*2*cov[i].reduce((s,x,j)=>s+x*w[j],0)),next=project(w.map((z,i)=>z+step*grad[i]));maxWeightDelta=Math.max(...next.map((x,i)=>Math.abs(x-w[i])));w=next;iterationsRun=k+1;if(maxWeightDelta<1e-10)break;}
  const p=Array.from({length:n},(_,t)=>assets.reduce((s,a,i)=>s+w[i]*a.returns[t],0)),dailyVol=Math.sqrt(variance(p)),annVol=dailyVol*Math.sqrt(opts.periodsPerYear);
  const expected=assets.reduce((s,a,i)=>s+w[i]*mu[i],0)*opts.periodsPerYear;
- return {weights:assets.map((a,i)=>({symbol:a.symbol,assetClass:a.assetClass,weight:w[i],expectedReturnPct:mu[i]*opts.periodsPerYear*100,contributionPct:w[i]*mu[i]*opts.periodsPerYear*100})),expectedReturnPct:expected*100,annualizedVolatilityPct:annVol*100,sharpeAssumingZeroRiskFree:dailyVol?mean(p)/dailyVol*Math.sqrt(opts.periodsPerYear):null,observations:n,objective:"Long-only mean-variance heuristic; not a globally optimal or forward-looking allocation.",warnings:["Expected returns are historical arithmetic means and are highly estimation-sensitive.","This optimizer does not include taxes, liquidity, turnover, transaction costs, market impact or investor-specific constraints.","The optional targetVolatilityPct is informational only; no volatility target is enforced."]};
+ return {weights:assets.map((a,i)=>({symbol:a.symbol,assetClass:a.assetClass,weight:w[i],expectedReturnPct:mu[i]*opts.periodsPerYear*100,contributionPct:w[i]*mu[i]*opts.periodsPerYear*100})),expectedReturnPct:expected*100,annualizedVolatilityPct:annVol*100,sharpeAssumingZeroRiskFree:dailyVol?mean(p)/dailyVol*Math.sqrt(opts.periodsPerYear):null,observations:n,objective:"Long-only mean-variance heuristic; not a globally optimal or forward-looking allocation.",optimizerDiagnostics:{iterationsRun,maxWeightDelta,converged:maxWeightDelta<1e-10,covarianceMinEigenvalue:covarianceDiagnostics.minEigenvalue,covarianceConditionNumber:covarianceDiagnostics.conditionNumber,weightSumError:Math.abs(w.reduce((s,x)=>s+x,0)-1)},warnings:["Expected returns are historical arithmetic means and are highly estimation-sensitive.","This optimizer does not include taxes, liquidity, turnover, transaction costs, market impact or investor-specific constraints.",...(maxWeightDelta>=1e-10?["Projected-gradient iterations did not meet the strict weight-change convergence tolerance."]:[]),"The optional targetVolatilityPct is informational only; no volatility target is enforced."]};
 }
 
 export function calculateAdvancedRisk(returns:number[],periodsPerYear:number,confidence=.975){
