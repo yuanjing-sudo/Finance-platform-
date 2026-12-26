@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { requireAuth } from '../../src/middleware/auth.ts';
+import { requireAuth, requireRole, type AuthRequest } from '../../src/middleware/auth.ts';
 import { createDistributedRateLimit } from '../../src/db/rateLimiter.ts';
 import { calculatePerformanceAnalytics } from '../quant/performanceAnalytics.ts';
 import { calculatePortfolioRisk } from '../quant/portfolioRisk.ts';
@@ -17,6 +17,7 @@ import { validateStockSelectionMethods } from '../quant/stockSelectionValidation
 import { backtestCompositeSetupSelection } from '../quant/compositeSelectionBacktest.ts';
 import { runUniverseBacktest } from '../quant/universeBacktest.ts';
 import { runTreeEnsembleModels } from '../quant/treeEnsembleRunner.ts';
+import { ingestPITFeatureSnapshots, ingestPITModelLabels, loadPITModelTrainingRows, saveModelValidationRun } from '../quant/pitFeatureStore.ts';
 import { fetchYahooChart } from '../data/liveMarketService.ts';
 import { LIVE_RESEARCH_UNIVERSE } from '../data/liveResearchUniverse.ts';
 
@@ -463,4 +464,117 @@ quantResearchRouter.post('/backtest/universe', async (req,res) => {
     const result=runUniverseBacktest({...p,assets:histories,benchmarkBars:benchmark.bars});
     return res.json({result,data:{source:'Yahoo Finance Chart API',range:'5y',requestedSecurities:unique.length,loadedSecurities:histories.length,missingSymbols:unique.map(x=>x.ticker).filter(t=>!histories.some(h=>h.symbol===t)),benchmark:'SPY',adjustment:'split-and-distribution-adjusted OHLC series',fetchedAt:new Date().toISOString()}});
   }catch(error){return res.status(400).json({error:error instanceof Error?error.message:'Backtest failed.'});}
+});
+
+
+// Immutable, source-versioned point-in-time feature archive. Ingestion is restricted
+// to research administrators/analysts; observation and ingestion timestamps are DB-owned.
+const pitFeatureInput = z.object({
+  permanentId: z.string().min(1).max(120), ticker: z.string().min(1).max(20),
+  featureAvailableAt: timestamp, sourceRecordId: z.string().min(1).max(240),
+  features: z.record(z.string().min(1).max(80), z.union([z.number().finite(), z.string().max(120), z.null()]))
+    .refine(value => Object.keys(value).length > 0 && Object.keys(value).length <= 100, 'Provide 1–100 feature columns.'),
+});
+quantResearchRouter.post('/model-feature-archive/features', requireRole(['admin','analyst']), async (req,res) => {
+  const parsed = z.object({
+    featureSchemaVersion: z.string().min(1).max(80), sourceVendor: z.string().min(1).max(120),
+    sourceDatasetId: z.string().min(1).max(240), rows: z.array(pitFeatureInput).min(1).max(500),
+  }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid point-in-time feature batch.', details: parsed.error.flatten() });
+  try {
+    const result = await ingestPITFeatureSnapshots(parsed.data);
+    return res.status(201).json({ result, invariant: 'Observation and ingestion timestamps are assigned by PostgreSQL; future features are rejected.' });
+  } catch (error) {
+    return res.status(422).json({ error: error instanceof Error ? error.message : 'Feature archive ingestion failed.' });
+  }
+});
+
+quantResearchRouter.post('/model-feature-archive/labels', requireRole(['admin','analyst']), async (req,res) => {
+  const parsed = z.object({
+    targetDefinitionVersion: z.string().min(1).max(100), sourceVendor: z.string().min(1).max(120),
+    rows: z.array(z.object({
+      snapshotId: z.string().min(1).max(160), target: z.union([z.literal(0),z.literal(1)]),
+      labelAvailableAt: timestamp, sourceRecordId: z.string().min(1).max(240),
+    })).min(1).max(1000),
+  }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid point-in-time label batch.', details: parsed.error.flatten() });
+  try {
+    const result = await ingestPITModelLabels(parsed.data);
+    return res.status(201).json({ result, invariant: 'Labels are separate immutable records and cannot be used before labelAvailableAt.' });
+  } catch (error) {
+    return res.status(422).json({ error: error instanceof Error ? error.message : 'Label archive ingestion failed.' });
+  }
+});
+
+const modelWalkForwardConfig = {
+  evaluationCutoff: timestamp,
+  minimumTrainingDates: z.number().int().min(60).max(2000).optional(),
+  testWindowDates: z.number().int().min(10).max(126).optional(),
+  stepDates: z.number().int().min(10).max(252).optional(),
+  maximumFolds: z.number().int().min(2).max(8).optional(),
+  seed: z.number().int().min(0).max(2147483647).optional(),
+};
+quantResearchRouter.post('/tree-ensembles/walk-forward', treeEnsembleLimit, async (req,res) => {
+  const row = z.object({
+    permanentId: z.string().min(1).max(120).optional(),
+    symbol: z.string().min(1).max(20), asOf: timestamp, featureAvailableAt: timestamp,
+    labelAvailableAt: timestamp, target: z.union([z.literal(0),z.literal(1)]),
+    features: z.record(z.string().min(1).max(80), z.union([z.number().finite(),z.string().max(120),z.null()]))
+      .refine(value => Object.keys(value).length > 0 && Object.keys(value).length <= 100),
+  });
+  const parsed = z.object({
+    observations: z.array(row).min(300).max(10000), ...modelWalkForwardConfig,
+  }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid multi-period model validation request.', details: parsed.error.flatten() });
+  try {
+    const result = await runTreeEnsembleModels({ mode: 'walk_forward', ...parsed.data });
+    return res.json({ result });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Walk-forward model intelligence failed.';
+    const unavailable = message.includes('No module named') || message.includes('Unable to start the optional ML runtime') ||
+      message.includes('Install requirements-ml.txt') || message.includes('capacity is full');
+    const timedOut = message.includes('timed out after 240 seconds');
+    return res.status(unavailable ? 503 : timedOut ? 504 : 422).json({ error: message });
+  }
+});
+
+quantResearchRouter.post('/tree-ensembles/archive-walk-forward', treeEnsembleLimit, async (req,res) => {
+  const parsed = z.object({
+    featureSchemaVersion: z.string().min(1).max(80),
+    targetDefinitionVersion: z.string().min(1).max(100),
+    ...modelWalkForwardConfig,
+  }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid archived model validation request.', details: parsed.error.flatten() });
+  try {
+    const observations = await loadPITModelTrainingRows({
+      featureSchemaVersion: parsed.data.featureSchemaVersion,
+      targetDefinitionVersion: parsed.data.targetDefinitionVersion,
+      evaluationCutoff: parsed.data.evaluationCutoff,
+    });
+    if (observations.length < 300) return res.status(422).json({
+      error: 'The point-in-time feature archive does not yet contain enough labelled observations.',
+      availableObservations: observations.length, minimumRequired: 300,
+      nextStep: 'Accumulate immutable feature snapshots and labels with valid availability timestamps; do not backfill fabricated historical ingestion times.',
+    });
+    const result = await runTreeEnsembleModels({
+      mode: 'walk_forward', observations, evaluationCutoff: parsed.data.evaluationCutoff,
+      minimumTrainingDates: parsed.data.minimumTrainingDates, testWindowDates: parsed.data.testWindowDates,
+      stepDates: parsed.data.stepDates, maximumFolds: parsed.data.maximumFolds, seed: parsed.data.seed,
+    });
+    const runId = await saveModelValidationRun({
+      tenantId: (req as AuthRequest).auth!.tenantId,
+      featureSchemaVersion: parsed.data.featureSchemaVersion,
+      targetDefinitionVersion: parsed.data.targetDefinitionVersion,
+      evaluationCutoff: parsed.data.evaluationCutoff,
+      trainingFingerprint: String((result as any).dataLineage?.trainingArchiveSha256 ?? 'unavailable'),
+      result: result as Record<string, unknown>,
+    });
+    return res.json({ runId, observations: observations.length, result });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Archived model validation failed.';
+    const unavailable = message.includes('No module named') || message.includes('Unable to start the optional ML runtime') ||
+      message.includes('Install requirements-ml.txt') || message.includes('capacity is full');
+    const timedOut = message.includes('timed out after 240 seconds');
+    return res.status(unavailable ? 503 : timedOut ? 504 : 422).json({ error: message });
+  }
 });
