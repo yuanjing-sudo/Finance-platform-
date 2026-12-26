@@ -627,7 +627,7 @@ quantResearchRouter.post('/robustness-grid', (req, res) => {
  try{return res.json({result:runRobustnessGrid(p.data.observations.map(x=>({time:x.time,value:x.return})),p.data)});}catch(e){return res.status(400).json({error:e instanceof Error?e.message:'Robustness analysis failed.'});}
 });
 quantResearchRouter.post('/portfolio-optimization', (req,res)=>{
- const schema=z.object({assets:z.array(z.object({symbol:z.string().min(1).max(20),assetClass:z.string().min(1).max(40),weightCap:z.number().gt(0).lte(1).optional(),returns:z.array(z.number().finite().gt(-1)).min(60).max(5000)})).min(2).max(40),periodsPerYear:z.number().int().min(1).max(366),maxWeight:z.number().gt(0).lte(1),iterations:z.number().int().min(100).max(10000).optional()});
+ const schema=z.object({assets:z.array(z.object({symbol:z.string().min(1).max(20),assetClass:z.string().min(1).max(40),weightCap:z.number().gt(0).lte(1).optional(),returns:z.array(z.number().finite().gt(-1)).min(60).max(5000)})).min(2).max(40),periodsPerYear:z.number().int().min(1).max(366),maxWeight:z.number().gt(0).lte(1),riskAversion:z.number().positive().max(1000000).optional(),covarianceShrinkage:z.number().min(0).max(1).optional(),expectedReturnShrinkage:z.number().min(0).max(1).optional(),annualRiskFreeRate:z.number().gt(-1).max(1).optional(),iterations:z.number().int().min(100).max(20000).optional(),tolerance:z.number().positive().max(.01).optional()});
  const p=schema.safeParse(req.body);if(!p.success)return res.status(400).json({error:'Invalid optimization request.',details:p.error.flatten()});
  try{return res.json({result:optimizeLongOnlyPortfolio(p.data.assets,p.data)});}catch(e){return res.status(400).json({error:e instanceof Error?e.message:'Optimization failed.'});}
 });
