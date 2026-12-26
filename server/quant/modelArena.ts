@@ -39,18 +39,13 @@ export interface ArenaForecast {
   expectedExcessReturnPct: number;
   probabilityPositive: number;
 }
-export interface ArenaRealization {
-  modelId: ArenaModelId;
-  instrument: string;
-  horizonDays: number;
-  forecastAt: string;
-  expectedExcessReturnPct: number;
-  probabilityPositive: number;
+export interface ArenaRealization extends ArenaForecast {
   actualExcessReturnPct: number;
   realizedAt: string;
 }
 export interface ArenaModelWeight {
   modelId: ArenaModelId;
+  modelVersion: string | null;
   name: string;
   family: string;
   weight: number;
