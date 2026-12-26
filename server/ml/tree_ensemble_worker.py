@@ -473,8 +473,19 @@ def run(payload):
     prediction_fingerprint_payload = json.dumps(prediction, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     fingerprint = hashlib.sha256(fingerprint_payload).hexdigest()
     prediction_fingerprint = hashlib.sha256(prediction_fingerprint_payload).hexdigest()
+    fast_mode = os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1"
     return {
         "modelVersion": "tree-ensembles-2.0.0",
+        "modelConfiguration": {
+            "random_forest": {"nEstimators": 40 if fast_mode else 600, "maxFeatures": "sqrt", "minSamplesLeaf": 5, "maxDepth": 12, "bootstrap": True, "maxSamples": 0.85, "classWeight": "balanced_subsample"},
+            "xgboost": {"nEstimators": 50 if fast_mode else 450, "maxDepth": 3, "learningRate": 0.025, "subsample": 0.8, "columnSubsample": 0.75, "minChildWeight": 10, "l1": 0.5, "l2": 10.0, "gamma": 0.1, "maxDeltaStep": 1},
+            "catboost": {"iterations": 60 if fast_mode else 600, "depth": 5, "learningRate": 0.025, "l2LeafRegularization": 8.0, "boostingType": "Ordered", "classWeights": "Balanced", "nativeCategoricalFeatures": True},
+            "categoricalPreprocessing": {"randomForestAndXGBoost": "one-hot with min_frequency=5 and unknown-category ignore", "catboost": "native categorical features"},
+            "calibration": "logistic sigmoid trained on purged expanding-window out-of-fold predictions",
+            "randomSeed": seed,
+            "seedSchedule": {"oofFoldOffset": "fold index", "holdoutOffset": 100, "finalFitOffset": 200, "bootstrapOffset": "1000 + model index"},
+            "testFastMode": fast_mode,
+        },
         "models": list(MODEL_ORDER),
         "modelRoles": MODEL_ROLES,
         "evaluation": {
