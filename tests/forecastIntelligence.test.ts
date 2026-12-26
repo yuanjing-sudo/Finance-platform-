@@ -28,11 +28,11 @@ assert.ok(transfer.regimes.find(x=>x.regime==="low_vol")!.brierDeltaVsPooled<0);
 assert.ok(transfer.regimes.find(x=>x.regime==="high_vol")!.brierDeltaVsPooled>0);
 
 const degraded=rows.map((r,i)=>({...r,probability:i<200?r.probability:(r.outcome===1?.2:.8)}));
-const drift=evaluateSequentialForecastDrift({observations:degraded,evaluatedAt,baselineBrier:.08,cusumAllowance:.1,cusumThreshold:4,ewmaLambda:.2,ewmaThreshold:.5});
+const drift=evaluateSequentialForecastDrift({observations:degraded,evaluatedAt,baselineBrier:.08,baselineLossStdDev:.15,cusumAllowance:.1,cusumThreshold:4,ewmaLambda:.2,ewmaThreshold:.5});
 assert.ok(drift.observedBrier>.08);
 assert.ok(drift.signals.cusum||drift.signals.ewma||drift.signals.pageHinkley);
 assert.ok(drift.trace.length<=101);
-const improving=evaluateSequentialForecastDrift({observations:rows.map(r=>({...r,probability:r.outcome===1?.95:.05})),evaluatedAt,baselineBrier:.3,cusumAllowance:.1,cusumThreshold:4,ewmaLambda:.2,ewmaThreshold:.5});
+const improving=evaluateSequentialForecastDrift({observations:rows.map(r=>({...r,probability:r.outcome===1?.95:.05})),evaluatedAt,baselineBrier:.3,baselineLossStdDev:.15,cusumAllowance:.1,cusumThreshold:4,ewmaLambda:.2,ewmaThreshold:.5});
 assert.equal(improving.signals.ewma,false);
 
 assert.throws(()=>evaluateForecastCalibration({observations:rows.map((r,i)=>i===0?{...r,predictionAvailableAt:"2027-01-01T00:00:00.000Z"}:r),evaluatedAt}));
@@ -40,6 +40,8 @@ assert.throws(()=>evaluateForecastCalibration({observations:rows.map((r,i)=>i===
 assert.throws(()=>evaluateForecastCalibration({observations:rows.map((r,i)=>i===0?{...r,probability:1.1}:r),evaluatedAt}));
 assert.throws(()=>evaluateRegimeTransfer({observations:rows.map(r=>({...r,regime:"one"})),evaluatedAt}));
 assert.throws(()=>evaluateRegimeTransfer({observations:rows,evaluatedAt,minimumRegimeObservations:201}));
-assert.throws(()=>evaluateSequentialForecastDrift({observations:rows,evaluatedAt,baselineBrier:.08,cusumAllowance:.1,cusumThreshold:0,ewmaLambda:.2,ewmaThreshold:.5}));
+assert.throws(()=>evaluateSequentialForecastDrift({observations:rows,evaluatedAt,baselineBrier:.08,baselineLossStdDev:.15,cusumAllowance:.1,cusumThreshold:0,ewmaLambda:.2,ewmaThreshold:.5}));
 assert.throws(()=>evaluateSequentialForecastDrift({observations:rows,evaluatedAt,baselineBrier:1.1,cusumAllowance:.1,cusumThreshold:4,ewmaLambda:.2,ewmaThreshold:.5}));
 console.log("✓ Forecast intelligence tests passed.");
+
+assert.throws(()=>evaluateSequentialForecastDrift({observations:rows,evaluatedAt,baselineBrier:.08,baselineLossStdDev:0,cusumAllowance:.1,cusumThreshold:4,ewmaLambda:.2,ewmaThreshold:.5}));
