@@ -1,0 +1,204 @@
+/**
+ * Alpha Arena: performance-weighted forecast aggregation across a fixed 16-model registry.
+ *
+ * Weights are learned only from matured, timestamped out-of-sample forecasts.
+ * A model with insufficient evidence or negative benchmark-relative skill receives
+ * zero production ensemble weight. The engine never fabricates model forecasts.
+ */
+export const ARENA_MODELS = [
+  { id:'random_forest', name:'Random Forest', family:'Tree ensemble', role:'Nonlinear bagged baseline' },
+  { id:'xgboost', name:'XGBoost', family:'Gradient boosting', role:'Regularized nonlinear tabular model' },
+  { id:'catboost', name:'CatBoost', family:'Gradient boosting', role:'Categorical and mixed-data model' },
+  { id:'ridge_factor', name:'Ridge Factor', family:'Linear factor', role:'Regularized cross-sectional factor model' },
+  { id:'bayesian_regression', name:'Bayesian Regression', family:'Bayesian linear', role:'Posterior predictive distribution' },
+  { id:'elastic_net', name:'Elastic Net', family:'Regularized linear', role:'Sparse correlated-factor model' },
+  { id:'cross_sectional_rank', name:'Cross-sectional Rank', family:'Cross-sectional', role:'Relative security ranking' },
+  { id:'momentum', name:'Momentum', family:'Trend', role:'Time-series and relative momentum' },
+  { id:'mean_reversion', name:'Mean Reversion', family:'Reversal', role:'Short-horizon reversal hypothesis' },
+  { id:'trend_following', name:'Trend Following', family:'Trend', role:'Persistence and breakout continuation' },
+  { id:'arima', name:'ARIMA', family:'Time series', role:'Autoregressive return dynamics' },
+  { id:'kalman_state_space', name:'Kalman State Space', family:'State space', role:'Time-varying latent return state' },
+  { id:'hmm_regime', name:'HMM Regime', family:'Regime switching', role:'Regime-conditioned expected return' },
+  { id:'quality_momentum', name:'Quality + Momentum', family:'Fundamental factor', role:'Quality and price-strength composite' },
+  { id:'relative_value', name:'Relative Value', family:'Statistical arbitrage', role:'Residual and spread-based relative value' },
+  { id:'neural_sequence', name:'Neural Sequence', family:'Neural network', role:'Sequence-based temporal representation' },
+] as const;
+
+export type ArenaModelId = typeof ARENA_MODELS[number]['id'];
+export interface ArenaForecast {
+  modelId: ArenaModelId;
+  instrument: string;
+  horizonDays: number;
+  forecastAt: string;
+  expectedExcessReturnPct: number;
+  probabilityPositive: number;
+}
+export interface ArenaRealization {
+  modelId: ArenaModelId;
+  instrument: string;
+  horizonDays: number;
+  forecastAt: string;
+  expectedExcessReturnPct: number;
+  probabilityPositive: number;
+  actualExcessReturnPct: number;
+  realizedAt: string;
+}
+export interface ArenaModelWeight {
+  modelId: ArenaModelId;
+  name: string;
+  family: string;
+  weight: number;
+  status: 'WEIGHTED' | 'INSUFFICIENT_EVIDENCE' | 'UNDERPERFORMING_BASELINE';
+  observations: number;
+  effectiveObservations: number;
+  brierScore: number | null;
+  baselineBrierScore: number | null;
+  brierSkill: number | null;
+  returnMaePct: number | null;
+  zeroForecastMaePct: number | null;
+  returnMaeSkill: number | null;
+  compositeSkill: number | null;
+  reliability: number;
+  reason: string;
+}
+export interface ArenaConfig {
+  minimumObservations?: number;
+  priorStrength?: number;
+  decayHalfLifeDays?: number;
+  maximumModelWeight?: number;
+  probabilitySkillShare?: number;
+}
+const DAY_MS = 86_400_000;
+const clamp = (x:number,lo:number,hi:number) => Math.max(lo,Math.min(hi,x));
+function finiteTime(value:string,label:string):number {
+  const t=Date.parse(value);
+  if(!Number.isFinite(t)) throw new Error(label+' must be a valid ISO-8601 timestamp.');
+  return t;
+}
+function validateForecast(row:ArenaForecast):void {
+  if(!ARENA_MODELS.some(m=>m.id===row.modelId)) throw new Error('Unknown arena model: '+String(row.modelId));
+  if(!/^[A-Z0-9.^_:-]{1,32}$/.test(row.instrument)) throw new Error('Instrument must be a normalized symbol or permanent identifier.');
+  if(!Number.isInteger(row.horizonDays)||row.horizonDays<1||row.horizonDays>365) throw new Error('horizonDays must be between 1 and 365.');
+  finiteTime(row.forecastAt,'forecastAt');
+  if(!Number.isFinite(row.expectedExcessReturnPct)||row.expectedExcessReturnPct < -100 || row.expectedExcessReturnPct > 500) throw new Error('Expected excess return must be between -100 and 500 percent.');
+  if(!Number.isFinite(row.probabilityPositive)||row.probabilityPositive<0||row.probabilityPositive>1) throw new Error('probabilityPositive must be between zero and one.');
+}
+function weightedMean(values:number[],weights:number[]):number|null {
+  const total=weights.reduce((s,w)=>s+w,0);
+  return total>0?values.reduce((s,v,i)=>s+v*weights[i],0)/total:null;
+}
+function cappedWeights(scores:number[],cap:number):number[] {
+  const result=Array(scores.length).fill(0);
+  let active=scores.map((score,index)=>({score,index})).filter(x=>x.score>0);
+  let remaining=1;
+  while(active.length&&remaining>1e-12){
+    const total=active.reduce((s,x)=>s+x.score,0);
+    if(total<=0)break;
+    const capped=active.filter(x=>remaining*x.score/total>cap+1e-12);
+    if(!capped.length){
+      for(const x of active)result[x.index]+=remaining*x.score/total;
+      remaining=0;break;
+    }
+    for(const x of capped){result[x.index]+=cap;remaining-=cap;}
+    const ids=new Set(capped.map(x=>x.index));
+    active=active.filter(x=>!ids.has(x.index));
+  }
+  return result;
+}
+
+/** Derive benchmark-relative model skill from matured, genuinely OOS forecast outcomes. */
+export function calculateArenaWeights(
+  observations:ArenaRealization[],
+  asOf:string,
+  config:ArenaConfig={},
+):{asOf:string;weights:ArenaModelWeight[];status:'WEIGHTED'|'COLD_START'|'NO_VALIDATED_EDGE';totalMaturedObservations:number;effectiveModelCount:number;unallocatedWeight:number;methodology:Record<string,unknown>} {
+  const asOfMs=finiteTime(asOf,'asOf');
+  const minimum=config.minimumObservations??30;
+  const prior=config.priorStrength??60;
+  const halfLife=config.decayHalfLifeDays??90;
+  const cap=config.maximumModelWeight??.20;
+  const probabilityShare=config.probabilitySkillShare??.65;
+  if(!Number.isInteger(minimum)||minimum<10||minimum>500)throw new Error('minimumObservations must be 10–500.');
+  if(!Number.isFinite(prior)||prior<1||prior>1000||!Number.isFinite(halfLife)||halfLife<1||halfLife>3650)throw new Error('Invalid arena prior strength or decay half-life.');
+  if(!Number.isFinite(cap)||cap<.0625||cap>1||!Number.isFinite(probabilityShare)||probabilityShare<0||probabilityShare>1)throw new Error('Invalid arena weight cap or skill mix.');
+  const seen=new Set<string>();
+  const valid=observations.filter(row=>{
+    validateForecast(row);
+    if(!Number.isFinite(row.actualExcessReturnPct)||row.actualExcessReturnPct < -100||row.actualExcessReturnPct>1000)throw new Error('Realized excess return is outside supported bounds.');
+    const forecastMs=finiteTime(row.forecastAt,'forecastAt'), realizedMs=finiteTime(row.realizedAt,'realizedAt');
+    if(realizedMs<=forecastMs||realizedMs>asOfMs)throw new Error('Realization must occur after its forecast and no later than the scoring asOf timestamp.');
+    if((realizedMs-forecastMs)/DAY_MS < row.horizonDays*.5)throw new Error('A forecast cannot be scored before at least half of its stated horizon has elapsed.');
+    const key=[row.modelId,row.instrument,row.horizonDays,row.forecastAt].join('|');
+    if(seen.has(key))throw new Error('Duplicate model/instrument/horizon/forecast timestamp in arena evaluation data.');
+    seen.add(key);return true;
+  });
+  const horizonSet=new Set(valid.map(x=>x.horizonDays));
+  if(horizonSet.size>1)throw new Error('Calculate weights separately for each forecast horizon; mixed horizons are not comparable.');
+  const prevalence=valid.length?valid.filter(x=>x.actualExcessReturnPct>0).length/valid.length:.5;
+  const baselineBrier=prevalence*(1-prevalence);
+  const modelStats=ARENA_MODELS.map(model=>{
+    const rows=valid.filter(x=>x.modelId===model.id);
+    const decay=rows.map(x=>Math.exp(-Math.LN2*((asOfMs-finiteTime(x.realizedAt,'realizedAt'))/DAY_MS)/halfLife));
+    const effective=decay.reduce((s,w)=>s+w,0)**2/Math.max(1e-15,decay.reduce((s,w)=>s+w*w,0));
+    const brier=weightedMean(rows.map(x=>(x.probabilityPositive-(x.actualExcessReturnPct>0?1:0))**2),decay);
+    const mae=weightedMean(rows.map(x=>Math.abs(x.expectedExcessReturnPct-x.actualExcessReturnPct)),decay);
+    const zeroMae=weightedMean(rows.map(x=>Math.abs(x.actualExcessReturnPct)),decay);
+    const modelPrevalence=weightedMean(rows.map(x=>x.actualExcessReturnPct>0?1:0),decay)??prevalence;
+    const localBaseline=modelPrevalence*(1-modelPrevalence);
+    const brierSkill=brier!==null&&localBaseline>1e-12?1-brier/localBaseline:null;
+    const returnMaeSkill=mae!==null&&zeroMae!==null&&zeroMae>1e-12?1-mae/zeroMae:null;
+    const compositeSkill=brierSkill!==null&&returnMaeSkill!==null?probabilityShare*brierSkill+(1-probabilityShare)*returnMaeSkill:null;
+    const reliability=effective/(effective+prior);
+    const eligible=rows.length>=minimum&&effective>=minimum*.65&&compositeSkill!==null&&compositeSkill>0;
+    const status:ArenaModelWeight['status']=eligible?'WEIGHTED':rows.length<minimum||effective<minimum*.65?'INSUFFICIENT_EVIDENCE':'UNDERPERFORMING_BASELINE';
+    return {model,rows,observations:rows.length,effective,brier,localBaseline,brierSkill,mae,zeroMae,returnMaeSkill,compositeSkill,reliability,eligible,status};
+  });
+  const eligible=modelStats.filter(x=>x.eligible);
+  const scores=eligible.map(x=>Math.exp(clamp(x.compositeSkill!*4,-4,4))*x.reliability);
+  const capped=cappedWeights(scores,cap);
+  const weightById=new Map(eligible.map((x,i)=>[x.model.id,capped[i]]));
+  const weights:ArenaModelWeight[]=modelStats.map(x=>({
+    modelId:x.model.id,name:x.model.name,family:x.model.family,weight:weightById.get(x.model.id)??0,status:x.status,
+    observations:x.observations,effectiveObservations:Number(x.effective.toFixed(2)),
+    brierScore:x.brier===null?null:Number(x.brier.toFixed(6)),
+    baselineBrierScore:x.rows.length?Number(x.localBaseline.toFixed(6)):null,
+    brierSkill:x.brierSkill===null?null:Number(x.brierSkill.toFixed(6)),
+    returnMaePct:x.mae===null?null:Number(x.mae.toFixed(6)),
+    zeroForecastMaePct:x.zeroMae===null?null:Number(x.zeroMae.toFixed(6)),
+    returnMaeSkill:x.returnMaeSkill===null?null:Number(x.returnMaeSkill.toFixed(6)),
+    compositeSkill:x.compositeSkill===null?null:Number(x.compositeSkill.toFixed(6)),
+    reliability:Number(x.reliability.toFixed(4)),
+    reason:x.status==='WEIGHTED'?'Positive benchmark-relative OOS skill with sufficient effective sample size.':x.status==='INSUFFICIENT_EVIDENCE'?'Not enough matured, decayed OOS evidence to receive a weight.':'Sufficient evidence exists, but composite skill does not beat the baseline.',
+  }));
+  const totalWeight=weights.reduce((s,x)=>s+x.weight,0);
+  const status=eligible.length?'WEIGHTED':valid.length?'NO_VALIDATED_EDGE':'COLD_START';
+  return {
+    asOf,weights,status,totalMaturedObservations:valid.length,effectiveModelCount:eligible.length,
+    unallocatedWeight:Number(Math.max(0,1-totalWeight).toFixed(6)),
+    methodology:{metric:'65% Brier skill + 35% return-MAE skill by default',baseline:'Within-horizon unconditional prevalence for Brier and zero-return forecast for MAE',weighting:'Exponentially decayed OOS skill, Bayesian reliability shrinkage, softmax temperature 0.25, hard per-model cap',decayHalfLifeDays:halfLife,priorStrength:prior,minimumObservations:minimum,maximumModelWeight:cap,overlappingForecasts:'Caller must use non-overlapping evaluation cohorts or cluster-adjusted outcomes; effective sample size only corrects decay concentration, not cross-sectional or serial dependence.',limitations:'Weights are descriptive adaptive research weights, not proof of alpha or a guarantee of future performance.'},
+  };
+}
+
+export function combineArenaForecasts(
+  forecasts:ArenaForecast[],
+  allocation:ReturnType<typeof calculateArenaWeights>,
+):{status:'ENSEMBLE_AVAILABLE'|'NO_VALIDATED_EDGE'|'COLD_START';instruments:Array<{instrument:string;horizonDays:number;expectedExcessReturnPct:number|null;probabilityPositive:number|null;modelDispersionPct:number|null;allocatedWeight:number;unallocatedWeight:number;contributors:Array<{modelId:ArenaModelId;weight:number;expectedExcessReturnPct:number;probabilityPositive:number}>}>;weights:ArenaModelWeight[]} {
+  if(!forecasts.length||forecasts.length>8000)throw new Error('Provide 1–8,000 current forecasts.');
+  forecasts.forEach(validateForecast);
+  const keys=new Set<string>();
+  for(const row of forecasts){const key=[row.instrument,row.horizonDays,row.modelId].join('|');if(keys.has(key))throw new Error('Duplicate current forecast for one instrument, horizon and model.');keys.add(key);}
+  const horizons=new Set(forecasts.map(x=>x.horizonDays));
+  if(horizons.size!==1)throw new Error('A single ensemble request must use one forecast horizon.');
+  const weightMap=new Map(allocation.weights.map(x=>[x.modelId,x.weight]));
+  const instruments=[...new Set(forecasts.map(x=>x.instrument))].map(instrument=>{
+    const rows=forecasts.filter(x=>x.instrument===instrument);
+    const contributors=rows.map(row=>({modelId:row.modelId,weight:weightMap.get(row.modelId)??0,expectedExcessReturnPct:row.expectedExcessReturnPct,probabilityPositive:row.probabilityPositive})).filter(x=>x.weight>0);
+    const allocatedWeight=contributors.reduce((s,x)=>s+x.weight,0);
+    const expected=allocatedWeight>0?contributors.reduce((s,x)=>s+x.weight*x.expectedExcessReturnPct,0):null;
+    const probability=allocatedWeight>0?contributors.reduce((s,x)=>s+x.weight*x.probabilityPositive,0):null;
+    const dispersion=allocatedWeight>0?Math.sqrt(contributors.reduce((s,x)=>s+x.weight*(x.expectedExcessReturnPct-expected!)**2,0)/allocatedWeight):null;
+    return {instrument,horizonDays:rows[0].horizonDays,expectedExcessReturnPct:expected===null?null:Number(expected.toFixed(6)),probabilityPositive:probability===null?null:Number(probability.toFixed(6)),modelDispersionPct:dispersion===null?null:Number(dispersion.toFixed(6)),allocatedWeight:Number(allocatedWeight.toFixed(6)),unallocatedWeight:Number(Math.max(0,1-allocatedWeight).toFixed(6)),contributors};
+  });
+  const status=allocation.status==='COLD_START'?'COLD_START':allocation.status==='NO_VALIDATED_EDGE'||instruments.every(x=>x.allocatedWeight===0)?'NO_VALIDATED_EDGE':'ENSEMBLE_AVAILABLE';
+  return {status,instruments,weights:allocation.weights};
+}
