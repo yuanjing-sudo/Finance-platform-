@@ -1,4 +1,4 @@
-export type WorkbenchModuleId = "returns" | "robustness" | "portfolio" | "risk" | "registry" | "multiasset";
+export type WorkbenchModuleId = "returns" | "robustness" | "portfolio" | "risk" | "registry" | "multiasset" | "platform";
 export type WorkbenchOperation = {
   id: string;
   label: string;
@@ -201,9 +201,25 @@ export const QUANT_RESEARCH_MODULES: WorkbenchModule[] = [
       },
     ],
   },
-];
 
-export function parseWorkbenchPayload(source: string): { ok: true; value: unknown } | { ok: false; message: string } {
+  {
+    id: "platform",
+    title: "Integrated Research Platform",
+    subtitle: "Eight connected quantitative research pillars",
+    description: "A unified, authenticated research API for point-in-time data controls, purged walk-forward design, alpha diagnostics, portfolio decomposition, market regimes, model calibration, synchronous multi-asset analysis and reproducible orchestration.",
+    operations: [
+      { id: "platform-capabilities", label: "Platform capabilities", method: "GET", endpoint: "/api/research-platform/capabilities", description: "Inspect the eight integrated research pillars and their API contracts.", requirements: "Authenticated analyst or admin role." },
+      { id: "platform-data-audit", label: "Point-in-time data audit", method: "POST", endpoint: "/api/research-platform/data/audit", description: "Validate availability-time semantics, duplicate keys, missingness, source provenance, currencies and adjustment basis.", requirements: "Supply asOf plus rows with observationTime, availableAt, source, currency and adjustment metadata.", template: json({ asOf: "2025-12-31T00:00:00.000Z", rows: [{ symbol: "AAA", field: "close", observationTime: "2025-12-30T00:00:00.000Z", availableAt: "2025-12-30T22:00:00.000Z", value: 100, source: "vendor-a", currency: "USD", adjustmentBasis: "split-adjusted" }, { symbol: "BBB", field: "close", observationTime: "2025-12-30T00:00:00.000Z", availableAt: "2025-12-30T22:00:00.000Z", value: 50, source: "vendor-b", currency: "USD", adjustmentBasis: "split-adjusted" }] }) },
+      { id: "platform-walk-forward", label: "Purged walk-forward", method: "POST", endpoint: "/api/research-platform/validation/walk-forward", description: "Build expanding chronological train/validation/test folds with explicit purge and embargo gaps.", requirements: "At least 60 strictly increasing timestamps; train >=30, validation/test >=5.", template: json({ timestamps: [], trainSize: 100, validationSize: 30, testSize: 30, stepSize: 20, purgeBars: 2, embargoBars: 2, maxFolds: 20 }) },
+      { id: "platform-alpha", label: "Alpha diagnostics", method: "POST", endpoint: "/api/research-platform/alpha/evaluate", description: "Cross-sectional Pearson/rank IC, hit rate, signal dispersion and descriptive IC t-statistic.", requirements: "At least 60 timestamped signal/forward-return rows; 5+ names per valid cross-section.", template: json({ observations: [] }) },
+      { id: "platform-portfolio", label: "Portfolio risk decomposition", method: "POST", endpoint: "/api/research-platform/portfolio/decompose", description: "Sample covariance, annualized volatility, marginal variance and component risk contributions.", requirements: "2–50 assets; aligned returns >=30 observations; weights sum to one.", template: json({ periodsPerYear: 252, assets: [{ symbol: "AAA", weight: 0.6, returns: [] }, { symbol: "BBB", weight: 0.4, returns: [] }] }) },
+      { id: "platform-regimes", label: "Regime diagnostics", method: "POST", endpoint: "/api/research-platform/regimes/diagnose", description: "Transparent trailing realized-volatility and compounded-trend regime labels plus transition counts.", requirements: "At least three rolling windows of chronological returns.", template: json({ window: 20, observations: [] }) },
+      { id: "platform-models", label: "Model calibration diagnostics", method: "POST", endpoint: "/api/research-platform/models/diagnostics", description: "AUC, Brier, log loss, equal-width calibration bins, expected calibration error and threshold precision/recall.", requirements: "At least 30 matured point-in-time probability/label pairs.", template: json({ bins: 10, observations: [] }) },
+      { id: "platform-multiasset", label: "Multi-asset dependence", method: "POST", endpoint: "/api/research-platform/multi-asset/analyze", description: "Exact timestamp intersection and pairwise dependence without silently forward-filling stale observations.", requirements: "2–50 assets with at least 30 common timestamps and a common currency/total-return convention.", template: json({ minimumOverlap: 30, assets: [{ symbol: "AAA", assetClass: "equity", observations: [] }, { symbol: "BBB", assetClass: "fixed_income", observations: [] }] }) },
+      { id: "platform-orchestrate", label: "Run integrated diagnostics", method: "POST", endpoint: "/api/research-platform/orchestrate", description: "Run all research components behind a point-in-time data gate and produce one versioned evidence report.", requirements: "Provide complete valid inputs for all component engines. This composes diagnostics; it does not fit a model inside each fold.", template: json({ asOf: "2025-12-31T00:00:00.000Z", pointInTimeRows: [], timestamps: [], alphaObservations: [], portfolioAssets: [], periodsPerYear: 252, regimeReturns: [], modelPredictions: [], multiAssetSeries: [] }) },
+    ],
+  },
+];\n\nexport function parseWorkbenchPayload(source: string): { ok: true; value: unknown } | { ok: false; message: string } {
   if (source.length > 1_000_000) return { ok: false, message: "Request payload exceeds the 1 MB editor limit." };
   try {
     return { ok: true, value: JSON.parse(source) as unknown };
