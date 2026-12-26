@@ -233,6 +233,7 @@ export async function materializeDuePITModelLabels() {
                  FROM research_price_bars
                 WHERE permanent_id=p.permanent_id
                   AND bar_time>p.base_time
+                  AND ingested_at>p.observed_at
                   AND adjustment_basis='SPLIT_AND_DISTRIBUTION_ADJUSTED'
                 ORDER BY bar_time, ingested_at DESC
              ) ordered_bars
@@ -252,7 +253,7 @@ export async function materializeDuePITModelLabels() {
             WHERE ticker='SPY' AND bar_time=sf.bar_time
               AND source_vendor=sf.source_vendor
               AND adjustment_basis='SPLIT_AND_DISTRIBUTION_ADJUSTED'
-              AND ingested_at<=statement_timestamp()
+              AND ingested_at>p.observed_at AND ingested_at<=statement_timestamp()
             ORDER BY ingested_at DESC LIMIT 1
          ) fb ON TRUE
          LEFT JOIN LATERAL (
@@ -269,7 +270,7 @@ export async function materializeDuePITModelLabels() {
      SELECT md5(id || ':' || $1 || ':' || future_time::text),
             id,
             CASE WHEN (future_close/base_close-1) > (future_benchmark_close/base_benchmark_close-1) THEN 1 ELSE 0 END,
-            GREATEST(security_ingested_at,future_benchmark_ingested_at),
+            GREATEST(security_ingested_at,future_benchmark_ingested_at,COALESCE(base_benchmark_ingested_at,security_ingested_at)),
             $1,source_vendor,
             id || ':20-session-excess:' || future_time::text,
             statement_timestamp()
@@ -278,8 +279,8 @@ export async function materializeDuePITModelLabels() {
         AND reference_close>0 AND reference_benchmark_close>0
         AND abs(base_close/reference_close-1)<=0.005
         AND abs(base_benchmark_close/reference_benchmark_close-1)<=0.005
-        AND GREATEST(security_ingested_at,future_benchmark_ingested_at)>observed_at
-        AND GREATEST(security_ingested_at,future_benchmark_ingested_at)<=statement_timestamp()
+        AND GREATEST(security_ingested_at,future_benchmark_ingested_at,COALESCE(base_benchmark_ingested_at,security_ingested_at))>observed_at
+        AND GREATEST(security_ingested_at,future_benchmark_ingested_at,COALESCE(base_benchmark_ingested_at,security_ingested_at))<=statement_timestamp()
      ON CONFLICT (snapshot_id,target_definition_version,source_vendor,source_record_id) DO NOTHING
      RETURNING id`,
     [targetVersion],
