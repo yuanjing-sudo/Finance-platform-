@@ -146,3 +146,16 @@ Important research boundaries:
 - The rebalance model uses close-to-close daily bars and turnover friction; it is not a tick-level or order-book fill simulator.
 - A split/distribution-adjusted price series is requested, but vendor lineage and historical corporate-action corrections still require independent validation.
 - Out-of-sample metrics are a temporal holdout, not proof of predictive skill. For strategy selection, prefer the dedicated expanding walk-forward validation and the point-in-time composite backtest where the required historical archives are available.
+
+
+### Backtest integrity controls and known gates
+
+The multi-scope historical backtest now separates prior-close-to-next-open overnight returns from next-open-to-close intraday returns. Scheduled rebalances are applied at the next session open, after the overnight return has accrued to the holdings carried from the prior close. This is still a bar-based execution approximation: it does not model intraday order-book depth, partial fills, auction mechanics, market impact, halts, borrow costs, taxes, or broker-specific fills.
+
+Benchmark regime analytics classify each daily portfolio return using only benchmark closes available through that return date. Results are reported as contiguous regime episodes and episode-level summaries; disjoint episodes are not concatenated into a synthetic regime equity curve.
+
+**Sector backtests fail closed at the API layer.** The currently available curated security list is a present-day coverage universe, not a survivorship-free historical constituent set. Until the platform has complete dated membership intervals, publication/ingestion timestamps, permanent-identifier continuity, delisted-security price histories and final settlement returns, the API returns HTTP 422 rather than presenting a potentially biased sector result. The lower-level research function can still be exercised with supplied static constituents for tests, but its output explicitly warns about survivorship and membership look-ahead bias; it must not be presented as an unbiased historical sector study.
+
+The individual-security and user-specified portfolio backtests also remain conditional on the supplied asset universe and vendor history. They are not proof against selection bias when the user chooses today's surviving securities. Yahoo Finance public chart data is not a licensed point-in-time institutional dataset. Historical adjusted prices may be restated by the vendor, and vendor lineage, corrections and delisted coverage are not independently certified by this code.
+
+The chronological in-sample/out-of-sample split is not a substitute for repeated walk-forward strategy selection. This multi-scope engine evaluates a static target-weight/rebalance policy; it does not claim to optimize a strategy using the training sample. Use the separate walk-forward validation modules for parameter selection, and keep all preprocessing, universe selection, and hyperparameter choices inside each training fold.
