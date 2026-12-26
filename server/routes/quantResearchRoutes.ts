@@ -785,6 +785,7 @@ const arenaTrainingRowSchema = z.object({
  features:z.record(z.string().min(1).max(80),z.number().finite()).refine(x=>Object.keys(x).length>0&&Object.keys(x).length<=256),
  targetReturnPct:z.number().finite().min(-100).max(1000),
 });
+const arenaCurrentObservationSchema = z.object({time:timestamp,instrument:z.string().min(1).max(64),features:z.record(z.string().min(1).max(80),z.number().finite()).refine(x=>Object.keys(x).length>0&&Object.keys(x).length<=256)});
 const arenaEstimatorConfigSchema = z.object({
  holdoutFraction:z.number().min(.1).max(.35).optional(), seed:z.number().int().min(0).max(2147483647).optional(),
  regularization:z.number().min(.0001).max(1000).optional(), maxIterations:z.number().int().min(20).max(1500).optional(),
@@ -792,17 +793,17 @@ const arenaEstimatorConfigSchema = z.object({
  maxDepth:z.number().int().min(1).max(7).optional(),
 });
 quantResearchRouter.post('/model-arena/estimate', arenaEstimatorLimit, requireRole(['admin','analyst']), (req,res)=>{
- const schema=z.object({modelId:z.enum(arenaEstimatorIds),observations:z.array(arenaTrainingRowSchema).min(80).max(100000),config:arenaEstimatorConfigSchema.optional()});
+ const schema=z.object({modelId:z.enum(arenaEstimatorIds),observations:z.array(arenaTrainingRowSchema).min(80).max(100000),current:arenaCurrentObservationSchema,config:arenaEstimatorConfigSchema.optional()});
  const p=schema.safeParse(req.body);
  if(!p.success)return res.status(400).json({error:'Invalid specialist estimator request.',details:p.error.flatten()});
- try{return res.json({result:runArenaEstimator(p.data.modelId as ArenaEstimatorId,p.data.observations,p.data.config),publishedToArenaLedger:false});}
+ try{return res.json({result:runArenaEstimator(p.data.modelId as ArenaEstimatorId,p.data.observations,p.data.current,p.data.config),publishedToArenaLedger:false});}
  catch(e){return res.status(422).json({error:e instanceof Error?e.message:'Specialist estimator failed.'});}
 });
 quantResearchRouter.post('/model-arena/estimate-all', arenaEstimatorLimit, requireRole(['admin','analyst']), (req,res)=>{
- const schema=z.object({observations:z.array(arenaTrainingRowSchema).min(80).max(100000),config:arenaEstimatorConfigSchema.optional()});
+ const schema=z.object({observations:z.array(arenaTrainingRowSchema).min(80).max(100000),current:arenaCurrentObservationSchema,config:arenaEstimatorConfigSchema.optional()});
  const p=schema.safeParse(req.body);
  if(!p.success)return res.status(400).json({error:'Invalid 16-model estimator request.',details:p.error.flatten()});
- try{return res.json({results:runAllArenaEstimators(p.data.observations,p.data.config),modelCount:ARENA_MODELS.length,publishedToArenaLedger:false});}
+ try{return res.json({results:runAllArenaEstimators(p.data.observations,p.data.current,p.data.config),modelCount:ARENA_MODELS.length,publishedToArenaLedger:false});}
  catch(e){return res.status(422).json({error:e instanceof Error?e.message:'Specialist model suite failed.'});}
 });
 
