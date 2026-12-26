@@ -218,6 +218,7 @@ export function calculateExtremeTailRisk(returns: number[], confidence = .99, mi
       !Number.isInteger(minimumExceedances) || minimumExceedances < 20 || minimumExceedances > 500)
     throw new Error("Extreme-tail analysis requires 250+ valid returns, confidence 95–99.9%, and 20–500 minimum exceedances.");
   const losses = returns.map(r => -r).filter(x => x > 0).sort((a, b) => a - b);
+  if (losses.length === 0) return { observations: returns.length, lossObservations: 0, confidence, empiricalVaRPct: 0, empiricalExpectedShortfallPct: 0, thresholdPct: null, exceedanceCount: 0, hillTailIndex: null, peaksOverThresholdVaRPct: null, evtAvailable: false, warnings: ["No negative-return observations exist in the supplied sample; empirical loss tail and EVT cannot be estimated."] };
   const threshold = quantileSorted(losses, .9);
   const exceedances = losses.filter(x => x > threshold);
   const empiricalVaR = quantileSorted(losses, confidence);
