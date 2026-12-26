@@ -125,7 +125,7 @@ function validateBar(bar: ResearchBar, session: ParsedSession, label: string, cu
   if(barTime!==session.close||bar.currency!==currency||bar.adjustmentBasis!=="TOTAL_RETURN_ADJUSTED_OHLC"||
     !bar.source.trim()||!bar.sourceDatasetId.trim()||!bar.sourceRecordId.trim()||
     ![bar.open,bar.high,bar.low,bar.close,bar.rawClose,bar.volume].every(finite)||
-    bar.open<=0||bar.high<=0||bar.low<=0||bar.close<=0||bar.volume<0||
+    bar.open<=0||bar.high<=0||bar.low<=0||bar.close<=0||bar.rawClose<=0||bar.volume<0||
     bar.high<Math.max(bar.open,bar.close,bar.low)||bar.low>Math.min(bar.open,bar.close)||
     oa>session.open||oi>session.open||ca>session.close||ci>session.close||
     oa<session.open-60_000||ca<session.close-60_000||oi<oa||ci<ca||vintage>session.open)
@@ -422,7 +422,7 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
     !finite(input.annualRiskFreeRate)||input.annualRiskFreeRate<=-1||input.annualRiskFreeRate>1||
     !finite(input.transactionCostBpsPerSide)||input.transactionCostBpsPerSide<0||input.transactionCostBpsPerSide>500||
     !finite(input.slippageBpsPerSide)||input.slippageBpsPerSide<0||input.slippageBpsPerSide>500||
-    !finite(input.initialCapital)||input.initialCapital<=0||input.initialCapital>1e12||
+    !finite(input.initialCapital)||input.initialCapital<1||input.initialCapital>1e12||
     !finite(input.maximumParticipationPct)||input.maximumParticipationPct<=0||input.maximumParticipationPct>50||
     !finite(input.impactCoefficient)||input.impactCoefficient<=0||input.impactCoefficient>3||
     !Number.isInteger(input.outer.trainWindow)||input.outer.trainWindow<120||
