@@ -8,7 +8,8 @@ const migrations = [
   "0004_model_intelligence_feature_store.sql",
   "0005_quantitative_platform_governance.sql",
   "0006_quality_governance_and_audit.sql",
-  "0007_model_monitoring_evaluations.sql"
+  "0007_model_monitoring_evaluations.sql",
+  "0008_immutable_research_experiments.sql"
 ];
 for (const file of migrations) {
   const path = `sql/migrations/${file}`;
@@ -42,3 +43,11 @@ assert.match(m7, /UNIQUE \(tenant_id, model_id, model_version, observation_id\)/
 assert.match(m7, /model_monitoring_evaluations_append_only/);
 assert.match(m7, /FOREIGN KEY \(tenant_id, model_id, model_version\)/);
 assert.match(m7, /FOREIGN KEY \(tenant_id, observation_id\)/);
+
+const m8 = readFileSync("sql/migrations/0008_immutable_research_experiments.sql", "utf8");
+assert.match(m8, /quantitative_research_experiments/);
+assert.match(m8, /input_sha256/);
+assert.match(m8, /candidate_family_sha256/);
+assert.match(m8, /source_dataset_ids/);
+assert.match(m8, /quantitative_research_experiments_append_only/);
+assert.match(m8, /reject_quantitative_audit_mutation/);
