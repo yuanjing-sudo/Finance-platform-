@@ -46,3 +46,10 @@ Apply `sql/migrations/0005_quantitative_platform_governance.sql` after migration
 
 ## Advanced-method limitations
 VIF and pairwise correlation are diagnostics, not proof of factor independence. Incremental factor R-squared uses one chronological holdout and must be superseded by nested repeated walk-forward testing before inference. Moving-block bootstrap quantifies uncertainty in supplied returns, not strategy-selection bias. Risk parity uses an estimated covariance matrix and iterative heuristic; convergence and risk contribution dispersion must be inspected. Gaussian VaR is not a tail guarantee. Feature PSI is sensitive to binning and sample size. Cross-asset dependence can be distorted by asynchronous trading calendars and stale marks.
+
+
+## Quality and governance hardening (migration 0006)
+
+Migration `0006_quality_governance_and_audit.sql` extends the model registry with `registered_by` provenance and adds durable tenant-scoped quality audit reports, independent model review history and a deduplicated drift-alert lifecycle. Apply migrations 0001–0006 in order before using the latest registry registration, quality-audit persistence, governance-review or drift-alert routes.
+
+The quality endpoints and limitations are documented in `docs/QUANTITATIVE_QUALITY_GATES.md`. Registration remains separate from review; approval only permits independent canary consideration and does not deploy or promote a model. Historical registry rows created before migration 0006 have no submitter provenance and cannot be independently approved until a new version is registered.
