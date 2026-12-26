@@ -6,6 +6,7 @@ export interface UniverseBacktestInput {
   scope:'SECURITY'|'PORTFOLIO'|'SECTOR';
   assets:UniverseBacktestAsset[];
   benchmarkBars:UniverseBacktestBar[];
+  sectorBenchmarkBars?:UniverseBacktestBar[];
   symbol?:string;
   symbols?:string[];
   sector?:string;
@@ -62,15 +63,17 @@ export function runUniverseBacktest(input:UniverseBacktestInput){
   if(input.scope==='SECTOR'){if(!input.sector)throw new Error('A sector is required for sector backtesting.');chosen=input.assets.filter(a=>a.sector.toLowerCase()===input.sector!.toLowerCase());if(!chosen.length)throw new Error('No supplied securities belong to the selected sector.');}
   const maps=chosen.map(a=>new Map(a.bars.map(b=>[day(b.time),b])));
   const benchmarkMap=new Map(benchmark.map(b=>[day(b.time),b]));
-  const dates=benchmark.map(b=>day(b.time)).filter(d=>maps.every(m=>m.has(d)));
+  if(input.sectorBenchmarkBars)validateBars(input.sectorBenchmarkBars,'Sector benchmark');
+  const sectorBenchmarkMap=input.sectorBenchmarkBars?new Map(input.sectorBenchmarkBars.map(b=>[day(b.time),b])):null;
+  const dates=benchmark.map(b=>day(b.time)).filter(d=>maps.every(m=>m.has(d))&&(!sectorBenchmarkMap||sectorBenchmarkMap.has(d)));
   if(dates.length<65)throw new Error('Selected assets do not have at least 65 common benchmark-aligned sessions.');
-  const bars=dates.map(d=>({date:d,benchmark:benchmarkMap.get(d)!.close,prices:maps.map(m=>m.get(d)!.close)}));
+  const bars=dates.map(d=>({date:d,benchmark:benchmarkMap.get(d)!.close,sectorBenchmark:sectorBenchmarkMap?.get(d)?.close??null,prices:maps.map(m=>m.get(d)!.close)}));
   const baseWeights=chosen.map(a=>input.weights?.[a.symbol]??input.weights?.[a.symbol.toUpperCase()]??(input.scope==='SECURITY'?1:1/chosen.length));
   if(baseWeights.some(x=>!finite(x)||x<0)||baseWeights.reduce((a,b)=>a+b,0)<=0)throw new Error('Portfolio weights must be finite, non-negative and have positive total weight.');
   const weightSum=baseWeights.reduce((a,b)=>a+b,0),target=baseWeights.map(x=>x/weightSum);
   let weights=target.map(()=>0),equity=initial,peak=initial,maxDd=0,turnover=0,totalCost=0;
-  const daily:number[]=[],benchmarkReturns:number[]=[],curve:Array<{date:string;equity:number;benchmark:number;drawdownPct:number;sample:'IN_SAMPLE'|'OUT_OF_SAMPLE'}>=[];
-  const benchmarkStart=bars[0].benchmark;let benchEquity=initial;
+  const daily:number[]=[],benchmarkReturns:number[]=[],sectorBenchmarkReturns:number[]=[],curve:Array<{date:string;equity:number;benchmark:number;sectorBenchmark?:number;drawdownPct:number;sample:'IN_SAMPLE'|'OUT_OF_SAMPLE'}>=[];
+  const benchmarkStart=bars[0].benchmark;let benchEquity=initial,sectorBenchEquity=initial;
   const splitIndex=Math.floor((dates.length-1)*split/100);
   for(let i=1;i<bars.length;i++){
     const rebalanceNow=i===1||(i-1)%rebalance===0;
@@ -87,13 +90,15 @@ export function runUniverseBacktest(input:UniverseBacktestInput){
     const grossValue=Math.max(1e-12,1+grossPortfolioReturn);
     weights=weights.map((w,j)=>w*(1+assetReturns[j])/grossValue);
     const benchmarkReturn=bars[i].benchmark/bars[i-1].benchmark-1;
+    const sectorBenchmarkReturn=bars[i].sectorBenchmark!==null&&bars[i-1].sectorBenchmark!==null?bars[i].sectorBenchmark!/bars[i-1].sectorBenchmark!-1:null;
     equity*=1+portfolioReturn;benchEquity*=1+benchmarkReturn;
+    if(sectorBenchmarkReturn!==null){sectorBenchEquity*=1+sectorBenchmarkReturn;sectorBenchmarkReturns.push(sectorBenchmarkReturn);}
     peak=Math.max(peak,equity);const dd=equity/peak-1;maxDd=Math.min(maxDd,dd);
     daily.push(portfolioReturn);benchmarkReturns.push(benchmarkReturn);
-    curve.push({date:bars[i].date,equity:Number(equity.toFixed(2)),benchmark:Number(benchEquity.toFixed(2)),drawdownPct:dd*100,sample:i<splitIndex?'IN_SAMPLE':'OUT_OF_SAMPLE'});
+    curve.push({date:bars[i].date,equity:Number(equity.toFixed(2)),benchmark:Number(benchEquity.toFixed(2)),...(sectorBenchmarkReturn!==null?{sectorBenchmark:Number(sectorBenchEquity.toFixed(2))}:{}),drawdownPct:dd*100,sample:i<splitIndex?'IN_SAMPLE':'OUT_OF_SAMPLE'});
   }
   const train=daily.slice(0,Math.max(0,splitIndex-1)),test=daily.slice(Math.max(0,splitIndex-1));
-  const perf=summarize(daily,252,input.annualRiskFreeRate??0),benchmarkPerf=summarize(benchmarkReturns);
+  const perf=summarize(daily,252,input.annualRiskFreeRate??0),benchmarkPerf=summarize(benchmarkReturns),sectorBenchmarkPerf=sectorBenchmarkReturns.length?summarize(sectorBenchmarkReturns):null;
   const inSample=summarize(train),outOfSample=summarize(test);
   const sectorCounts=new Map<string,number>();for(const a of chosen)sectorCounts.set(a.sector,(sectorCounts.get(a.sector)??0)+1);
   const breadth=chosen.map((a,j)=>({symbol:a.symbol,sector:a.sector,totalReturnPct:(bars.at(-1)!.prices[j]/bars[0].prices[j]-1)*100})).sort((a,b)=>b.totalReturnPct-a.totalReturnPct);
@@ -101,7 +106,7 @@ export function runUniverseBacktest(input:UniverseBacktestInput){
   return {
     scope:input.scope,universe:chosen.map(a=>({symbol:a.symbol,sector:a.sector,weightPct:target[chosen.indexOf(a)]*100})),
     period:{start:dates[0],end:dates.at(-1),observations:daily.length,alignedSecurities:chosen.length},
-    metrics:{...perf,initialCapital:initial,endingEquity:equity,benchmarkEndingEquity:benchEquity,benchmarkTotalReturnPct:benchmarkPerf.totalReturnPct,
+    metrics:{...perf,initialCapital:initial,endingEquity:equity,benchmarkEndingEquity:benchEquity,benchmarkTotalReturnPct:benchmarkPerf.totalReturnPct,sectorBenchmarkTotalReturnPct:sectorBenchmarkPerf?.totalReturnPct??null,
       excessReturnPct:(perf.totalReturnPct??0)-(benchmarkPerf.totalReturnPct??0),maxDrawdownPct:maxDd*100,
       calmarRatio:perf.annualizedReturnPct!==null&&maxDd<0?perf.annualizedReturnPct/Math.abs(maxDd*100):null,
       turnoverPct:turnover*100/Math.max(1,daily.length),estimatedTradingCosts:totalCost,
@@ -109,7 +114,7 @@ export function runUniverseBacktest(input:UniverseBacktestInput){
     regimeAnalysis:regimeRows(dates.slice(1),benchmarkClose.slice(1),daily),
     constituentPerformance:breadth,sectorConcentration:[...sectorCounts].map(([sector,count])=>({sector,count,weightPct:chosen.filter(a=>a.sector===sector).reduce((sum,a)=>sum+target[chosen.indexOf(a)],0)*100})),
     equityCurve:curve,
-    integrity:{checks:['Chronological OHLCV validation and common-date alignment','No future bars used to calculate prior-day returns','Transaction costs and slippage deducted on portfolio turnover','Benchmark uses the same aligned observation dates','In-sample / out-of-sample split reported separately'],
+    integrity:{checks:['Chronological OHLCV validation and common-date alignment','No future bars used to calculate prior-day returns','Transaction costs and slippage deducted on portfolio turnover','SPY benchmark uses the same aligned observation dates',...(sectorBenchmarkMap?['Sector ETF benchmark uses the same aligned observation dates']:[]),'In-sample / out-of-sample split reported separately'],
       warnings:['Historical series are supplied by the caller; vendor lineage and corporate-action total-return adjustment must be verified.','Sector constituents are selected from the current research universe unless historical point-in-time membership is supplied; survivorship bias may remain.','Rebalance friction is an estimate applied to absolute target-weight turnover; this is not an order-level fill simulator.','Regime labels use a descriptive 50-session benchmark trend and are not latent-state estimates.','This is a long-only research simulation, not a trade recommendation.']}
   };
 }
