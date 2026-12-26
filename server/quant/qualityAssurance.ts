@@ -35,7 +35,7 @@ export function auditMarketData(rows: QAObservation[], decisionAsOf: string, exp
   const errors: string[] = [], warnings: string[] = [], seen = new Map<string, number>(), sourceRecords = new Map<string, number>(), duplicateFirstIndexes = new Set<number>();
   const lastBySecurity = new Map<string, number>();
   const observedBySecurity = new Map<string, number>();
-  let pointInTimeViolations = 0, malformedBars = 0, duplicateBars = 0;
+  let pointInTimeViolations = 0, malformedBars = 0, duplicateBars = 0, duplicateSourceRecords = 0;
   for (const [i, r] of rows.entries()) {
     const label = `${r.ticker || "?"}[${i}]`;
     const t = timestamp(r.time), available = timestamp(r.availableAt), ingested = timestamp(r.ingestedAt), adjusted = timestamp(r.adjustmentAsOf);
@@ -43,7 +43,7 @@ export function auditMarketData(rows: QAObservation[], decisionAsOf: string, exp
       errors.push(`${label}: missing permanent ID, ticker, source or ISO currency.`);
     const sourceKey = `${r.source}|${r.sourceDatasetId}|${r.sourceRecordId}`;
     const sourceFirstIndex = sourceRecords.get(sourceKey);
-    if (sourceFirstIndex !== undefined) { duplicateFirstIndexes.add(sourceFirstIndex); errors.push(`${label}: duplicate vendor source-record identity.`); }
+    if (sourceFirstIndex !== undefined) { duplicateSourceRecords++; duplicateFirstIndexes.add(sourceFirstIndex); errors.push(`${label}: duplicate vendor source-record identity.`); }
     else sourceRecords.set(sourceKey, i);
     const key = `${r.securityId}|${Number.isFinite(t) ? new Date(t).toISOString() : r.time}`;
     const firstSeenIndex = seen.get(key);
@@ -84,7 +84,7 @@ export function auditMarketData(rows: QAObservation[], decisionAsOf: string, exp
   if (rows.some(r => r.volume === 0)) warnings.push("Zero-volume sessions exist; assess halts, stale marks and illiquidity.");
   return {
     passed: errors.length === 0, observations: rows.length, errors, warnings,
-    counts: { pointInTimeViolations, malformedBars, duplicateBars, invalidObservations: invalidIndexes.size, missingExpectedSessions },
+    counts: { pointInTimeViolations, malformedBars, duplicateBars, duplicateSourceRecords, invalidObservations: invalidIndexes.size, missingExpectedSessions },
     coverage: { validObservationPct: 100 * (rows.length - invalidIndexes.size) / rows.length, expectedSessionCoveragePct: expectedTotal > 0 ? 100 * (expectedTotal - missingExpectedSessions) / expectedTotal : null },
     expectedSessionsBySecurity, sourceLineage: { vendors: [...new Set(rows.map(r=>r.source))].slice(0,50), vendorCount: new Set(rows.map(r=>r.source)).size, datasetIds: [...new Set(rows.map(r=>r.sourceDatasetId))].slice(0,100), datasetCount: new Set(rows.map(r=>r.sourceDatasetId)).size, uniqueSourceRecords: sourceRecords.size },
     policy: "No forward-fill, silent ticker-based identity joins, non-total-return-adjusted prices, or post-decision availability is permitted."
