@@ -4,13 +4,13 @@ import { Activity, AlertTriangle, ArrowUpRight, Clock3, RefreshCw, Search, Shiel
 type SetupState='BASE_FORMATION'|'VOLATILITY_CONTRACTION'|'EARLY_ACCUMULATION'|'BREAKOUT_ATTEMPT'|'CONFIRMED_EXPANSION'|'EXTENDED';
 interface ModelMetric {
   calibratedProbabilityPct:number|null;validationPassed:boolean;rocAuc:number|null;rocAucLower95:number|null;
-  brierScore:number|null;baselineBrierScore:number|null;brierUpper95:number|null;calibrationError:number|null;validationReason:string;
+  brierScore:number|null;baselineBrierScore:number|null;brierUpper95:number|null;calibrationError:number|null;validationReason:string;foldRocAucMean:number|null;foldRocAucStdDev:number|null;foldBrierMean:number|null;foldBrierStdDev:number|null;
 }
 interface ModelSignal {
   status:'VALIDATED_CONSENSUS'|'LIMITED_VALIDATION'|'NO_MODEL_PASSES_VALIDATION'|'INSUFFICIENT_HISTORY'|'RUNTIME_UNAVAILABLE'|'MODEL_FITTING';
   targetDefinitionVersion:string;probabilityOutperformSPY20dPct:number|null;researchRankScore:number|null;
   modelAgreement:'AGREE_OUTPERFORM'|'AGREE_UNDERPERFORM'|'MIXED'|'UNAVAILABLE';probabilityDispersionPp:number|null;validatedModels:number;
-  models:Record<'random_forest'|'xgboost'|'catboost',ModelMetric>;
+  models:Record<'random_forest'|'xgboost'|'catboost',ModelMetric>;validationRunId?:string;
 }
 interface LiveSetup {
   symbol:string;company:string;sector:string;price:number;change1dPct:number;score:number;confidence:number;
@@ -25,7 +25,7 @@ interface ScanResponse {
   generatedAt:string;marketAsOf:string;source:string;marketRegime:'BULL'|'BEAR'|'SIDEWAYS'|'UNAVAILABLE';
   coverage:{universe:number;live:number;fresh:number;qualified:number;provisionalIdentity:number;fundamentalsVerified:number};
   archive:{available:boolean;priceRowsUpserted:number;signalRowsUpserted:number;reason?:string};
-  modelResearch:{status:ModelSignal['status'];featureSchemaVersion:string;targetDefinitionVersion:string;evaluatedAt:string;trainingObservations:number;distinctTrainingDates:number;positiveClassPct:number|null;validatedModels:number;warning?:string};
+  modelResearch:{status:ModelSignal['status'];featureSchemaVersion:string;targetDefinitionVersion:string;evaluatedAt:string;trainingObservations:number;distinctTrainingDates:number;positiveClassPct:number|null;validatedModels:number;validationRunId?:string;validationCutoff?:string;validationMatchesCurrentTraining?:boolean;warning?:string};
   setups:LiveSetup[];warnings:string[];
 }
 const money=(n:number)=>'$'+n.toLocaleString('en-US',{maximumFractionDigits:2});
@@ -132,6 +132,7 @@ export default function LiveResearchView({onSelectTicker}:{onSelectTicker:(ticke
                       <span>AUC {m?.rocAuc?.toFixed(3)??'—'} (lower 95% {m?.rocAucLower95?.toFixed(3)??'—'})</span>
                       <span>Brier {m?.brierScore?.toFixed(3)??'—'} / baseline {m?.baselineBrierScore?.toFixed(3)??'—'}</span>
                       <span>Brier upper 95% {m?.brierUpper95?.toFixed(3)??'—'}</span>
+                      <span>Fold AUC σ {m?.foldRocAucStdDev?.toFixed(3)??'—'} · Brier σ {m?.foldBrierStdDev?.toFixed(3)??'—'}</span>
                     </div>
                   </div>;
                 })}
