@@ -135,7 +135,7 @@ Extreme-tail EVT is exposed as a diagnostic requiring at least 250 observations 
 
 The new `server/quant/nestedResearchEngine.ts` and authenticated `POST /api/research/quality/nested-research` endpoint implement chronological nested validation directly from OHLCV rather than accepting precomputed strategy returns:
 
-1. Validate exchange sessions, permanent IDs, OHLC relationships, currency consistency, total-return adjustment basis/vintage, source lineage, source-record uniqueness and separate open/close availability and ingestion timestamps.
+1. Validate exchange sessions, permanent IDs, OHLC relationships, currency consistency, total-return adjustment basis/vintage, source lineage, source-record uniqueness and separate open/close availability and ingestion timestamps, and raw close × raw share-volume inputs for ADV calculations.
 2. Reconstruct universe membership using only membership records known by each decision close; future-known membership revisions are not visible early.
 3. Calculate trailing momentum, realized volatility and 20-session average dollar volume from complete point-in-time bars. Missing sessions are never forward-filled.
 4. Rank the eligible cross-section, apply a minimum ADV filter, and calculate capped inverse-volatility weights under per-name and gross exposure caps.
