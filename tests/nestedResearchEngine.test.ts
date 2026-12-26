@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { runEndToEndNestedResearch, type EndToEndNestedInput, type ResearchBar } from "../server/quant/nestedResearchEngine.ts";
+import { calculateSelectionInference } from "../server/quant/statisticalInference.ts";
 
 const sessionDates: {openTime:string;closeTime:string}[]=[];
 const cursor=new Date(Date.UTC(2024,0,1));
@@ -63,15 +64,20 @@ assert.ok(result.outerFolds.every(f=>f.candidateRanking.length===3&&f.innerValid
 assert.ok(result.outerFolds.every(f=>Date.parse(f.testStart)>Date.parse(f.trainingEnd)));
 assert.ok(result.outerFolds.every(f=>f.purgeStart&&f.purgeEnd));
 assert.ok(result.outerFolds.every(f=>f.performance.observations===30));
-assert.ok(result.outerFolds.every(f=>f.candidateRanking.every(c=>Number.isFinite(c.selectionScore))));
+assert.ok(result.outerFolds.every(f=>f.candidateRanking.every((c:{selectionScore:number})=>Number.isFinite(c.selectionScore))));
 assert.ok(result.outOfSample.endingNav>0);
 assert.ok(result.outOfSample.totalEstimatedTradingCostPct>=0);
 assert.ok(result.outOfSample.fillRatioPct!==null&&result.outOfSample.fillRatioPct<=100.000001);
-assert.ok(result.outerFolds.every(f=>!f.selectedSymbols.some(x=>x.symbol==="FUTURE")));
+assert.ok(result.outerFolds.every(f=>!f.selectedSymbols.some((x:{symbol:string})=>x.symbol==="FUTURE")));
 assert.equal(result.dataLineage.pointInTimeMembershipRequired,true);
 assert.match(result.reproducibility.inputSha256,/^[a-f0-9]{64}$/);
 assert.equal(result.reproducibility.deterministic,true);
-assert.ok(result.computeBudget.estimatedAssetSessionEvaluations>0);
+assert.ok(result.computeBudget.estimatedTotalOperations>0);
+assert.ok(result.computeBudget.estimatedBootstrapOperations>0);
+assert.equal(result.outerFolds.length,result.outerFolds.filter(f=>f.statisticalInference.whiteRealityCheck.bootstrapReplicates===500).length);
+assert.ok(result.outerFolds.every(f=>f.statisticalInference.numberOfTrials===3));
+assert.ok(result.outerFolds.every(f=>f.statisticalInference.pbo.partitions===70));
+assert.ok(result.outerFolds.every(f=>f.statisticalInference.whiteRealityCheck.whiteRealityCheckPValue>=0&&f.statisticalInference.whiteRealityCheck.whiteRealityCheckPValue<=1));
 const repeated=runEndToEndNestedResearch(structuredClone(input));
 assert.equal(repeated.reproducibility.inputSha256,result.reproducibility.inputSha256);
 assert.equal(repeated.outOfSample.totalReturnPct,result.outOfSample.totalReturnPct);
@@ -141,3 +147,28 @@ const invalidCandidate=structuredClone(input);
 invalidCandidate.candidates[0].maximumWeight=1.5;
 assert.throws(()=>runEndToEndNestedResearch(invalidCandidate),/invalid strategy parameters/);
 console.log("✓ End-to-end nested point-in-time research tests passed.");
+
+const inferenceFixture=calculateSelectionInference({
+  candidateReturns:{
+    trend:Array.from({length:120},(_,i)=>.001+Math.sin(i*.31)*.004),
+    noisy:Array.from({length:120},(_,i)=>Math.cos(i*.73)*.009),
+    weak:Array.from({length:120},(_,i)=>-.0002+Math.sin(i*.17)*.003)
+  },
+  benchmarkReturns:Array.from({length:120},(_,i)=>.0001+Math.sin(i*.23)*.002),
+  annualRiskFreeRate:.02,periodsPerYear:252,bootstrapReplicates:199,seed:12345
+});
+assert.equal(inferenceFixture.pbo.partitions,70);
+assert.ok(inferenceFixture.pbo.probabilityOfBacktestOverfitting!==null);
+assert.ok(inferenceFixture.deflatedSharpeRatio.deflatedSharpeProbability!==null);
+assert.ok(inferenceFixture.whiteRealityCheck.whiteRealityCheckPValue>=0&&inferenceFixture.whiteRealityCheck.whiteRealityCheckPValue<=1);
+const inferenceRepeat=calculateSelectionInference({
+  candidateReturns:{
+    trend:Array.from({length:120},(_,i)=>.001+Math.sin(i*.31)*.004),
+    noisy:Array.from({length:120},(_,i)=>Math.cos(i*.73)*.009),
+    weak:Array.from({length:120},(_,i)=>-.0002+Math.sin(i*.17)*.003)
+  },
+  benchmarkReturns:Array.from({length:120},(_,i)=>.0001+Math.sin(i*.23)*.002),
+  annualRiskFreeRate:.02,periodsPerYear:252,bootstrapReplicates:199,seed:12345
+});
+assert.equal(inferenceRepeat.whiteRealityCheck.whiteRealityCheckPValue,inferenceFixture.whiteRealityCheck.whiteRealityCheckPValue);
+assert.throws(()=>calculateSelectionInference({candidateReturns:{only:[.01]},benchmarkReturns:Array(30).fill(0),annualRiskFreeRate:.02,periodsPerYear:252}),/at least two/);
