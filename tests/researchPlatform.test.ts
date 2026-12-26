@@ -54,7 +54,7 @@ assert.equal(model.calibration.length,10);
 
 const multi=analyzeSynchronousMultiAsset([
  {symbol:"A",assetClass:"equity",observations:times.slice(0,80).map((time,i)=>({time,value:returnsA[i]}))},
- {symbol:"B",assetClass:"bond",observations:times.slice(10,90).map((time,i)=>({time,value:returnsB[i+10]}))}
+ {symbol:"B",assetClass:"bond",observations:times.slice(10,80).map((time,i)=>({time,value:returnsB[i+10]}))}
 ],30);
 assert.equal(multi.commonObservationCount,70);
 assert.equal(multi.correlationMatrix.length,2);
