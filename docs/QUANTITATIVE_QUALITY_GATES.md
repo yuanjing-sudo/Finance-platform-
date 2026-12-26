@@ -26,7 +26,7 @@ The code cannot manufacture missing historical data, exchange calendars, permane
 - `POST /api/research/quality/nested-walk-forward` remains a legacy diagnostic over precomputed return streams.
 - `POST /api/research/quality/nested-research` runs a full nested portfolio simulation from point-in-time OHLCV and versioned universe membership. Every inner validation and outer test fold independently rebuilds momentum/volatility features, cross-sectional rankings, capped inverse-volatility weights, a 20-session average-dollar-volume filter, rebalance decisions, next-session open execution proxies, ADV participation-limited partial fills, square-root impact estimates, turnover, per-side transaction costs/slippage and terminal liquidation costs. Inner validation selects a predeclared strategy configuration; only untouched outer folds contribute to final OOS metrics.
 - Fold-level selection, train/test boundaries, costs, slippage and aggregate OOS metrics are reported.
-- Each experiment returns a SHA-256 fingerprint over canonicalized input, an engine version and an explicit deterministic compute-budget estimate; requests exceeding the fixed worker budget fail before simulation starts.
+- Each experiment returns a SHA-256 fingerprint over canonicalized input, an engine version and an explicit deterministic feature-window/asset/session compute-budget estimate (including the maximum candidate lookback); requests exceeding the fixed 25-million-operation worker budget fail before simulation starts.
 - The existing platform retains expanding walk-forward evaluation, label-availability purging, multiple-testing corrections and block-bootstrap research.
 
 ### Acceptance gates
