@@ -121,7 +121,8 @@ export function buildTechnicalIndicatorReport(ticker:string,input:OHLCVBar[]):Te
   // Wilder DMI / ADX. +DM and -DM are mutually exclusive and smoothed from a common TR series.
   const tr=trueRangeSeries(b),dmiTr=tr.slice(1),plusDM:number[]=[],minusDM:number[]=[];
   for(let i=1;i<n;i++){const up=h[i]-h[i-1],down=l[i-1]-l[i];plusDM.push(up>down&&up>0?up:0);minusDM.push(down>up&&down>0?down:0);}
-  // ATR includes the first bar's high-low range; DMI's directional movement begins on bar two.\n  const atr14Series=wilderSeries(tr,14),dmiAtr=wilderSeries(dmiTr,14),plusSm=wilderSeries(plusDM,14),minusSm=wilderSeries(minusDM,14);
+  // ATR includes the first bar's high-low range; DMI's directional movement begins on bar two.
+  const atr14Series=wilderSeries(tr,14),dmiAtr=wilderSeries(dmiTr,14),plusSm=wilderSeries(plusDM,14),minusSm=wilderSeries(minusDM,14);
   const dxSeries=dmiTr.map((_,i)=>{
     if(!finite(dmiAtr[i])||dmiAtr[i]===0)return NaN;
     const p=100*plusSm[i]/dmiAtr[i],m=100*minusSm[i]/dmiAtr[i];
