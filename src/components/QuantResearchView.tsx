@@ -31,7 +31,9 @@ export default function QuantResearchView() {
   const [results,setResults] = useState<Record<string,unknown>>({});
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState<string|null>(null);
-  const [status,setStatus] = useState<string|null>(null);\n  const [llmBusy,setLlmBusy] = useState(false);\n  const [llmReview,setLlmReview] = useState<unknown>(null);
+  const [status,setStatus] = useState<string|null>(null);
+  const [llmBusy,setLlmBusy] = useState(false);
+  const [llmReview,setLlmReview] = useState<unknown>(null);
   const spec = useMemo(()=>modules.find(m=>m.id===active)!,[active]);
   const registrySpec = useMemo(()=>registryActions.find(a=>a.id===registryAction)!,[registryAction]);
   const currentKey = active==='registry' ? `registry:${registryAction}` : active;
@@ -65,7 +67,13 @@ export default function QuantResearchView() {
     } catch(e) { setError(e instanceof Error?e.message:'Request failed'); }
     finally { setBusy(false); }
   }
-  async function requestGeminiReview(){\n    const output:any=results.frontier;\n    if(!output?.result) { setError('Run the deterministic frontier models first.'); return; }\n    setLlmBusy(true);setError(null);setLlmReview(null);\n    try { const response=await authFetch('/api/research/frontier-models/llm-review',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({modelResults:output.result})}); const raw=await response.text(); let body:any; try{body=raw?JSON.parse(raw):{};}catch{body={error:raw};} if(!response.ok)throw new Error(body.error||'Gemini review failed.'); setLlmReview(body.result); } catch(e){setError(e instanceof Error?e.message:'Gemini review failed.');} finally{setLlmBusy(false);}\n  }\n  function updatePayload(value:string){
+  async function requestGeminiReview(){
+    const output:any=results.frontier;
+    if(!output?.result) { setError('Run the deterministic frontier models first.'); return; }
+    setLlmBusy(true);setError(null);setLlmReview(null);
+    try { const response=await authFetch('/api/research/frontier-models/llm-review',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({modelResults:output.result})}); const raw=await response.text(); let body:any; try{body=raw?JSON.parse(raw):{};}catch{body={error:raw};} if(!response.ok)throw new Error(body.error||'Gemini review failed.'); setLlmReview(body.result); } catch(e){setError(e instanceof Error?e.message:'Gemini review failed.');} finally{setLlmBusy(false);}
+  }
+  function updatePayload(value:string){
     if(active==='registry')setRegistryPayloads(p=>({...p,[registryAction]:value}));
     else setPayloads(p=>({...p,[active]:value}));
   }
