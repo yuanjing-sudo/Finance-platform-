@@ -25,7 +25,7 @@ export interface LiveModelMetric {
   validationReason: string;
 }
 export interface LiveSetupModelSignal {
-  status: 'VALIDATED_CONSENSUS' | 'LIMITED_VALIDATION' | 'NO_MODEL_PASSES_VALIDATION' | 'INSUFFICIENT_HISTORY' | 'RUNTIME_UNAVAILABLE';
+  status: 'VALIDATED_CONSENSUS' | 'LIMITED_VALIDATION' | 'NO_MODEL_PASSES_VALIDATION' | 'INSUFFICIENT_HISTORY' | 'RUNTIME_UNAVAILABLE' | 'MODEL_FITTING';
   targetDefinitionVersion: string;
   probabilityOutperformSPY20dPct: number | null;
   researchRankScore: number | null;
@@ -53,6 +53,7 @@ interface CachedAssessment {
 }
 let cachedAssessment: CachedAssessment | null = null;
 const inFlightAssessments = new Map<string, Promise<CachedAssessment>>();
+let failedAssessment: { key: string; failedAt: number; reason: string } | null = null;
 
 function stableHash(value: unknown): string {
   return crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -215,28 +216,59 @@ export async function applyLiveModelResearch(setups: LiveSetup[], marketRegime: 
     const prediction = predictionBuild.rows;
     const key = stableHash({
       training,
-      prediction: prediction.map(row => ({ permanentId: row.permanentId, symbol: row.symbol, features: row.features, technicalScore: setups.find(setup => setup.symbol === row.symbol)?.score ?? null })),
+      prediction: prediction.map(row => ({
+        permanentId: row.permanentId, symbol: row.symbol, features: row.features,
+        technicalScore: setups.find(setup => setup.symbol === row.symbol)?.score ?? null,
+      })),
     });
+    const apply = (assessment: CachedAssessment) => applySignals(setups, assessment, predictionBuild.permanentIdBySymbol);
     if (cachedAssessment && cachedAssessment.key === key && Date.now() - cachedAssessment.createdAt < CACHE_TTL_MS) {
-      applySignals(setups, cachedAssessment, predictionBuild.permanentIdBySymbol);
+      apply(cachedAssessment);
       return cachedAssessment.summary;
     }
-    const existingRun = inFlightAssessments.get(key);
-    if (existingRun) {
-      const assessment = await existingRun;
-      applySignals(setups, assessment, predictionBuild.permanentIdBySymbol);
-      return assessment.summary;
+    if (failedAssessment?.key === key && Date.now() - failedAssessment.failedAt < 30 * 60 * 1000) {
+      const reason = failedAssessment.reason;
+      for (const setup of setups) setup.modelSignal = emptySignal('RUNTIME_UNAVAILABLE', reason);
+      return {
+        status: 'RUNTIME_UNAVAILABLE', featureSchemaVersion: LIVE_MODEL_FEATURE_SCHEMA,
+        targetDefinitionVersion: LIVE_MODEL_TARGET, evaluatedAt, trainingObservations: training.length,
+        distinctTrainingDates: new Set(training.map(row => row.asOf.slice(0, 10))).size,
+        positiveClassPct: training.length ? training.filter(row => row.target === 1).length / training.length * 100 : null,
+        validatedModels: 0, warning: reason,
+      };
     }
-    const run = calculateAssessment(key, setups, training, prediction, evaluatedAt);
-    inFlightAssessments.set(key, run);
-    try {
-      const assessment = await run;
+    const dates = new Set(training.map(row => row.asOf.slice(0, 10)));
+    const classCounts = training.reduce((counts, row) => { counts[row.target]++; return counts; }, { 0: 0, 1: 0 });
+    const enoughHistory = training.length >= MIN_TRAINING_OBSERVATIONS && dates.size >= MIN_TRAINING_DATES &&
+      classCounts[0] >= MIN_CLASS_OBSERVATIONS && classCounts[1] >= MIN_CLASS_OBSERVATIONS && prediction.length > 0;
+    if (!enoughHistory) {
+      const assessment = await calculateAssessment(key, setups, training, prediction, evaluatedAt);
       cachedAssessment = assessment;
-      applySignals(setups, assessment, predictionBuild.permanentIdBySymbol);
+      apply(assessment);
       return assessment.summary;
-    } finally {
-      inFlightAssessments.delete(key);
     }
+    const existingRun = inFlightAssessments.get(key);
+    if (!existingRun) {
+      const run = calculateAssessment(key, setups, training, prediction, evaluatedAt);
+      inFlightAssessments.set(key, run);
+      void run.then(assessment => {
+        cachedAssessment = assessment;
+        failedAssessment = null;
+      }).catch(error => {
+        failedAssessment = {
+          key, failedAt: Date.now(),
+          reason: error instanceof Error ? error.message : 'Tree-ensemble model fitting failed.',
+        };
+      }).finally(() => inFlightAssessments.delete(key));
+    }
+    const fittingReason = 'Historical model evaluation and three-family fitting are running in the background. The technical scanner remains available; validated probabilities will appear after the run completes.';
+    for (const setup of setups) setup.modelSignal = emptySignal('MODEL_FITTING', fittingReason);
+    return {
+      status: 'MODEL_FITTING', featureSchemaVersion: LIVE_MODEL_FEATURE_SCHEMA,
+      targetDefinitionVersion: LIVE_MODEL_TARGET, evaluatedAt, trainingObservations: training.length,
+      distinctTrainingDates: dates.size, positiveClassPct: classCounts[1] / training.length * 100,
+      validatedModels: 0, warning: fittingReason,
+    };
   } catch (error) {
     const reason = error instanceof Error ? error.message : 'Tree-ensemble inference is unavailable.';
     const summary: LiveModelResearchSummary = {
