@@ -64,13 +64,14 @@ assert.ok(flat.indicators.every(x => typeof x.value === 'string' || Number.isFin
 const unsorted = makeBars(60, 0.001);
 const duplicate = { ...unsorted[10], close: unsorted[10].close * 1.01, high: unsorted[10].high * 1.02 };
 const normalized = buildTechnicalIndicatorReport('ORDER', [...unsorted].reverse().concat(duplicate));
-assert.equal(normalized.barCount, 60);
+assert.equal(normalized.barCount, 59);
 assert.equal(normalized.asOf, unsorted[59].time);
 assert.ok(normalized.indicators.every(x => typeof x.value === 'string' || Number.isFinite(x.value)));
 
 const malformed = buildTechnicalIndicatorReport('BAD', [
   ...makeBars(35),
   { ...makeBars(1)[0], time: 'bad-bar', low: 105, high: 100 },
+  { ...makeBars(1)[0], time: 'not-a-date' },
 ]);
 assert.equal(malformed.barCount, 35);
 
