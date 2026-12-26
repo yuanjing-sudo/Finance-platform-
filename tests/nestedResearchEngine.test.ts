@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { runEndToEndNestedResearch, type EndToEndNestedInput, type ResearchBar } from "../server/quant/nestedResearchEngine.ts";
 import { calculateSelectionInference } from "../server/quant/statisticalInference.ts";
+import { analyzeIndependentMarketExperiments } from "../server/quant/researchRobustness.ts";
 
 const sessionDates: {openTime:string;closeTime:string}[]=[];
 const cursor=new Date(Date.UTC(2024,0,1));
@@ -73,6 +74,16 @@ assert.equal(result.dataLineage.pointInTimeMembershipRequired,true);
 assert.match(result.reproducibility.inputSha256,/^[a-f0-9]{64}$/);
 assert.equal(result.reproducibility.deterministic,true);
 assert.ok(result.computeBudget.estimatedTotalOperations>0);
+assert.equal(result.reproducibility.engineVersion,"nested-research-v3");
+assert.equal(result.crossMarketRobustness.status,"not_evaluated");
+assert.equal(result.outOfSample.dailyReturns.length,result.outOfSample.benchmarkDailyReturns.length);
+assert.equal(result.outOfSample.dailyReturns.length,result.outOfSample.observationCloseTimes.length);
+assert.ok(result.robustness.walkForwardStability.folds.length>=3);
+assert.ok(result.robustness.parameterSensitivity.momentumVolatilitySurface.length>0);
+assert.ok(result.robustness.activeReturnBootstrap.available);
+assert.ok(result.robustness.activeReturnBootstrap.confidenceInterval95Bps[0]<=result.robustness.activeReturnBootstrap.confidenceInterval95Bps[1]);
+assert.ok(result.robustness.regimeConditionedPerformance.every(x=>x.observations>0));
+assert.ok(result.dataLineage.sourceDatasetIds.length>0);
 assert.ok(result.computeBudget.estimatedBootstrapOperations>0);
 assert.equal(result.outerFolds.length,result.outerFolds.filter(f=>f.statisticalInference.whiteRealityCheck.bootstrapReplicates===500).length);
 assert.ok(result.outerFolds.every(f=>f.statisticalInference.numberOfTrials===3));
@@ -172,3 +183,27 @@ const inferenceRepeat=calculateSelectionInference({
 });
 assert.equal(inferenceRepeat.whiteRealityCheck.whiteRealityCheckPValue,inferenceFixture.whiteRealityCheck.whiteRealityCheckPValue);
 assert.throws(()=>calculateSelectionInference({candidateReturns:{only:[.01]},benchmarkReturns:Array(30).fill(0),annualRiskFreeRate:.02,periodsPerYear:252}),/at least two/);
+
+const candidateFamilySha256=result.reproducibility.candidateFamilySha256;
+const marketExperiment=(marketId:string,source:string,shift:number)=>({
+  marketId,currency:"USD",inputSha256:(marketId==="MKT_A"?"a":"b").repeat(64),
+  candidateFamilySha256,sourceDatasetIds:[source],
+  dailyReturns:Array.from({length:80},(_,i)=>.0004+Math.sin(i*.21+shift)*.004),
+  benchmarkDailyReturns:Array.from({length:80},(_,i)=>.0001+Math.cos(i*.17+shift)*.002),
+  periodsPerYear:252
+});
+const crossMarket=analyzeIndependentMarketExperiments([
+  marketExperiment("MKT_A","dataset-us-1",0),
+  marketExperiment("MKT_B","dataset-eu-1",.7)
+]);
+assert.equal(crossMarket.status,"evaluated");
+assert.equal(crossMarket.marketCount,2);
+assert.ok(crossMarket.positiveExcessMarketPct>=0&&crossMarket.positiveExcessMarketPct<=100);
+assert.throws(()=>analyzeIndependentMarketExperiments([
+  marketExperiment("MKT_A","same-dataset",0),
+  marketExperiment("MKT_B","same-dataset",.7)
+]),/overlap/);
+assert.throws(()=>analyzeIndependentMarketExperiments([
+  marketExperiment("MKT_A","dataset-a",0),
+  {...marketExperiment("MKT_B","dataset-b",.7),candidateFamilySha256:"f".repeat(64)}
+]),/identical candidate-family/);
