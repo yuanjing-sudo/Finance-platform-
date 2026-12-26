@@ -38,7 +38,7 @@ const returnsB=returnsA.map((x,i)=>x*.5+Math.cos(i/7)*.002);
 const portfolio=decomposePortfolioRisk([{symbol:"A",weight:.6,returns:returnsA},{symbol:"B",weight:.4,returns:returnsB}],252);
 assert.ok(portfolio.annualizedVolatilityPct>0);
 assert.ok(portfolio.contributionSumError<1e-12);
-assert.ok(Math.abs(portfolio.contributions.reduce((s,x)=>s+x.volatilityContributionPct!,0)-100)<1e-8);
+assert.ok(Math.abs(portfolio.contributions.reduce((s,x)=>s+x.volatilityContributionSharePct!,0)-100)<1e-8);
 
 const regimes=diagnoseMarketRegimes(Array.from({length:90},(_,i)=>({time:iso(i),return:i<45?-.002:.003})),15);
 assert.equal(regimes.classification.length,90);
