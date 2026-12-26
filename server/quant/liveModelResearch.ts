@@ -1,13 +1,13 @@
 import crypto from 'node:crypto';
 import { isUsRegularSessionOpen, type LiveSetup } from './liveSetupScanner.ts';
-import { buildLiveTechnicalModelFeatures, loadPITModelTrainingRows } from './pitFeatureStore.ts';
+import { buildLiveTechnicalModelFeatures, getLatestModelValidationRun, loadPITModelTrainingRows, saveModelValidationRun } from './pitFeatureStore.ts';
 import { resolveSecurityPermanentId } from '../data/liveMarketService.ts';
 import { runTreeEnsembleModels, type TreeEnsembleObservation } from './treeEnsembleRunner.ts';
 
 export const LIVE_MODEL_FEATURE_SCHEMA = 'live-tech-v2';
 export const LIVE_MODEL_TARGET = 'EXCESS_RETURN_POSITIVE_20D_V1';
 const MIN_TRAINING_OBSERVATIONS = 500;
-const MIN_TRAINING_DATES = 60;
+const MIN_TRAINING_DATES = 180;
 const MIN_CLASS_OBSERVATIONS = 40;
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const MODEL_NAMES = ['random_forest', 'xgboost', 'catboost'] as const;
@@ -23,6 +23,10 @@ export interface LiveModelMetric {
   brierUpper95: number | null;
   calibrationError: number | null;
   validationReason: string;
+  foldRocAucMean: number | null;
+  foldRocAucStdDev: number | null;
+  foldBrierMean: number | null;
+  foldBrierStdDev: number | null;
 }
 export interface LiveSetupModelSignal {
   status: 'VALIDATED_CONSENSUS' | 'LIMITED_VALIDATION' | 'NO_MODEL_PASSES_VALIDATION' | 'INSUFFICIENT_HISTORY' | 'RUNTIME_UNAVAILABLE' | 'MODEL_FITTING';
@@ -33,6 +37,7 @@ export interface LiveSetupModelSignal {
   probabilityDispersionPp: number | null;
   validatedModels: number;
   models: Record<ModelName, LiveModelMetric>;
+  validationRunId?: string;
 }
 export interface LiveModelResearchSummary {
   status: LiveSetupModelSignal['status'];
@@ -43,6 +48,9 @@ export interface LiveModelResearchSummary {
   distinctTrainingDates: number;
   positiveClassPct: number | null;
   validatedModels: number;
+  validationRunId?: string;
+  validationCutoff?: string;
+  validationMatchesCurrentTraining?: boolean;
   warning?: string;
 }
 interface CachedAssessment {
@@ -60,7 +68,8 @@ function stableHash(value: unknown): string {
 }
 function emptyMetric(reason: string): LiveModelMetric {
   return { calibratedProbabilityPct: null, validationPassed: false, rocAuc: null, rocAucLower95: null,
-    brierScore: null, baselineBrierScore: null, brierUpper95: null, calibrationError: null, validationReason: reason };
+    brierScore: null, baselineBrierScore: null, brierUpper95: null, calibrationError: null, validationReason: reason,
+    foldRocAucMean: null, foldRocAucStdDev: null, foldBrierMean: null, foldBrierStdDev: null };
 }
 function emptySignal(status: LiveSetupModelSignal['status'], reason: string): LiveSetupModelSignal {
   return {
@@ -96,21 +105,27 @@ async function buildPredictionRows(setups: LiveSetup[], marketRegime: string, as
   }
   return { rows, permanentIdBySymbol };
 }
-export function buildLiveModelSignals(result: any, predictionRows: Array<TreeEnsembleObservation & { permanentId: string }>, technicalScores: Map<string, number>) {
-  const evaluation = result?.evaluation?.metrics ?? {};
-  const predictions = Array.isArray(result?.predictions) ? result.predictions : [];
+export function buildLiveModelSignals(
+  inferenceResult: any, validationResult: any,
+  predictionRows: Array<TreeEnsembleObservation & { permanentId: string }>,
+  technicalScores: Map<string, number>, validationRunId: string,
+) {
+  const comparison = Array.isArray(validationResult?.comparison) ? validationResult.comparison : [];
+  const validationByName = new Map<string, any>(comparison.map((item: any) => [item.model, item]));
+  const predictions = Array.isArray(inferenceResult?.predictions) ? inferenceResult.predictions : [];
   const predictionById = new Map<string, any>();
   for (const row of predictions) if (typeof row.permanentId === 'string') predictionById.set(row.permanentId, row);
   const byPermanentId = new Map<string, LiveSetupModelSignal>();
   let validatedModels = 0;
-  const positiveRatePct = Number(evaluation[MODEL_NAMES[0]]?.calibrated?.positiveRatePct);
+  const positiveRatePct = Number(comparison[0]?.overallCalibratedMetrics?.positiveRatePct);
   const prevalence = Number.isFinite(positiveRatePct) ? Math.min(1, Math.max(0, positiveRatePct / 100)) : NaN;
   const baselineBrier = Number.isFinite(prevalence) ? prevalence * (1 - prevalence) : NaN;
   const validationByModel = {} as Record<ModelName, Omit<LiveModelMetric, 'calibratedProbabilityPct'>>;
   for (const name of MODEL_NAMES) {
-    const item = evaluation[name] ?? {};
-    const calibrated = item.calibrated ?? {};
-    const intervals = item.calibratedConfidenceIntervals?.intervals ?? {};
+    const item = validationByName.get(name) ?? {};
+    const calibrated = item.overallCalibratedMetrics ?? {};
+    const intervals = item.calibratedMetricConfidenceIntervals?.intervals ?? {};
+    const foldStability = item.foldStability ?? {};
     const auc = Number(calibrated.rocAuc);
     const aucLower = Number(intervals.rocAuc?.lower95);
     const brier = Number(calibrated.brierScore);
@@ -122,10 +137,12 @@ export function buildLiveModelSignals(result: any, predictionRows: Array<TreeEns
       Number.isFinite(brier) && Number.isFinite(baselineBrier) && brier < baselineBrier,
       Number.isFinite(brierUpper) && Number.isFinite(baselineBrier) && brierUpper < baselineBrier,
       Number.isFinite(ece) && ece <= 0.15,
+      Number(foldStability.rocAuc?.foldsAvailable) >= 2,
+      Number.isFinite(Number(foldStability.rocAuc?.standardDeviation)),
     ];
     const passed = checks.every(Boolean);
-    const reason = passed ? 'Passed chronological holdout discrimination, calibration and date-block uncertainty gates.'
-      : 'Did not pass every validation gate: ROC-AUC > 0.52, 95% lower AUC bound > 0.50, Brier and its 95% upper bound below the prevalence baseline, and ECE <= 0.15.';
+    const reason = passed ? 'Passed repeated purged walk-forward discrimination, calibration, fold-stability and date-block uncertainty gates.'
+      : 'Did not pass every repeated walk-forward gate: ROC-AUC > 0.52, 95% lower AUC bound > 0.50, Brier and its 95% upper bound below prevalence baseline, ECE <= 0.15, and at least two stable OOS folds.';
     validationByModel[name] = {
       validationPassed: passed, rocAuc: Number.isFinite(auc) ? auc : null,
       rocAucLower95: Number.isFinite(aucLower) ? aucLower : null,
@@ -133,6 +150,10 @@ export function buildLiveModelSignals(result: any, predictionRows: Array<TreeEns
       baselineBrierScore: Number.isFinite(baselineBrier) ? baselineBrier : null,
       brierUpper95: Number.isFinite(brierUpper) ? brierUpper : null,
       calibrationError: Number.isFinite(ece) ? ece : null, validationReason: reason,
+      foldRocAucMean: Number.isFinite(Number(foldStability.rocAuc?.mean)) ? Number(foldStability.rocAuc.mean) : null,
+      foldRocAucStdDev: Number.isFinite(Number(foldStability.rocAuc?.standardDeviation)) ? Number(foldStability.rocAuc.standardDeviation) : null,
+      foldBrierMean: Number.isFinite(Number(foldStability.brierScore?.mean)) ? Number(foldStability.brierScore.mean) : null,
+      foldBrierStdDev: Number.isFinite(Number(foldStability.brierScore?.standardDeviation)) ? Number(foldStability.brierScore.standardDeviation) : null,
     };
     if (passed) validatedModels++;
   }
@@ -157,7 +178,7 @@ export function buildLiveModelSignals(result: any, predictionRows: Array<TreeEns
       : eligiblePredictions.length === 1 ? 'LIMITED_VALIDATION' : 'NO_MODEL_PASSES_VALIDATION';
     const technicalScore = technicalScores.get(prediction.symbol) ?? 0;
     byPermanentId.set(prediction.permanentId, {
-      status, targetDefinitionVersion: LIVE_MODEL_TARGET,
+      status, targetDefinitionVersion: LIVE_MODEL_TARGET, validationRunId,
       probabilityOutperformSPY20dPct: consensus === null ? null : Number((consensus * 100).toFixed(2)),
       researchRankScore: eligiblePredictions.length >= 2 && consensus !== null
         ? Number((technicalScore * 0.8 + consensus * 100 * 0.2).toFixed(2)) : null,
