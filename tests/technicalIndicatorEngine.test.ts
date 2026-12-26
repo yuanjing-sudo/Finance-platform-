@@ -26,7 +26,7 @@ assert.equal(rising.coverage, 'Full');
 assert.equal(rising.timeframe, '1D');
 assert.ok(rising.indicators.length >= 20);
 assert.equal(rising.families.length, 4);
-assert.ok(rising.overall.bullish + rising.overall.neutral + rising.overall.bearish + rising.overall.nonDirectional === rising.indicators.length);
+assert.ok(rising.overall.bullish + rising.overall.neutral + rising.overall.bearish + rising.overall.nonDirectional + rising.overall.unavailable === rising.indicators.length);
 assert.ok(rising.indicators.some(x => x.name === 'RSI 14'));
 assert.ok(rising.indicators.some(x => x.name === 'ADX 14 / DMI'));
 assert.ok(rising.indicators.some(x => x.name === 'Bollinger bandwidth 20,2'));
