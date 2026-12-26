@@ -94,6 +94,8 @@ function metrics(returns: number[], periods: number, annualRf: number) {
   const vol=Math.sqrt(variance(returns)),rf=Math.pow(1+annualRf,1/periods)-1;
   const excess=returns.map(x=>x-rf),excessVol=Math.sqrt(variance(excess));
   const downside=Math.sqrt(mean(excess.map(x=>Math.min(x,0)**2)));
+  const grossGains=returns.filter(x=>x>0).reduce((s,x)=>s+x,0);
+  const grossLosses=-returns.filter(x=>x<0).reduce((s,x)=>s+x,0);
   const gains=returns.filter(x=>x>rf).reduce((s,x)=>s+x-rf,0);
   const losses=-returns.filter(x=>x<rf).reduce((s,x)=>s+x-rf,0);
   const centered=returns.map(x=>x-mean(returns)),m2=mean(centered.map(x=>x*x)),m3=mean(centered.map(x=>x*x*x)),m4=mean(centered.map(x=>x**4));
@@ -109,7 +111,7 @@ function metrics(returns: number[], periods: number, annualRf: number) {
     maxDrawdownPct:maxDrawdown*100,maxDrawdownDurationPeriods:maxUnderwater,ulcerIndexPct:Math.sqrt(ulcerSquares/returns.length)*100,
     calmarRatio:maxDrawdown>0?cagr/maxDrawdown:null,recoveryFactor:maxDrawdown>0?(nav-1)/maxDrawdown:null,
     hitRatePct:returns.filter(x=>x>0).length/returns.length*100,
-    profitFactor:losses>0?gains/losses:gains>0?null:0,omegaRatio:losses>0?gains/losses:gains>0?null:0,
+    profitFactor:grossLosses>0?grossGains/grossLosses:grossGains>0?null:0,omegaRatio:losses>0?gains/losses:gains>0?null:0,
     bestDayPct:Math.max(...returns)*100,worstDayPct:Math.min(...returns)*100,
     dailyReturnP01Pct:p01*100,dailyReturnP05Pct:p05*100,dailyReturnP95Pct:p95*100,dailyReturnP99Pct:p99*100,
     historicalVaR95LossPct:-p05*100,historicalExpectedShortfall95LossPct:-tailMean(p05)*100,
