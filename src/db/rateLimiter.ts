@@ -77,10 +77,16 @@ export function createDistributedRateLimit(options: {
   limit: number;
   windowSeconds: number;
   message?: string;
+  scope?: 'tenant' | 'user';
+  failClosed?: boolean;
 }) {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     const authReq = req as AuthRequest;
-    const subject = authReq.auth?.userId ?? authReq.auth?.tenantId ?? req.ip ?? 'anon';
+    const subject = options.scope === 'tenant'
+      ? authReq.auth?.tenantId ?? authReq.auth?.userId ?? req.ip ?? 'anon'
+      : options.scope === 'user'
+        ? authReq.auth?.userId ?? authReq.auth?.tenantId ?? req.ip ?? 'anon'
+        : authReq.auth?.userId ?? authReq.auth?.tenantId ?? req.ip ?? 'anon';
     const bucketKey = `${options.namespace}:${subject}`;
     try {
       const result = await checkDbRateLimit(bucketKey, options.limit, options.windowSeconds);
@@ -100,9 +106,12 @@ export function createDistributedRateLimit(options: {
       }
       next();
     } catch (err) {
-      // Fail open on transient DB hiccup so legitimate traffic isn't bricked, while logging internally.
       console.warn('Distributed rate limiter fallback:', err instanceof Error ? err.message : 'Unknown error');
-      next();
+      if (options.failClosed) {
+        res.status(503).json({ error: 'Rate limiting is temporarily unavailable; retry this research request shortly.' });
+        return;
+      }
+      // Existing routes remain fail-open by default; expensive research can opt into fail-closed.
     }
   };
 }
