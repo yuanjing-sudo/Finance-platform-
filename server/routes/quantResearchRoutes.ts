@@ -22,6 +22,7 @@ import { LIVE_RESEARCH_UNIVERSE } from '../data/liveResearchUniverse.ts';
 
 export const quantResearchRouter = Router();
 const researchLimit = createDistributedRateLimit({ namespace: 'quant-research', limit: 30, windowSeconds: 60 });
+const treeEnsembleLimit = createDistributedRateLimit({ namespace: 'tree-ensemble', limit: 3, windowSeconds: 600 });
 quantResearchRouter.use(requireAuth, researchLimit);
 
 const timestamp = z.string().datetime({ offset: true });
@@ -281,9 +282,9 @@ const treeModelRow = z.object({
   labelAvailableAt: timestamp.optional(),
   target: z.union([z.literal(0), z.literal(1)]).optional(),
   features: z.record(z.string().min(1).max(80), z.union([z.number().finite(), z.string().max(120), z.null()]))
-    .refine((value) => Object.keys(value).length > 0 && Object.keys(value).length <= 200, 'Provide 1–200 feature columns.'),
+    .refine((value) => Object.keys(value).length > 0 && Object.keys(value).length <= 100, 'Provide 1–100 feature columns.'),
 });
-quantResearchRouter.post('/tree-ensembles', async (req,res) => {
+quantResearchRouter.post('/tree-ensembles', treeEnsembleLimit, async (req,res) => {
   const schema = z.object({
     training: z.array(treeModelRow).min(100).max(20000),
     prediction: z.array(treeModelRow).min(1).max(1000),
