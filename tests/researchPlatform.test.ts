@@ -31,11 +31,12 @@ const alpha=Array.from({length:25},(_,d)=>Array.from({length:6},(_,s)=>({
 }))).flat();
 const alphaResult=evaluateCrossSectionalAlpha(alpha);
 assert.equal(alphaResult.validCrossSections,25);
+assert.throws(()=>evaluateCrossSectionalAlpha([...alpha,{...alpha[0]}]),/duplicate symbol\/timestamp/);
 assert.ok(alphaResult.meanRankInformationCoefficient>.99);
 
 const returnsA=Array.from({length:80},(_,i)=>Math.sin(i/5)*.01+(i%3)*.001);
 const returnsB=returnsA.map((x,i)=>x*.5+Math.cos(i/7)*.002);
-const portfolio=decomposePortfolioRisk([{symbol:"A",weight:.6,returns:returnsA},{symbol:"B",weight:.4,returns:returnsB}],252);
+const portfolio=decomposePortfolioRisk([{symbol:"A",weight:.6,timestamps:times.slice(0,80),returns:returnsA},{symbol:"B",weight:.4,timestamps:times.slice(0,80),returns:returnsB}],252);
 assert.ok(portfolio.annualizedVolatilityPct>0);
 assert.ok(portfolio.contributionSumError<1e-12);
 assert.ok(Math.abs(portfolio.contributions.reduce((s,x)=>s+x.volatilityContributionSharePct!,0)-100)<1e-8);
@@ -62,7 +63,7 @@ assert.throws(()=>analyzeSynchronousMultiAsset([
 
 const integrated=runIntegratedResearch({
  asOf:iso(300),pointInTimeRows:pit,timestamps:times,alphaObservations:alpha,
- portfolioAssets:[{symbol:"A",weight:.6,returns:returnsA},{symbol:"B",weight:.4,returns:returnsB}],
+ portfolioAssets:[{symbol:"A",weight:.6,timestamps:times.slice(0,80),returns:returnsA},{symbol:"B",weight:.4,timestamps:times.slice(0,80),returns:returnsB}],
  periodsPerYear:252,regimeReturns:times.slice(0,90).map((time,i)=>({time,return:returnsA[i]})),
  modelPredictions:Array.from({length:100},(_,i)=>({probability:i/100,label:(i>=50?1:0) as 0|1})),
  multiAssetSeries:[
@@ -76,7 +77,7 @@ assert.equal(integrated.qualityGates.alphaSample,true);
 assert.ok(integrated.components.folds.folds.length>0);
 assert.throws(()=>runIntegratedResearch({...({
  asOf:iso(1),pointInTimeRows:[{...pit[0],availableAt:iso(2)}],timestamps:times,alphaObservations:alpha,
- portfolioAssets:[{symbol:"A",weight:.6,returns:returnsA},{symbol:"B",weight:.4,returns:returnsB}],
+ portfolioAssets:[{symbol:"A",weight:.6,timestamps:times.slice(0,80),returns:returnsA},{symbol:"B",weight:.4,timestamps:times.slice(0,80),returns:returnsB}],
  periodsPerYear:252,regimeReturns:times.slice(0,90).map((time,i)=>({time,return:returnsA[i]})),
  modelPredictions:Array.from({length:100},(_,i)=>({probability:i/100,label:(i>=50?1:0) as 0|1})),
  multiAssetSeries:[
