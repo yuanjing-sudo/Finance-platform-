@@ -87,10 +87,13 @@ function emptyReport(ticker:string,bars:OHLCVBar[]):TechnicalIndicatorReport {
 export function buildTechnicalIndicatorReport(ticker:string,input:OHLCVBar[]):TechnicalIndicatorReport {
   // Normalize chronology and duplicate sessions before calculating anything.
   const byTime=new Map<string,OHLCVBar>();
+  const duplicateTimes=new Set<string>();
   for(const x of input??[]){
-    if(!x||typeof x.time!=='string'||!x.time.trim())continue;
+    if(!x||typeof x.time!=='string'||!x.time.trim()||!Number.isFinite(Date.parse(x.time)))continue;
     if(![x.open,x.high,x.low,x.close,x.volume].every(finite))continue;
     if(x.open<=0||x.close<=0||x.low<=0||x.high<x.low||x.high<Math.max(x.open,x.close)||x.low>Math.min(x.open,x.close)||x.volume<0)continue;
+    if(duplicateTimes.has(x.time))continue;
+    if(byTime.has(x.time)){byTime.delete(x.time);duplicateTimes.add(x.time);continue;}
     byTime.set(x.time,{...x});
   }
   const b=[...byTime.values()].sort((a,z)=>a.time.localeCompare(z.time));
@@ -223,7 +226,7 @@ export function buildTechnicalIndicatorReport(ticker:string,input:OHLCVBar[]):Te
   return {ticker,timeframe:'1D',asOf:last(b).time,barCount:n,coverage:n>=200?'Full':'Partial',
     overall:{bullish,neutral,bearish,nonDirectional,score:overallScore,assessment:overallAssessment,categoryAgreement:agreement},
     families,indicators:out,methodology:[
-      'Bars are validated, deduplicated by timestamp, and sorted chronologically before calculation.',
+      'Bars are validated and sorted chronologically. Every observation sharing a duplicate timestamp is excluded to avoid order-dependent selection.',
       'All readings use daily OHLCV observations. The endpoint does not imply intraday or weekly signals.',
       'EMA is SMA-seeded; RSI, ATR and DMI use Wilder smoothing. MACD uses SMA-seeded EMA(12), EMA(26), and EMA(9) signal.',
       'ADX measures trend strength, while +DI versus −DI determines direction. ADX below 20 is weak; 20–25 is developing; above 25 is stronger.',
