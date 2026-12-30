@@ -22,6 +22,8 @@ Arena observations are uniquely keyed by model, permanent security identity and 
 - A hard per-model cap is enforced with iterative redistribution.
 - If no model clears the evidence gates, weights remain zero rather than manufacturing a fully invested ensemble.
 
+The worker supplies the binary-prevalence baseline computed from each outer fold's training partition with every OOS observation. Arena Brier skill never estimates its baseline from the realized outcomes on the same OOS date; doing so would leak test-period prevalence into the benchmark.
+
 ## Dependence controls
 
 Model scores are first aggregated cross-sectionally by UTC date. Multiple securities on one date improve that date's estimate but count as one date for minimum-sample and effective-sample gates. Pairwise redundancy is measured from matched daily cross-sectional Brier-error residuals. This removes the most direct cross-sectional pseudo-replication. The 20-session forward labels still overlap across adjacent dates, so Arena weight uncertainty is not yet fully block-bootstrap/HAC adjusted; the separate walk-forward engine's date-block bootstrap does not automatically make the Arena's weight estimates independent.
