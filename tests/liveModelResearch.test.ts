@@ -62,6 +62,8 @@ const consensus=buildLiveModelSignals(
 );
 const consensusSignal=consensus.byPermanentId.get('CIK:1')!;
 assert.equal(consensusSignal.status,'VALIDATED_CONSENSUS');
+assert.equal(Object.keys(consensusSignal.models).length,16);
+assert.ok('ebm' in consensusSignal.models);
 assert.equal(consensusSignal.validatedModels,2);
 assert.equal(consensusSignal.probabilityOutperformSPY20dPct,65);
 assert.equal(consensusSignal.probabilityDispersionPp,10);
