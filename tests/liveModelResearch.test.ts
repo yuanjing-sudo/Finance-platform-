@@ -108,6 +108,7 @@ const exactReport={
     comparison:specialistNames.map(model=>({model})),
     evaluation:{foldCount:3},
     foldDiagnostics:[{fold:1},{fold:2},{fold:3}],
+    modelArena:{models:specialistNames.map(modelId=>({modelId,weight:0}))},
     dataLineage:{trainingArchiveSha256:archiveFingerprint,targetDefinitionVersion:'EXCESS_RETURN_POSITIVE_20D_V1'},
   },
 };
