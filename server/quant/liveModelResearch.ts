@@ -10,7 +10,7 @@ const MIN_TRAINING_OBSERVATIONS = 500;
 const MIN_TRAINING_DATES = 180;
 const MIN_CLASS_OBSERVATIONS = 40;
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
-const MODEL_NAMES = ['random_forest', 'xgboost', 'catboost'] as const;
+const MODEL_NAMES = ['random_forest', 'extra_trees', 'xgboost', 'catboost', 'lightgbm', 'hist_gradient_boosting', 'gradient_boosting', 'adaboost', 'logistic_ridge', 'logistic_elasticnet', 'svm_rbf', 'svm_linear', 'knn', 'mlp', 'gaussian_nb', 'ebm'] as const;
 type ModelName = typeof MODEL_NAMES[number];
 
 export interface LiveModelMetric {
@@ -82,7 +82,7 @@ function emptySignal(status: LiveSetupModelSignal['status'], reason: string): Li
   return {
     status, targetDefinitionVersion: LIVE_MODEL_TARGET, probabilityOutperformSPY20dPct: null,
     researchRankScore: null, modelAgreement: 'UNAVAILABLE', probabilityDispersionPp: null, validatedModels: 0,
-    models: { random_forest: emptyMetric(reason), xgboost: emptyMetric(reason), catboost: emptyMetric(reason) },
+    models: Object.fromEntries(MODEL_NAMES.map(name => [name, emptyMetric(reason)])) as Record<ModelName, LiveModelMetric>,
   };
 }
 function applySignals(setups: LiveSetup[], assessment: CachedAssessment, permanentIdBySymbol: Map<string, string>): void {
@@ -236,7 +236,7 @@ async function calculateAssessment(
     validationResult = await runTreeEnsembleModels({
       mode: 'walk_forward', observations: training, evaluationCutoff: cutoff,
       targetDefinitionVersion: LIVE_MODEL_TARGET, minimumTrainingDates: 120,
-      testWindowDates: 20, stepDates: 20, maximumFolds: 2, seed: 20261226,
+      testWindowDates: 20, stepDates: 20, maximumFolds: 3, seed: 20261226,
     }) as any;
     validationRunId = await saveModelValidationRun({
       tenantId, featureSchemaVersion: LIVE_MODEL_FEATURE_SCHEMA,
