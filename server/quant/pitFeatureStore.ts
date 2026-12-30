@@ -5,6 +5,7 @@ import { resolveSecurityPermanentId } from '../data/liveMarketService.ts';
 
 export interface PITFeatureInput {
   permanentId: string; ticker: string; featureAvailableAt: string;
+  observedAt?: string; sourceIngestedAt?: string;
   sourceRecordId: string; features: Record<string, number | string | null>;
 }
 export interface PITLabelInput {
@@ -17,6 +18,11 @@ export function validatePITFeatureInput(row: PITFeatureInput): void {
   if (!row.permanentId.trim() || row.permanentId.length > 120) throw new Error('permanentId must contain 1–120 characters.');
   if (!/^[A-Z0-9.\-]{1,20}$/.test(normalizeTicker(row.ticker))) throw new Error('ticker must be a valid 1–20 character symbol.');
   if (!isOffsetTime(row.featureAvailableAt)) throw new Error('featureAvailableAt must be an offset-aware ISO-8601 timestamp.');
+  if (row.observedAt !== undefined && !isOffsetTime(row.observedAt)) throw new Error('observedAt must be an offset-aware ISO-8601 timestamp.');
+  if (row.sourceIngestedAt !== undefined && !isOffsetTime(row.sourceIngestedAt)) throw new Error('sourceIngestedAt must be an offset-aware ISO-8601 timestamp.');
+  if (row.observedAt !== undefined && Date.parse(row.featureAvailableAt) > Date.parse(row.observedAt)) throw new Error('Feature availability cannot follow observedAt.');
+  if (row.observedAt !== undefined && row.sourceIngestedAt !== undefined && Date.parse(row.sourceIngestedAt) > Date.parse(row.observedAt)) throw new Error('Source ingestion cannot follow observedAt.');
+  if (row.observedAt !== undefined && Date.parse(row.observedAt) > Date.now()) throw new Error('observedAt cannot be in the future.');
   if (!row.sourceRecordId.trim() || row.sourceRecordId.length > 240) throw new Error('sourceRecordId must contain 1–240 characters.');
   const entries = Object.entries(row.features ?? {});
   if (!entries.length || entries.length > 100) throw new Error('Provide 1–100 model features.');
@@ -53,11 +59,12 @@ export async function ingestPITFeatureSnapshots(input: {
     await client.query('BEGIN');
     for (const row of input.rows) {
       const result = await client.query(
-        'INSERT INTO pit_model_feature_snapshots (id,permanent_id,ticker,observed_at,feature_available_at,ingested_at,feature_schema_version,feature_payload,source_vendor,source_dataset_id,source_record_id) ' +
-        'SELECT $1,$2,$3,stamp.ts,$4,stamp.ts,$5,$6::jsonb,$7,$8,$9 FROM (SELECT statement_timestamp() AS ts) stamp ' +
-        'WHERE $4::timestamptz <= stamp.ts ON CONFLICT (permanent_id,feature_schema_version,source_vendor,source_dataset_id,source_record_id) DO NOTHING RETURNING id',
-        [crypto.randomUUID(), row.permanentId.trim(), normalizeTicker(row.ticker), row.featureAvailableAt,
-          input.featureSchemaVersion, JSON.stringify(row.features), input.sourceVendor, input.sourceDatasetId, row.sourceRecordId],
+        'INSERT INTO pit_model_feature_snapshots (id,permanent_id,ticker,observed_at,feature_available_at,ingested_at,source_ingested_at,feature_schema_version,feature_payload,source_vendor,source_dataset_id,source_record_id) ' +
+        'SELECT $1,$2,$3,COALESCE($4::timestamptz,stamp.ts),$5,stamp.ts,COALESCE($6::timestamptz,COALESCE($4::timestamptz,stamp.ts)),$7,$8::jsonb,$9,$10,$11 FROM (SELECT statement_timestamp() AS ts) stamp ' +
+        'WHERE $5::timestamptz <= COALESCE($4::timestamptz,stamp.ts) AND COALESCE($6::timestamptz,COALESCE($4::timestamptz,stamp.ts)) <= COALESCE($4::timestamptz,stamp.ts) AND COALESCE($4::timestamptz,stamp.ts) <= stamp.ts ' +
+        'ON CONFLICT (permanent_id,feature_schema_version,source_vendor,source_dataset_id,source_record_id) DO NOTHING RETURNING id',
+        [crypto.randomUUID(), row.permanentId.trim(), normalizeTicker(row.ticker), row.observedAt ?? null, row.featureAvailableAt,
+          row.sourceIngestedAt ?? null, input.featureSchemaVersion, JSON.stringify(row.features), input.sourceVendor, input.sourceDatasetId, row.sourceRecordId],
       );
       inserted += result.rowCount ?? 0;
       let snapshotId = result.rows[0]?.id as string | undefined;
@@ -113,13 +120,13 @@ export async function loadPITModelTrainingRows(input: {
   if (!isOffsetTime(input.evaluationCutoff) || Date.parse(input.evaluationCutoff) > Date.now()) throw new Error('evaluationCutoff must be a valid timestamp no later than now.');
   const result = await pool.query(
     'WITH eligible_raw AS (' +
-    ' SELECT f.permanent_id, f.ticker, f.observed_at, f.feature_available_at, f.ingested_at, l.label_available_at, ' +
+    ' SELECT f.permanent_id, f.ticker, f.observed_at, f.feature_available_at, f.source_ingested_at, f.ingested_at, l.label_available_at, ' +
     ' l.target::int AS target, l.realized_excess_return AS realized_excess_return, f.feature_payload, ' +
     " (f.observed_at AT TIME ZONE 'UTC')::date AS session_date " +
     ' FROM pit_model_feature_snapshots f JOIN pit_model_labels l ON l.snapshot_id=f.id ' +
     ' WHERE f.feature_schema_version=$1 AND l.target_definition_version=$2 ' +
     ' AND f.observed_at<$3::timestamptz AND f.feature_available_at<=f.observed_at ' +
-    ' AND f.ingested_at<=f.observed_at AND l.label_available_at>f.observed_at ' +
+    ' AND f.source_ingested_at<=f.observed_at AND l.label_available_at>f.observed_at ' +
     ' AND l.label_available_at<=$3::timestamptz AND l.ingested_at<=$3::timestamptz ' +
     ' AND l.realized_excess_return IS NOT NULL' +
     '), deduplicated AS (' +
