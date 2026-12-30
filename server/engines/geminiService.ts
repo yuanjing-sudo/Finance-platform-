@@ -9,6 +9,7 @@ import { computePortfolioAnalytics } from './portfolioEngine.ts';
 import { getMarketRegime, getSecurityByTicker, getSecurityUniverse } from './quantEngine.ts';
 import { getPublicReferencePortfolio } from '../store.ts';
 import { getTenantPortfolioState } from '../../src/db/repository.ts';
+import { assessNewsEvidence } from './evidenceFusionEngine.ts';
 
 function getClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -172,6 +173,7 @@ export async function runMultiAgentResearch(ticker: string, question?: string): 
     },
     structure: sec.structure,
     catalysts: sec.catalysts.map((c) => ({ eventType: c.eventType, title: c.title, date: c.date, daysAway: c.daysAway, upside: c.upsideScenario, downside: c.downsideScenario })),
+    newsEvidence: assessNewsEvidence(sec.news),
     news: sec.news.map((n) => ({ headline: n.headline, sentiment: n.sentiment, source: n.source })),
     competitors: sec.competitors,
     marketRegime: { primaryRegime: regime.primaryRegime, regimeScore: regime.regimeScore },
@@ -186,11 +188,12 @@ export async function runMultiAgentResearch(ticker: string, question?: string): 
     system_instruction: `You are Meridian Terminal's institutional multi-agent research coordinator.
 STRICT RULES:
 1. NEVER invent prices, earnings, ratings, catalysts, or metrics. Use ONLY numbers from the provided Fact Packet JSON.
+1a. Treat newsEvidence as a provenance/freshness diagnostic, not proof of truth. Distinguish primary sources from media and unverified publishers; do not count syndicated duplicates as independent corroboration; surface sentiment conflicts and stale evidence.
 2. Never promise certainty ("guaranteed", "certain", "cannot lose"). Use calibrated probabilistic language.
 3. Coordinate 6 specialist analyst views: MarketAnalyst, TechnicalAnalyst, FundamentalAnalyst, CatalystAnalyst, RiskAnalyst, and QuantAnalyst.
 4. Surface real disagreements between analysts (for example Valuation/Risk vs Momentum/Growth) rather than hiding them.
 5. Be concise, institutional, and evidence-driven.`,
-    input: `USER QUESTION: ${userQuestion}\n\nFACT PACKET (Reference Market Snapshot, 2026-12-24):\n${JSON.stringify(factPacket, null, 2)}`,
+    input: `USER QUESTION: ${userQuestion}\n\nFACT PACKET (includes source-tiered news provenance and freshness diagnostics; inspect the feed timestamps and simulated/reference-data caveats):\n${JSON.stringify(factPacket, null, 2)}`,
     response_format: {
       type: 'text',
       mime_type: 'application/json',
