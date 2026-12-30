@@ -28,6 +28,7 @@ import { LIVE_RESEARCH_UNIVERSE } from '../data/liveResearchUniverse.ts';
 import { evaluateMonitoringSnapshot, type ModelMonitoringThresholds } from '../quant/modelMonitoring.ts';
 import { calculateLiquidityRisk, calculateRegimeConditionalTailRisk } from '../quant/advancedRisk.ts';
 import { runEndToEndNestedResearch } from '../quant/nestedResearchEngine.ts';
+import { runModelArenaGeminiReview } from '../engines/geminiService.ts';
 
 export const quantResearchRouter = Router();
 const researchLimit = createDistributedRateLimit({ namespace: 'quant-research', limit: 30, windowSeconds: 60 });
@@ -62,6 +63,32 @@ const researchObservation = z.object({
   score: z.number().finite().min(0).max(100), forwardReturnPct: z.number().finite().gt(-100),
 });
 const pairObservation = z.object({ time: timestamp, x: z.number().positive().finite(), y: z.number().positive().finite() });
+
+
+quantResearchRouter.post('/model-arena/gemini-review', requireRole(['admin','analyst']), async (req:AuthRequest,res) => {
+  const schema = z.object({
+    report: z.unknown(),
+    question: z.string().max(1200).optional(),
+    useGoogleSearch: z.boolean().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid Model Arena review request.', details: parsed.error.flatten() });
+  let serialized: string;
+  try { serialized = JSON.stringify(parsed.data.report); }
+  catch { return res.status(400).json({ error: 'Model Arena report must be JSON serializable.' }); }
+  if (!serialized || serialized.length > 90000) return res.status(413).json({ error: 'Model Arena report exceeds the 90,000-character review limit.' });
+  try {
+    const result = await runModelArenaGeminiReview(parsed.data.report, {
+      question: parsed.data.question,
+      useGoogleSearch: parsed.data.useGoogleSearch === true,
+    });
+    return res.json({ result, privacy: 'Gemini interactions use stateless store:false. Optional Google Search grounding receives only a generic public-methodology query, not the submitted model report.' });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Gemini Model Arena review failed.';
+    const unavailable = message.includes('GEMINI_API_KEY is not configured') || message.includes('429') || message.includes('quota');
+    return res.status(unavailable ? 503 : 422).json({ error: message });
+  }
+});
 
 quantResearchRouter.post('/performance', (req, res) => {
   const schema = z.object({
