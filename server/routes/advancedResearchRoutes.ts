@@ -271,10 +271,12 @@ advancedResearchRouter.post('/research/models/:id/rollback', requireAuth, requir
     if (!current) return res.status(404).json({ error: 'Model version not found in this tenant.' });
     if (current.stage === 'RESEARCH' && current.proposedWeightPct === 0) return res.status(409).json({ error: 'Model is already in the research stage with no proposed ensemble weight.' });
     const [updated] = await db.transaction(async (tx) => {
-      const [model] = await tx.update(researchModels).set({ stage: 'RESEARCH', status: 'ROLLED_BACK', proposedWeightPct: 0, updatedAt: new Date() }).where(and(eq(researchModels.id, current.id), eq(researchModels.tenantId, req.auth!.tenantId))).returning();
+      const [model] = await tx.update(researchModels).set({ stage: 'RESEARCH', status: 'ROLLED_BACK', proposedWeightPct: 0, updatedAt: new Date() }).where(and(eq(researchModels.id, current.id), eq(researchModels.tenantId, req.auth!.tenantId), eq(researchModels.stage, current.stage), eq(researchModels.status, current.status))).returning();
+      if (!model) return [];
       await tx.insert(auditLogs).values({ tenantId: req.auth!.tenantId, actorUserId: req.auth!.userId, actorEmail: req.auth!.email, actorRole: req.auth!.role, action: 'MODEL_STAGE_ROLLED_BACK', resourceType: 'research_model', resourceId: current.id, metadata: { fromStage: current.stage, reason: parsed.data.reason } });
       return [model];
     });
+    if (!updated) return res.status(409).json({ error: 'Model stage changed concurrently. Refresh the registry and review the current state.' });
     return res.json({ model: updated, rollback: 'RECORDED', note: 'This revokes the registry stage and proposed weight; any external deployment must be rolled back separately.' });
   } catch (error) {
     console.error('Model rollback failed:', error instanceof Error ? error.message : 'unknown');
