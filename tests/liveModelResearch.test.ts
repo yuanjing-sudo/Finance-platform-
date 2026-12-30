@@ -120,6 +120,17 @@ assert.equal(isExactSnapshotValidationReport({
   ...exactReport,createdAt:new Date(reportNow-15*24*60*60*1000).toISOString(),
 },archiveFingerprint,reportNow),false);
 
+const arenaWeightedSignal=buildLiveModelSignals(
+  inference({random_forest:0.7,xgboost:0.6,catboost:0.95}),
+  validation({random_forest:true,xgboost:true,catboost:false}),
+  prediction,new Map([['AAA',80]]),'run-arena',new Map([['random_forest',0.2],['xgboost',0.1]]),
+).byPermanentId.get('CIK:1')!;
+assert.equal(arenaWeightedSignal.probabilityOutperformSPY20dPct,66.67);
+assert.equal(arenaWeightedSignal.expectedExcessReturn20dPct,1.33);
+assert.equal(arenaWeightedSignal.validatedModels,2);
+assert.equal(arenaWeightedSignal.models.random_forest.arenaWeightPct,20);
+assert.equal(arenaWeightedSignal.models.xgboost.arenaWeightPct,10);
+
 const invalidProbability=buildLiveModelSignals(
   inference({random_forest:1.5,xgboost:0.6,catboost:0.95}),
   validation({random_forest:true,xgboost:true,catboost:false}),
