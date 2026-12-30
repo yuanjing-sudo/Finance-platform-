@@ -86,9 +86,10 @@ class TreeEnsembleIntegrationTests(unittest.TestCase):
     def test_balanced_sample_weights_reach_pipeline_estimators(self):
         import numpy as np
         from sklearn.pipeline import Pipeline
+        from sklearn.base import BaseEstimator, ClassifierMixin
         from unittest.mock import patch
 
-        class WeightedEstimator:
+        class WeightedEstimator(ClassifierMixin, BaseEstimator):
             def fit(self, x, y, sample_weight=None):
                 self.received_weights = sample_weight
                 return self
@@ -160,7 +161,7 @@ class TreeEnsembleIntegrationTests(unittest.TestCase):
             "trainingCutoff": cutoff.isoformat(),
             "seed": 17,
         })
-        self.assertEqual(len(result["models"]), 16)
+        self.assertEqual(len(result["models"]), 16, result["modelConfiguration"].get("specialistFailures"))
         self.assertEqual(len(worker.MODEL_ORDER), 16)
         self.assertEqual(len(set(worker.MODEL_ORDER)), 16)
         self.assertEqual(len(set(result["models"])), 16)
