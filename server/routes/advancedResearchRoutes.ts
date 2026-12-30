@@ -60,7 +60,7 @@ const relationSchema = z.object({
   observedAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
 }).strict();
 
-advancedResearchRouter.post('/research-platform/advanced', optionalAuth, researchLimit, (req, res) => {
+advancedResearchRouter.post('/research-platform/advanced', requireAuth, requireRole(['admin', 'analyst']), researchLimit, (req, res) => {
   const parsed = z.object({
     dataset: datasetSchema,
     entities: z.array(entitySchema).max(250).default([]),
@@ -244,16 +244,19 @@ advancedResearchRouter.post('/research/models/:id/promote', requireAuth, require
   try {
     const [current] = await db.select().from(researchModels).where(and(eq(researchModels.id, req.params.id), eq(researchModels.tenantId, req.auth!.tenantId))).limit(1);
     if (!current) return res.status(404).json({ error: 'Model version not found in this tenant.' });
-    if (parsed.data.stage === 'PAPER' && (current.stage !== 'RESEARCH' || current.status !== 'PAPER_ELIGIBLE_PENDING_REVIEW')) return res.status(409).json({ error: 'Only a governance-eligible research model can be promoted to paper.' });
-    if (parsed.data.stage === 'PRODUCTION' && (current.stage !== 'PAPER' || current.status !== 'ACTIVE_PAPER')) return res.status(409).json({ error: 'Production promotion requires an active paper-stage model.' });
-    if (parsed.data.stage === 'PRODUCTION' && current.createdByUserId === req.auth!.userId) return res.status(403).json({ error: 'Production promotion requires a second-person administrator; the model creator cannot self-approve production.' });
-    const nextStatus = parsed.data.stage === 'PAPER' ? 'ACTIVE_PAPER' : 'ACTIVE_PRODUCTION';
+    if (parsed.data.stage === 'PRODUCTION') return res.status(409).json({ error: 'Production promotion is disabled until independently authenticated point-in-time data lineage, signed paper-performance evidence, deployment controls and rollback verification are integrated. Registry stage changes cannot authorize live deployment.' });
+    if (current.stage !== 'RESEARCH' || current.status !== 'PAPER_ELIGIBLE_PENDING_REVIEW') return res.status(409).json({ error: 'Only a governance-eligible research model can be promoted to paper.' });
+    const [evidence] = await db.select().from(researchExperiments).where(and(eq(researchExperiments.id, parsed.data.evidenceId), eq(researchExperiments.tenantId, req.auth!.tenantId), eq(researchExperiments.status, 'COMPLETED'))).limit(1);
+    if (!evidence || evidence.datasetId !== current.datasetId) return res.status(422).json({ error: 'Paper promotion evidence must reference a completed experiment in this tenant using the same dataset.' });
+    const nextStatus = 'ACTIVE_PAPER';
     const [updated] = await db.transaction(async (tx) => {
-      const [model] = await tx.update(researchModels).set({ stage: parsed.data.stage, status: nextStatus, updatedAt: new Date() }).where(and(eq(researchModels.id, current.id), eq(researchModels.tenantId, req.auth!.tenantId))).returning();
+      const [model] = await tx.update(researchModels).set({ stage: parsed.data.stage, status: nextStatus, updatedAt: new Date() }).where(and(eq(researchModels.id, current.id), eq(researchModels.tenantId, req.auth!.tenantId), eq(researchModels.stage, current.stage), eq(researchModels.status, current.status))).returning();
+      if (!model) return [];
       await tx.insert(auditLogs).values({ tenantId: req.auth!.tenantId, actorUserId: req.auth!.userId, actorEmail: req.auth!.email, actorRole: req.auth!.role, action: 'MODEL_STAGE_PROMOTED', resourceType: 'research_model', resourceId: current.id, metadata: { fromStage: current.stage, toStage: parsed.data.stage, reason: parsed.data.reason, evidenceId: parsed.data.evidenceId, paperPerformanceEvidenceId: parsed.data.paperPerformanceEvidenceId ?? null, rollbackPlanReviewed: parsed.data.rollbackPlanReviewed ?? false, securityReviewApproved: parsed.data.securityReviewApproved ?? false } });
       return [model];
     });
-    return res.json({ model: updated, promotion: 'HUMAN_APPROVED', note: 'This records an administrative stage transition; it does not deploy model artifacts or route live orders.' });
+    if (!updated) return res.status(409).json({ error: 'Model stage changed concurrently. Refresh the registry and review the current state.' });
+    return res.json({ model: updated, promotion: 'PAPER_STAGE_RECORDED', note: 'This records a human-reviewed paper-stage transition only. It does not deploy model artifacts or route live orders. Production promotion remains disabled.' });
   } catch (error) {
     console.error('Model promotion failed:', error instanceof Error ? error.message : 'unknown');
     return res.status(503).json({ error: 'Unable to record model promotion.' });
