@@ -73,6 +73,24 @@ function cacheAssessment(assessment: CachedAssessment) {
 function stableHash(value: unknown): string {
   return crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
+export function isExactSnapshotValidationReport(
+  run: any, currentTrainingFingerprint: string, now = Date.now(),
+): boolean {
+  if (!/^[a-f0-9]{64}$/i.test(currentTrainingFingerprint)) return false;
+  const createdAt = Date.parse(String(run?.createdAt ?? ''));
+  const ageMs = now - createdAt;
+  let result: any;
+  try {
+    result = typeof run?.result === 'string' ? JSON.parse(run.result) : run?.result;
+  } catch {
+    return false;
+  }
+  return Number.isFinite(createdAt) && ageMs >= 0 && ageMs <= 14 * 24 * 60 * 60 * 1000 &&
+    Array.isArray(result?.comparison) && result.comparison.length === MODEL_NAMES.length &&
+    Array.isArray(result?.models) && result.models.length === MODEL_NAMES.length &&
+    result?.dataLineage?.trainingArchiveSha256 === currentTrainingFingerprint;
+}
+
 function emptyMetric(reason: string): LiveModelMetric {
   return { calibratedProbabilityPct: null, validationPassed: false, rocAuc: null, rocAucLower95: null,
     brierScore: null, baselineBrierScore: null, brierUpper95: null, calibrationError: null, validationReason: reason,
@@ -231,16 +249,11 @@ async function calculateAssessment(
   if (!/^[a-f0-9]{64}$/i.test(inferenceFingerprint)) {
     throw new Error('Live inference did not return a valid SHA-256 training archive fingerprint.');
   }
-  const reportAgeMs = latestValidationRun?.createdAt
-    ? Date.now() - new Date(latestValidationRun.createdAt).getTime() : Number.POSITIVE_INFINITY;
   const latestResult = typeof latestValidationRun?.result === 'string'
     ? JSON.parse(latestValidationRun.result) : latestValidationRun?.result;
-  const latestFingerprint = String(latestResult?.dataLineage?.trainingArchiveSha256 ?? '');
-  const hasExactSnapshotReport = Array.isArray(latestResult?.comparison) &&
-    latestResult.comparison.length === MODEL_NAMES.length &&
-    latestResult.models?.length === MODEL_NAMES.length &&
-    latestFingerprint === inferenceFingerprint &&
-    reportAgeMs >= 0 && reportAgeMs <= 14 * 24 * 60 * 60 * 1000;
+  const hasExactSnapshotReport = isExactSnapshotValidationReport(
+    latestValidationRun, inferenceFingerprint,
+  );
   let validationResult = hasExactSnapshotReport ? latestResult : null;
   let validationRunId = hasExactSnapshotReport ? String(latestValidationRun?.id ?? '') : '';
   let validationCutoff = hasExactSnapshotReport && latestValidationRun?.evaluationCutoff
