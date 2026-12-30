@@ -144,14 +144,14 @@ export function buildLiveModelSignals(
       Number.isFinite(brier) && Number.isFinite(baselineBrier) && brier < baselineBrier,
       Number.isFinite(brierUpper) && Number.isFinite(baselineBrier) && brierUpper < baselineBrier,
       Number.isFinite(ece) && ece <= 0.15,
-      Number(foldStability.rocAuc?.foldsAvailable) >= 2,
+      Number(foldStability.rocAuc?.foldsAvailable) >= 3,
       Number.isFinite(Number(foldStability.rocAuc?.standardDeviation)) && Number(foldStability.rocAuc.standardDeviation) <= 0.10,
-      Number(foldStability.brierScore?.foldsAvailable) >= 2,
+      Number(foldStability.brierScore?.foldsAvailable) >= 3,
       Number.isFinite(Number(foldStability.brierScore?.standardDeviation)) && Number(foldStability.brierScore.standardDeviation) <= 0.05,
     ];
     const passed = checks.every(Boolean);
     const reason = passed ? 'Passed repeated purged walk-forward discrimination, calibration, fold-stability and date-block uncertainty gates.'
-      : 'Did not pass every repeated walk-forward gate: ROC-AUC > 0.52, 95% lower AUC bound > 0.50, Brier and its 95% upper bound below prevalence baseline, ECE <= 0.15, and at least two OOS folds with ROC-AUC standard deviation <= 0.10 and Brier standard deviation <= 0.05.';
+      : 'Did not pass every repeated walk-forward gate: ROC-AUC > 0.52, 95% lower AUC bound > 0.50, Brier and its 95% upper bound below prevalence baseline, ECE <= 0.15, and at least three OOS folds with ROC-AUC standard deviation <= 0.10 and Brier standard deviation <= 0.05.';
     validationByModel[name] = {
       validationPassed: passed, rocAuc: Number.isFinite(auc) ? auc : null,
       rocAucLower95: Number.isFinite(aucLower) ? aucLower : null,
@@ -222,17 +222,30 @@ async function calculateAssessment(
     return { key: stableHash({ dataKey, validationRunId: latestValidationRun?.id ?? null }), createdAt: Date.now(), summary, byPermanentId };
   }
 
+  // Fit the current-snapshot inference first so a persisted validation report is
+  // reused only when its archive fingerprint is byte-for-byte identical.
+  const inferenceResult = await runTreeEnsembleModels({
+    mode: 'live_inference', training, prediction, trainingCutoff: cutoff, seed: 20261226,
+  }) as any;
+  const inferenceFingerprint = String(inferenceResult?.dataLineage?.trainingRowsSha256 ?? '');
+  if (!/^[a-f0-9]{64}$/i.test(inferenceFingerprint)) {
+    throw new Error('Live inference did not return a valid SHA-256 training archive fingerprint.');
+  }
   const reportAgeMs = latestValidationRun?.createdAt
     ? Date.now() - new Date(latestValidationRun.createdAt).getTime() : Number.POSITIVE_INFINITY;
   const latestResult = typeof latestValidationRun?.result === 'string'
     ? JSON.parse(latestValidationRun.result) : latestValidationRun?.result;
-  const hasRecentReport = Array.isArray(latestResult?.comparison) &&
-    latestResult.comparison.length === MODEL_NAMES.length && reportAgeMs >= 0 && reportAgeMs <= 14 * 24 * 60 * 60 * 1000;
-  let validationResult = latestResult;
-  let validationRunId = String(latestValidationRun?.id ?? '');
-  let validationCutoff = latestValidationRun?.evaluationCutoff
+  const latestFingerprint = String(latestResult?.dataLineage?.trainingArchiveSha256 ?? '');
+  const hasExactSnapshotReport = Array.isArray(latestResult?.comparison) &&
+    latestResult.comparison.length === MODEL_NAMES.length &&
+    latestResult.models?.length === MODEL_NAMES.length &&
+    latestFingerprint === inferenceFingerprint &&
+    reportAgeMs >= 0 && reportAgeMs <= 14 * 24 * 60 * 60 * 1000;
+  let validationResult = hasExactSnapshotReport ? latestResult : null;
+  let validationRunId = hasExactSnapshotReport ? String(latestValidationRun?.id ?? '') : '';
+  let validationCutoff = hasExactSnapshotReport && latestValidationRun?.evaluationCutoff
     ? new Date(latestValidationRun.evaluationCutoff).toISOString() : '';
-  if (!hasRecentReport) {
+  if (!hasExactSnapshotReport) {
     validationResult = await runTreeEnsembleModels({
       mode: 'walk_forward', observations: training, evaluationCutoff: cutoff,
       targetDefinitionVersion: LIVE_MODEL_TARGET, minimumTrainingDates: 120,
@@ -247,12 +260,11 @@ async function calculateAssessment(
     validationCutoff = cutoff;
   }
 
-  const inferenceResult = await runTreeEnsembleModels({
-    mode: 'live_inference', training, prediction, trainingCutoff: cutoff, seed: 20261226,
-  }) as any;
-  const inferenceFingerprint = String(inferenceResult?.dataLineage?.trainingRowsSha256 ?? '');
   const validationFingerprint = String(validationResult?.dataLineage?.trainingArchiveSha256 ?? '');
-  const validationMatchesCurrentTraining = Boolean(inferenceFingerprint && validationFingerprint && inferenceFingerprint === validationFingerprint);
+  const validationMatchesCurrentTraining = Boolean(validationFingerprint && validationFingerprint === inferenceFingerprint);
+  if (!validationMatchesCurrentTraining) {
+    throw new Error('Walk-forward validation and live inference used different training archives; refusing to publish model consensus.');
+  }
   const scored = buildLiveModelSignals(
     inferenceResult, validationResult, prediction,
     new Map(setups.map(setup => [setup.symbol, setup.score])), validationRunId,
