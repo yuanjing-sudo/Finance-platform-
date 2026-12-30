@@ -54,6 +54,8 @@ class TreeEnsembleWalkForwardTests(unittest.TestCase):
         self.assertEqual(len(result["pairwiseTests"]), 120)
         self.assertTrue(all(fold["labelAvailabilityPurging"] for fold in result["foldDiagnostics"]))
         self.assertTrue(all(fold["calibratorFitOnlyOnEarlierOOF"] for fold in result["foldDiagnostics"]))
+        self.assertTrue(all(len(fold["successfulSpecialists"]) == 16 for fold in result["foldDiagnostics"]))
+        self.assertTrue(all(not fold["failedSpecialists"] for fold in result["foldDiagnostics"]))
         for model in result["comparison"]:
             self.assertGreater(model["overallCalibratedMetrics"]["observations"], 0)
             self.assertIn("foldStability", model)
