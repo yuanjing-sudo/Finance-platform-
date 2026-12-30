@@ -1,0 +1,119 @@
+/**
+ * Evidence ledger and bounded specialist plan for Meridian's agentic research workflow.
+ * Architectural ideas adapted from TradingAgents: specialist separation and evidence references.
+ * Deterministic only; this module does not assign truth to LLM output or infer missing data.
+ */
+export type ResearchDomain = 'EQUITY' | 'MACRO' | 'QUANT' | 'RISK';
+export interface ResearchEvidenceRecord {
+  id: string; domain: ResearchDomain | 'SHARED'; label: string; summary: string;
+  provenance: 'PLATFORM_FACT_PACKET' | 'NEWS_FEED' | 'CATALYST_FEED' | 'ANALOGUE_FEED';
+  caveat: string;
+}
+export interface SpecialistDefinition {
+  id: ResearchDomain; name: string; mandate: string; focusKeys: string[];
+}
+export interface SpecialistAssessment {
+  agent: string; stance: 'BULLISH' | 'BEARISH' | 'MIXED' | 'NEUTRAL'; conclusion: string;
+  evidenceIds: string[]; risks: string[]; confidence: number; limitations: string[];
+}
+export const RESEARCH_SPECIALISTS: readonly SpecialistDefinition[] = [
+  { id: 'EQUITY', name: 'Equity Research',
+    mandate: 'Assess business quality, revenue and margin trajectory, valuation context, competitive position, dilution and balance-sheet resilience. Separate reported facts from interpretation.',
+    focusKeys: ['fundamentals', 'competitors', 'setupComponents'] },
+  { id: 'MACRO', name: 'Macro Strategy',
+    mandate: 'Assess market regime, sector context, cross-asset sensitivity, catalyst transmission and whether the environment supports or contradicts the thesis. Do not invent macro series.',
+    focusKeys: ['marketRegime', 'sector', 'industry', 'catalysts'] },
+  { id: 'QUANT', name: 'Quant Research',
+    mandate: 'Assess technical structure, relative strength, volatility, volume, analogue sample limitations and statistical validity. Distinguish descriptive indicators from validated predictive evidence.',
+    focusKeys: ['technicals', 'earlyMove', 'analoguesSummary', 'setupComponents'] },
+  { id: 'RISK', name: 'Risk Analysis',
+    mandate: 'Take the skeptical view: identify downside pathways, liquidity/positioning risks, data-quality weaknesses, thesis invalidation and what would falsify the bullish case.',
+    focusKeys: ['structure', 'penalties', 'newsEvidence', 'catalysts'] },
+] as const;
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+const compact = (value: unknown, max = 700): string => {
+  let rendered: string;
+  try { rendered = typeof value === 'string' ? value : JSON.stringify(value); }
+  catch { rendered = String(value); }
+  if (rendered === undefined) rendered = String(value);
+  return rendered.length > max ? rendered.slice(0, max) + '…' : rendered;
+};
+/** Curated stable evidence IDs. Specialist outputs may cite only these IDs. */
+export function buildResearchEvidenceLedger(packet: Record<string, unknown>): ResearchEvidenceRecord[] {
+  const records: ResearchEvidenceRecord[] = [];
+  const add = (domain: ResearchEvidenceRecord['domain'], label: string, value: unknown,
+    provenance: ResearchEvidenceRecord['provenance'], caveat: string) => {
+    if (value === undefined || value === null) return;
+    records.push({ id: 'E' + String(records.length + 1).padStart(3, '0'),
+      domain, label, summary: compact(value), provenance, caveat });
+  };
+  add('SHARED', 'Security identity and quoted snapshot', {
+    ticker: packet.ticker, company: packet.company, sector: packet.sector,
+    industry: packet.industry, price: packet.price, changePct: packet.changePct,
+    marketCapB: packet.marketCapB,
+  }, 'PLATFORM_FACT_PACKET', 'Use only as represented by the platform packet; verify timestamp and source status before treating as live.');
+  add('EQUITY', 'Fundamentals and valuation fields', packet.fundamentals, 'PLATFORM_FACT_PACKET',
+    'Check fiscal period, reporting date and point-in-time availability; absent metadata means the field is not independently verified here.');
+  add('EQUITY', 'Competitive context', packet.competitors, 'PLATFORM_FACT_PACKET',
+    'Competitor list is contextual, not proof of direct comparability.');
+  add('QUANT', 'Technical indicators and price structure', packet.technicals, 'PLATFORM_FACT_PACKET',
+    'Indicators are descriptive; do not describe them as statistically predictive without out-of-sample validation.');
+  add('QUANT', 'Early-move assessment', packet.earlyMove, 'PLATFORM_FACT_PACKET',
+    'Platform-derived score; inspect component definitions and validation status before interpreting as probability.');
+  add('QUANT', 'Setup score components and penalties', {
+    setupScore: packet.setupScore, components: packet.setupComponents, penalties: packet.penalties,
+  }, 'PLATFORM_FACT_PACKET', 'Composite scores are model outputs, not independent evidence.');
+  add('RISK', 'Market structure and positioning', packet.structure, 'PLATFORM_FACT_PACKET',
+    'Positioning data can be delayed, sampled or provider-dependent.');
+  add('MACRO', 'Market regime', packet.marketRegime, 'PLATFORM_FACT_PACKET',
+    'Regime label is a platform classification, not a causal explanation.');
+  (Array.isArray(packet.catalysts) ? packet.catalysts : []).forEach((item, index) =>
+    add('MACRO', 'Catalyst ' + (index + 1), item, 'CATALYST_FEED',
+      'Confirm event date, source and whether the event is already priced in.'));
+  (Array.isArray(packet.news) ? packet.news : []).forEach((item, index) =>
+    add('SHARED', 'News item ' + (index + 1), item, 'NEWS_FEED',
+      'Headline-level evidence only; article body and factual claims have not been independently verified.'));
+  add('RISK', 'News provenance and freshness diagnostics', packet.newsEvidence, 'NEWS_FEED',
+    'Publisher tier and freshness are heuristic diagnostics, not measured publisher accuracy.');
+  (Array.isArray(packet.analoguesSummary) ? packet.analoguesSummary : []).forEach((item, index) =>
+    add('QUANT', 'Historical analogue ' + (index + 1), item, 'ANALOGUE_FEED',
+      'Small or selected analogue sets are descriptive; inspect sample construction and survivorship/selection bias.'));
+  return records;
+}
+export function sanitizeEvidenceIds(ids: unknown, allowedIds: ReadonlySet<string>): string[] {
+  if (!Array.isArray(ids)) return [];
+  return [...new Set(ids.filter((id): id is string => typeof id === 'string' && allowedIds.has(id)))];
+}
+export function summarizeSpecialistDisagreement(assessments: readonly SpecialistAssessment[]) {
+  const counts = { bullish: 0, bearish: 0, mixed: 0, neutral: 0 };
+  for (const item of assessments) {
+    if (item.stance === 'BULLISH') counts.bullish++;
+    else if (item.stance === 'BEARISH') counts.bearish++;
+    else if (item.stance === 'MIXED') counts.mixed++;
+    else counts.neutral++;
+  }
+  const directional = counts.bullish + counts.bearish;
+  const split = directional > 0 && counts.bullish > 0 && counts.bearish > 0;
+  return { counts, split,
+    status: split ? 'MATERIAL_DISAGREEMENT' as const
+      : counts.mixed > 0 ? 'MIXED_OR_CONDITIONAL' as const
+      : directional === 0 ? 'NO_DIRECTIONAL_CONSENSUS' as const
+      : 'DIRECTIONALLY_ALIGNED' as const,
+    completedAgents: assessments.length };
+}
+export function normalizeSpecialistAssessment(raw: unknown, agent: SpecialistDefinition,
+  allowedIds: ReadonlySet<string>): SpecialistAssessment | null {
+  if (!isRecord(raw)) return null;
+  const stance = raw.stance;
+  if (stance !== 'BULLISH' && stance !== 'BEARISH' && stance !== 'MIXED' && stance !== 'NEUTRAL') return null;
+  const conclusion = typeof raw.conclusion === 'string' ? raw.conclusion.trim().slice(0, 2400) : '';
+  if (!conclusion) return null;
+  const confidence = typeof raw.confidence === 'number' && Number.isFinite(raw.confidence)
+    ? Math.max(0, Math.min(1, raw.confidence)) : 0;
+  const strings = (value: unknown) => Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string').map(item => item.slice(0, 500)).slice(0, 8)
+    : [];
+  return { agent: agent.name, stance, conclusion, evidenceIds: sanitizeEvidenceIds(raw.evidenceIds, allowedIds),
+    risks: strings(raw.risks), confidence, limitations: strings(raw.limitations) };
+}
