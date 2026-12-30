@@ -8,7 +8,8 @@ function rows(modelId: string, n: number, mode: "good" | "bad" | "duplicate" = "
     const asOf = new Date(Date.parse("2026-01-01T00:00:00.000Z") + i * 86400000).toISOString();
     const probabilityUp = mode === "bad" ? (up ? 0.05 : 0.95) : (up ? 0.9 : 0.1);
     return { modelId, securityId: "SEC:" + i, asOf, labelAvailableAt: new Date(Date.parse(asOf) + 86400000).toISOString(),
-      probabilityUp, expectedReturn: mode === "bad" ? (up ? -0.02 : 0.02) : (up ? 0.02 : -0.02),
+      probabilityUp, baselineProbability: 0.5,
+      expectedReturn: mode === "bad" ? (up ? -0.02 : 0.02) : (up ? 0.02 : -0.02),
       realizedUp: up as 0 | 1, realizedReturn: up ? 0.015 : -0.015 };
   });
 }
@@ -40,6 +41,9 @@ assert.throws(() => buildModelArenaWeights([
 ], { evaluationCutoff: cutoff }));
 assert.throws(() => buildModelArenaWeights([
   { ...rows("bad-probability", 1)[0], probabilityUp: 1.5 },
+], { evaluationCutoff: cutoff }));
+assert.throws(() => buildModelArenaWeights([
+  { ...rows("bad-baseline", 1)[0], baselineProbability: -0.1 },
 ], { evaluationCutoff: cutoff }));
 
 const sameTimestampDifferentSecurities = buildModelArenaWeights([
