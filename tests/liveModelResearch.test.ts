@@ -143,6 +143,18 @@ assert.equal(invalidProbability.validatedModels,1);
 assert.equal(invalidProbability.probabilityOutperformSPY20dPct,60);
 assert.equal(invalidProbability.models.random_forest.calibratedProbabilityPct,null);
 
+const threeFoldValidation=validation({random_forest:true,xgboost:true,catboost:true});
+for(const item of threeFoldValidation.comparison){
+  item.foldStability.rocAuc.foldsAvailable=3;
+  item.foldStability.brierScore.foldsAvailable=3;
+}
+const threeFoldSignal=buildLiveModelSignals(
+  inference({random_forest:0.7,xgboost:0.6,catboost:0.8}),
+  threeFoldValidation,prediction,new Map([['AAA',80]]),'run-126',
+).byPermanentId.get('CIK:1')!;
+assert.equal(threeFoldSignal.validatedModels,0);
+assert.equal(threeFoldSignal.status,'NO_MODEL_PASSES_VALIDATION');
+
 const twoFoldValidation=validation({random_forest:true,xgboost:true,catboost:true});
 for(const item of twoFoldValidation.comparison){
   item.foldStability.rocAuc.foldsAvailable=2;
