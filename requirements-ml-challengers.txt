@@ -1,0 +1,5 @@
+# Optional frontier challenger runtime. Keep separate from the core worker
+# because AutoGluon/PyTorch/foundation checkpoints materially increase install
+# size, first-run download time, memory and GPU requirements.
+autogluon.tabular[all,tabicl,realmlp]>=1.6.1,<1.7
+tabpfn>=9,<10
