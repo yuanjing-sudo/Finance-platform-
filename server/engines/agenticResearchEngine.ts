@@ -6,7 +6,7 @@
 export type ResearchDomain = 'EQUITY' | 'MACRO' | 'QUANT' | 'RISK' | 'BULL_CASE' | 'BEAR_CASE';
 export interface ResearchEvidenceRecord {
   id: string; domain: ResearchDomain | 'SHARED'; label: string; summary: string;
-  provenance: 'PLATFORM_FACT_PACKET' | 'NEWS_FEED' | 'CATALYST_FEED' | 'ANALOGUE_FEED' | 'DETERMINISTIC_RESEARCH_TOOL';
+  provenance: 'PLATFORM_FACT_PACKET' | 'NEWS_FEED' | 'CATALYST_FEED' | 'ANALOGUE_FEED' | 'DETERMINISTIC_RESEARCH_TOOL' | 'RESEARCH_MEMORY';
   caveat: string;
 }
 export interface SpecialistDefinition {
