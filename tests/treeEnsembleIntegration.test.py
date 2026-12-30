@@ -122,6 +122,7 @@ class TreeEnsembleIntegrationTests(unittest.TestCase):
                 "featureAvailableAt": (asof - timedelta(hours=6)).isoformat(),
                 "labelAvailableAt": (asof + timedelta(days=2)).isoformat(),
                 "target": target,
+                "realizedExcessReturn": (0.035 + 0.006 * math.sin(i * 0.19)) if target == 1 else (-0.028 + 0.004 * math.cos(i * 0.17)),
                 "features": {
                     "momentum": momentum,
                     "volatility": abs(math.cos(i * 0.07)),
@@ -164,11 +165,17 @@ class TreeEnsembleIntegrationTests(unittest.TestCase):
             self.assertIn("calibrated", result["evaluation"]["metrics"][model])
             self.assertIn("calibratedConfidenceIntervals", result["evaluation"]["metrics"][model])
             self.assertIn("expectedCalibrationError10Bins", result["evaluation"]["metrics"][model]["calibrated"])
+            self.assertIn("returnForecast", result["evaluation"]["metrics"][model])
+            self.assertGreater(result["evaluation"]["metrics"][model]["returnForecast"]["mae"], 0)
             for row in result["predictions"]:
                 self.assertIn("rawProbability", row["models"][model])
                 calibrated = row["models"][model]["calibratedProbability"]
                 self.assertGreaterEqual(calibrated, 0.0)
                 self.assertLessEqual(calibrated, 1.0)
+                expected_return = row["models"][model]["expectedReturn"]
+                self.assertIsInstance(expected_return, float)
+                self.assertTrue(math.isfinite(expected_return))
+                self.assertEqual(row["models"][model]["expectedReturnUnit"], "decimal_20_session_excess_return")
         self.assertEqual(result["dataLineage"]["trainingRows"], 240)
         self.assertIn("xgboost", result["runtimeVersions"])
         self.assertIn("catboost", result["runtimeVersions"])
