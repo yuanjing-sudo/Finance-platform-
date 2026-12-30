@@ -294,7 +294,7 @@ def _make_models(feature_names, categorical_names, y_train, seed):
             n_estimators=n_large, max_features="sqrt", min_samples_leaf=5, max_depth=12,
             max_samples=0.85, class_weight="balanced_subsample", bootstrap=True, n_jobs=2, random_state=seed)),
         "extra_trees": pipe(tree_preprocessor, ExtraTreesClassifier(
-            n_estimators=n_large, max_features="sqrt", min_samples_leaf=5, max_depth=12,
+            n_estimators=n_large, max_features=0.8, min_samples_leaf=8, max_depth=10,
             class_weight="balanced", n_jobs=2, random_state=seed)),
         "xgboost": pipe(tree_preprocessor, XGBClassifier(
             n_estimators=n_medium, max_depth=3, learning_rate=0.025, subsample=0.8,
