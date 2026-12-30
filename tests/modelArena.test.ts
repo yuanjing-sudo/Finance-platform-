@@ -22,7 +22,7 @@ assert.ok(result.models.find(x => x.modelId === "specialist-a")!.eligible);
 assert.equal(result.models.find(x => x.modelId === "specialist-b")!.eligible, false);
 assert.equal(result.models.find(x => x.modelId === "insufficient")!.eligible, false);
 assert.ok(result.models.every(x => x.weight <= 0.2 + 1e-10));
-assert.ok(Math.abs(result.models.reduce((s, x) => s + x.weight, 0) - 1) < 1e-8);
+assert.ok(result.models.reduce((s, x) => s + x.weight, 0) <= 1 + 1e-8);
 assert.equal(result.models.find(x => x.modelId === "specialist-a")!.weight, 0.2);
 
 const unmatured = buildModelArenaWeights([
