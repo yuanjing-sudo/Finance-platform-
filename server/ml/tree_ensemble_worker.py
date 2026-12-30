@@ -669,6 +669,11 @@ def run(payload):
     has_realized_returns = all("realizedExcessReturn" in row for row in training)
     fit_return_means = _conditional_return_means(fit_rows) if has_realized_returns else None
     holdout_realized_returns = [float(row["realizedExcessReturn"]) for row in holdout_rows] if has_realized_returns else None
+    from return_regression import evaluate_return_regressors, fit_return_regressors
+    return_regression_holdout = evaluate_return_regressors(
+        fit_rows, holdout_rows, feature_names, categorical, seed + 700,
+        fast_mode=os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1",
+    ) if has_realized_returns else {"available": False, "reason": "Continuous realized-return labels are unavailable."}
     evaluation = {}
     oof_evaluation = {name: metrics(oof_labels, oof_predictions[name]) for name in active_models}
     for name in active_models:
@@ -706,6 +711,10 @@ def run(payload):
         raise ValueError("Final training sample requires at least 20 examples of each class.")
     final_raw, final_failures = fit_and_predict(training, prediction, feature_names, categorical, seed + 200)
     final_return_means = _conditional_return_means(training) if has_realized_returns else None
+    final_return_regression = fit_return_regressors(
+        training, prediction, feature_names, categorical, seed + 900,
+        fast_mode=os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1",
+    ) if has_realized_returns else {"available": False, "models": {}, "predictions": []}
     baseline_probability = float(np.mean([row["target"] for row in training]))
     for name, failure in final_failures.items():
         model_failures[name].append({"stage": "final_inference", **failure})
@@ -728,9 +737,17 @@ def run(payload):
                 "expectedReturnUnit": "decimal_20_session_excess_return" if has_realized_returns else None,
                 "role": MODEL_ROLES[name],
             }
+        independent_return = final_return_regression.get("predictions", [])
+        independent_models = final_return_regression.get("models", {})
         results.append({
             "permanentId": row.get("permanentId"), "symbol": row["symbol"].upper(), "asOf": row["asOf"],
             "baselineProbability": round(baseline_probability, 6), "models": models,
+            "independentReturnForecast": round(float(independent_return[i]), 6) if i < len(independent_return) else None,
+            "independentReturnRegressors": {
+                model_id: round(float(values["predictions"][i]), 6)
+                for model_id, values in independent_models.items()
+                if i < len(values.get("predictions", []))
+            },
         })
 
     fast_mode = os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1"
@@ -782,6 +799,7 @@ def run(payload):
         },
         "models": all_models,
         "modelRoles": all_model_roles,
+        "returnRegression": return_regression_holdout,
         "challengerTier": challenger,
         "evaluation": {
             "method": "chronological 80/20 date holdout; expanding purged temporal OOF calibration; holdout untouched by calibration",
