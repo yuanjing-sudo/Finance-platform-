@@ -58,3 +58,30 @@ TABPFN_35_MAX_ROWS=5000
 TabArena and similar leaderboards primarily evaluate IID tabular tasks. Financial observations are cross-sectionally dependent, temporally non-stationary, subject to changing universes, corporate actions, delayed disclosures and label overlap. A leaderboard result does not establish investment alpha. The platform's date grouping, label-availability purging, untouched holdout and outer walk-forward checks are necessary controls, but still depend on complete point-in-time source data and a predeclared target.
 
 This layer is research and paper-evaluation infrastructure only. It does not route orders, allocate capital, or authorize live deployment. Model-count increases and successful CI runs are not evidence of profitable or reliable real-world performance.
+
+
+## User-selectable model tiers and Model Arena interface
+
+The authenticated **Model Arena** page exposes tier selection and runs the selected families through the same chronological, label-purged walk-forward harness. Available tiers are:
+
+- **Core:** all sixteen original specialists.
+- **GBDT:** LightGBM, XGBoost, CatBoost and additional boosting comparators.
+- **Neural:** MLP, RealMLP and TabM.
+- **Foundation:** TabICLv2 and the separately gated TabPFN-3.5 adapter.
+- **Interpretable:** EBM and regularized logistic baselines.
+- **Ensemble:** a deliberately heterogeneous AutoGluon candidate pool and weighted blend.
+- **All:** every core specialist and every enabled challenger.
+
+A challenger-only run automatically includes Logistic Ridge as a disclosed calibration/reference baseline. The selected tiers, resolved model IDs and auto-included baseline are returned in the report. Missing packages, model failures and license gates remain visible; a missing model is never silently substituted.
+
+## Gemini Model Arena analysis
+
+The authenticated `/api/research/model-arena/gemini-review` endpoint performs three independent stateless reviewer passes (quantitative validation, ML systems, and adversarial data/leakage review), followed by a schema-constrained synthesis. The review is explanatory only and cannot set weights, change registry stages or execute orders.
+
+- Uses the Google Gen AI SDK Interactions API with `store: false` for submitted research reports.
+- Uses structured JSON output for reviewer findings and the final synthesis.
+- Optional Google Search grounding researches generic public methodology and official documentation only; the submitted model report is not included in the Search-grounded request.
+- The existing Copilot continues to use Gemini function calling against structured platform tools, and the existing semantic universe search uses Gemini embeddings.
+- Set `GEMINI_MODEL_ARENA_MODEL` to select the supported Gemini model used by the review service; otherwise it falls back to `GEMINI_RESEARCH_MODEL` and then the configured default. A valid `GEMINI_API_KEY` is required.
+
+The UI shows the selected tiers, each model's walk-forward metrics, reviewer disagreements, data gaps and public methodology sources. Gemini text is not treated as a statistical test or independent evidence of predictive skill.
