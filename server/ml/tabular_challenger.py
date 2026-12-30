@@ -108,7 +108,7 @@ def _positive_probability(predictor, model_name, frame):
     return [float(value) for value in values]
 
 
-def _autogluon_predict(train_rows, predict_rows, feature_names, categorical_names):
+def _autogluon_predict(train_rows, predict_rows, feature_names, categorical_names, selected_models):
     from autogluon.tabular import TabularPredictor
 
     fit_rows, tuning_rows, tuning_start = split_historical_tuning(train_rows)
@@ -143,18 +143,24 @@ def _autogluon_predict(train_rows, predict_rows, feature_names, categorical_name
         )
         # AutoGluon is used as the portfolio orchestrator. The individual
         # GBDT trio is already independently evaluated by the core suite.
+        family_map = {
+            "autogluon_realmlp": "REALMLP",
+            "autogluon_tabm": "TABM",
+            "autogluon_tabicl_v2": "TABICL",
+        }
+        requested = set(selected_models)
+        if "autogluon_weighted_ensemble" in requested:
+            requested.update(("autogluon_realmlp", "autogluon_tabm", "autogluon_tabicl_v2"))
+        hyperparameters = {family_map[name]: {} for name in family_map if name in requested}
+        if "autogluon_weighted_ensemble" in requested:
+            hyperparameters.update({"GBM": {}, "CAT": {}, "XGB": {}})
+        if not hyperparameters:
+            return {}, {"status": "no_autogluon_family_selected"}
         predictor.fit(
             train_data=train_frame,
             tuning_data=tuning_frame,
             time_limit=time_limit,
-            hyperparameters={
-                "REALMLP": {},
-                "TABM": {},
-                "TABICL": {},
-                "GBM": {},
-                "CAT": {},
-                "XGB": {},
-            },
+            hyperparameters=hyperparameters,
             num_bag_folds=0,
             num_stack_levels=0,
             fit_weighted_ensemble=True,
@@ -172,6 +178,8 @@ def _autogluon_predict(train_rows, predict_rows, feature_names, categorical_name
             "autogluon_tabicl_v2": ("TABICL",),
         }
         for output_id, patterns in family_patterns.items():
+            if output_id not in requested:
+                continue
             matches = [name for name in names if any(pattern in name.upper() for pattern in patterns)]
             if matches:
                 outputs[output_id] = _positive_probability(predictor, matches[0], predict_frame)
@@ -179,7 +187,7 @@ def _autogluon_predict(train_rows, predict_rows, feature_names, categorical_name
             else:
                 diagnostics[output_id] = {"status": "not_trained_or_not_installed"}
         ensembles = [name for name in names if "WEIGHTEDENSEMBLE" in name.upper()]
-        if ensembles:
+        if "autogluon_weighted_ensemble" in requested and ensembles:
             outputs["autogluon_weighted_ensemble"] = _positive_probability(predictor, ensembles[0], predict_frame)
             diagnostics["autogluon_weighted_ensemble"] = {"status": "available", "selectedModel": ensembles[0]}
         else:
@@ -212,17 +220,25 @@ def _tabpfn35_predict(train_rows, predict_rows, feature_names, categorical_names
     return [float(value) for value in probabilities]
 
 
-def _fit_predict(train_rows, predict_rows, feature_names, categorical_names):
+def _fit_predict(train_rows, predict_rows, feature_names, categorical_names, selected_models):
     outputs = {}
     diagnostics = {"autogluon": {"status": "not_requested"}, "tabpfn35": {"status": "not_requested"}}
     versions = {}
-    try:
-        import autogluon
-        versions["autogluon"] = importlib.metadata.version("autogluon.tabular")
-        outputs, diagnostics["autogluon"] = _autogluon_predict(train_rows, predict_rows, feature_names, categorical_names)
-    except Exception as exc:
-        diagnostics["autogluon"] = {"status": "unavailable_or_failed", "reason": str(exc)[:400]}
-    if os.getenv("TABPFN_35_ENABLE", "").strip() != "1":
+    autogluon_ids = {"autogluon_realmlp", "autogluon_tabm", "autogluon_tabicl_v2", "autogluon_weighted_ensemble"}
+    if set(selected_models) & autogluon_ids:
+        try:
+            import autogluon
+            versions["autogluon"] = importlib.metadata.version("autogluon.tabular")
+            outputs, diagnostics["autogluon"] = _autogluon_predict(
+                train_rows, predict_rows, feature_names, categorical_names, selected_models
+            )
+        except Exception as exc:
+            diagnostics["autogluon"] = {"status": "unavailable_or_failed", "reason": str(exc)[:400]}
+    else:
+        diagnostics["autogluon"] = {"status": "not_selected"}
+    if "tabpfn_35" not in selected_models:
+        diagnostics["tabpfn35"] = {"status": "not_selected"}
+    elif os.getenv("TABPFN_35_ENABLE", "").strip() != "1":
         diagnostics["tabpfn35"] = {"status": "disabled_by_default"}
     elif os.getenv("TABPFN_35_NONCOMMERCIAL_ACK", "").strip() != "1":
         diagnostics["tabpfn35"] = {
@@ -251,9 +267,14 @@ def _logit(values):
 
 def run_challenger_suite(
     training, prediction, fit_rows, holdout_rows, folds, feature_names, feature_types,
-    seed, metrics_fn, bootstrap_fn, fast_mode=False,
+    seed, metrics_fn, bootstrap_fn, fast_mode=False, selected_models=None,
 ):
     """Train, OOF-calibrate and holdout-evaluate optional challenger families."""
+    selected_models = list(selected_models or [])
+    if not selected_models:
+        return {"enabled": False, "status": "not_selected", "models": [], "modelRoles": {},
+                "predictions": [], "evaluation": {}, "availability": {},
+                "warnings": ["No neural/foundation/AutoGluon challenger tier was selected."]}
     if not enabled():
         return {
             "enabled": False,
@@ -274,7 +295,7 @@ def run_challenger_suite(
     diagnostics = []
     versions = {}
     for index, fold in enumerate(folds):
-        output, detail, runtime = _fit_predict(fold["fit"], fold["valid"], feature_names, categorical)
+        output, detail, runtime = _fit_predict(fold["fit"], fold["valid"], feature_names, categorical, selected_models)
         fold_outputs.append((output, [int(row["target"]) for row in fold["valid"]]))
         diagnostics.append({"fold": index + 1, **detail})
         versions.update(runtime)
@@ -299,7 +320,7 @@ def run_challenger_suite(
         calibrator.fit(_logit(oof_predictions[name]), oof_labels)
         calibrators[name] = calibrator
 
-    holdout_raw, holdout_detail, holdout_versions = _fit_predict(fit_rows, holdout_rows, feature_names, categorical)
+    holdout_raw, holdout_detail, holdout_versions = _fit_predict(fit_rows, holdout_rows, feature_names, categorical, selected_models)
     versions.update(holdout_versions)
     common = [name for name in common if name in holdout_raw]
     calibrators = {name: calibrators[name] for name in common}
@@ -322,7 +343,7 @@ def run_challenger_suite(
             },
         }
 
-    final_raw, final_detail, final_versions = _fit_predict(training, prediction, feature_names, categorical)
+    final_raw, final_detail, final_versions = _fit_predict(training, prediction, feature_names, categorical, selected_models)
     versions.update(final_versions)
     common = [name for name in common if name in final_raw]
     prediction_results = []
