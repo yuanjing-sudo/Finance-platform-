@@ -7,7 +7,7 @@ import { runTreeEnsembleModels, type TreeEnsembleObservation } from './treeEnsem
 export const LIVE_MODEL_FEATURE_SCHEMA = 'live-tech-v2';
 export const LIVE_MODEL_TARGET = 'EXCESS_RETURN_POSITIVE_20D_V1';
 const MIN_TRAINING_OBSERVATIONS = 500;
-const MIN_TRAINING_DATES = 180;
+const MIN_TRAINING_DATES = 200;
 const MIN_CLASS_OBSERVATIONS = 40;
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const MODEL_NAMES = ['random_forest', 'extra_trees', 'xgboost', 'catboost', 'lightgbm', 'hist_gradient_boosting', 'gradient_boosting', 'adaboost', 'logistic_ridge', 'logistic_elasticnet', 'svm_rbf', 'svm_linear', 'knn', 'mlp', 'gaussian_nb', 'ebm'] as const;
@@ -211,7 +211,7 @@ async function calculateAssessment(
   let byPermanentId = new Map<string, LiveSetupModelSignal>();
   if (training.length < MIN_TRAINING_OBSERVATIONS || dates.size < MIN_TRAINING_DATES ||
       classCounts[0] < MIN_CLASS_OBSERVATIONS || classCounts[1] < MIN_CLASS_OBSERVATIONS || prediction.length === 0) {
-    const reason = 'Repeated walk-forward validation requires at least 500 labelled observations, 180 UTC dates, 40 examples of each class and one current completed-session CIK prediction.';
+    const reason = 'Repeated walk-forward validation requires at least 500 labelled observations, 200 UTC dates (to support three purged OOS windows), 40 examples of each class and one current completed-session CIK prediction.';
     for (const row of prediction) byPermanentId.set(row.permanentId, emptySignal('INSUFFICIENT_HISTORY', reason));
     summary = {
       status: 'INSUFFICIENT_HISTORY', featureSchemaVersion: LIVE_MODEL_FEATURE_SCHEMA,
