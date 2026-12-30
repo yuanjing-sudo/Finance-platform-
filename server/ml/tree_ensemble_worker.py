@@ -376,6 +376,8 @@ def _make_models(feature_names, categorical_names, y_train, seed):
 
     models = {}
     for name in MODEL_ORDER:
+        if name in initial_failures:
+            continue
         try:
             models[name] = factories[name]()
             initial_failures.pop(name, None)
