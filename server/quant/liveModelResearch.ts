@@ -16,6 +16,7 @@ type ModelName = typeof MODEL_NAMES[number];
 
 export interface LiveModelMetric {
   calibratedProbabilityPct: number | null;
+  expectedExcessReturnPct: number | null;
   arenaWeightPct: number | null;
   validationPassed: boolean;
   rocAuc: number | null;
@@ -34,6 +35,7 @@ export interface LiveSetupModelSignal {
   status: 'VALIDATED_CONSENSUS' | 'LIMITED_VALIDATION' | 'NO_MODEL_PASSES_VALIDATION' | 'INSUFFICIENT_HISTORY' | 'RUNTIME_UNAVAILABLE' | 'MODEL_FITTING';
   targetDefinitionVersion: string;
   probabilityOutperformSPY20dPct: number | null;
+  expectedExcessReturn20dPct: number | null;
   researchRankScore: number | null;
   modelAgreement: 'AGREE_OUTPERFORM' | 'AGREE_UNDERPERFORM' | 'MIXED' | 'UNAVAILABLE';
   probabilityDispersionPp: number | null;
@@ -107,14 +109,14 @@ export function isExactSnapshotValidationReport(
 }
 
 function emptyMetric(reason: string): LiveModelMetric {
-  return { calibratedProbabilityPct: null, arenaWeightPct: null, validationPassed: false, rocAuc: null, rocAucLower95: null,
+  return { calibratedProbabilityPct: null, expectedExcessReturnPct: null, arenaWeightPct: null, validationPassed: false, rocAuc: null, rocAucLower95: null,
     brierScore: null, baselineBrierScore: null, brierUpper95: null, calibrationError: null, validationReason: reason,
     foldRocAucMean: null, foldRocAucStdDev: null, foldBrierMean: null, foldBrierStdDev: null };
 }
 function emptySignal(status: LiveSetupModelSignal['status'], reason: string): LiveSetupModelSignal {
   return {
     status, targetDefinitionVersion: LIVE_MODEL_TARGET, probabilityOutperformSPY20dPct: null,
-    researchRankScore: null, modelAgreement: 'UNAVAILABLE', probabilityDispersionPp: null, validatedModels: 0,
+    expectedExcessReturn20dPct: null, researchRankScore: null, modelAgreement: 'UNAVAILABLE', probabilityDispersionPp: null, validatedModels: 0,
     models: Object.fromEntries(MODEL_NAMES.map(name => [name, emptyMetric(reason)])) as Record<ModelName, LiveModelMetric>,
   };
 }
@@ -162,7 +164,7 @@ export function buildLiveModelSignals(
   const prevalenceValid = Number.isFinite(positiveRatePct) && positiveRatePct > 0 && positiveRatePct < 100;
   const prevalence = prevalenceValid ? positiveRatePct / 100 : NaN;
   const baselineBrier = prevalenceValid ? prevalence * (1 - prevalence) : NaN;
-  const validationByModel = {} as Record<ModelName, Omit<LiveModelMetric, 'calibratedProbabilityPct'>>;
+  const validationByModel = {} as Record<ModelName, Omit<LiveModelMetric, 'calibratedProbabilityPct' | 'expectedExcessReturnPct' | 'arenaWeightPct'>>;
   for (const name of MODEL_NAMES) {
     const item = validationByName.get(name) ?? {};
     const calibrated = item.overallCalibratedMetrics ?? {};
@@ -190,7 +192,6 @@ export function buildLiveModelSignals(
       : 'Did not pass every repeated walk-forward gate: ROC-AUC > 0.52, 95% lower AUC bound > 0.50, Brier and its 95% upper bound below prevalence baseline, ECE <= 0.15, and at least three OOS folds with ROC-AUC standard deviation <= 0.10 and Brier standard deviation <= 0.05.';
     const arenaWeight = arenaWeights ? Math.max(0, Number(arenaWeights.get(name) ?? 0)) : null;
     validationByModel[name] = {
-      arenaWeightPct: arenaWeight === null ? null : Number((arenaWeight * 100).toFixed(2)),
       validationPassed: passed, rocAuc: Number.isFinite(auc) ? auc : null,
       rocAucLower95: Number.isFinite(aucLower) ? aucLower : null,
       brierScore: Number.isFinite(brier) ? brier : null,
@@ -210,9 +211,13 @@ export function buildLiveModelSignals(
     const metrics = {} as Record<ModelName, LiveModelMetric>;
     for (const name of MODEL_NAMES) {
       const probability = Number(row?.models?.[name]?.calibratedProbability);
+      const expectedReturn = Number(row?.models?.[name]?.expectedReturn);
+      const rawWeight = arenaWeights ? Math.max(0, Number(arenaWeights.get(name) ?? 0)) : null;
       metrics[name] = {
         calibratedProbabilityPct: Number.isFinite(probability) && probability >= 0 && probability <= 1
-        ? Number((probability * 100).toFixed(2)) : null,
+          ? Number((probability * 100).toFixed(2)) : null,
+        expectedExcessReturnPct: Number.isFinite(expectedReturn) ? Number((expectedReturn * 100).toFixed(2)) : null,
+        arenaWeightPct: rawWeight === null ? null : Number((rawWeight * 100).toFixed(2)),
         ...validationByModel[name],
       };
     }
@@ -225,6 +230,10 @@ export function buildLiveModelSignals(
     const weightTotal = weights.reduce((sum, weight) => sum + weight, 0);
     const consensus = probabilities.length && weightTotal > 0
       ? probabilities.reduce((sum, probability, index) => sum + probability * weights[index], 0) / weightTotal : null;
+    const returnForecasts = eligiblePredictions.map(name => Number(row.models[name].expectedReturn));
+    const returnForecastValid = returnForecasts.every(Number.isFinite);
+    const expectedExcessReturn = returnForecasts.length && returnForecastValid && weightTotal > 0
+      ? returnForecasts.reduce((sum, value, index) => sum + value * weights[index], 0) / weightTotal : null;
     const dispersion = probabilities.length > 1 ? (Math.max(...probabilities) - Math.min(...probabilities)) * 100 : null;
     const allAbove = probabilities.length > 0 && probabilities.every(value => value >= 0.5);
     const allBelow = probabilities.length > 0 && probabilities.every(value => value < 0.5);
@@ -236,6 +245,7 @@ export function buildLiveModelSignals(
     byPermanentId.set(prediction.permanentId, {
       status, targetDefinitionVersion: LIVE_MODEL_TARGET, validationRunId,
       probabilityOutperformSPY20dPct: consensus === null ? null : Number((consensus * 100).toFixed(2)),
+      expectedExcessReturn20dPct: expectedExcessReturn === null ? null : Number((expectedExcessReturn * 100).toFixed(2)),
       researchRankScore: eligiblePredictions.length >= 2 && consensus !== null
         ? Number((technicalScore * 0.8 + consensus * 100 * 0.2).toFixed(2)) : null,
       modelAgreement: probabilities.length < 2 ? 'UNAVAILABLE' : allAbove ? 'AGREE_OUTPERFORM' : allBelow ? 'AGREE_UNDERPERFORM' : 'MIXED',
