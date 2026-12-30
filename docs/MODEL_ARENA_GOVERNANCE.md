@@ -1,6 +1,6 @@
 # Model Arena governance and evidence-based ensemble weighting
 
-This module is a model-agnostic governance layer. It can score 16 or more registered specialists without assuming their algorithm families. It does not claim that 16 model implementations are present or that the models are production validated.
+This module is a model-agnostic governance layer. The current tree worker registers 16 estimator families, and the Arena can score them without assuming their algorithm families. Their registration and successful software tests do not establish production validation or predictive skill.
 
 ## Forecast contract and live integration
 
