@@ -12,7 +12,7 @@ export ML_WORKER_API_TOKEN="$(python -c 'import secrets; print(secrets.token_url
 uvicorn ml_worker.app:app --host 127.0.0.1 --port 8090
 ```
 
-Configure `ML_WORKER_URL=http://127.0.0.1:8090` and the same `ML_WORKER_API_TOKEN` in the Node API. Keep the worker on a private network; do not expose it directly to the public internet.
+For local development only, configure `ML_WORKER_URL=http://127.0.0.1:8090`, the same `ML_WORKER_API_TOKEN`, and `ML_WORKER_ALLOW_INSECURE_HTTP=true` in the Node API. For every non-local deployment, use an HTTPS URL and keep the worker on a private network; do not expose it directly to the public internet.
 
 ## Data contract and leakage controls
 
