@@ -42,8 +42,11 @@ expected = {"catboost", "lightgbm", "xgboost", "random_forest", "linear", "neura
 assert set(result["modelFamiliesTrained"]) == expected, result["trainingFailures"]
 assert result["split"]["chronological"] is True
 assert result["split"]["firstHoldoutTimestamp"] == timestamps[result["split"]["holdoutStartIndex"]]
+assert result["holdout"]["timestamps"][0] == result["split"]["firstHoldoutTimestamp"]
+assert result["oof"]["timestamps"][-1] < result["split"]["firstHoldoutTimestamp"]
 assert result["stacking"]["metaWeights"]
 assert "auc" in result["stacking"]["metrics"]
+assert 0 <= result["baseModels"]["catboost"]["metrics"]["expectedCalibrationError"] <= 1
 assert result["baseModels"]["ebm"]["globalExplanation"]["terms"]
 assert result["workerBuildId"] == "ci-smoke-build"
 
@@ -62,4 +65,4 @@ except ValidationError:
 else:
     raise AssertionError("Shuffled observation timestamps must be rejected")
 
-print("Python ML worker smoke test passed for all seven model families, stacking, EBM explanations and timestamp validation.")
+print("Python ML worker smoke test passed for all seven model families, OOF/holdout timestamp lineage, stacking, calibration metrics, EBM explanations and timestamp validation.")
