@@ -24,13 +24,14 @@ The projects are different applications and data stacks. Meridian remains TypeSc
 - A specialist's confidence is a language-model self-assessment, not a calibrated probability.
 - Evidence IDs are traceability handles, not cryptographic proof or source verification.
 - The ledger does not independently fetch/verify news and does not upgrade seeded/reference feeds to live data.
+- Authenticated research runs are stored in an append-only, tenant-scoped PostgreSQL table with a SHA-256 content digest. The latest three reports are provided to later research as explicitly historical model-generated context, never as independent evidence. A tenant-authenticated history endpoint exposes the most recent twenty reports per ticker.
 - No LLM output directly changes Model Arena weights, promotion, portfolio allocation or order execution.
 - Publisher tiers are heuristic diagnostics, not measured publisher reliability.
 - Failed specialist calls are visible as incomplete coverage; missing reports must never be fabricated.
 
 ## Upstream concepts intentionally not copied wholesale
 
-TradingAgents is a larger agentic research framework with role-specific analysts, bull/bear debate, risk discussion, research manager, tools and memory. Meridian now has a first bounded deterministic tool registry and explicit Bull/Bear roles, but does not yet implement persistent agent memory, adaptive multi-round debate or a complete tool-call loop. These remain separate milestones; do not describe them as completed.
+TradingAgents is a larger agentic research framework with role-specific analysts, bull/bear debate, risk discussion, research manager, tools and memory. Meridian now has a first bounded deterministic tool registry, explicit Bull/Bear roles and tenant-scoped historical research memory. It still does not implement adaptive multi-round rebuttal loops, a complete model-directed tool-call loop, scheduled source ingestion, source-health monitoring, or independently verified article retrieval. These remain separate milestones; do not describe them as completed.
 
 daily_stock_analysis includes a Python service and source ingestion stack. Meridian should progressively port source registry, allowlisted ingestion, parser diagnostics, market-specific calendars and source-health UI using the existing TypeScript/PostgreSQL architecture. Do not expose arbitrary URL fetches from user input.
 
