@@ -308,12 +308,6 @@ async function calculateAssessment(
       targetDefinitionVersion: LIVE_MODEL_TARGET, minimumTrainingDates: 120,
       testWindowDates: 20, stepDates: 20, maximumFolds: 3, seed: 20261226,
     }) as any;
-    validationRunId = await saveModelValidationRun({
-      tenantId, featureSchemaVersion: LIVE_MODEL_FEATURE_SCHEMA,
-      targetDefinitionVersion: LIVE_MODEL_TARGET, evaluationCutoff: cutoff,
-      trainingFingerprint: String(validationResult?.dataLineage?.trainingArchiveSha256 ?? 'unavailable'),
-      result: validationResult as Record<string, unknown>,
-    });
     validationCutoff = cutoff;
   }
 
@@ -349,6 +343,16 @@ async function calculateAssessment(
     evaluationCutoff: cutoff, minimumObservations: 30,
     recencyHalfLifeDays: 90, priorStrength: 30, maxWeight: 0.20,
   });
+  if (!hasExactSnapshotReport) {
+    // Persist the append-only OOS report and the exact Arena weights derived from it together.
+    validationResult = { ...validationResult, modelArena };
+    validationRunId = await saveModelValidationRun({
+      tenantId, featureSchemaVersion: LIVE_MODEL_FEATURE_SCHEMA,
+      targetDefinitionVersion: LIVE_MODEL_TARGET, evaluationCutoff: cutoff,
+      trainingFingerprint: validationFingerprint,
+      result: validationResult as Record<string, unknown>,
+    });
+  }
   const arenaWeights = new Map(modelArena.models.map(model => [model.modelId, model.weight]));
   const scored = buildLiveModelSignals(
     inferenceResult, validationResult, prediction,
