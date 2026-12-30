@@ -2,6 +2,10 @@
 
 This module is a model-agnostic governance layer. It can score 16 or more registered specialists without assuming their algorithm families. It does not claim that 16 model implementations are present or that the models are production validated.
 
+## Forecast-contract boundary
+
+The 16-model tree worker currently produces calibrated probabilities for its versioned binary excess-return label. It does not produce a continuous expected-return forecast. Therefore its output must not be coerced into the Arena's `expectedReturn` field, and no synthetic return forecast may be derived from the probability alone. The Arena's combined probability/return score is only valid when a separate, point-in-time regression forecast and its matured realized-return label are available for the same model, security and timestamp. Until that forecast contract is implemented and independently validated, the worker and Arena remain separate research components.
+
 ## Evidence rules
 - Only matured labels are scored; labels available after the evaluation cutoff are excluded.
 - Every prediction timestamp must be timezone-qualified and unique per model.
