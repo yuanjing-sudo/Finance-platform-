@@ -110,26 +110,31 @@ export async function loadPITModelTrainingRows(input: {
 }) {
   if (!isOffsetTime(input.evaluationCutoff) || Date.parse(input.evaluationCutoff) > Date.now()) throw new Error('evaluationCutoff must be a valid timestamp no later than now.');
   const result = await pool.query(
-    'WITH eligible AS (' +
-    ' SELECT f.permanent_id, f.ticker, f.observed_at, f.feature_available_at, l.label_available_at, ' +
+    'WITH eligible_raw AS (' +
+    ' SELECT f.permanent_id, f.ticker, f.observed_at, f.feature_available_at, f.ingested_at, l.label_available_at, ' +
     ' l.target::int AS target, f.feature_payload, ' +
-    " (f.observed_at AT TIME ZONE 'UTC')::date AS session_date, " +
-    " ROW_NUMBER() OVER (PARTITION BY (f.observed_at AT TIME ZONE 'UTC')::date " +
-    " ORDER BY md5(f.permanent_id || (f.observed_at AT TIME ZONE 'UTC')::date::text)) AS session_rank " +
+    " (f.observed_at AT TIME ZONE 'UTC')::date AS session_date " +
     ' FROM pit_model_feature_snapshots f JOIN pit_model_labels l ON l.snapshot_id=f.id ' +
     ' WHERE f.feature_schema_version=$1 AND l.target_definition_version=$2 ' +
     ' AND f.observed_at<$3::timestamptz AND f.feature_available_at<=f.observed_at ' +
     ' AND f.ingested_at<=f.observed_at AND l.label_available_at>f.observed_at ' +
     ' AND l.label_available_at<=$3::timestamptz AND l.ingested_at<=$3::timestamptz' +
+    '), deduplicated AS (' +
+    ' SELECT eligible_raw.*, ROW_NUMBER() OVER (PARTITION BY permanent_id,session_date ' +
+    ' ORDER BY observed_at DESC,ingested_at DESC) AS security_session_rank FROM eligible_raw' +
+    '), eligible AS (' +
+    ' SELECT deduplicated.*, ROW_NUMBER() OVER (PARTITION BY session_date ' +
+    ' ORDER BY md5(permanent_id || session_date::text),permanent_id) AS session_rank ' +
+    ' FROM deduplicated WHERE security_session_rank=1' +
     '), recent_sessions AS (' +
     ' SELECT session_date FROM (SELECT DISTINCT session_date FROM eligible) sessions ' +
-    ' ORDER BY session_date DESC LIMIT 180' +
+    ' ORDER BY session_date DESC LIMIT 220' +
     ') ' +
     'SELECT e.permanent_id AS "permanentId", e.ticker AS symbol, e.observed_at AS "asOf", ' +
     'e.feature_available_at AS "featureAvailableAt", e.label_available_at AS "labelAvailableAt", ' +
     "e.target, (e.feature_payload - 'referenceClose' - 'referenceBenchmarkClose' - 'referenceBarTime' - 'referenceAdjustmentDate') AS features " +
     'FROM eligible e JOIN recent_sessions s ON s.session_date=e.session_date ' +
-    'WHERE e.session_rank<=55 ORDER BY e.observed_at ASC,e.permanent_id ASC LIMIT $4',
+    'WHERE e.session_rank<=45 ORDER BY e.observed_at ASC,e.permanent_id ASC LIMIT $4',
     [input.featureSchemaVersion, input.targetDefinitionVersion, input.evaluationCutoff, Math.min(10000, Math.max(100, input.limit ?? 10000))],
   );
   return result.rows.map((row: any) => ({
