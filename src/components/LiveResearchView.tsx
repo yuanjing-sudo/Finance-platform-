@@ -11,7 +11,7 @@ interface ModelSignal {
   status:'VALIDATED_CONSENSUS'|'LIMITED_VALIDATION'|'NO_MODEL_PASSES_VALIDATION'|'INSUFFICIENT_HISTORY'|'RUNTIME_UNAVAILABLE'|'MODEL_FITTING';
   targetDefinitionVersion:string;probabilityOutperformSPY20dPct:number|null;researchRankScore:number|null;
   modelAgreement:'AGREE_OUTPERFORM'|'AGREE_UNDERPERFORM'|'MIXED'|'UNAVAILABLE';probabilityDispersionPp:number|null;validatedModels:number;
-  models:Record<'random_forest'|'xgboost'|'catboost',ModelMetric>;validationRunId?:string;
+  models:Record<string,ModelMetric>;validationRunId?:string;
 }
 interface LiveSetup {
   symbol:string;company:string;sector:string;price:number;change1dPct:number;score:number;confidence:number;
@@ -119,15 +119,14 @@ export default function LiveResearchView({onSelectTicker}:{onSelectTicker:(ticke
               <p className="text-[9px] leading-relaxed text-slate-400">Calibrated estimate of positive return relative to SPY over the next 20 trading sessions. This is not the probability of a positive absolute return or profit.</p>
               <div className="mt-2 flex flex-wrap items-end justify-between gap-2">
                 <div><div className="text-[9px] text-slate-500">Ensemble estimate</div><div className="text-2xl font-semibold text-white">{active.modelSignal?.probabilityOutperformSPY20dPct===null||active.modelSignal?.probabilityOutperformSPY20dPct===undefined?'—':active.modelSignal.probabilityOutperformSPY20dPct.toFixed(1)+'%'}</div></div>
-                <div className="text-right"><div className="text-[9px] text-slate-500">Validation</div><div className="text-[10px] text-slate-200">{active.modelSignal?modelStatusLabel(active.modelSignal.status):'Not available'}</div><div className="text-[9px] text-slate-500">{active.modelSignal?.validatedModels??0}/3 model families passed</div></div>
+                <div className="text-right"><div className="text-[9px] text-slate-500">Validation</div><div className="text-[10px] text-slate-200">{active.modelSignal?modelStatusLabel(active.modelSignal.status):'Not available'}</div><div className="text-[9px] text-slate-500">{active.modelSignal?.validatedModels??0}/16 model families passed</div></div>
               </div>
               {active.modelSignal?.researchRankScore!==null&&active.modelSignal?.researchRankScore!==undefined&&<div className="mt-2 text-[10px] text-sky-200">Combined research rank: {active.modelSignal.researchRankScore.toFixed(1)}/100 · 80% technical score + 20% validated model consensus</div>}
               {active.modelSignal?.probabilityDispersionPp!==null&&active.modelSignal?.probabilityDispersionPp!==undefined&&<div className="mt-1 text-[9px] text-slate-400">Validated-model probability spread: {active.modelSignal.probabilityDispersionPp.toFixed(1)} percentage points · {active.modelSignal.modelAgreement.replaceAll('_',' ').toLowerCase()}</div>}
               <div className="mt-3 space-y-2">
-                {(['random_forest','xgboost','catboost'] as const).map(name=>{
-                  const m=active.modelSignal?.models[name];
+                {Object.entries(active.modelSignal?.models??{}).map(([name,m])=>{
                   return <div key={name} className="border-t border-slate-800 pt-2">
-                    <div className="flex items-center justify-between gap-2"><span className="text-[10px] font-medium text-slate-200">{name==='random_forest'?'Random Forest':name==='xgboost'?'XGBoost':'CatBoost'}</span><span className={'text-[9px] '+(m?.validationPassed?'text-emerald-300':'text-amber-300')}>{m?.validationPassed?'Passed validation':'Diagnostic only'}</span></div>
+                    <div className="flex items-center justify-between gap-2"><span className="text-[10px] font-medium text-slate-200">{name.replaceAll('_',' ').replace(/\b\w/g,letter=>letter.toUpperCase())}</span><span className={'text-[9px] '+(m?.validationPassed?'text-emerald-300':'text-amber-300')}>{m?.validationPassed?'Passed validation':'Diagnostic only'}</span></div>
                     <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[9px] text-slate-400">
                       <span>Probability {m?.calibratedProbabilityPct===null||m?.calibratedProbabilityPct===undefined?'—':m.calibratedProbabilityPct.toFixed(1)+'%'}</span>
                       <span>AUC {m?.rocAuc?.toFixed(3)??'—'} (lower 95% {m?.rocAucLower95?.toFixed(3)??'—'})</span>
