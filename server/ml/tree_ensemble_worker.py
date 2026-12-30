@@ -939,6 +939,7 @@ def run_walk_forward(payload):
         raise ValueError("At least three complete non-overlapping out-of-sample folds with the configured minimum number of post-purge training dates are required.")
 
     predictions = {}
+    return_regression_oos = []
     fold_metrics = {}
     fold_diagnostics = []
     model_configuration = None
@@ -1017,6 +1018,15 @@ def run_walk_forward(payload):
                         "labelAvailableAt": label_available_by_key[key],
                         "expectedReturn": float(prediction_by_key[key]["models"][name]["expectedReturn"]),
                         "realizedReturn": actual_return_by_key[key],
+                        "independentReturnForecast": prediction_by_key[key].get("independentReturnForecast"),
+                        "independentReturnRegressors": prediction_by_key[key].get("independentReturnRegressors", {}),
+                    })
+                    return_regression_oos.append({
+                        "fold": fold_index + 1, "securityId": key[0], "asOf": key[1],
+                        "date": date_by_key[key], "labelAvailableAt": label_available_by_key[key],
+                        "realizedReturn": actual_return_by_key[key],
+                        "forecast": prediction_by_key[key].get("independentReturnForecast"),
+                        "models": prediction_by_key[key].get("independentReturnRegressors", {}),
                     })
                 predictions[name].append(prediction_record)
         for name in model_names:
@@ -1127,6 +1137,42 @@ def run_walk_forward(payload):
         })
     comparison.sort(key=lambda x: (x["meanMetricRank"] if x["meanMetricRank"] is not None else 99, x["model"]))
     fingerprint = hashlib.sha256(json.dumps(rows, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+    return_regression_summary = {"available": False, "reason": "Continuous realized-return labels are unavailable."}
+    if has_realized_returns and return_regression_oos:
+        import numpy as np
+        from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+        actual = np.asarray([row["realizedReturn"] for row in return_regression_oos], dtype=float)
+        forecast = np.asarray([row["forecast"] for row in return_regression_oos], dtype=float)
+        valid = np.isfinite(forecast) & np.isfinite(actual)
+        if valid.any():
+            zero_mae = float(np.mean(np.abs(actual[valid])))
+            mae = float(mean_absolute_error(actual[valid], forecast[valid]))
+            model_metrics = {}
+            model_ids = sorted({model_id for row in return_regression_oos for model_id in row["models"]})
+            for model_id in model_ids:
+                pairs = [(row["models"].get(model_id), row["realizedReturn"]) for row in return_regression_oos]
+                pairs = [(float(pred), float(real)) for pred, real in pairs if pred is not None and math.isfinite(float(pred))]
+                if pairs:
+                    pred_values = np.asarray([pair[0] for pair in pairs], dtype=float)
+                    real_values = np.asarray([pair[1] for pair in pairs], dtype=float)
+                    model_mae = float(mean_absolute_error(real_values, pred_values))
+                    model_metrics[model_id] = {
+                        "observations": len(pairs), "mae": round(model_mae, 6),
+                        "rmse": round(float(np.sqrt(mean_squared_error(real_values, pred_values))), 6),
+                        "maeSkillVsZero": round(1 - model_mae / float(np.mean(np.abs(real_values))), 6)
+                            if float(np.mean(np.abs(real_values))) > 1e-12 else None,
+                    }
+            return_regression_summary = {
+                "available": True,
+                "method": "Independent regression families; predictions are generated inside each purged outer training window and evaluated only on untouched OOS observations.",
+                "observations": int(valid.sum()), "mae": round(mae, 6),
+                "rmse": round(float(np.sqrt(mean_squared_error(actual[valid], forecast[valid]))), 6),
+                "r2": round(float(r2_score(actual[valid], forecast[valid])), 6) if valid.sum() > 1 else None,
+                "zeroForecastMae": round(zero_mae, 6),
+                "maeSkillVsZero": round(1 - mae / zero_mae, 6) if zero_mae > 1e-12 else None,
+                "models": model_metrics,
+                "oosPredictions": return_regression_oos,
+            }
     return {
         "modelVersion": "tree-ensemble-walk-forward-3.2.0",
         "modelConfiguration": model_configuration,
@@ -1134,6 +1180,7 @@ def run_walk_forward(payload):
         "models": list(model_names),
         "modelRoles": {name: model_roles.get(name, {}) for name in model_names},
         "comparison": comparison,
+        "returnRegression": return_regression_summary,
         "pairwiseTests": pairwise,
         "foldDiagnostics": fold_diagnostics,
         "evaluation": {
