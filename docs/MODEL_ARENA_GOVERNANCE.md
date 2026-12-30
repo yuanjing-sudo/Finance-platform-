@@ -2,19 +2,23 @@
 
 This module is a model-agnostic governance layer. It can score 16 or more registered specialists without assuming their algorithm families. It does not claim that 16 model implementations are present or that the models are production validated.
 
-## Forecast-contract boundary
+## Forecast contract and live integration
 
-The 16-model tree worker currently produces calibrated probabilities for its versioned binary excess-return label. It does not produce a continuous expected-return forecast. Therefore its output must not be coerced into the Arena's `expectedReturn` field, and no synthetic return forecast may be derived from the probability alone. The Arena's combined probability/return score is only valid when a separate, point-in-time regression forecast and its matured realized-return label are available for the same model, security and timestamp. Until that forecast contract is implemented and independently validated, the worker and Arena remain separate research components.
+The worker now archives a continuous 20-session excess-return outcome beside the binary sign label. The continuous outcome is materialized from the same point-in-time split-and-distribution-adjusted security and SPY price vintages; the migration backfills existing labels only when those source vintages can be reconstructed and the return sign agrees with the stored binary target.
+
+Each specialist emits an expected excess-return baseline using its calibrated probability and winsorized class-conditional realized-return means estimated strictly from that fit's training partition. It is a valid training-only conditional-expectation forecast, not a separate feature-rich regression model; return magnitude is not yet modeled independently. The outer walk-forward output records probability, expected return, realized return, security identity and label-availability time. Live Research passes only these matured OOS records into Model Arena and uses its evidence-based weights for probability and expected-return consensus.
+
+Arena observations are uniquely keyed by model, permanent security identity and timestamp. This matters because many securities share the same daily timestamp; timestamp-only keys silently discarded cross-sectional observations.
 
 ## Evidence rules
 - Only matured labels are scored; labels available after the evaluation cutoff are excluded.
-- Every prediction timestamp must be timezone-qualified and unique per model.
+- Every prediction timestamp must be timezone-qualified and unique per model/security pair.
 - Binary probability forecasts are scored with Brier loss against a per-model prevalence baseline.
 - Expected-return forecasts are scored with absolute error against a zero-return naive forecast.
 - Skill is floored at zero; a model with no positive skill cannot receive weight.
 - Recent observations receive exponential decay with an explicit half-life.
 - Effective sample size and a prior-strength shrinkage factor reduce unstable small-sample scores.
-- Pairwise Brier-error correlation is reported and used as a redundancy penalty.
+- Pairwise Brier-error correlation is reported across matched security/timestamp observations and used as a redundancy penalty.
 - A hard per-model cap is enforced with iterative redistribution.
 - If no model clears the evidence gates, weights remain zero rather than manufacturing a fully invested ensemble.
 
