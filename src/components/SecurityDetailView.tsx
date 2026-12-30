@@ -146,6 +146,8 @@ export default function SecurityDetailView({
     setLoading(true);
     setError(null);
     setAiAnalysis(null);
+    setResearchHistory([]);
+    setHistoryError(null);
     setWebResult(null);
     setAiError(null);
     setWebError(null);
