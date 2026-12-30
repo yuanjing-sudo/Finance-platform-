@@ -3,6 +3,7 @@ import { isUsRegularSessionOpen, type LiveSetup } from './liveSetupScanner.ts';
 import { buildLiveTechnicalModelFeatures, getLatestModelValidationRun, loadPITModelTrainingRows, saveModelValidationRun } from './pitFeatureStore.ts';
 import { resolveSecurityPermanentId } from '../data/liveMarketService.ts';
 import { runTreeEnsembleModels, type TreeEnsembleObservation } from './treeEnsembleRunner.ts';
+import { buildModelArenaWeights, type ModelArenaResult } from './modelArena.ts';
 
 export const LIVE_MODEL_FEATURE_SCHEMA = 'live-tech-v2';
 export const LIVE_MODEL_TARGET = 'EXCESS_RETURN_POSITIVE_20D_V1';
@@ -15,6 +16,7 @@ type ModelName = typeof MODEL_NAMES[number];
 
 export interface LiveModelMetric {
   calibratedProbabilityPct: number | null;
+  arenaWeightPct: number | null;
   validationPassed: boolean;
   rocAuc: number | null;
   rocAucLower95: number | null;
@@ -52,6 +54,7 @@ export interface LiveModelResearchSummary {
   validationCutoff?: string;
   validationMatchesCurrentTraining?: boolean;
   warning?: string;
+  modelArena?: ModelArenaResult;
 }
 interface CachedAssessment {
   key: string;
@@ -104,7 +107,7 @@ export function isExactSnapshotValidationReport(
 }
 
 function emptyMetric(reason: string): LiveModelMetric {
-  return { calibratedProbabilityPct: null, validationPassed: false, rocAuc: null, rocAucLower95: null,
+  return { calibratedProbabilityPct: null, arenaWeightPct: null, validationPassed: false, rocAuc: null, rocAucLower95: null,
     brierScore: null, baselineBrierScore: null, brierUpper95: null, calibrationError: null, validationReason: reason,
     foldRocAucMean: null, foldRocAucStdDev: null, foldBrierMean: null, foldBrierStdDev: null };
 }
@@ -146,6 +149,7 @@ export function buildLiveModelSignals(
   inferenceResult: any, validationResult: any,
   predictionRows: Array<TreeEnsembleObservation & { permanentId: string }>,
   technicalScores: Map<string, number>, validationRunId: string,
+  arenaWeights?: Map<string, number> | null,
 ) {
   const comparison = Array.isArray(validationResult?.comparison) ? validationResult.comparison : [];
   const validationByName = new Map<string, any>(comparison.map((item: any) => [item.model, item]));
@@ -184,7 +188,9 @@ export function buildLiveModelSignals(
     const passed = checks.every(Boolean);
     const reason = passed ? 'Passed repeated purged walk-forward discrimination, calibration, fold-stability and date-block uncertainty gates.'
       : 'Did not pass every repeated walk-forward gate: ROC-AUC > 0.52, 95% lower AUC bound > 0.50, Brier and its 95% upper bound below prevalence baseline, ECE <= 0.15, and at least three OOS folds with ROC-AUC standard deviation <= 0.10 and Brier standard deviation <= 0.05.';
+    const arenaWeight = arenaWeights ? Math.max(0, Number(arenaWeights.get(name) ?? 0)) : null;
     validationByModel[name] = {
+      arenaWeightPct: arenaWeight === null ? null : Number((arenaWeight * 100).toFixed(2)),
       validationPassed: passed, rocAuc: Number.isFinite(auc) ? auc : null,
       rocAucLower95: Number.isFinite(aucLower) ? aucLower : null,
       brierScore: Number.isFinite(brier) ? brier : null,
@@ -196,11 +202,11 @@ export function buildLiveModelSignals(
       foldBrierMean: Number.isFinite(Number(foldStability.brierScore?.mean)) ? Number(foldStability.brierScore.mean) : null,
       foldBrierStdDev: Number.isFinite(Number(foldStability.brierScore?.standardDeviation)) ? Number(foldStability.brierScore.standardDeviation) : null,
     };
-    if (passed) validatedModels++;
+    if (passed && (arenaWeights === undefined || arenaWeights === null || (arenaWeight ?? 0) > 0)) validatedModels++;
   }
   for (const prediction of predictionRows) {
     const row = predictionById.get(prediction.permanentId);
-    const eligible = MODEL_NAMES.filter(name => validationByModel[name].validationPassed);
+    const eligible = MODEL_NAMES.filter(name => validationByModel[name].validationPassed && (arenaWeights === undefined || arenaWeights === null || (arenaWeights.get(name) ?? 0) > 0));
     const metrics = {} as Record<ModelName, LiveModelMetric>;
     for (const name of MODEL_NAMES) {
       const probability = Number(row?.models?.[name]?.calibratedProbability);
@@ -215,7 +221,10 @@ export function buildLiveModelSignals(
       return Number.isFinite(probability) && probability >= 0 && probability <= 1;
     });
     const probabilities = eligiblePredictions.map(name => Number(row.models[name].calibratedProbability));
-    const consensus = probabilities.length ? probabilities.reduce((a, b) => a + b, 0) / probabilities.length : null;
+    const weights = eligiblePredictions.map(name => arenaWeights ? Math.max(0, Number(arenaWeights.get(name) ?? 0)) : 1);
+    const weightTotal = weights.reduce((sum, weight) => sum + weight, 0);
+    const consensus = probabilities.length && weightTotal > 0
+      ? probabilities.reduce((sum, probability, index) => sum + probability * weights[index], 0) / weightTotal : null;
     const dispersion = probabilities.length > 1 ? (Math.max(...probabilities) - Math.min(...probabilities)) * 100 : null;
     const allAbove = probabilities.length > 0 && probabilities.every(value => value >= 0.5);
     const allBelow = probabilities.length > 0 && probabilities.every(value => value < 0.5);
