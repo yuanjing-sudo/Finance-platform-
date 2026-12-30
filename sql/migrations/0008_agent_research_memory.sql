@@ -4,7 +4,7 @@ CREATE TABLE IF NOT EXISTS agent_research_runs (
   id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
   tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  ticker TEXT NOT NULL CHECK (ticker ~ '^[A-Z0-9.\\-]{1,12}$'),
+  ticker TEXT NOT NULL CHECK (ticker ~ '^[A-Z0-9.-]{1,12}$'),
   question TEXT NOT NULL CHECK (length(question) BETWEEN 1 AND 500),
   generated_at TIMESTAMPTZ NOT NULL,
   content_sha256 CHAR(64) NOT NULL CHECK (content_sha256 ~ '^[a-f0-9]{64}$'),
