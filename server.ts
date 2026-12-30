@@ -38,6 +38,7 @@ import {
   runDataQualityChecks,
 } from './server/engines/quantEngine.ts';
 import { analyticsRouter } from './server/routes/analyticsRoutes.ts';
+import { advancedResearchRouter } from './server/routes/advancedResearchRoutes.ts';
 import { enterpriseRouter } from './server/routes/enterpriseRoutes.ts';
 import { liveRouter } from './server/routes/liveRoutes.ts';
 import { getPublicReferencePortfolio } from './server/store.ts';
@@ -62,7 +63,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '24mb' }));
 
 // PostgreSQL-backed distributed rate limiters (shared across horizontally scaled instances)
 const aiRateLimit = createDistributedRateLimit({
@@ -92,6 +93,7 @@ function getErrStatusAndMessage(err: unknown): { status: number; message: string
 }
 
 app.use('/api', analyticsRouter);
+app.use('/api', advancedResearchRouter);
 app.use('/api', enterpriseRouter);
 app.use('/api', liveRouter);
 

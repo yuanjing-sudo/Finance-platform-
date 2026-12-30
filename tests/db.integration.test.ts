@@ -1,9 +1,9 @@
 import 'dotenv/config';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { lt } from 'drizzle-orm';
+import { eq, lt } from 'drizzle-orm';
 import { db, pool } from '../src/db/index.ts';
-import { rateLimits } from '../src/db/schema.ts';
+import { rateLimits, researchExperiments, researchModels } from '../src/db/schema.ts';
 import {
   cancelPaperOrderPg,
   cleanupTestTenant,
@@ -53,6 +53,8 @@ async function main() {
       'portfolios',
       'positions',
       'rate_limits',
+      'research_experiments',
+      'research_models',
       'saved_screens',
       'tenants',
       'trade_journal',
@@ -92,6 +94,42 @@ async function main() {
         { id: 'pos-msft', ticker: 'MSFT', shares: 10, avgEntry: 400, stopLevel: 380, strategyTag: 'Test' },
       ],
     });
+
+    // 2b. Verify new research registries are durable and tenant-isolated.
+    const modelTemplate = {
+      modelKey: 'integration-fixture-model',
+      version: '1.0.0',
+      family: 'linear',
+      task: 'binary_classification',
+      datasetId: 'integration-fixture-dataset',
+      codeHash: 'a'.repeat(40),
+      featureSchemaHash: 'b'.repeat(40),
+      randomSeed: 17,
+      parameters: {},
+      metrics: { oosSharpe: 0.8 },
+      governance: { eligibleForPaper: false },
+      governanceScore: 0.2,
+      proposedWeightPct: 0,
+      stage: 'RESEARCH',
+      status: 'CANDIDATE',
+    };
+    await db.insert(researchModels).values([
+      { id: crypto.randomUUID(), tenantId: tenantA, createdByUserId: userA, ...modelTemplate },
+      { id: crypto.randomUUID(), tenantId: tenantB, createdByUserId: userB, ...modelTemplate },
+    ]);
+    await db.insert(researchExperiments).values([
+      { id: crypto.randomUUID(), tenantId: tenantA, experimentFamily: 'integration-fixture', datasetId: 'dataset-a', codeHash: 'c'.repeat(40), createdByUserId: userA },
+      { id: crypto.randomUUID(), tenantId: tenantB, experimentFamily: 'integration-fixture', datasetId: 'dataset-b', codeHash: 'd'.repeat(40), createdByUserId: userB },
+    ]);
+    const registryA = await db.select().from(researchModels).where(eq(researchModels.tenantId, tenantA));
+    const registryB = await db.select().from(researchModels).where(eq(researchModels.tenantId, tenantB));
+    const experimentsA = await db.select().from(researchExperiments).where(eq(researchExperiments.tenantId, tenantA));
+    const experimentsB = await db.select().from(researchExperiments).where(eq(researchExperiments.tenantId, tenantB));
+    assert.equal(registryA.length, 1, 'Tenant A should only see its model registry entry');
+    assert.equal(registryB.length, 1, 'Tenant B should only see its model registry entry');
+    assert.equal(experimentsA[0]?.datasetId, 'dataset-a', 'Tenant A experiment lineage must remain isolated');
+    assert.equal(experimentsB[0]?.datasetId, 'dataset-b', 'Tenant B experiment lineage must remain isolated');
+    console.log('✓ Model registry and experiment ledger tenant isolation passed.');
 
     // 3. Concurrent BUY race condition test (5 simultaneous buys, cash only covers 2!)
     const buyAttempts = Array.from({ length: 5 }, (_, idx) =>
