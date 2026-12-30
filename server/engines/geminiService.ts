@@ -534,6 +534,7 @@ export async function generateDailyMarketBrief(tenantId?: string): Promise<{
       why: x.whatChangedToday[0] || x.setup.thesisSummary,
     })),
     catalysts: RAW_CATALYSTS.slice(0, 6).map((c) => `${c.ticker} ${c.eventType} (${c.date}): ${c.title}`),
+    newsEvidence: assessNewsEvidence(RAW_NEWS),
     news: RAW_NEWS.slice(0, 5).map((n) => `${n.ticker}: ${n.headline}`),
     portfolioAlerts: port.hiddenConcentrationAlerts.map((a) => a.explanation),
   };
@@ -541,7 +542,7 @@ export async function generateDailyMarketBrief(tenantId?: string): Promise<{
   const interaction = await ai.interactions.create({
     model: 'gemini-helium',
     store: false,
-    system_instruction: 'Generate a concise, institutional Daily Market Brief grounded strictly in the provided JSON snapshot. Never fabricate figures or guarantee outcomes.',
+    system_instruction: 'Generate a concise, institutional Daily Market Brief grounded strictly in the provided JSON snapshot. Never fabricate figures or guarantee outcomes. Treat newsEvidence as provenance/freshness diagnostics, not proof of truth. Distinguish primary sources from media and unverified publishers, avoid counting syndicated duplicates as independent corroboration, and explicitly surface conflicting sentiment and stale evidence.',
     input: JSON.stringify(payload),
     response_format: {
       type: 'text',
