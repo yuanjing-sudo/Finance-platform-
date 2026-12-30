@@ -129,3 +129,27 @@ export function normalizeSpecialistAssessment(raw: unknown, agent: SpecialistDef
   return { agent: agent.name, stance, conclusion, evidenceIds: sanitizeEvidenceIds(raw.evidenceIds, allowedIds),
     risks: strings(raw.risks), confidence, limitations: strings(raw.limitations) };
 }
+
+export interface ResearchDebateReview {
+  bullRebuttal: string[];
+  bearRebuttal: string[];
+  judgeFindings: string[];
+  unresolvedDisputes: string[];
+  evidenceIds: string[];
+}
+export function normalizeResearchDebateReview(raw: unknown, allowedIds: ReadonlySet<string>): ResearchDebateReview | null {
+  if (!isRecord(raw)) return null;
+  const strings = (value: unknown): string[] => Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string')
+      .map((item) => item.trim().slice(0, 600)).filter(Boolean).slice(0, 8)
+    : [];
+  const bullRebuttal = strings(raw.bullRebuttal);
+  const bearRebuttal = strings(raw.bearRebuttal);
+  const judgeFindings = strings(raw.judgeFindings);
+  if (!bullRebuttal.length || !bearRebuttal.length || !judgeFindings.length) return null;
+  return {
+    bullRebuttal, bearRebuttal, judgeFindings,
+    unresolvedDisputes: strings(raw.unresolvedDisputes),
+    evidenceIds: sanitizeEvidenceIds(raw.evidenceIds, allowedIds),
+  };
+}
