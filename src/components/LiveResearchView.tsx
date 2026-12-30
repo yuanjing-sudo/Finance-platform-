@@ -4,12 +4,12 @@ import { authFetch } from '../lib/firebase';
 
 type SetupState='BASE_FORMATION'|'VOLATILITY_CONTRACTION'|'EARLY_ACCUMULATION'|'BREAKOUT_ATTEMPT'|'CONFIRMED_EXPANSION'|'EXTENDED';
 interface ModelMetric {
-  calibratedProbabilityPct:number|null;validationPassed:boolean;rocAuc:number|null;rocAucLower95:number|null;
+  calibratedProbabilityPct:number|null;expectedExcessReturnPct:number|null;arenaWeightPct:number|null;validationPassed:boolean;rocAuc:number|null;rocAucLower95:number|null;
   brierScore:number|null;baselineBrierScore:number|null;brierUpper95:number|null;calibrationError:number|null;validationReason:string;foldRocAucMean:number|null;foldRocAucStdDev:number|null;foldBrierMean:number|null;foldBrierStdDev:number|null;
 }
 interface ModelSignal {
   status:'VALIDATED_CONSENSUS'|'LIMITED_VALIDATION'|'NO_MODEL_PASSES_VALIDATION'|'INSUFFICIENT_HISTORY'|'RUNTIME_UNAVAILABLE'|'MODEL_FITTING';
-  targetDefinitionVersion:string;probabilityOutperformSPY20dPct:number|null;researchRankScore:number|null;
+  targetDefinitionVersion:string;probabilityOutperformSPY20dPct:number|null;expectedExcessReturn20dPct:number|null;researchRankScore:number|null;
   modelAgreement:'AGREE_OUTPERFORM'|'AGREE_UNDERPERFORM'|'MIXED'|'UNAVAILABLE';probabilityDispersionPp:number|null;validatedModels:number;
   models:Record<string,ModelMetric>;validationRunId?:string;
 }
@@ -118,7 +118,7 @@ export default function LiveResearchView({onSelectTicker}:{onSelectTicker:(ticke
               <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-sky-200">20-session excess-return model context</div>
               <p className="text-[9px] leading-relaxed text-slate-400">Calibrated estimate of positive return relative to SPY over the next 20 trading sessions. This is not the probability of a positive absolute return or profit.</p>
               <div className="mt-2 flex flex-wrap items-end justify-between gap-2">
-                <div><div className="text-[9px] text-slate-500">Ensemble estimate</div><div className="text-2xl font-semibold text-white">{active.modelSignal?.probabilityOutperformSPY20dPct===null||active.modelSignal?.probabilityOutperformSPY20dPct===undefined?'—':active.modelSignal.probabilityOutperformSPY20dPct.toFixed(1)+'%'}</div></div>
+                <div><div className="text-[9px] text-slate-500">Probability of 20-session SPY outperformance</div><div className="text-2xl font-semibold text-white">{active.modelSignal?.probabilityOutperformSPY20dPct===null||active.modelSignal?.probabilityOutperformSPY20dPct===undefined?'—':active.modelSignal.probabilityOutperformSPY20dPct.toFixed(1)+'%'}</div><div className="text-[10px] text-slate-400">Expected excess return {active.modelSignal?.expectedExcessReturn20dPct===null||active.modelSignal?.expectedExcessReturn20dPct===undefined?'—':(active.modelSignal.expectedExcessReturn20dPct>=0?'+':'')+active.modelSignal.expectedExcessReturn20dPct.toFixed(2)+'%'}</div></div>
                 <div className="text-right"><div className="text-[9px] text-slate-500">Validation</div><div className="text-[10px] text-slate-200">{active.modelSignal?modelStatusLabel(active.modelSignal.status):'Not available'}</div><div className="text-[9px] text-slate-500">{active.modelSignal?.validatedModels??0}/16 model families passed</div></div>
               </div>
               {active.modelSignal?.researchRankScore!==null&&active.modelSignal?.researchRankScore!==undefined&&<div className="mt-2 text-[10px] text-sky-200">Combined research rank: {active.modelSignal.researchRankScore.toFixed(1)}/100 · 80% technical score + 20% validated model consensus</div>}
@@ -129,6 +129,8 @@ export default function LiveResearchView({onSelectTicker}:{onSelectTicker:(ticke
                     <div className="flex items-center justify-between gap-2"><span className="text-[10px] font-medium text-slate-200">{name.replaceAll('_',' ').replace(/\b\w/g,letter=>letter.toUpperCase())}</span><span className={'text-[9px] '+(m?.validationPassed?'text-emerald-300':'text-amber-300')}>{m?.validationPassed?'Passed validation':'Diagnostic only'}</span></div>
                     <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[9px] text-slate-400">
                       <span>Probability {m?.calibratedProbabilityPct===null||m?.calibratedProbabilityPct===undefined?'—':m.calibratedProbabilityPct.toFixed(1)+'%'}</span>
+                      <span>Expected excess return {m?.expectedExcessReturnPct===null||m?.expectedExcessReturnPct===undefined?'—':(m.expectedExcessReturnPct>=0?'+':'')+m.expectedExcessReturnPct.toFixed(2)+'%'}</span>
+                      <span>Model Arena weight {m?.arenaWeightPct===null||m?.arenaWeightPct===undefined?'—':m.arenaWeightPct.toFixed(1)+'%'}</span>
                       <span>AUC {m?.rocAuc?.toFixed(3)??'—'} (lower 95% {m?.rocAucLower95?.toFixed(3)??'—'})</span>
                       <span>Brier {m?.brierScore?.toFixed(3)??'—'} / baseline {m?.baselineBrierScore?.toFixed(3)??'—'}</span>
                       <span>Brier upper 95% {m?.brierUpper95?.toFixed(3)??'—'}</span>
