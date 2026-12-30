@@ -35,6 +35,12 @@ export interface ModelArenaScore {
   confidenceShrinkage: number;
   redundancyPenalty: number;
   allocationScore: number;
+  skillLower95: number;
+  skillUpper95: number;
+  hacStandardError: number;
+  uncertaintyAdjustedSkill: number;
+  blockBootstrapIterations: number;
+  blockLength: number;
   weight: number;
   eligible: boolean;
   reasons: string[];
@@ -78,6 +84,45 @@ function correlation(a: number[], b: number[]): number | null {
   }
   return va > 0 && vb > 0 ? Math.max(-1, Math.min(1, cov / Math.sqrt(va * vb))) : null;
 }
+
+function hacStandardError(values: number[]): number {
+  const n = values.length;
+  if (n < 3) return Number.POSITIVE_INFINITY;
+  const mean = values.reduce((sum, value) => sum + value, 0) / n;
+  const centered = values.map(value => value - mean);
+  const gamma0 = centered.reduce((sum, value) => sum + value * value, 0) / n;
+  const maxLag = Math.min(n - 1, Math.floor(4 * Math.pow(n / 100, 2 / 9)));
+  let longRunVariance = gamma0;
+  for (let lag = 1; lag <= maxLag; lag++) {
+    let covariance = 0;
+    for (let i = lag; i < n; i++) covariance += centered[i] * centered[i - lag];
+    covariance /= n;
+    longRunVariance += 2 * (1 - lag / (maxLag + 1)) * covariance;
+  }
+  return Math.sqrt(Math.max(0, longRunVariance) / n);
+}
+function blockBootstrapInterval(values: number[], seedText: string, iterations = 500) {
+  const n = values.length;
+  if (n < 8) return { lower: Number.NEGATIVE_INFINITY, upper: Number.POSITIVE_INFINITY, blockLength: 0, iterations: 0 };
+  let seed = 2166136261;
+  for (let i = 0; i < seedText.length; i++) seed = Math.imul(seed ^ seedText.charCodeAt(i), 16777619) >>> 0;
+  const random = () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) / 4294967296; };
+  const blockLength = Math.max(2, Math.min(n, Math.round(Math.pow(n, 1 / 3))));
+  const samples: number[] = [];
+  for (let draw = 0; draw < iterations; draw++) {
+    let total = 0, count = 0;
+    while (count < n) {
+      const start = Math.floor(random() * n);
+      for (let offset = 0; offset < blockLength && count < n; offset++) {
+        total += values[(start + offset) % n]; count++;
+      }
+    }
+    samples.push(total / n);
+  }
+  samples.sort((a, b) => a - b);
+  return { lower: samples[Math.floor((iterations - 1) * 0.025)], upper: samples[Math.ceil((iterations - 1) * 0.975)], blockLength, iterations };
+}
+
 function applyWeightCap(scores: Map<string, number>, cap: number): Map<string, number> {
   const output = new Map<string, number>();
   const positive = [...scores].filter(([, score]) => Number.isFinite(score) && score > 0);
@@ -162,7 +207,10 @@ export function buildModelArenaWeights(
       const returnMae = rowsForDate.reduce((sum, row) => sum + Math.abs(row.expectedReturn - row.realizedReturn), 0) / rowsForDate.length;
       const returnBaseline = rowsForDate.reduce((sum, row) => sum + Math.abs(row.realizedReturn), 0) / rowsForDate.length;
       const time = Math.max(...rowsForDate.map(row => row.time));
-      return { date, time, brierLoss, brierBaseline, returnMae, returnBaseline, brierError: brierLoss - brierBaseline };
+      const dailyBrierSkill = brierBaseline > 1e-12 ? 1 - brierLoss / brierBaseline : 0;
+      const dailyReturnSkill = returnBaseline > 1e-12 ? 1 - returnMae / returnBaseline : 0;
+      return { date, time, brierLoss, brierBaseline, returnMae, returnBaseline,
+        brierError: brierLoss - brierBaseline, dailySkill: 0.65 * dailyBrierSkill + 0.35 * dailyReturnSkill };
     });
     const weights = daily.map(row => Math.pow(0.5, (cutoff - row.time) / 86_400_000 / recencyHalfLifeDays));
     const brierScore = weightedMean(daily.map(row => row.brierLoss), weights);
@@ -175,12 +223,24 @@ export function buildModelArenaWeights(
     const distinctDates = daily.length;
     const effectiveObservations = effectiveSampleSize(weights);
     const confidenceShrinkage = effectiveObservations / (effectiveObservations + priorStrength);
-    const eligible = distinctDates >= minimumObservations && effectiveObservations >= Math.min(minimumObservations, distinctDates * 0.5) && rawSkill > 0;
+    const dailySkill = daily.map(row => row.dailySkill);
+    const hacSe = hacStandardError(dailySkill);
+    const bootstrap = blockBootstrapInterval(dailySkill, modelId + "|" + new Date(cutoff).toISOString());
+    const skillLower95 = bootstrap.lower;
+    const skillUpper95 = bootstrap.upper;
+    const uncertaintyAdjustedSkill = Math.max(0, skillLower95);
+    const eligible = distinctDates >= minimumObservations &&
+      effectiveObservations >= Math.min(minimumObservations, distinctDates * 0.5) &&
+      rawSkill > 0 && skillLower95 > 0;
     const reasons: string[] = [];
     if (distinctDates < minimumObservations) reasons.push("Insufficient distinct matured OOS dates; cross-sectional securities do not count as independent dates.");
     if (effectiveObservations < Math.min(minimumObservations, distinctDates * 0.5)) reasons.push("Insufficient effective date sample size after recency weighting.");
     if (rawSkill <= 0) reasons.push("No positive skill versus the declared naive baselines.");
-    preliminary.set(modelId, { modelId, observations: observations.length, distinctDates, effectiveObservations, brierScore, brierSkill, returnMae, returnMaeSkill, rawSkill, confidenceShrinkage, eligible, reasons });
+    if (skillLower95 <= 0) reasons.push("The date-block bootstrap 95% lower bound does not establish positive combined skill.");
+    preliminary.set(modelId, { modelId, observations: observations.length, distinctDates, effectiveObservations,
+      brierScore, brierSkill, returnMae, returnMaeSkill, rawSkill, confidenceShrinkage,
+      skillLower95, skillUpper95, hacStandardError: hacSe, uncertaintyAdjustedSkill,
+      blockBootstrapIterations: bootstrap.iterations, blockLength: bootstrap.blockLength, eligible, reasons });
     errors.set(modelId, new Map(daily.map(row => [row.date, row.brierError])));
   }
 
@@ -203,7 +263,7 @@ export function buildModelArenaWeights(
     const averagePositiveErrorCorrelation = redundancy.get(id)!.length
       ? redundancy.get(id)!.reduce((a, b) => a + b, 0) / redundancy.get(id)!.length : 0;
     const redundancyPenalty = Math.max(0.10, 1 - averagePositiveErrorCorrelation);
-    const allocationScore = p.eligible ? p.rawSkill * p.confidenceShrinkage * redundancyPenalty : 0;
+    const allocationScore = p.eligible ? p.uncertaintyAdjustedSkill * p.confidenceShrinkage * redundancyPenalty : 0;
     adjusted.set(id, allocationScore);
   }
   const weightMap = applyWeightCap(adjusted, maxWeight);
@@ -215,7 +275,8 @@ export function buildModelArenaWeights(
     const allocationScore = adjusted.get(id)!;
     return { ...p, redundancyPenalty, allocationScore, weight: weightMap.get(id) || 0 };
   });
-  if (!models.some(m => m.eligible)) warnings.push("No model met the minimum evidence and positive-skill gates; ensemble weights remain zero.");
+  if (!models.some(m => m.eligible)) warnings.push("No model met the minimum evidence, positive-skill and block-bootstrap uncertainty gates; ensemble weights remain zero.");
+  warnings.push("Arena uncertainty uses a circular moving-block bootstrap over daily cross-sectional skill differences plus a Bartlett-kernel HAC standard error. It mitigates, but does not eliminate, dependence from overlapping 20-session labels.");
   if (models.some(m => m.eligible && m.weight === 0)) warnings.push("One or more eligible models received zero weight because of the configured concentration cap and score distribution.");
   return {
     evaluationCutoff: new Date(cutoff).toISOString(),
