@@ -33,6 +33,53 @@ MODEL_ROLES = {
     "ebm": {"bestFor": "Interpretable additive effects with selected pairwise interactions.", "advantage": "Produces inspectable feature-shape explanations alongside nonlinear learning.", "watchout": "Interpretability does not guarantee causality or predictive skill."},
 }
 MODEL_ORDER = tuple(MODEL_ROLES.keys())
+CHALLENGER_MODEL_IDS = (
+    "autogluon_realmlp", "autogluon_tabm", "autogluon_tabicl_v2",
+    "autogluon_weighted_ensemble", "tabpfn_35",
+)
+MODEL_TIER_MAP = {
+    "core": set(MODEL_ORDER),
+    "gbdt": {"xgboost", "catboost", "lightgbm", "hist_gradient_boosting", "gradient_boosting", "adaboost"},
+    "neural": {"mlp", "autogluon_realmlp", "autogluon_tabm"},
+    "foundation": {"autogluon_tabicl_v2", "tabpfn_35"},
+    "interpretable": {"ebm", "logistic_ridge", "logistic_elasticnet"},
+    "ensemble": {"autogluon_weighted_ensemble", "autogluon_realmlp", "autogluon_tabm", "autogluon_tabicl_v2", "xgboost", "catboost", "lightgbm"},
+}
+
+def resolve_model_selection(selection):
+    if selection is None:
+        return {"tiers": ["core"], "baseModels": list(MODEL_ORDER), "challengerModels": [],
+                "autoIncludedBaselines": [], "selectionMode": "backward_compatible_default"}
+    if not isinstance(selection, dict):
+        raise ValueError("modelSelection must be an object.")
+    tiers = selection.get("tiers", ["core"])
+    allowed_tiers = set(MODEL_TIER_MAP) | {"all"}
+    if not isinstance(tiers, list) or not tiers or len(tiers) > len(allowed_tiers):
+        raise ValueError("Select one or more valid model tiers.")
+    if any(not isinstance(t, str) or t not in allowed_tiers for t in tiers):
+        raise ValueError("Unknown model tier requested.")
+    chosen = set()
+    for tier in tiers:
+        chosen.update(MODEL_ORDER if tier == "all" else MODEL_TIER_MAP[tier])
+        if tier == "all":
+            chosen.update(CHALLENGER_MODEL_IDS)
+    explicit = selection.get("modelIds", [])
+    known = set(MODEL_ORDER) | set(CHALLENGER_MODEL_IDS)
+    if not isinstance(explicit, list) or len(explicit) > 32:
+        raise ValueError("modelSelection.modelIds must be an array of at most 32 model IDs.")
+    if any(not isinstance(model_id, str) or model_id not in known for model_id in explicit):
+        raise ValueError("modelSelection contains an unknown model ID.")
+    chosen.update(explicit)
+    base = [name for name in MODEL_ORDER if name in chosen]
+    challengers = [name for name in CHALLENGER_MODEL_IDS if name in chosen]
+    auto_baselines = []
+    if not base:
+        base = ["logistic_ridge"]
+        auto_baselines = ["logistic_ridge"]
+    return {"tiers": list(dict.fromkeys(tiers)), "baseModels": base,
+            "challengerModels": challengers, "autoIncludedBaselines": auto_baselines,
+            "selectionMode": "user_selected"}
+
 
 
 def parse_time(value: str) -> datetime:
@@ -345,12 +392,16 @@ def _make_models(feature_names, categorical_names, y_train, seed):
     return models, numeric, categorical
 
 
-def fit_and_predict(train_rows, test_rows, feature_names, categorical_names, seed):
+def fit_and_predict(train_rows, test_rows, feature_names, categorical_names, seed, model_order=None):
     import numpy as np
     x_train = prepare_frame(train_rows, feature_names, categorical_names)
     x_test = prepare_frame(test_rows, feature_names, categorical_names)
     y_train = np.asarray([r["target"] for r in train_rows], dtype=int)
     models, _, categorical = _make_models(feature_names, categorical_names, y_train, seed)
+    model_order = list(MODEL_ORDER if model_order is None else model_order)
+    models = {name: model for name, model in models.items() if name in model_order}
+    if not models:
+        raise ValueError("At least one baseline model must be selected.")
     cat_train = x_train.copy()
     cat_test = x_test.copy()
     for name in categorical:
@@ -372,8 +423,8 @@ def fit_and_predict(train_rows, test_rows, feature_names, categorical_names, see
         if not np.isfinite(values).all() or (values < 0).any() or (values > 1).any():
             raise ValueError("Specialist produced invalid probabilities: " + name)
         predictions[name] = [float(v) for v in values]
-    if tuple(predictions.keys()) != MODEL_ORDER:
-        raise RuntimeError("Specialist registry and inference output are inconsistent.")
+    if tuple(predictions.keys()) != tuple(model_order):
+        raise RuntimeError("Selected specialist registry and inference output are inconsistent.")
     return predictions
 
 
@@ -480,6 +531,9 @@ def run(payload):
     import interpret
 
     training, prediction, cutoff, seed, feature_names, feature_types = validate(payload)
+    model_selection = resolve_model_selection(payload.get("modelSelection"))
+    model_order = model_selection["baseModels"]
+    challenger_models = model_selection["challengerModels"]
     ordered = sorted(training, key=lambda r: (parse_time(r["asOf"]), row_key(r)[0]))
     # The holdout boundary is a UTC session date. Never split securities from
     # one trading session merely because their DB ingestion timestamps differ.
@@ -503,14 +557,14 @@ def run(payload):
 
     categorical = [name for name, kind in feature_types.items() if kind == "categorical"]
     folds = build_purged_temporal_folds(fit_rows, n_splits=3)
-    oof_predictions = {name: [] for name in MODEL_ORDER}
+    oof_predictions = {name: [] for name in model_order}
     oof_labels = []
     fold_diagnostics = []
     for fold_index, fold in enumerate(folds):
-        fold_predictions = fit_and_predict(fold["fit"], fold["valid"], feature_names, categorical, seed + fold_index)
+        fold_predictions = fit_and_predict(fold["fit"], fold["valid"], feature_names, categorical, seed + fold_index, model_order)
         labels = [r["target"] for r in fold["valid"]]
         oof_labels.extend(labels)
-        for name in MODEL_ORDER:
+        for name in model_order:
             oof_predictions[name].extend(fold_predictions[name])
         fold_diagnostics.append({
             "fold": fold_index + 1,
@@ -521,18 +575,18 @@ def run(payload):
         })
     calibrators = fit_calibrators(oof_predictions, oof_labels)
 
-    holdout_raw = fit_and_predict(fit_rows, holdout_rows, feature_names, categorical, seed + 100)
+    holdout_raw = fit_and_predict(fit_rows, holdout_rows, feature_names, categorical, seed + 100, model_order)
     holdout_labels = [r["target"] for r in holdout_rows]
     holdout_dates = [parse_time(r["asOf"]).date().isoformat() for r in holdout_rows]
     evaluation = {}
-    oof_evaluation = {name: metrics(oof_labels, oof_predictions[name]) for name in MODEL_ORDER}
-    for name in MODEL_ORDER:
+    oof_evaluation = {name: metrics(oof_labels, oof_predictions[name]) for name in model_order}
+    for name in model_order:
         calibrated = calibrate(calibrators[name], holdout_raw[name])
         evaluation[name] = {
             "raw": metrics(holdout_labels, holdout_raw[name]),
             "calibrated": metrics(holdout_labels, calibrated),
             "calibratedConfidenceIntervals": block_bootstrap_intervals(
-                holdout_labels, calibrated, holdout_dates, seed + 1000 + MODEL_ORDER.index(name),
+                holdout_labels, calibrated, holdout_dates, seed + 1000 + model_order.index(name),
                 iterations=60 if os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1" else 300,
             ),
             "calibration": {
@@ -545,11 +599,11 @@ def run(payload):
     final_counts = Counter(r["target"] for r in training)
     if min(final_counts.get(0, 0), final_counts.get(1, 0)) < 20:
         raise ValueError("Final training sample requires at least 20 examples of each class.")
-    final_raw = fit_and_predict(training, prediction, feature_names, categorical, seed + 200)
+    final_raw = fit_and_predict(training, prediction, feature_names, categorical, seed + 200, model_order)
     results = []
     for i, row in enumerate(prediction):
         models = {}
-        for name in MODEL_ORDER:
+        for name in model_order:
             models[name] = {
                 "rawProbability": round(final_raw[name][i], 6),
                 "calibratedProbability": round(calibrate(calibrators[name], [final_raw[name][i]])[0], 6),
@@ -581,7 +635,7 @@ def run(payload):
         if base_row["symbol"] != challenger_row["symbol"] or base_row["asOf"] != challenger_row["asOf"]:
             raise RuntimeError("Challenger predictions failed symbol/asOf alignment.")
         base_row["models"].update(challenger_row.get("models", {}))
-    all_models = list(MODEL_ORDER) + list(challenger.get("models", []))
+    all_models = list(model_order) + list(challenger.get("models", []))
     all_model_roles = {**MODEL_ROLES, **challenger.get("modelRoles", {})}
 
     fingerprint_payload = json.dumps(ordered, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
@@ -592,8 +646,9 @@ def run(payload):
     return {
         "modelVersion": "tree-ensembles-3.1.0",
         "modelConfiguration": {
-            "specialistCount": len(MODEL_ORDER),
-            "specialistOrder": list(MODEL_ORDER),
+            "specialistCount": len(model_order),
+            "specialistOrder": list(model_order),
+            "selection": model_selection,
             "challengerCount": len(challenger.get("models", [])),
             "challengerOrder": list(challenger.get("models", [])),
             "preprocessing": "Fold-local numeric imputation; bounded one-hot encoding for categorical features; separate scaled pipelines for distance/margin/MLP specialists; native categorical handling for CatBoost.",
@@ -604,6 +659,7 @@ def run(payload):
         },
         "models": all_models,
         "modelRoles": all_model_roles,
+        "modelSelection": model_selection,
         "challengerTier": challenger,
         "evaluation": {
             "method": "chronological 80/20 date holdout; expanding purged temporal OOF calibration; holdout untouched by calibration",
@@ -766,6 +822,7 @@ def run_walk_forward(payload):
             "prediction": prediction_rows,
             "trainingCutoff": fold_cutoff,
             "seed": fold_seed,
+            "modelSelection": payload.get("modelSelection"),
         })
         if model_configuration is None:
             model_configuration = fold_result.get("modelConfiguration")
@@ -908,8 +965,9 @@ def run_walk_forward(payload):
     comparison.sort(key=lambda x: (x["meanMetricRank"] if x["meanMetricRank"] is not None else 99, x["model"]))
     fingerprint = hashlib.sha256(json.dumps(rows, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
     return {
-        "modelVersion": "tree-ensemble-walk-forward-3.0.0",
+        "modelVersion": "tree-ensemble-walk-forward-3.1.0",
         "modelConfiguration": model_configuration,
+        "modelSelection": model_names,
         "runtimeVersions": runtime_versions,
         "models": list(model_names),
         "modelRoles": {name: model_roles.get(name, {}) for name in model_names},
