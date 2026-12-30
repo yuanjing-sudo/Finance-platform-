@@ -11,11 +11,13 @@ The projects are different applications and data stacks. Meridian remains TypeSc
 ## Implemented in this phase
 
 - A deterministic evidence ledger gives each fact-packet item a stable per-run E### identifier.
-- Four specialist roles are defined: Equity Research, Macro Strategy, Quant Research and Risk Analysis.
+- Six specialist roles are defined: Equity Research, Macro Strategy, Quant Research, Risk Analysis, Independent Bull Analyst and Independent Bear Analyst.
 - Specialist outputs must cite only IDs in the supplied ledger. Unknown IDs are discarded at the boundary.
 - Evidence records carry provenance and caveats. News headlines are not verified article contents; model scores are not independent evidence; technical indicators are not validated predictive signals by default.
 - Specialist stance disagreement is measured explicitly rather than hidden inside a single narrative.
-- The Gemini workflow now runs four bounded specialist stages in parallel, an independent skeptical challenge, and a final synthesis. It reports actual completed specialists, never invented agent names, and requires at least three specialist reports to proceed.
+- A read-only deterministic tool registry selects specialist-specific tools for fundamental quality, technical structure, catalyst calendars, news evidence quality, positioning/liquidity, market regime and analogue diagnostics. Tool selection is bounded and deterministic; no arbitrary code or URL execution is exposed.
+- The Gemini workflow now runs six bounded specialist stages in parallel, followed by an independent skeptical challenge and final synthesis. It reports actual completed specialists and never fabricates missing agents.
+- Specialist-specific tool outputs are included alongside the shared fact packet and evidence ledger. The outputs expose deterministic flags and sample diagnostics, with explicit limitations.
 
 ## Governance boundaries
 
@@ -28,7 +30,7 @@ The projects are different applications and data stacks. Meridian remains TypeSc
 
 ## Upstream concepts intentionally not copied wholesale
 
-TradingAgents is a larger agentic research CLI with extensible agents/skills, tools, evidence retrieval, model providers and compute utilities. Meridian already has native quant engines, risk models, model monitoring, PIT archives, Gemini orchestration and a React interface. The useful design is to connect existing deterministic engines as evidence-producing tools over time, not duplicate a parallel agent platform or introduce a second runtime.
+TradingAgents is a larger agentic research framework with role-specific analysts, bull/bear debate, risk discussion, research manager, tools and memory. Meridian now has a first bounded deterministic tool registry and explicit Bull/Bear roles, but does not yet implement persistent agent memory, adaptive multi-round debate or a complete tool-call loop. These remain separate milestones; do not describe them as completed.
 
 daily_stock_analysis includes a Python service and source ingestion stack. Meridian should progressively port source registry, allowlisted ingestion, parser diagnostics, market-specific calendars and source-health UI using the existing TypeScript/PostgreSQL architecture. Do not expose arbitrary URL fetches from user input.
 
