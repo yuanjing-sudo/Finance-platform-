@@ -302,8 +302,8 @@ Rules:
     model: 'gemini-helium',
     store: false,
     system_instruction: `You are the independent skeptical reviewer. Your job is to challenge, not endorse, the specialist reports.
-Use only the supplied fact packet, evidence ledger and specialist reports. Identify unsupported claims, conflicting interpretations, missing downside pathways, stale/weak evidence, sample-selection problems and what would falsify the thesis. Cite only valid E### evidence IDs. Do not invent facts. Return concise structured JSON.`,
-    input: `FACT PACKET:\n${packetText}\n\nEVIDENCE LEDGER:\n${ledgerText}\n\nSPECIALIST REPORTS:\n${specialistPacket}`,
+Use only the supplied fact packet, evidence ledger, specialist reports and bull-bear debate review. Identify unsupported claims, conflicting interpretations, missing downside pathways, stale/weak evidence, sample-selection problems and what would falsify the thesis. Cite only valid E### evidence IDs. Do not invent facts. Return concise structured JSON.`,
+    input: `FACT PACKET:\n${packetText}\n\nEVIDENCE LEDGER:\n${ledgerText}\n\nSPECIALIST REPORTS:\n${specialistPacket}\n\nBULL-BEAR DEBATE REVIEW:\n${JSON.stringify(debateSummary, null, 2)}`,
     response_format: {
       type: 'text', mime_type: 'application/json',
       schema: {
@@ -347,8 +347,9 @@ Rules:
 3. Distinguish verified facts, platform-derived scores, headline-only news and analyst interpretation.
 4. If evidence is incomplete, stale or weak, lower confidence and explain why. Specialist confidence is not calibrated probability.
 5. Provide both bull and bear cases, concrete invalidation conditions and conditional scenario framing. No guarantees and no personal trading instruction.
-6. The challenge review is adversarial input; address its material objections explicitly.`,
-    input: `USER QUESTION: ${userQuestion}\n\nFACT PACKET:\n${packetText}\n\nEVIDENCE LEDGER:\n${ledgerText}\n\nSPECIALIST REPORTS:\n${specialistPacket}\n\nINDEPENDENT CHALLENGE:\n${JSON.stringify(challengeSummary, null, 2)}\n\nSPECIALIST DISAGREEMENT COUNTS:\n${JSON.stringify(disagreement)}`,
+6. The bull-bear debate is adversarial input; explicitly address concessions and unresolved disputes.
+7. The skeptical challenge is adversarial input; address its material objections explicitly.`,
+    input: `USER QUESTION: ${userQuestion}\n\nFACT PACKET:\n${packetText}\n\nEVIDENCE LEDGER:\n${ledgerText}\n\nSPECIALIST REPORTS:\n${specialistPacket}\n\nBULL-BEAR DEBATE REVIEW:\n${JSON.stringify(debateSummary, null, 2)}\n\nINDEPENDENT CHALLENGE:\n${JSON.stringify(challengeSummary, null, 2)}\n\nSPECIALIST DISAGREEMENT COUNTS:\n${JSON.stringify(disagreement)}`,
     response_format: {
       type: 'text', mime_type: 'application/json',
       schema: {
