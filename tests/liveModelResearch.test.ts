@@ -91,14 +91,21 @@ assert.equal(rejected.probabilityOutperformSPY20dPct,null);
 assert.equal(rejected.researchRankScore,null);
 assert.equal(rejected.validatedModels,0);
 
+const specialistNames=[
+  'random_forest','extra_trees','xgboost','catboost','lightgbm','hist_gradient_boosting',
+  'gradient_boosting','adaboost','logistic_ridge','logistic_elasticnet','svm_rbf',
+  'svm_linear','knn','mlp','gaussian_nb','ebm',
+];
 const reportNow=Date.parse('2026-12-30T00:00:00.000Z');
 const archiveFingerprint='a'.repeat(64);
 const exactReport={
   createdAt:new Date(reportNow-60_000).toISOString(),
   result:{
-    models:Array.from({length:16},(_,i)=>'model-'+i),
-    comparison:Array.from({length:16},(_,i)=>({model:'model-'+i})),
-    dataLineage:{trainingArchiveSha256:archiveFingerprint},
+    models:specialistNames,
+    comparison:specialistNames.map(model=>({model})),
+    evaluation:{foldCount:3},
+    foldDiagnostics:[{fold:1},{fold:2},{fold:3}],
+    dataLineage:{trainingArchiveSha256:archiveFingerprint,targetDefinitionVersion:'EXCESS_RETURN_POSITIVE_20D_V1'},
   },
 };
 assert.equal(isExactSnapshotValidationReport(exactReport,archiveFingerprint,reportNow),true);
@@ -110,5 +117,27 @@ assert.equal(isExactSnapshotValidationReport({
 assert.equal(isExactSnapshotValidationReport({
   ...exactReport,createdAt:new Date(reportNow-15*24*60*60*1000).toISOString(),
 },archiveFingerprint,reportNow),false);
+
+const invalidProbability=buildLiveModelSignals(
+  inference({random_forest:1.5,xgboost:0.6,catboost:0.95}),
+  validation({random_forest:true,xgboost:true,catboost:false}),
+  prediction,new Map([['AAA',80]]),'run-124',
+).byPermanentId.get('CIK:1')!;
+assert.equal(invalidProbability.status,'LIMITED_VALIDATION');
+assert.equal(invalidProbability.validatedModels,1);
+assert.equal(invalidProbability.probabilityOutperformSPY20dPct,60);
+assert.equal(invalidProbability.models.random_forest.calibratedProbabilityPct,null);
+
+const twoFoldValidation=validation({random_forest:true,xgboost:true,catboost:true});
+for(const item of twoFoldValidation.comparison){
+  item.foldStability.rocAuc.foldsAvailable=2;
+  item.foldStability.brierScore.foldsAvailable=2;
+}
+const twoFoldSignal=buildLiveModelSignals(
+  inference({random_forest:0.7,xgboost:0.6,catboost:0.8}),
+  twoFoldValidation,prediction,new Map([['AAA',80]]),'run-125',
+).byPermanentId.get('CIK:1')!;
+assert.equal(twoFoldSignal.validatedModels,0);
+assert.equal(twoFoldSignal.status,'NO_MODEL_PASSES_VALIDATION');
 
 console.log('Live ensemble research integration tests passed.');
