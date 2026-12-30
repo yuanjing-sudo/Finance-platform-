@@ -394,7 +394,12 @@ def fit_and_predict(train_rows, test_rows, feature_names, categorical_names, see
     x_train = prepare_frame(train_rows, feature_names, categorical_names)
     x_test = prepare_frame(test_rows, feature_names, categorical_names)
     y_train = np.asarray([r["target"] for r in train_rows], dtype=int)
-    models, _, categorical = _make_models(feature_names, categorical_names, y_train, seed)
+    built = _make_models(feature_names, categorical_names, y_train, seed)
+    if len(built) == 4:
+        models, _, categorical, initial_failures = built
+    else:  # Backward-compatible test doubles and external callers.
+        models, _, categorical = built
+        initial_failures = {}
     cat_train = x_train.copy()
     cat_test = x_test.copy()
     for name in categorical:
@@ -403,7 +408,7 @@ def fit_and_predict(train_rows, test_rows, feature_names, categorical_names, see
     balanced_weights = compute_sample_weight(class_weight="balanced", y=y_train)
     weighted_fit_models = {"hist_gradient_boosting", "gradient_boosting", "adaboost", "gaussian_nb", "ebm"}
     balanced_resample_models = {"knn", "mlp"}
-    predictions, failures = {}, {}
+    predictions, failures = {}, dict(initial_failures)
     for name, model in models.items():
         try:
             if name == "catboost":
@@ -537,14 +542,18 @@ def block_bootstrap_intervals(y_true, probabilities, dates, seed, iterations=300
     return {"method": "300-iteration circular moving-block bootstrap clustered by observation date", "blockLengthDates": block, "intervals": result}
 
 
+def _optional_distribution_version(metadata_module, distribution_name):
+    try:
+        return metadata_module.version(distribution_name)
+    except metadata_module.PackageNotFoundError:
+        return None
+
+
 def run(payload):
     import numpy as np
     import sklearn
     import pandas
-    import xgboost
-    import catboost
-    import lightgbm
-    import interpret
+    from importlib import metadata as importlib_metadata
 
     training, prediction, cutoff, seed, feature_names, feature_types = validate(payload)
     ordered = sorted(training, key=lambda r: (parse_time(r["asOf"]), row_key(r)[0]))
@@ -725,10 +734,10 @@ def run(payload):
             "numpy": np.__version__,
             "pandas": pandas.__version__,
             "scikitLearn": sklearn.__version__,
-            "xgboost": xgboost.__version__,
-            "catboost": catboost.__version__,
-            "lightgbm": lightgbm.__version__,
-            "interpret": interpret.__version__,
+            "xgboost": _optional_distribution_version(importlib_metadata, "xgboost"),
+            "catboost": _optional_distribution_version(importlib_metadata, "catboost"),
+            "lightgbm": _optional_distribution_version(importlib_metadata, "lightgbm"),
+            "interpret": _optional_distribution_version(importlib_metadata, "interpret"),
             **challenger.get("runtimeVersions", {}),
         },
         "warnings": [
