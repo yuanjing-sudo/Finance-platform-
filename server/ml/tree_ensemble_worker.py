@@ -692,7 +692,7 @@ def run(payload):
     prediction_fingerprint = hashlib.sha256(prediction_fingerprint_payload).hexdigest()
     fast_mode = os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1"
     return {
-        "modelVersion": "tree-ensembles-3.2.0",
+        "modelVersion": "tree-ensembles-3.3.0",
         "modelConfiguration": {
             "specialistCount": len(active_models),
             "specialistOrder": list(active_models),
@@ -1011,7 +1011,7 @@ def run_walk_forward(payload):
     comparison.sort(key=lambda x: (x["meanMetricRank"] if x["meanMetricRank"] is not None else 99, x["model"]))
     fingerprint = hashlib.sha256(json.dumps(rows, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
     return {
-        "modelVersion": "tree-ensemble-walk-forward-3.0.0",
+        "modelVersion": "tree-ensemble-walk-forward-3.1.0",
         "modelConfiguration": model_configuration,
         "runtimeVersions": runtime_versions,
         "models": list(model_names),
