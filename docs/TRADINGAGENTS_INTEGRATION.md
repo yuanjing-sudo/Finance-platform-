@@ -18,6 +18,7 @@ The projects are different applications and data stacks. Meridian remains TypeSc
 - A read-only deterministic tool registry selects specialist-specific tools for fundamental quality, technical structure, catalyst calendars, news evidence quality, positioning/liquidity, market regime and analogue diagnostics. Tool selection is bounded and deterministic; no arbitrary code or URL execution is exposed.
 - The Gemini workflow now runs six bounded specialist stages in parallel, followed by an independent skeptical challenge and final synthesis. It reports actual completed specialists and never fabricates missing agents.
 - Specialist-specific tool outputs are included alongside the shared fact packet and evidence ledger. The outputs expose deterministic flags and sample diagnostics, with explicit limitations.
+- A separate debate-chair stage runs one Bull-versus-Bear rebuttal round, normalizes both sides' rebuttals and judge findings, and passes unresolved disputes to the skeptical reviewer and synthesis chair. If this stage fails, the report discloses the missing debate and cannot retain High confidence.
 
 ## Governance boundaries
 
