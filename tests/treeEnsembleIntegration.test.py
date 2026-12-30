@@ -12,6 +12,44 @@ SPEC.loader.exec_module(worker)
 
 
 class TreeEnsembleIntegrationTests(unittest.TestCase):
+    def test_specialist_fit_failures_are_isolated(self):
+        import numpy as np
+        from unittest.mock import patch
+
+        class GoodEstimator:
+            def fit(self, x, y, **kwargs):
+                self.fit_kwargs = kwargs
+                return self
+
+            def predict_proba(self, x):
+                return np.tile(np.array([[0.4, 0.6]]), (len(x), 1))
+
+        class BrokenEstimator:
+            def fit(self, x, y, **kwargs):
+                raise RuntimeError("synthetic specialist failure")
+
+        base = datetime(2024, 1, 1, tzinfo=timezone.utc)
+        train = [{
+            "symbol": f"S{i}", "asOf": (base + timedelta(days=i)).isoformat(),
+            "featureAvailableAt": (base + timedelta(days=i) - timedelta(hours=1)).isoformat(),
+            "labelAvailableAt": (base + timedelta(days=i) + timedelta(days=1)).isoformat(),
+            "target": i % 2, "features": {"momentum": float(i)},
+        } for i in range(12)]
+        test_time = base + timedelta(days=20)
+        test = [{
+            "symbol": "NEXT", "asOf": test_time.isoformat(),
+            "featureAvailableAt": (test_time - timedelta(hours=1)).isoformat(),
+            "features": {"momentum": 0.5},
+        }]
+        good = GoodEstimator()
+        models = {"random_forest": good, "extra_trees": BrokenEstimator()}
+        with patch.object(worker, "_make_models", return_value=(models, ["momentum"], [])):
+            predictions, failures = worker.fit_and_predict(train, test, ["momentum"], [], 7)
+        self.assertEqual(list(predictions), ["random_forest"])
+        self.assertEqual(failures["extra_trees"]["status"], "FIT_FAILED")
+        self.assertIn("synthetic specialist failure", failures["extra_trees"]["message"])
+        self.assertEqual(len(predictions["random_forest"]), 1)
+
     def test_all_sixteen_specialists_fit_calibrate_evaluate_and_predict(self):
         base = datetime(2024, 1, 1, tzinfo=timezone.utc)
         training = []
