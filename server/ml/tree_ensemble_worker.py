@@ -346,7 +346,9 @@ def _make_models(feature_names, categorical_names, y_train, seed):
 
 
 def fit_and_predict(train_rows, test_rows, feature_names, categorical_names, seed):
+    """Fit specialists independently; one estimator failure must not erase peers."""
     import numpy as np
+    from sklearn.utils.class_weight import compute_sample_weight
     x_train = prepare_frame(train_rows, feature_names, categorical_names)
     x_test = prepare_frame(test_rows, feature_names, categorical_names)
     y_train = np.asarray([r["target"] for r in train_rows], dtype=int)
@@ -356,26 +358,36 @@ def fit_and_predict(train_rows, test_rows, feature_names, categorical_names, see
     for name in categorical:
         cat_train[name] = cat_train[name].astype(str)
         cat_test[name] = cat_test[name].astype(str)
-    predictions = {}
+    balanced_weights = compute_sample_weight(class_weight="balanced", y=y_train)
+    weighted_fit_models = {"gradient_boosting", "adaboost", "gaussian_nb", "ebm"}
+    predictions, failures = {}, {}
     for name, model in models.items():
-        if name == "catboost":
-            model.fit(cat_train, y_train, cat_features=categorical)
-            probabilities = model.predict_proba(cat_test)[:, 1]
-        else:
-            model.fit(x_train, y_train)
-            if name in ("svm_rbf", "svm_linear"):
-                margins = np.asarray(model.decision_function(x_test), dtype=float)
-                probabilities = 1.0 / (1.0 + np.exp(-np.clip(margins, -30.0, 30.0)))
+        try:
+            if name == "catboost":
+                model.fit(cat_train, y_train, cat_features=categorical)
+                probabilities = model.predict_proba(cat_test)[:, 1]
             else:
-                probabilities = model.predict_proba(x_test)[:, 1]
-        values = np.asarray(probabilities, dtype=float)
-        if not np.isfinite(values).all() or (values < 0).any() or (values > 1).any():
-            raise ValueError("Specialist produced invalid probabilities: " + name)
-        predictions[name] = [float(v) for v in values]
-    if tuple(predictions.keys()) != MODEL_ORDER:
-        raise RuntimeError("Specialist registry and inference output are inconsistent.")
-    return predictions
-
+                fit_kwargs = {"sample_weight": balanced_weights} if name in weighted_fit_models else {}
+                model.fit(x_train, y_train, **fit_kwargs)
+                if name in ("svm_rbf", "svm_linear"):
+                    margins = np.asarray(model.decision_function(x_test), dtype=float)
+                    probabilities = 1.0 / (1.0 + np.exp(-np.clip(margins, -30.0, 30.0)))
+                else:
+                    probabilities = model.predict_proba(x_test)[:, 1]
+            values = np.asarray(probabilities, dtype=float)
+            if not np.isfinite(values).all() or (values < 0).any() or (values > 1).any():
+                raise ValueError("Estimator returned non-finite or out-of-range probabilities.")
+            predictions[name] = [float(v) for v in values]
+        except Exception as exc:
+            failures[name] = {
+                "status": "FIT_FAILED",
+                "errorType": type(exc).__name__,
+                "message": str(exc)[:500],
+            }
+    if not predictions:
+        detail = "; ".join(f"{name}: {item['message']}" for name, item in failures.items())
+        raise RuntimeError("All specialist estimators failed independently. " + detail[:2000])
+    return predictions, failures
 
 def _logit(probabilities):
     import numpy as np
@@ -506,27 +518,43 @@ def run(payload):
     oof_predictions = {name: [] for name in MODEL_ORDER}
     oof_labels = []
     fold_diagnostics = []
+    model_failures = {name: [] for name in MODEL_ORDER}
     for fold_index, fold in enumerate(folds):
-        fold_predictions = fit_and_predict(fold["fit"], fold["valid"], feature_names, categorical, seed + fold_index)
+        fold_predictions, fold_failures = fit_and_predict(
+            fold["fit"], fold["valid"], feature_names, categorical, seed + fold_index)
         labels = [r["target"] for r in fold["valid"]]
         oof_labels.extend(labels)
         for name in MODEL_ORDER:
-            oof_predictions[name].extend(fold_predictions[name])
+            if name in fold_predictions:
+                oof_predictions[name].extend(fold_predictions[name])
+            else:
+                model_failures[name].append({"stage": "calibration_fold", "fold": fold_index + 1, **fold_failures.get(name, {})})
         fold_diagnostics.append({
             "fold": fold_index + 1,
             "validationStart": fold["validationStart"].isoformat(),
             "trainingObservations": len(fold["fit"]),
             "validationObservations": len(fold["valid"]),
             "trainingLabelAvailabilityPurged": True,
+            "successfulSpecialists": list(fold_predictions),
+            "failedSpecialists": fold_failures,
         })
-    calibrators = fit_calibrators(oof_predictions, oof_labels)
+    active_models = [name for name in MODEL_ORDER if len(oof_predictions[name]) == len(oof_labels)]
+    if not active_models:
+        raise RuntimeError("No specialist completed every purged calibration fold; no calibrated outputs can be published.")
+    calibrators = fit_calibrators({name: oof_predictions[name] for name in active_models}, oof_labels)
 
-    holdout_raw = fit_and_predict(fit_rows, holdout_rows, feature_names, categorical, seed + 100)
+    holdout_raw, holdout_failures = fit_and_predict(fit_rows, holdout_rows, feature_names, categorical, seed + 100)
+    for name, failure in holdout_failures.items():
+        model_failures[name].append({"stage": "chronological_holdout", **failure})
+    active_models = [name for name in active_models if name in holdout_raw]
+    calibrators = {name: calibrators[name] for name in active_models}
+    if not active_models:
+        raise RuntimeError("No specialist completed both OOF calibration and chronological holdout evaluation.")
     holdout_labels = [r["target"] for r in holdout_rows]
     holdout_dates = [parse_time(r["asOf"]).date().isoformat() for r in holdout_rows]
     evaluation = {}
-    oof_evaluation = {name: metrics(oof_labels, oof_predictions[name]) for name in MODEL_ORDER}
-    for name in MODEL_ORDER:
+    oof_evaluation = {name: metrics(oof_labels, oof_predictions[name]) for name in active_models}
+    for name in active_models:
         calibrated = calibrate(calibrators[name], holdout_raw[name])
         evaluation[name] = {
             "raw": metrics(holdout_labels, holdout_raw[name]),
@@ -545,11 +573,19 @@ def run(payload):
     final_counts = Counter(r["target"] for r in training)
     if min(final_counts.get(0, 0), final_counts.get(1, 0)) < 20:
         raise ValueError("Final training sample requires at least 20 examples of each class.")
-    final_raw = fit_and_predict(training, prediction, feature_names, categorical, seed + 200)
+    final_raw, final_failures = fit_and_predict(training, prediction, feature_names, categorical, seed + 200)
+    for name, failure in final_failures.items():
+        model_failures[name].append({"stage": "final_inference", **failure})
+    active_models = [name for name in active_models if name in final_raw]
+    calibrators = {name: calibrators[name] for name in active_models}
+    evaluation = {name: evaluation[name] for name in active_models}
+    oof_evaluation = {name: oof_evaluation[name] for name in active_models}
+    if not active_models:
+        raise RuntimeError("No specialist completed final inference; refusing to publish a partial prediction set.")
     results = []
     for i, row in enumerate(prediction):
         models = {}
-        for name in MODEL_ORDER:
+        for name in active_models:
             models[name] = {
                 "rawProbability": round(final_raw[name][i], 6),
                 "calibratedProbability": round(calibrate(calibrators[name], [final_raw[name][i]])[0], 6),
@@ -581,7 +617,7 @@ def run(payload):
         if base_row["symbol"] != challenger_row["symbol"] or base_row["asOf"] != challenger_row["asOf"]:
             raise RuntimeError("Challenger predictions failed symbol/asOf alignment.")
         base_row["models"].update(challenger_row.get("models", {}))
-    all_models = list(MODEL_ORDER) + list(challenger.get("models", []))
+    all_models = list(active_models) + list(challenger.get("models", []))
     all_model_roles = {**MODEL_ROLES, **challenger.get("modelRoles", {})}
 
     fingerprint_payload = json.dumps(ordered, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
@@ -590,10 +626,11 @@ def run(payload):
     prediction_fingerprint = hashlib.sha256(prediction_fingerprint_payload).hexdigest()
     fast_mode = os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1"
     return {
-        "modelVersion": "tree-ensembles-3.1.0",
+        "modelVersion": "tree-ensembles-3.2.0",
         "modelConfiguration": {
-            "specialistCount": len(MODEL_ORDER),
-            "specialistOrder": list(MODEL_ORDER),
+            "specialistCount": len(active_models),
+            "specialistOrder": list(active_models),
+            "specialistFailures": {name: failures for name, failures in model_failures.items() if failures},
             "challengerCount": len(challenger.get("models", [])),
             "challengerOrder": list(challenger.get("models", [])),
             "preprocessing": "Fold-local numeric imputation; bounded one-hot encoding for categorical features; separate scaled pipelines for distance/margin/MLP specialists; native categorical handling for CatBoost.",
