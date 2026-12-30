@@ -312,21 +312,51 @@ async function calculateAssessment(
   if (!validationMatchesCurrentTraining) {
     throw new Error('Walk-forward validation and live inference used different training archives; refusing to publish model consensus.');
   }
+  const arenaPredictions: Array<{
+    modelId: string; securityId: string; asOf: string; labelAvailableAt: string;
+    probabilityUp: number; expectedReturn: number; realizedUp: 0 | 1; realizedReturn: number;
+  }> = [];
+  for (const modelId of MODEL_NAMES) {
+    const observations = Array.isArray(validationResult?.predictions?.[modelId])
+      ? validationResult.predictions[modelId] : [];
+    for (const observation of observations) {
+      const probabilityUp = Number(observation.calibratedProbability);
+      const expectedReturn = Number(observation.expectedReturn);
+      const realizedReturn = Number(observation.realizedReturn);
+      if (typeof observation.permanentId !== 'string' ||
+          !Number.isFinite(probabilityUp) || probabilityUp < 0 || probabilityUp > 1 ||
+          !Number.isFinite(expectedReturn) || !Number.isFinite(realizedReturn) ||
+          (observation.target !== 0 && observation.target !== 1) ||
+          typeof observation.asOf !== 'string' || typeof observation.labelAvailableAt !== 'string') continue;
+      arenaPredictions.push({
+        modelId, securityId: observation.permanentId, asOf: observation.asOf,
+        labelAvailableAt: observation.labelAvailableAt, probabilityUp, expectedReturn,
+        realizedUp: observation.target, realizedReturn,
+      });
+    }
+  }
+  const modelArena = buildModelArenaWeights(arenaPredictions, {
+    evaluationCutoff: cutoff, minimumObservations: 30,
+    recencyHalfLifeDays: 90, priorStrength: 30, maxWeight: 0.20,
+  });
+  const arenaWeights = new Map(modelArena.models.map(model => [model.modelId, model.weight]));
   const scored = buildLiveModelSignals(
     inferenceResult, validationResult, prediction,
-    new Map(setups.map(setup => [setup.symbol, setup.score])), validationRunId,
+    new Map(setups.map(setup => [setup.symbol, setup.score])), validationRunId, arenaWeights,
   );
   byPermanentId = scored.byPermanentId;
   const status = scored.validatedModels >= 2 ? 'VALIDATED_CONSENSUS'
     : scored.validatedModels === 1 ? 'LIMITED_VALIDATION' : 'NO_MODEL_PASSES_VALIDATION';
   const warnings: string[] = [];
-  if (scored.validatedModels < 2) warnings.push('Fewer than two model families passed repeated out-of-sample validation; no blended research-rank adjustment is applied.');
+  if (scored.validatedModels < 2) warnings.push('Fewer than two model families passed both walk-forward validation and matured Model Arena skill gates; no blended research-rank adjustment is applied.');
+  if (!modelArena.models.some(model => model.eligible && model.weight > 0)) warnings.push('Model Arena found no specialist with positive matured out-of-sample skill; model consensus is withheld.');
+  if (modelArena.models.some(model => model.eligible && model.weight === 0)) warnings.push('One or more otherwise eligible specialists received zero weight under the 20% concentration cap.');
   if (!validationMatchesCurrentTraining) warnings.push('The recent walk-forward report was generated from a different archive fingerprint; its reliability metrics are prior-period evidence, not an exact same-snapshot validation.');
   summary = {
     status, featureSchemaVersion: LIVE_MODEL_FEATURE_SCHEMA, targetDefinitionVersion: LIVE_MODEL_TARGET,
     evaluatedAt, trainingObservations: training.length, distinctTrainingDates: dates.size,
     positiveClassPct: scored.positiveRatePct, validatedModels: scored.validatedModels,
-    validationRunId, validationCutoff, validationMatchesCurrentTraining,
+    validationRunId, validationCutoff, validationMatchesCurrentTraining, modelArena,
     ...(warnings.length ? { warning: warnings.join(' ') } : {}),
   };
   return { key: stableHash({ dataKey, validationRunId }), createdAt: Date.now(), summary, byPermanentId };
