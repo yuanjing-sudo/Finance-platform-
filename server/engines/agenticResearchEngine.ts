@@ -3,10 +3,10 @@
  * Architectural ideas adapted from TradingAgents: specialist separation and evidence references.
  * Deterministic only; this module does not assign truth to LLM output or infer missing data.
  */
-export type ResearchDomain = 'EQUITY' | 'MACRO' | 'QUANT' | 'RISK';
+export type ResearchDomain = 'EQUITY' | 'MACRO' | 'QUANT' | 'RISK' | 'BULL_CASE' | 'BEAR_CASE';
 export interface ResearchEvidenceRecord {
   id: string; domain: ResearchDomain | 'SHARED'; label: string; summary: string;
-  provenance: 'PLATFORM_FACT_PACKET' | 'NEWS_FEED' | 'CATALYST_FEED' | 'ANALOGUE_FEED';
+  provenance: 'PLATFORM_FACT_PACKET' | 'NEWS_FEED' | 'CATALYST_FEED' | 'ANALOGUE_FEED' | 'DETERMINISTIC_RESEARCH_TOOL';
   caveat: string;
 }
 export interface SpecialistDefinition {
