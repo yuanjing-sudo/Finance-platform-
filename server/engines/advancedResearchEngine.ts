@@ -186,29 +186,39 @@ function approximateDsr(returns: number[], trials: number) {
   const centered = returns.map((x) => (x - mean(returns)) / s);
   const skew = mean(centered.map((x) => x ** 3));
   const kurtosis = mean(centered.map((x) => x ** 4));
-  const expectedMax = Math.sqrt(2 * Math.log(Math.max(2, trials))) - (Math.log(Math.log(Math.max(2, trials))) + Math.log(4 * Math.PI)) / (2 * Math.sqrt(2 * Math.log(Math.max(2, trials))));
+  const trialCount = Math.max(2, trials);
+  const expectedMaxStandardNormal = Math.sqrt(2 * Math.log(trialCount)) - (Math.log(Math.log(trialCount)) + Math.log(4 * Math.PI)) / (2 * Math.sqrt(2 * Math.log(trialCount)));
+  // Sharpe is measured at the return sampling frequency; do not mix it with an annualized threshold.
   const varianceSr = Math.max(1e-8, (1 - skew * sr + ((kurtosis - 1) / 4) * sr * sr) / (n - 1));
-  return clamp(normalCdf((sr - expectedMax / Math.sqrt(252)) / Math.sqrt(varianceSr)), 0, 1);
+  const expectedMaxSr = Math.sqrt(varianceSr) * expectedMaxStandardNormal;
+  return clamp(normalCdf((sr - expectedMaxSr) / Math.sqrt(varianceSr)), 0, 1);
 }
-function blockRealityCheck(candidateReturns: number[][], replicates = 300, blockLength = 5) {
+function blockRealityCheck(candidateReturns: number[][], replicates = 1000, blockLength = 5, seed = 1729) {
   if (!candidateReturns.length || candidateReturns[0].length < 30) return candidateReturns.map(() => 1);
   const n = candidateReturns[0].length;
+  if (candidateReturns.some((series) => series.length !== n)) throw new Error('Reality Check candidates must share the same observation window.');
   const observed = Math.max(...candidateReturns.map((r) => mean(r) / Math.max(1e-9, stdev(r)) * Math.sqrt(n)));
   const nullReturns = candidateReturns.map((r) => r.map((x) => x - mean(r)));
+  let state = seed >>> 0;
+  const nextRandom = () => {
+    state ^= state << 13; state ^= state >>> 17; state ^= state << 5;
+    return (state >>> 0) / 0x1_0000_0000;
+  };
   let exceed = 0;
-  // Circular moving-block bootstrap preserves short-range serial dependence better than iid resampling.
+  // Use common circular block-bootstrap indices across candidates to preserve their cross-strategy dependence.
   for (let b = 0; b < replicates; b++) {
-    const bootStats: number[] = [];
-    for (const series of nullReturns) {
-      const sample: number[] = [];
-      while (sample.length < n) {
-        const start = (b * 37 + sample.length * 13 + series.length * 7) % n;
-        for (let k = 0; k < blockLength && sample.length < n; k++) sample.push(series[(start + k) % n]);
-      }
-      bootStats.push(mean(sample) / Math.max(1e-9, stdev(sample)) * Math.sqrt(n));
+    const indices: number[] = [];
+    while (indices.length < n) {
+      const start = Math.floor(nextRandom() * n);
+      for (let k = 0; k < blockLength && indices.length < n; k++) indices.push((start + k) % n);
     }
-    if (Math.max(...bootStats) >= observed) exceed++;
+    const maxStatistic = Math.max(...nullReturns.map((series) => {
+      const sample = indices.map((index) => series[index]);
+      return mean(sample) / Math.max(1e-9, stdev(sample)) * Math.sqrt(n);
+    }));
+    if (maxStatistic >= observed) exceed++;
   }
+  // This is one family-wise Reality Check p-value, repeated on each candidate for convenient comparison.
   const p = (exceed + 1) / (replicates + 1);
   return candidateReturns.map(() => p);
 }
