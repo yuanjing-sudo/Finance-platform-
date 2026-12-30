@@ -960,7 +960,7 @@ export default function SecurityDetailView({
               <div>
                 <h3 className="text-sm font-semibold text-white">Multi-Agent Institutional Research</h3>
                 <p className="text-xs text-slate-400">
-                  Runs four independent Equity, Macro, Quant and Risk specialists, followed by a skeptical challenge and final synthesis. Outputs cite the supplied evidence ledger; reference-data caveats remain visible.
+                  Runs six independent Equity, Macro, Quant, Risk, Bull and Bear specialists. Each receives bounded deterministic research tools; an independent skeptical challenge and final synthesis follow. Outputs cite the evidence ledger; reference-data caveats remain visible.
                 </p>
               </div>
               <button
