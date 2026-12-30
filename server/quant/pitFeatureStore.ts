@@ -8,7 +8,7 @@ export interface PITFeatureInput {
   sourceRecordId: string; features: Record<string, number | string | null>;
 }
 export interface PITLabelInput {
-  snapshotId: string; target: 0 | 1; labelAvailableAt: string; sourceRecordId: string;
+  snapshotId: string; target: 0 | 1; realizedExcessReturn?: number; labelAvailableAt: string; sourceRecordId: string;
 }
 const isOffsetTime = (v: string) => Number.isFinite(Date.parse(v)) && /(?:Z|[+-]\d{2}:?\d{2})$/i.test(v);
 const normalizeTicker = (v: string) => v.trim().toUpperCase();
@@ -31,6 +31,8 @@ export function validatePITFeatureInput(row: PITFeatureInput): void {
 export function validatePITLabelInput(row: PITLabelInput): void {
   if (!row.snapshotId.trim() || row.snapshotId.length > 160) throw new Error('snapshotId must contain 1–160 characters.');
   if (row.target !== 0 && row.target !== 1) throw new Error('target must be binary 0 or 1.');
+  if (row.realizedExcessReturn !== undefined && !Number.isFinite(row.realizedExcessReturn)) throw new Error('realizedExcessReturn must be finite when supplied.');
+  if (row.realizedExcessReturn !== undefined && Number(row.target) !== Number(row.realizedExcessReturn > 0)) throw new Error('target must match the sign of realizedExcessReturn.');
   if (!isOffsetTime(row.labelAvailableAt)) throw new Error('labelAvailableAt must be an offset-aware ISO-8601 timestamp.');
   if (!row.sourceRecordId.trim() || row.sourceRecordId.length > 240) throw new Error('sourceRecordId must contain 1–240 characters.');
 }
@@ -89,11 +91,11 @@ export async function ingestPITModelLabels(input: {
     await client.query('BEGIN');
     for (const row of input.rows) {
       const result = await client.query(
-        'INSERT INTO pit_model_labels (id,snapshot_id,target,label_available_at,target_definition_version,source_vendor,source_record_id,ingested_at) ' +
-        'SELECT $1,f.id,$3,$4,$5,$6,$7,statement_timestamp() FROM pit_model_feature_snapshots f ' +
-        'WHERE f.id=$2 AND $4::timestamptz>f.observed_at AND $4::timestamptz<=statement_timestamp() ' +
+        'INSERT INTO pit_model_labels (id,snapshot_id,target,realized_excess_return,label_available_at,target_definition_version,source_vendor,source_record_id,ingested_at) ' +
+        'SELECT $1,f.id,$3,$4,$5,$6,$7,$8,statement_timestamp() FROM pit_model_feature_snapshots f ' +
+        'WHERE f.id=$2 AND $5::timestamptz>f.observed_at AND $5::timestamptz<=statement_timestamp() ' +
         'ON CONFLICT (snapshot_id,target_definition_version,source_vendor,source_record_id) DO NOTHING',
-        [crypto.randomUUID(), row.snapshotId, row.target, row.labelAvailableAt,
+        [crypto.randomUUID(), row.snapshotId, row.target, row.realizedExcessReturn ?? null, row.labelAvailableAt,
           input.targetDefinitionVersion, input.sourceVendor, row.sourceRecordId],
       );
       inserted += result.rowCount ?? 0;
@@ -112,13 +114,14 @@ export async function loadPITModelTrainingRows(input: {
   const result = await pool.query(
     'WITH eligible_raw AS (' +
     ' SELECT f.permanent_id, f.ticker, f.observed_at, f.feature_available_at, f.ingested_at, l.label_available_at, ' +
-    ' l.target::int AS target, f.feature_payload, ' +
+    ' l.target::int AS target, l.realized_excess_return AS realized_excess_return, f.feature_payload, ' +
     " (f.observed_at AT TIME ZONE 'UTC')::date AS session_date " +
     ' FROM pit_model_feature_snapshots f JOIN pit_model_labels l ON l.snapshot_id=f.id ' +
     ' WHERE f.feature_schema_version=$1 AND l.target_definition_version=$2 ' +
     ' AND f.observed_at<$3::timestamptz AND f.feature_available_at<=f.observed_at ' +
     ' AND f.ingested_at<=f.observed_at AND l.label_available_at>f.observed_at ' +
-    ' AND l.label_available_at<=$3::timestamptz AND l.ingested_at<=$3::timestamptz' +
+    ' AND l.label_available_at<=$3::timestamptz AND l.ingested_at<=$3::timestamptz ' +
+    ' AND l.realized_excess_return IS NOT NULL' +
     '), deduplicated AS (' +
     ' SELECT eligible_raw.*, ROW_NUMBER() OVER (PARTITION BY permanent_id,session_date ' +
     ' ORDER BY observed_at DESC,ingested_at DESC) AS security_session_rank FROM eligible_raw' +
@@ -132,6 +135,7 @@ export async function loadPITModelTrainingRows(input: {
     ') ' +
     'SELECT e.permanent_id AS "permanentId", e.ticker AS symbol, e.observed_at AS "asOf", ' +
     'e.feature_available_at AS "featureAvailableAt", e.label_available_at AS "labelAvailableAt", ' +
+    'e.realized_excess_return AS "realizedExcessReturn", ' +
     "e.target, (e.feature_payload - 'referenceClose' - 'referenceBenchmarkClose' - 'referenceBarTime' - 'referenceAdjustmentDate') AS features " +
     'FROM eligible e JOIN recent_sessions s ON s.session_date=e.session_date ' +
     'WHERE e.session_rank<=45 ORDER BY e.observed_at ASC,e.permanent_id ASC LIMIT $4',
@@ -141,7 +145,7 @@ export async function loadPITModelTrainingRows(input: {
     permanentId: row.permanentId, symbol: row.symbol,
     asOf: new Date(row.asOf).toISOString(), featureAvailableAt: new Date(row.featureAvailableAt).toISOString(),
     labelAvailableAt: new Date(row.labelAvailableAt).toISOString(), target: Number(row.target) as 0 | 1,
-    features: row.features as Record<string, number | string | null>,
+    realizedExcessReturn: Number(row.realizedExcessReturn), features: row.features as Record<string, number | string | null>,
   }));
 }
 
@@ -285,10 +289,11 @@ export async function materializeDuePITModelLabels() {
          ) bb ON TRUE
      )
      INSERT INTO pit_model_labels
-       (id,snapshot_id,target,label_available_at,target_definition_version,source_vendor,source_record_id,ingested_at)
+       (id,snapshot_id,target,realized_excess_return,label_available_at,target_definition_version,source_vendor,source_record_id,ingested_at)
      SELECT md5(id || ':' || $1 || ':' || future_time::text),
             id,
             CASE WHEN (future_close/base_close-1) > (future_benchmark_close/base_benchmark_close-1) THEN 1 ELSE 0 END,
+            (future_close/base_close-1) - (future_benchmark_close/base_benchmark_close-1),
             GREATEST(security_ingested_at,future_benchmark_ingested_at,COALESCE(base_ingested_at,security_ingested_at),COALESCE(base_benchmark_ingested_at,security_ingested_at)),
             $1,source_vendor,
             id || ':20-session-excess:' || future_time::text,
