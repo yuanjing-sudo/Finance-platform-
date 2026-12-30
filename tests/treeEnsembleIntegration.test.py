@@ -51,6 +51,8 @@ class TreeEnsembleIntegrationTests(unittest.TestCase):
             "seed": 17,
         })
         self.assertEqual(len(result["models"]), 16)
+        self.assertEqual(len(worker.MODEL_ORDER), 16)
+        self.assertEqual(len(set(worker.MODEL_ORDER)), 16)
         self.assertEqual(len(set(result["models"])), 16)
         self.assertIn("ebm", result["models"])
         self.assertIn("lightgbm", result["models"])

@@ -238,7 +238,6 @@ def _make_models(feature_names, categorical_names, y_train, seed):
     from sklearn.pipeline import Pipeline
     from sklearn.preprocessing import OneHotEncoder, StandardScaler
     from sklearn.svm import SVC
-    from sklearn.discriminant_analysis import QuadraticDiscriminantAnalysis
     from sklearn.base import clone
     from xgboost import XGBClassifier
     from catboost import CatBoostClassifier
@@ -594,6 +593,8 @@ def run(payload):
             "scikitLearn": sklearn.__version__,
             "xgboost": xgboost.__version__,
             "catboost": catboost.__version__,
+            "lightgbm": lightgbm.__version__,
+            "interpret": interpret.__version__,
         },
         "warnings": [
             "Calibrated outputs estimate the caller-defined binary label, not a probability of profit unless that label explicitly represents profit.",
@@ -607,7 +608,7 @@ def run(payload):
 
 
 def run_walk_forward(payload):
-    """Repeated, expanding-window, purged OOS evaluation of all three model families."""
+    """Repeated, expanding-window, purged OOS evaluation of all 16 specialist models."""
     import numpy as np
     from datetime import timedelta
     if not isinstance(payload, dict):
@@ -854,7 +855,7 @@ def run_walk_forward(payload):
     comparison.sort(key=lambda x: (x["meanMetricRank"] if x["meanMetricRank"] is not None else 99, x["model"]))
     fingerprint = hashlib.sha256(json.dumps(rows, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
     return {
-        "modelVersion": "tree-ensemble-walk-forward-1.0.0",
+        "modelVersion": "tree-ensemble-walk-forward-2.0.0",
         "modelConfiguration": model_configuration,
         "runtimeVersions": runtime_versions,
         "comparison": comparison,
@@ -883,7 +884,7 @@ def run_walk_forward(payload):
         "warnings": [
             "Only records whose labels were available by evaluationCutoff are evaluated; each fold additionally purges labels not available before its test start.",
             "Every outer fold is independently fitted and calibrated; test-fold labels are never used for model fitting or calibration.",
-            "Paired date-block bootstrap preserves cross-sectional clustering by date; Holm adjustment covers the three pairwise model comparisons.",
+            "Paired date-block bootstrap preserves cross-sectional clustering by date; Holm adjustment covers all 120 pairwise model comparisons.",
             "A lower mean rank is descriptive, not proof of superiority. Prefer consistent fold performance and uncertainty intervals over a single winner.",
             "The binary target is caller-defined; a positive class is not automatically a profitable outcome.",
             "Historical validity still depends on complete point-in-time security identifiers, membership, feature availability, corporate-action and source-vintage coverage.",
