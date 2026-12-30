@@ -8,6 +8,8 @@ const base = (overrides: Partial<NewsArticle> = {}): NewsArticle => ({
 });
 assert.equal(classifyEvidenceSource('https://www.sec.gov/Archives/edgar/data'),'PRIMARY');
 assert.equal(classifyEvidenceSource('reuters.com'),'ESTABLISHED_MEDIA');
+assert.equal(classifyEvidenceSource('Reuters'),'ESTABLISHED_MEDIA');
+assert.equal(classifyEvidenceSource('SEC EDGAR'),'PRIMARY');
 assert.equal(classifyEvidenceSource('random-blog.example'),'UNVERIFIED');
 const result=assessNewsEvidence([
   base(),
