@@ -8,6 +8,7 @@ export interface TreeEnsembleObservation {
   featureAvailableAt: string;
   labelAvailableAt?: string;
   target?: 0 | 1;
+  realizedExcessReturn?: number;
   features: Record<string, number | string | null>;
 }
 export interface TreeEnsembleRequest {
