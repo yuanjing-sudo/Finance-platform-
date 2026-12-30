@@ -50,6 +50,27 @@ assert 0 <= result["baseModels"]["catboost"]["metrics"]["expectedCalibrationErro
 assert result["baseModels"]["ebm"]["globalExplanation"]["terms"]
 assert result["workerBuildId"] == "ci-smoke-build"
 
+regression_target = [
+    1.8 * row[0] - 0.7 * row[1] + 0.4 * row[2] + 0.2 * row[3] + 0.05 * ((index % 7) - 3)
+    for index, row in enumerate(rows)
+]
+regression_request = TrainRequest(
+    task="regression",
+    dataset_id="ci-regression-smoke",
+    feature_names=["f1", "f2", "f3", "f4", "f5"],
+    rows=rows,
+    target=regression_target,
+    timestamps=timestamps,
+    model_families=["catboost", "lightgbm", "xgboost", "random_forest", "linear", "neural", "ebm"],
+    random_seed=23,
+    purge_gap=3,
+    holdout_fraction=0.2,
+)
+regression_result = train_ensemble(regression_request, x_worker_token="ci-model-worker-smoke-token")
+assert set(regression_result["modelFamiliesTrained"]) == expected, regression_result["trainingFailures"]
+assert "rmse" in regression_result["stacking"]["metrics"]
+assert regression_result["baseModels"]["ebm"]["globalExplanation"]["terms"]
+
 try:
     TrainRequest(
         task="binary_classification",
@@ -65,4 +86,4 @@ except ValidationError:
 else:
     raise AssertionError("Shuffled observation timestamps must be rejected")
 
-print("Python ML worker smoke test passed for all seven model families, OOF/holdout timestamp lineage, stacking, calibration metrics, EBM explanations and timestamp validation.")
+print("Python ML worker smoke test passed for all seven model families across classification and regression, OOF/holdout timestamp lineage, stacking, calibration metrics, EBM explanations and timestamp validation.")
