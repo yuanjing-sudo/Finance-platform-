@@ -13,6 +13,22 @@ validatePITLabelInput({
   snapshotId: 'snapshot-1', target: 1,
   labelAvailableAt: '2026-12-26T13:00:00.000Z', sourceRecordId: 'outcome-1',
 });
+validatePITLabelInput({
+  snapshotId: 'snapshot-return-positive', target: 1, realizedExcessReturn: 0.037,
+  labelAvailableAt: '2026-12-26T13:00:00.000Z', sourceRecordId: 'outcome-return-positive',
+});
+validatePITLabelInput({
+  snapshotId: 'snapshot-return-negative', target: 0, realizedExcessReturn: -0.021,
+  labelAvailableAt: '2026-12-26T13:00:00.000Z', sourceRecordId: 'outcome-return-negative',
+});
+assert.throws(() => validatePITLabelInput({
+  snapshotId: 'snapshot-mismatch', target: 0, realizedExcessReturn: 0.02,
+  labelAvailableAt: '2026-12-26T13:00:00.000Z', sourceRecordId: 'outcome-mismatch',
+}), /match the sign/);
+assert.throws(() => validatePITLabelInput({
+  snapshotId: 'snapshot-nan', target: 0, realizedExcessReturn: Number.NaN,
+  labelAvailableAt: '2026-12-26T13:00:00.000Z', sourceRecordId: 'outcome-nan',
+}), /must be finite/);
 assert.throws(() => validatePITFeatureInput({ ...validFeature, features: { flag: true } } as any), /Boolean feature values/);
 assert.throws(() => validatePITFeatureInput({ ...validFeature, featureAvailableAt: '2026-12-26' }), /offset-aware/);
 assert.throws(() => validatePITFeatureInput({ ...validFeature, features: {} }), /1–100/);
