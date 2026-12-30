@@ -50,6 +50,18 @@ class TreeEnsembleIntegrationTests(unittest.TestCase):
         self.assertIn("synthetic specialist failure", failures["extra_trees"]["message"])
         self.assertEqual(len(predictions["random_forest"]), 1)
 
+    def test_knn_uses_time_and_context_weighted_distance(self):
+        import numpy as np
+
+        models, _, _, _ = worker._make_models(
+            ["momentum", "sector", "marketRegime"],
+            ["sector", "marketRegime"], np.asarray([0, 1] * 20), 23,
+        )
+        preprocessor = models["knn"].named_steps["preprocess"]
+        numeric_columns = preprocessor.transformers[0][2]
+        self.assertIn("__time_index", numeric_columns)
+        self.assertEqual(preprocessor.transformer_weights["categorical"], 2.0)
+
     def test_optional_dependency_failure_does_not_abort_other_specialists(self):
         import builtins
         import numpy as np
