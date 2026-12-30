@@ -15,7 +15,7 @@ The projects are different applications and data stacks. Meridian remains TypeSc
 - Specialist outputs must cite only IDs in the supplied ledger. Unknown IDs are discarded at the boundary.
 - Evidence records carry provenance and caveats. News headlines are not verified article contents; model scores are not independent evidence; technical indicators are not validated predictive signals by default.
 - Specialist stance disagreement is measured explicitly rather than hidden inside a single narrative.
-- The Gemini workflow is being upgraded to run bounded specialist stages, a skeptical challenge and a final synthesis. The workflow must report actual completed specialists, never invented agent names.
+- The Gemini workflow now runs four bounded specialist stages in parallel, an independent skeptical challenge, and a final synthesis. It reports actual completed specialists, never invented agent names, and requires at least three specialist reports to proceed.
 
 ## Governance boundaries
 
