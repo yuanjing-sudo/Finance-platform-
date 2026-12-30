@@ -45,6 +45,7 @@ class ChallengerTierTests(unittest.TestCase):
                 training=[], prediction=[], fit_rows=[], holdout_rows=[], folds=[],
                 feature_names=[], feature_types={}, seed=1,
                 metrics_fn=lambda *_: {}, bootstrap_fn=lambda *_args, **_kwargs: {},
+                selected_models=["autogluon_realmlp"],
             )
         self.assertFalse(result["enabled"])
         self.assertEqual(result["models"], [])
