@@ -22,6 +22,7 @@ from sklearn.neural_network import MLPClassifier, MLPRegressor
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
+from sklearn.dummy import DummyClassifier, DummyRegressor
 
 OPTIONAL_IMPORT_ERRORS = {}
 try:
@@ -98,7 +99,7 @@ def _model_catalog(task: str, seed: int):
     if CatBoostClassifier is not None:
         models["catboost"] = CatBoostClassifier(iterations=350, depth=6, learning_rate=0.035, loss_function="Logloss", verbose=False, allow_writing_files=False, random_seed=seed, thread_count=2) if classification else CatBoostRegressor(iterations=350, depth=6, learning_rate=0.035, loss_function="RMSE", verbose=False, allow_writing_files=False, random_seed=seed, thread_count=2)
     if LGBMClassifier is not None:
-        models["lightgbm"] = LGBMClassifier(n_estimators=350, learning_rate=0.025, num_leaves=24, max_depth=-1, subsample=0.85, colsample_bytree=0.85, reg_lambda=2.0, verbosity=-1, random_state=seed, n_jobs=2) if classification else LGBMRegressor(n_estimators=350, learning_rate=0.025, num_leaves=24, max_depth=-1, subsample=0.85, colsample_bytree=0.85, reg_lambda=2.0, verbosity=-1, random_state=seed, n_jobs=2)
+        models["lightgbm"] = LGBMClassifier(n_estimators=350, learning_rate=0.025, num_leaves=24, max_depth=-1, subsample=0.85, subsample_freq=1, colsample_bytree=0.85, reg_lambda=2.0, verbosity=-1, random_state=seed, n_jobs=2) if classification else LGBMRegressor(n_estimators=350, learning_rate=0.025, num_leaves=24, max_depth=-1, subsample=0.85, colsample_bytree=0.85, reg_lambda=2.0, verbosity=-1, random_state=seed, n_jobs=2)
     if XGBClassifier is not None:
         models["xgboost"] = XGBClassifier(n_estimators=350, max_depth=4, learning_rate=0.025, subsample=0.85, colsample_bytree=0.85, reg_lambda=2.0, eval_metric="logloss", tree_method="hist", random_state=seed, n_jobs=2) if classification else XGBRegressor(n_estimators=350, max_depth=4, learning_rate=0.025, subsample=0.85, colsample_bytree=0.85, reg_lambda=2.0, tree_method="hist", random_state=seed, n_jobs=2)
     models["random_forest"] = RandomForestClassifier(n_estimators=400, max_features="sqrt", min_samples_leaf=4, class_weight="balanced_subsample", random_state=seed, n_jobs=2) if classification else RandomForestRegressor(n_estimators=400, max_features=1.0, min_samples_leaf=4, random_state=seed, n_jobs=2)
@@ -123,6 +124,18 @@ def _predict(model, X, task):
     return np.asarray(model.predict(X), dtype=float)
 
 
+def _expected_calibration_error(y, probabilities, bins=10):
+    y = np.asarray(y, dtype=float)
+    probabilities = np.clip(np.asarray(probabilities, dtype=float), 0.0, 1.0)
+    edges = np.linspace(0.0, 1.0, bins + 1)
+    error = 0.0
+    for index in range(bins):
+        mask = (probabilities >= edges[index]) & (probabilities < edges[index + 1] if index < bins - 1 else probabilities <= edges[index + 1])
+        if mask.any():
+            error += float(mask.mean()) * abs(float(y[mask].mean()) - float(probabilities[mask].mean()))
+    return error
+
+
 def _metrics(y, pred, task):
     if task == "binary_classification":
         p = np.clip(pred, 1e-6, 1 - 1e-6)
@@ -130,6 +143,7 @@ def _metrics(y, pred, task):
             "auc": float(roc_auc_score(y, p)) if len(np.unique(y)) == 2 else None,
             "accuracyAtHalf": float(accuracy_score(y, p >= 0.5)),
             "brier": float(brier_score_loss(y, p)),
+            "expectedCalibrationError": float(_expected_calibration_error(y, p)),
             "logLoss": float(log_loss(y, p, labels=[0, 1])),
             "positiveRate": float(np.mean(y)),
         }
@@ -244,9 +258,12 @@ def train_ensemble(payload: TrainRequest, x_worker_token: str | None = Header(de
     surviving = list(holdout_predictions)
     if len(surviving) < 2:
         raise HTTPException(status_code=500, detail=f"Fewer than two base models trained successfully: {failures}")
-    stack_meta_X = np.column_stack([oof[name][valid_mask] for name in surviving])
+    stack_valid_mask = np.logical_and.reduce([np.isfinite(oof[name]) for name in surviving])
+    if stack_valid_mask.sum() < 50:
+        raise HTTPException(status_code=422, detail="Insufficient common purged OOF predictions among successfully fitted base models")
+    stack_meta_X = np.column_stack([oof[name][stack_valid_mask] for name in surviving])
     meta_model = LogisticRegression(C=0.2, max_iter=1500, random_state=payload.random_seed) if payload.task == "binary_classification" else Ridge(alpha=10.0)
-    meta_model.fit(stack_meta_X, y_train[valid_mask])
+    meta_model.fit(stack_meta_X, y_train[stack_valid_mask])
     holdout_meta_X = np.column_stack([holdout_predictions[name] for name in surviving])
     stacked = _predict(meta_model, holdout_meta_X, payload.task)
     # A simple equal-weight blend is retained as a transparent comparator to the learned stack.
@@ -258,13 +275,13 @@ def train_ensemble(payload: TrainRequest, x_worker_token: str | None = Header(de
     stack_is_best = (stack_metrics.get("auc") is not None and stack_metrics["auc"] >= max((v["metrics"].get("auc") or 0.0) for v in base_results.values())) if payload.task == "binary_classification" else stack_metrics["rmse"] <= min(v["metrics"]["rmse"] for v in base_results.values())
     return {
         "runId": str(uuid.uuid4()), "workerBuildId": os.getenv("ML_WORKER_BUILD_SHA", "").strip() or "unversioned-ml-worker", "datasetId": payload.dataset_id, "task": payload.task,
-        "split": {"chronological": True, "trainRows": int(len(y_train)), "holdoutRows": int(len(y_test)), "holdoutStartIndex": int(holdout_start), "firstTrainTimestamp": payload.timestamps[0], "lastTrainTimestamp": payload.timestamps[holdout_start - 1], "firstHoldoutTimestamp": payload.timestamps[holdout_start], "lastHoldoutTimestamp": payload.timestamps[-1], "purgeGap": payload.purge_gap, "oofRows": int(valid_mask.sum()), "oofFolds": fold_count},
+        "split": {"chronological": True, "trainRows": int(len(y_train)), "holdoutRows": int(len(y_test)), "holdoutStartIndex": int(holdout_start), "firstTrainTimestamp": payload.timestamps[0], "lastTrainTimestamp": payload.timestamps[holdout_start - 1], "firstHoldoutTimestamp": payload.timestamps[holdout_start], "lastHoldoutTimestamp": payload.timestamps[-1], "purgeGap": payload.purge_gap, "oofRows": int(stack_valid_mask.sum()), "oofFolds": fold_count},
         "baseModels": base_results,
         "stacking": {"metaLearner": "LogisticRegression" if payload.task == "binary_classification" else "Ridge", "metrics": stack_metrics, "metaWeights": meta_weights, "isBestOnHoldout": bool(stack_is_best)},
         "equalWeightBlend": {"metrics": blend_metrics},
-        "holdout": {"actual": y_test.tolist(), "stackedPrediction": stacked.tolist(), "basePredictions": {k: v.tolist() for k, v in holdout_predictions.items()}},
-        "oof": {"actual": y_train[valid_mask].tolist(), "basePredictions": {k: oof[k][valid_mask].tolist() for k in surviving}},
-        "modelFamiliesRequested": payload.model_families, "modelFamiliesTrained": surviving, "unavailableFamilies": unavailable, "trainingFailures": failures,
+        "holdout": {"timestamps": payload.timestamps[holdout_start:], "actual": y_test.tolist(), "stackedPrediction": stacked.tolist(), "basePredictions": {k: v.tolist() for k, v in holdout_predictions.items()}},
+        "oof": {"timestamps": [payload.timestamps[i] for i in np.flatnonzero(stack_valid_mask)], "actual": y_train[stack_valid_mask].tolist(), "basePredictions": {k: oof[k][stack_valid_mask].tolist() for k in surviving}},
+        "modelFamiliesRequested": payload.model_families, "modelFamiliesTrained": surviving, "unavailableFamilies": unavailable, "trainingFailures": failures, "comparisonNote": "The final chronological holdout is a single evaluation window. Repeated model selection against this same holdout can overfit it; reserve a later untouched period for final confirmation.",
         "governance": {"status": "RESEARCH_ONLY", "promotionAllowed": False, "reason": "This worker returns a time-ordered holdout evaluation. Independent PIT lineage, multiple-testing controls, drift monitoring and paper evidence must pass in the platform governance layer before promotion."},
         "runtimeSeconds": round(time.monotonic() - started, 3),
     }
