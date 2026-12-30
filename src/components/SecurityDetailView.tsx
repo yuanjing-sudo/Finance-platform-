@@ -1030,7 +1030,8 @@ export default function SecurityDetailView({
                           <span className="font-mono text-[11px] text-slate-400">{ag.stance || "MIXED"} · {Math.round(ag.confidence * 100)}% self-rated</span>
                         </div>
                         <p className="mt-1.5 text-slate-200">{ag.conclusion}</p>
-                        <div className="mt-2 text-[11px] text-slate-500">Risk: {ag.risks[0] || '—'}</div>
+                        <div className="mt-2 text-[11px] text-slate-500">Risks: {ag.risks.slice(0, 2).join(' · ') || '—'}</div>
+                        {ag.evidence.length > 0 && <div className="mt-2 border-t border-slate-800 pt-2 text-[10px] leading-relaxed text-slate-500">Evidence: {ag.evidence.slice(0, 3).join(' · ')}</div>}
                       </div>
                     ))}
                   </div>
