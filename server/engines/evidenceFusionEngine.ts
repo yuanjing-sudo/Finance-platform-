@@ -31,6 +31,11 @@ function hostMatches(host: string, allowed: Set<string>): boolean {
 }
 /** Transparent source classification, not a learned reliability claim. Unknown publishers stay unverified. */
 export function classifyEvidenceSource(source: string): EvidenceSourceTier {
+  const label = source.trim().toLowerCase().replace(/\\s+/g, ' ');
+  const primaryLabels = new Set(['sec', 'sec edgar', 'u.s. securities and exchange commission', 'federal reserve', 'fda', 'food and drug administration', 'department of justice', 'ftc', 'finra', 'nasdaq', 'nyse', 'hkex']);
+  const mediaLabels = new Set(['reuters', 'bloomberg', 'the wall street journal', 'wsj', 'financial times', 'ft', 'associated press', 'ap', 'cnbc', 'marketwatch', 'barrons', "barron's"]);
+  if (primaryLabels.has(label)) return 'PRIMARY';
+  if (mediaLabels.has(label)) return 'ESTABLISHED_MEDIA';
   const host = normalizedHost(source);
   if (hostMatches(host, PRIMARY_HOSTS)) return 'PRIMARY';
   if (hostMatches(host, MEDIA_HOSTS)) return 'ESTABLISHED_MEDIA';
