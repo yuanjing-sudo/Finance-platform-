@@ -546,24 +546,52 @@ def run(payload):
             }
         results.append({"permanentId": row.get("permanentId"), "symbol": row["symbol"].upper(), "asOf": row["asOf"], "models": models})
 
+    # Optional neural/foundation-model challenger tier. The core 16 models
+    # remain available if the optional stack is not installed or is disabled.
+    import importlib.util
+    from pathlib import Path
+    challenger_spec = importlib.util.spec_from_file_location(
+        "finance_tabular_challenger", Path(__file__).with_name("tabular_challenger.py")
+    )
+    challenger_module = importlib.util.module_from_spec(challenger_spec)
+    challenger_spec.loader.exec_module(challenger_module)
+    challenger = challenger_module.run_challenger_suite(
+        training=training, prediction=prediction, fit_rows=fit_rows,
+        holdout_rows=holdout_rows, folds=folds, feature_names=feature_names,
+        feature_types=feature_types, seed=seed, metrics_fn=metrics,
+        bootstrap_fn=block_bootstrap_intervals, fast_mode=fast_mode,
+    )
+    challenger_rows = challenger.get("predictions", [])
+    if challenger_rows and len(challenger_rows) != len(results):
+        raise RuntimeError("Challenger prediction rows do not align with the core prediction rows.")
+    for base_row, challenger_row in zip(results, challenger_rows):
+        if base_row["symbol"] != challenger_row["symbol"] or base_row["asOf"] != challenger_row["asOf"]:
+            raise RuntimeError("Challenger predictions failed symbol/asOf alignment.")
+        base_row["models"].update(challenger_row.get("models", {}))
+    all_models = list(MODEL_ORDER) + list(challenger.get("models", []))
+    all_model_roles = {**MODEL_ROLES, **challenger.get("modelRoles", {})}
+
     fingerprint_payload = json.dumps(ordered, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     prediction_fingerprint_payload = json.dumps(prediction, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     fingerprint = hashlib.sha256(fingerprint_payload).hexdigest()
     prediction_fingerprint = hashlib.sha256(prediction_fingerprint_payload).hexdigest()
     fast_mode = os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1"
     return {
-        "modelVersion": "tree-ensembles-3.0.0",
+        "modelVersion": "tree-ensembles-3.1.0",
         "modelConfiguration": {
             "specialistCount": len(MODEL_ORDER),
             "specialistOrder": list(MODEL_ORDER),
+            "challengerCount": len(challenger.get("models", [])),
+            "challengerOrder": list(challenger.get("models", [])),
             "preprocessing": "Fold-local numeric imputation; bounded one-hot encoding for categorical features; separate scaled pipelines for distance/margin/MLP specialists; native categorical handling for CatBoost.",
             "calibration": "Each specialist is calibrated only on purged expanding-window out-of-fold predictions.",
             "randomSeed": seed,
             "testFastMode": fast_mode,
             "complexityControls": "Regularized shallow tree ensembles, bounded categorical cardinality, fixed model budgets, deterministic seeds and worker thread limits.",
         },
-        "models": list(MODEL_ORDER),
-        "modelRoles": MODEL_ROLES,
+        "models": all_models,
+        "modelRoles": all_model_roles,
+        "challengerTier": challenger,
         "evaluation": {
             "method": "chronological 80/20 date holdout; expanding purged temporal OOF calibration; holdout untouched by calibration",
             "trainingCutoff": cutoff.isoformat(),
@@ -574,6 +602,7 @@ def run(payload):
             "temporalCalibrationFolds": fold_diagnostics,
             "outOfFoldCalibrationMetrics": oof_evaluation,
             "metrics": evaluation,
+            "challengerTier": {"enabled": challenger.get("enabled", False), "status": challenger.get("status"), "metrics": challenger.get("evaluation", {}), "outOfFoldMetrics": challenger.get("outOfFoldMetrics", {})},
         },
         "predictions": results,
         "dataLineage": {
@@ -595,6 +624,7 @@ def run(payload):
             "catboost": catboost.__version__,
             "lightgbm": lightgbm.__version__,
             "interpret": interpret.__version__,
+            **challenger.get("runtimeVersions", {}),
         },
         "warnings": [
             "Calibrated outputs estimate the caller-defined binary label, not a probability of profit unless that label explicitly represents profit.",
@@ -688,11 +718,13 @@ def run_walk_forward(payload):
     if len(starts) < 2:
         raise ValueError("At least two complete non-overlapping out-of-sample folds with the configured minimum number of post-purge training dates are required.")
 
-    predictions = {name: [] for name in MODEL_ORDER}
-    fold_metrics = {name: [] for name in MODEL_ORDER}
+    predictions = {}
+    fold_metrics = {}
     fold_diagnostics = []
     model_configuration = None
     runtime_versions = None
+    model_names = None
+    model_roles = dict(MODEL_ROLES)
     for fold_index, start_index in enumerate(starts):
         test_start_day = dates[start_index]
         test_end_index = start_index + test_dates
@@ -725,6 +757,14 @@ def run_walk_forward(payload):
         if model_configuration is None:
             model_configuration = fold_result.get("modelConfiguration")
             runtime_versions = fold_result.get("runtimeVersions")
+        current_names = list(fold_result.get("models", model_names or []))
+        model_roles.update(fold_result.get("modelRoles", {}))
+        if model_names is None:
+            model_names = current_names
+            predictions = {name: [] for name in model_names}
+            fold_metrics = {name: [] for name in model_names}
+        else:
+            model_names = [name for name in model_names if name in current_names]
         actual_by_key = {row_key(r): int(r["target"]) for r in test}
         date_by_key = {row_key(r): parse_time(r["asOf"]).date().isoformat() for r in test}
         prediction_by_key = {}
@@ -735,11 +775,11 @@ def run_walk_forward(payload):
             raise ValueError("OOS prediction/label alignment failed in fold " + str(fold_index + 1) + ".")
         labels = []
         fold_dates = []
-        per_model = {name: [] for name in MODEL_ORDER}
+        per_model = {name: [] for name in model_names}
         for key in sorted(actual_by_key, key=lambda k: (k[1], k[0])):
             labels.append(actual_by_key[key])
             fold_dates.append(date_by_key[key])
-            for name in MODEL_ORDER:
+            for name in model_names:
                 per_model[name].append(float(prediction_by_key[key]["models"][name]["calibratedProbability"]))
                 predictions[name].append({
                     "fold": fold_index + 1, "permanentId": key[0],
@@ -748,7 +788,7 @@ def run_walk_forward(payload):
                     "rawProbability": float(prediction_by_key[key]["models"][name]["rawProbability"]),
                     "calibratedProbability": float(prediction_by_key[key]["models"][name]["calibratedProbability"]),
                 })
-        for name in MODEL_ORDER:
+        for name in model_names:
             fold_metrics[name].append(metrics(labels, per_model[name]))
         fold_diagnostics.append({
             "fold": fold_index + 1,
@@ -764,13 +804,13 @@ def run_walk_forward(payload):
             "calibratorFitOnlyOnEarlierOOF": True,
         })
 
-    all_rows = {name: predictions[name] for name in MODEL_ORDER}
-    labels = [row["target"] for row in predictions[MODEL_ORDER[0]]]
-    dates_for_metrics = [row["date"] for row in predictions[MODEL_ORDER[0]]]
+    all_rows = {name: predictions[name] for name in model_names}
+    labels = [row["target"] for row in predictions[model_names[0]]]
+    dates_for_metrics = [row["date"] for row in predictions[model_names[0]]]
     calibrated_metrics = {}
     confidence = {}
     raw_metrics = {}
-    for model_index, name in enumerate(MODEL_ORDER):
+    for model_index, name in enumerate(model_names):
         calibrated = [row["calibratedProbability"] for row in all_rows[name]]
         raw = [row["rawProbability"] for row in all_rows[name]]
         calibrated_metrics[name] = metrics(labels, calibrated)
@@ -787,9 +827,9 @@ def run_walk_forward(payload):
     block_length = max(2, int(math.sqrt(len(unique_dates))))
     pairwise = []
     raw_p_values = []
-    for i in range(len(MODEL_ORDER)):
-        for j in range(i + 1, len(MODEL_ORDER)):
-            a, b = MODEL_ORDER[i], MODEL_ORDER[j]
+    for i in range(len(model_names)):
+        for j in range(i + 1, len(model_names)):
+            a, b = model_names[i], model_names[j]
             pa = np.asarray([r["calibratedProbability"] for r in all_rows[a]], dtype=float)
             pb = np.asarray([r["calibratedProbability"] for r in all_rows[b]], dtype=float)
             yy = np.asarray(labels, dtype=int)
@@ -821,7 +861,7 @@ def run_walk_forward(payload):
         row["statisticallyDistinguishableAt5Pct"] = adjusted[i] < 0.05 and not (row["bootstrapCI95"][0] <= 0 <= row["bootstrapCI95"][1])
 
     stability = {}
-    for name in MODEL_ORDER:
+    for name in model_names:
         stability[name] = {}
         for metric_name in ("rocAuc", "averagePrecision", "brierScore", "logLoss", "balancedAccuracyAt50Pct", "expectedCalibrationError10Bins"):
             vals = [m[metric_name] for m in fold_metrics[name] if m[metric_name] is not None]
@@ -835,17 +875,17 @@ def run_walk_forward(payload):
 
     metric_directions = {"rocAuc": 1, "averagePrecision": 1, "brierScore": -1, "logLoss": -1,
                          "balancedAccuracyAt50Pct": 1, "expectedCalibrationError10Bins": -1}
-    ranks = {name: [] for name in MODEL_ORDER}
+    ranks = {name: [] for name in model_names}
     for metric_name, direction in metric_directions.items():
-        values = [(name, calibrated_metrics[name].get(metric_name)) for name in MODEL_ORDER]
+        values = [(name, calibrated_metrics[name].get(metric_name)) for name in model_names]
         values = [(name, value) for name, value in values if value is not None]
         ordered = sorted(values, key=lambda x: x[1], reverse=direction == 1)
         for rank, (name, _) in enumerate(ordered, 1):
             ranks[name].append(rank)
     comparison = []
-    for name in MODEL_ORDER:
+    for name in model_names:
         comparison.append({
-            "model": name, "role": MODEL_ROLES[name],
+            "model": name, "role": model_roles.get(name, {}),
             "meanMetricRank": round(float(np.mean(ranks[name])), 4) if ranks[name] else None,
             "foldStability": stability[name],
             "overallRawMetrics": raw_metrics[name],
@@ -855,9 +895,11 @@ def run_walk_forward(payload):
     comparison.sort(key=lambda x: (x["meanMetricRank"] if x["meanMetricRank"] is not None else 99, x["model"]))
     fingerprint = hashlib.sha256(json.dumps(rows, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
     return {
-        "modelVersion": "tree-ensemble-walk-forward-2.0.0",
+        "modelVersion": "tree-ensemble-walk-forward-3.0.0",
         "modelConfiguration": model_configuration,
         "runtimeVersions": runtime_versions,
+        "models": list(model_names),
+        "modelRoles": {name: model_roles.get(name, {}) for name in model_names},
         "comparison": comparison,
         "pairwiseTests": pairwise,
         "foldDiagnostics": fold_diagnostics,
@@ -884,7 +926,7 @@ def run_walk_forward(payload):
         "warnings": [
             "Only records whose labels were available by evaluationCutoff are evaluated; each fold additionally purges labels not available before its test start.",
             "Every outer fold is independently fitted and calibrated; test-fold labels are never used for model fitting or calibration.",
-            "Paired date-block bootstrap preserves cross-sectional clustering by date; Holm adjustment covers all 120 pairwise model comparisons.",
+            "Paired date-block bootstrap preserves cross-sectional clustering by date; Holm adjustment covers every pairwise comparison in the evaluated model set.",
             "A lower mean rank is descriptive, not proof of superiority. Prefer consistent fold performance and uncertainty intervals over a single winner.",
             "The binary target is caller-defined; a positive class is not automatically a profitable outcome.",
             "Historical validity still depends on complete point-in-time security identifiers, membership, feature availability, corporate-action and source-vintage coverage.",
