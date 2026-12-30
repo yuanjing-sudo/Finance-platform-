@@ -12,6 +12,7 @@ type ModelRow = {
 type ResearchResult = {
   modelVersion?: string; models?: string[];
   modelSelection?: { tiers?: string[]; baseModels?: string[]; challengerModels?: string[]; autoIncludedBaselines?: string[] };
+  challengerTier?: { selected?: string[]; evaluated?: string[]; foldStatuses?: Array<{ status?: string; availability?: Record<string, unknown>; warnings?: string[] }> };
   comparison?: ModelRow[]; evaluation?: Record<string, unknown>; warnings?: string[];
   [key: string]: unknown;
 };
@@ -52,7 +53,8 @@ export default function ModelArenaView() {
   const [review, setReview] = useState<GeminiReview | null>(null);
   const selectedNames = useMemo(() => TIERS.filter(t => tiers.includes(t.id)), [tiers]);
   const comparison = result?.comparison ?? [];
-  const challengerNames = result?.modelSelection?.challengerModels ?? [];
+  const challengerNames = result?.challengerTier?.selected ?? [];
+  const challengerEvaluated = result?.challengerTier?.evaluated ?? result?.modelSelection?.challengerModels ?? [];
 
   function toggleTier(id: TierId) {
     setTiers(current => {
@@ -144,10 +146,12 @@ export default function ModelArenaView() {
         <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-xs font-semibold uppercase tracking-wide text-slate-200">3. Walk-forward results</h2><p className="mt-1 text-[10px] text-slate-500">{result.modelVersion??'Model version unavailable'} · {observations??'—'} archive observations · {result.models?.length??0} models evaluated</p></div><div className="text-right text-[10px] text-slate-500">{runId?'Saved run '+runId:'Run not persisted'}</div></div>
         <div className="grid gap-2 sm:grid-cols-3">
           <div className="bg-[#090D16] p-3"><div className="text-[9px] uppercase text-slate-500">Models evaluated</div><div className="mt-1 text-2xl font-semibold text-white">{result.models?.length??0}</div></div>
-          <div className="bg-[#090D16] p-3"><div className="text-[9px] uppercase text-slate-500">Challenger families requested</div><div className="mt-1 text-2xl font-semibold text-white">{challengerNames.length}</div></div>
+          <div className="bg-[#090D16] p-3"><div className="text-[9px] uppercase text-slate-500">Challenger families evaluated / selected</div><div className="mt-1 text-2xl font-semibold text-white">{challengerEvaluated.length} / {challengerNames.length}</div></div>
           <div className="bg-[#090D16] p-3"><div className="text-[9px] uppercase text-slate-500">Out-of-sample observations</div><div className="mt-1 text-2xl font-semibold text-white">{String((result.evaluation as any)?.outOfSampleObservations??'—')}</div></div>
         </div>
         {result.modelSelection?.autoIncludedBaselines?.length?<p className="text-[10px] text-amber-300">Reference baseline automatically included for a challenger-only run: {result.modelSelection.autoIncludedBaselines.join(', ')}.</p>:null}
+        {result.challengerTier?.foldStatuses?.length?<div className="border border-slate-800 bg-[#090D16] p-3"><div className="mb-2 text-[10px] font-semibold text-slate-200">Optional challenger runtime status</div>{result.challengerTier.foldStatuses.map((fold,i)=><div key={i} className="mb-2 last:mb-0"><div className="text-[9px] text-sky-200">Fold {i+1}: {fold.status??'status unavailable'}</div>{fold.warnings?.map((warning,j)=><p key={j} className="mt-1 text-[9px] text-amber-200/80">{warning}</p>)}{fold.availability&&Object.keys(fold.availability).length>0?<pre className="mt-1 overflow-x-auto whitespace-pre-wrap text-[8px] text-slate-500">{JSON.stringify(fold.availability,null,2)}</pre>:null}</div>)}</div>:null}
+
         <div className="overflow-x-auto"><table className="w-full min-w-[850px] text-left text-[10px]">
           <thead className="border-b border-slate-800 text-[9px] uppercase tracking-wide text-slate-500"><tr><th className="py-2 pr-3">Model</th><th className="py-2 pr-3">Mean rank</th><th className="py-2 pr-3">AUC</th><th className="py-2 pr-3">Avg precision</th><th className="py-2 pr-3">Brier ↓</th><th className="py-2 pr-3">Log loss ↓</th><th className="py-2 pr-3">ECE ↓</th></tr></thead>
           <tbody className="divide-y divide-slate-800/70">{comparison.map(row=><tr key={row.model}>
