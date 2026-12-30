@@ -249,8 +249,13 @@ async function calculateAssessment(
   if (!/^[a-f0-9]{64}$/i.test(inferenceFingerprint)) {
     throw new Error('Live inference did not return a valid SHA-256 training archive fingerprint.');
   }
-  const latestResult = typeof latestValidationRun?.result === 'string'
-    ? JSON.parse(latestValidationRun.result) : latestValidationRun?.result;
+  let latestResult: any = null;
+  try {
+    latestResult = typeof latestValidationRun?.result === 'string'
+      ? JSON.parse(latestValidationRun.result) : latestValidationRun?.result;
+  } catch {
+    latestResult = null;
+  }
   const hasExactSnapshotReport = isExactSnapshotValidationReport(
     latestValidationRun, inferenceFingerprint,
   );
