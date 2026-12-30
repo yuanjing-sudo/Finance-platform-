@@ -993,6 +993,8 @@ def run_walk_forward(payload):
             "distinctTrainingDates": len({parse_time(r["asOf"]).date() for r in train}),
             "labelAvailabilityPurging": True,
             "calibratorFitOnlyOnEarlierOOF": True,
+            "successfulSpecialists": list(current_names),
+            "failedSpecialists": fold_result.get("modelConfiguration", {}).get("specialistFailures", {}),
         })
 
     all_rows = {name: predictions[name] for name in model_names}
