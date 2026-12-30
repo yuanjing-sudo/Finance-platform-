@@ -153,7 +153,7 @@ export async function saveModelValidationRun(input: {
   await pool.query(
     'INSERT INTO model_validation_runs (id,tenant_id,model_family,model_version,feature_schema_version,target_definition_version,evaluation_cutoff,training_fingerprint,result_payload) ' +
     "VALUES ($1,$2,'TREE_ENSEMBLE',$3,$4,$5,$6,$7,$8::jsonb)",
-    [id, input.tenantId, 'tree-ensemble-walk-forward-1.0.0', input.featureSchemaVersion,
+    [id, input.tenantId, 'tree-ensemble-walk-forward-3.1.0', input.featureSchemaVersion,
       input.targetDefinitionVersion, input.evaluationCutoff, input.trainingFingerprint, JSON.stringify(input.result)],
   );
   return id;
