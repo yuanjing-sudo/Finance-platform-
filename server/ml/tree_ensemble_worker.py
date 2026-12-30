@@ -327,7 +327,7 @@ def _make_models(feature_names, categorical_names, y_train, seed):
             C=0.5, kernel="rbf", gamma="scale", probability=False, class_weight="balanced",
             cache_size=512, random_state=seed)),
         "svm_linear": pipe(scaled_preprocessor, SVC(
-            C=0.15, kernel="linear", probability=True, class_weight="balanced",
+            C=0.15, kernel="linear", probability=False, class_weight="balanced",
             cache_size=512, random_state=seed)),
         "knn": pipe(scaled_preprocessor, KNeighborsClassifier(
             n_neighbors=25, weights="distance", p=2, n_jobs=2)),
