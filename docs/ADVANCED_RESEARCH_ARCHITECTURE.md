@@ -75,12 +75,12 @@ The LLM is an interpretation layer, not a market-data provider, calculation engi
 
 | Endpoint | Purpose | Access |
 |---|---|---|
-| `POST /api/research-platform/advanced` | Graph + alpha + systemic-risk run | Optional auth |
+| `POST /api/research-platform/advanced` | Graph + alpha + systemic-risk run | Analyst/Admin |
 | `POST /api/research-platform/advanced/synthesize` | Gemini evidence-bounded synthesis | Analyst/Admin |
 | `POST /api/research-platform/models/train` | Private Python ensemble training | Analyst/Admin |
 | `POST /api/research/models/governance` | Evaluate and persist model versions | Analyst/Admin |
 | `GET /api/research/models` | Tenant-scoped model registry | Authenticated |
-| `POST /api/research/models/:id/promote` | Admin-approved Research → Paper → Production stage transition with evidence gates | Admin |
+| `POST /api/research/models/:id/promote` | Admin-reviewed Research → Paper transition; Production is blocked pending independent verification | Admin |
 | `POST /api/research/models/:id/rollback` | Audited rollback of registry stage and proposed weight | Admin |
 | `POST /api/research/experiments` | Persist experiment lineage and results | Analyst/Admin |
 | `GET /api/research/experiments` | Tenant-scoped experiment ledger | Authenticated |
