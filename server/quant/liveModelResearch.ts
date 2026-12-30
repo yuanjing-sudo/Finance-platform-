@@ -57,6 +57,7 @@ export interface LiveModelResearchSummary {
   validationMatchesCurrentTraining?: boolean;
   warning?: string;
   modelArena?: ModelArenaResult;
+  returnRegression?: Record<string, unknown>;
 }
 interface CachedAssessment {
   key: string;
@@ -390,6 +391,7 @@ async function calculateAssessment(
     evaluatedAt, trainingObservations: training.length, distinctTrainingDates: dates.size,
     positiveClassPct: scored.positiveRatePct, validatedModels: scored.validatedModels,
     validationRunId, validationCutoff, validationMatchesCurrentTraining, modelArena,
+    returnRegression: validationResult?.returnRegression ?? null,
     ...(warnings.length ? { warning: warnings.join(' ') } : {}),
   };
   return { key: stableHash({ dataKey, validationRunId }), createdAt: Date.now(), summary, byPermanentId };
