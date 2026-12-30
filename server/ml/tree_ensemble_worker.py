@@ -708,7 +708,7 @@ def run(payload):
 
 
 def run_walk_forward(payload):
-    """Repeated, expanding-window, purged OOS evaluation of all 16 specialist models."""
+    """Repeated, expanding-window, purged OOS evaluation of selected specialist tiers."""
     import numpy as np
     from datetime import timedelta
     if not isinstance(payload, dict):
@@ -719,6 +719,7 @@ def run_walk_forward(payload):
     cutoff = parse_time(payload.get("evaluationCutoff"))
     if cutoff > datetime.now(timezone.utc):
         raise ValueError("evaluationCutoff cannot be in the future.")
+    model_selection = resolve_model_selection(payload.get("modelSelection"))
     target_version = payload.get("targetDefinitionVersion")
     if not isinstance(target_version, str) or not target_version.strip() or len(target_version) > 100:
         raise ValueError("targetDefinitionVersion must be a non-empty versioned target identifier of at most 100 characters.")
@@ -972,6 +973,13 @@ def run_walk_forward(payload):
         "runtimeVersions": runtime_versions,
         "models": list(model_names),
         "modelRoles": {name: model_roles.get(name, {}) for name in model_names},
+        "modelSelection": {
+            "tiers": model_selection["tiers"],
+            "baseModels": [name for name in model_names if name in MODEL_ORDER],
+            "challengerModels": [name for name in model_names if name in CHALLENGER_MODEL_IDS],
+            "autoIncludedBaselines": model_selection["autoIncludedBaselines"],
+            "selectionMode": model_selection["selectionMode"],
+        },
         "comparison": comparison,
         "pairwiseTests": pairwise,
         "foldDiagnostics": fold_diagnostics,
