@@ -28,7 +28,7 @@ export const RESEARCH_SPECIALISTS: readonly SpecialistDefinition[] = [
     focusKeys: ['technicals', 'technicalDeepDive', 'earlyMove', 'analoguesSummary', 'setupComponents'] },
   { id: 'RISK', name: 'Risk Analysis',
     mandate: 'Take the skeptical view: identify downside pathways, liquidity/positioning risks, data-quality weaknesses, thesis invalidation and what would falsify the bullish case.',
-    focusKeys: ['structure', 'penalties', 'newsEvidence', 'catalysts'] },,
+    focusKeys: ['structure', 'penalties', 'newsEvidence', 'catalysts'] },
   { id: 'BULL_CASE', name: 'Independent Bull Analyst',
     mandate: 'Construct the strongest evidence-grounded positive thesis. Identify what must go right, what evidence supports upside, and what would invalidate the bull case. Do not suppress counter-evidence.',
     focusKeys: ['fundamentals', 'catalysts', 'technicals', 'competitors', 'marketRegime'] },
