@@ -25,7 +25,7 @@ export const RESEARCH_SPECIALISTS: readonly SpecialistDefinition[] = [
     focusKeys: ['marketRegime', 'sector', 'industry', 'catalysts'] },
   { id: 'QUANT', name: 'Quant Research',
     mandate: 'Assess technical structure, relative strength, volatility, volume, analogue sample limitations and statistical validity. Distinguish descriptive indicators from validated predictive evidence.',
-    focusKeys: ['technicals', 'earlyMove', 'analoguesSummary', 'setupComponents'] },
+    focusKeys: ['technicals', 'technicalDeepDive', 'earlyMove', 'analoguesSummary', 'setupComponents'] },
   { id: 'RISK', name: 'Risk Analysis',
     mandate: 'Take the skeptical view: identify downside pathways, liquidity/positioning risks, data-quality weaknesses, thesis invalidation and what would falsify the bullish case.',
     focusKeys: ['structure', 'penalties', 'newsEvidence', 'catalysts'] },
@@ -59,6 +59,8 @@ export function buildResearchEvidenceLedger(packet: Record<string, unknown>): Re
     'Competitor list is contextual, not proof of direct comparability.');
   add('QUANT', 'Technical indicators and price structure', packet.technicals, 'PLATFORM_FACT_PACKET',
     'Indicators are descriptive; do not describe them as statistically predictive without out-of-sample validation.');
+  add('QUANT', 'Deterministic technical deep dive', packet.technicalDeepDive, 'PLATFORM_FACT_PACKET',
+    'Computed from the platform bar history; interpret only after checking bar coverage, source and as-of timestamp.');
   add('QUANT', 'Early-move assessment', packet.earlyMove, 'PLATFORM_FACT_PACKET',
     'Platform-derived score; inspect component definitions and validation status before interpreting as probability.');
   add('QUANT', 'Setup score components and penalties', {
