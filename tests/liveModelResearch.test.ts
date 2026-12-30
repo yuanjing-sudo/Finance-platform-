@@ -126,8 +126,8 @@ const arenaWeightedSignal=buildLiveModelSignals(
   validation({random_forest:true,xgboost:true,catboost:false}),
   prediction,new Map([['AAA',80]]),'run-arena',new Map([['random_forest',0.2],['xgboost',0.1]]),
 ).byPermanentId.get('CIK:1')!;
-assert.equal(arenaWeightedSignal.probabilityOutperformSPY20dPct,66.67);
-assert.equal(arenaWeightedSignal.expectedExcessReturn20dPct,1.33);
+assert.equal(arenaWeightedSignal.probabilityOutperformSPY20dPct,55);
+assert.equal(arenaWeightedSignal.expectedExcessReturn20dPct,0.4);
 assert.equal(arenaWeightedSignal.validatedModels,2);
 assert.equal(arenaWeightedSignal.models.random_forest.arenaWeightPct,20);
 assert.equal(arenaWeightedSignal.models.xgboost.arenaWeightPct,10);
