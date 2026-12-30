@@ -122,6 +122,38 @@ class TreeEnsembleIntegrationTests(unittest.TestCase):
             self.assertEqual(len(estimator.received_weights), len(train))
             self.assertAlmostEqual(float(np.mean(estimator.received_weights)), 1.0, places=6)
 
+    def test_independent_return_regression_is_separate_and_finite(self):
+        import importlib.util
+        import numpy as np
+        module_path = Path(__file__).parents[1] / "server" / "ml" / "return_regression.py"
+        spec = importlib.util.spec_from_file_location("return_regression", module_path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        base = datetime(2024, 1, 1, tzinfo=timezone.utc)
+        training = []
+        for i in range(140):
+            asof = base + timedelta(days=i)
+            momentum = math.sin(i * 0.11)
+            training.append({
+                "asOf": asof.isoformat(),
+                "realizedExcessReturn": 0.025 * momentum + 0.004 * math.cos(i * 0.07),
+                "features": {"momentum": momentum, "volatility": abs(math.cos(i * 0.09)),
+                             "sector": ("technology", "healthcare")[i % 2]},
+            })
+        prediction = [{
+            "asOf": (base + timedelta(days=160 + i)).isoformat(),
+            "features": {"momentum": math.sin((160 + i) * 0.11),
+                         "volatility": abs(math.cos((160 + i) * 0.09)),
+                         "sector": ("technology", "healthcare")[i % 2]},
+        } for i in range(8)]
+        result = module.fit_return_regressors(
+            training, prediction, ["momentum", "volatility", "sector"], ["sector"], 31, True,
+        )
+        self.assertTrue(result["available"], result.get("failures"))
+        self.assertGreaterEqual(len(result["models"]), 4)
+        self.assertEqual(len(result["predictions"]), len(prediction))
+        self.assertTrue(np.isfinite(np.asarray(result["predictions"])).all())
+
     def test_all_sixteen_specialists_fit_calibrate_evaluate_and_predict(self):
         base = datetime(2024, 1, 1, tzinfo=timezone.utc)
         training = []
