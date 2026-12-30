@@ -102,6 +102,7 @@ export function isExactSnapshotValidationReport(
     comparisonNames.every((name: string) => expectedNames.has(name));
   return Number.isFinite(createdAt) && ageMs >= 0 && ageMs <= 14 * 24 * 60 * 60 * 1000 &&
     exactModelSet &&
+    result?.modelVersion === 'tree-ensemble-walk-forward-3.2.0' &&
     Number(result?.evaluation?.foldCount) >= 3 &&
     Array.isArray(result?.foldDiagnostics) && result.foldDiagnostics.length >= 3 &&
     result?.dataLineage?.targetDefinitionVersion === LIVE_MODEL_TARGET &&
