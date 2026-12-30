@@ -27,6 +27,7 @@ class TreeEnsembleWalkForwardTests(unittest.TestCase):
                     "featureAvailableAt": (asof - timedelta(hours=2)).isoformat(),
                     "labelAvailableAt": (asof + timedelta(days=3)).isoformat(),
                     "target": target,
+                    "realizedExcessReturn": (0.025 + 0.004 * math.sin(day * 0.13)) if target == 1 else (-0.018 + 0.003 * math.cos(day * 0.11)),
                     "features": {
                         "momentum": momentum,
                         "volatility": abs(math.cos(day * 0.09)),
@@ -60,6 +61,12 @@ class TreeEnsembleWalkForwardTests(unittest.TestCase):
         for comparison in result["pairwiseTests"]:
             self.assertIn("holmAdjustedPValue", comparison)
             self.assertEqual(len(comparison["bootstrapCI95"]), 2)
+        for model in result["models"]:
+            observations = result["predictions"][model]
+            self.assertGreater(len(observations), 0)
+            self.assertTrue(all(math.isfinite(row["expectedReturn"]) for row in observations))
+            self.assertTrue(all(math.isfinite(row["realizedReturn"]) for row in observations))
+            self.assertTrue(all("labelAvailableAt" in row for row in observations))
 
     def test_future_label_availability_is_rejected(self):
         payload = dict(self.payload)
