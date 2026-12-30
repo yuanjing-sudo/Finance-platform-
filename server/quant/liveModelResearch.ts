@@ -229,12 +229,21 @@ export function buildLiveModelSignals(
     const probabilities = eligiblePredictions.map(name => Number(row.models[name].calibratedProbability));
     const weights = eligiblePredictions.map(name => arenaWeights ? Math.max(0, Number(arenaWeights.get(name) ?? 0)) : 1);
     const weightTotal = weights.reduce((sum, weight) => sum + weight, 0);
-    const consensus = probabilities.length && weightTotal > 0
-      ? probabilities.reduce((sum, probability, index) => sum + probability * weights[index], 0) / weightTotal : null;
+    // Do not renormalize capped Arena weights after filtering. Unallocated weight
+    // remains on the naive prevalence/zero-excess-return baselines, preserving
+    // the 20% per-model cap in the final live consensus.
+    const consensus = !probabilities.length || (arenaWeights && weightTotal <= 0) ? null
+      : arenaWeights
+        ? probabilities.reduce((sum, probability, index) => sum + probability * weights[index], 0) +
+          Math.max(0, 1 - weightTotal) * prevalence
+        : probabilities.reduce((sum, probability) => sum + probability, 0) / probabilities.length;
     const returnForecasts = eligiblePredictions.map(name => Number(row.models[name].expectedReturn));
     const returnForecastValid = returnForecasts.every(Number.isFinite);
-    const expectedExcessReturn = returnForecasts.length && returnForecastValid && weightTotal > 0
-      ? returnForecasts.reduce((sum, value, index) => sum + value * weights[index], 0) / weightTotal : null;
+    const expectedExcessReturn = returnForecasts.length && returnForecastValid && (!arenaWeights || weightTotal > 0)
+      ? arenaWeights
+        ? returnForecasts.reduce((sum, value, index) => sum + value * weights[index], 0)
+        : returnForecasts.reduce((sum, value) => sum + value, 0) / returnForecasts.length
+      : null;
     const dispersion = probabilities.length > 1 ? (Math.max(...probabilities) - Math.min(...probabilities)) * 100 : null;
     const allAbove = probabilities.length > 0 && probabilities.every(value => value >= 0.5);
     const allBelow = probabilities.length > 0 && probabilities.every(value => value < 0.5);
