@@ -53,6 +53,7 @@ assert.ok(alpha.candidates.every((candidate) => candidate.icObservations > 0));
 assert.ok(alpha.candidates.every((candidate) => candidate.dsrProbability >= 0 && candidate.dsrProbability <= 1));
 assert.ok(alpha.candidates.every((candidate) => candidate.fdrQValue >= 0 && candidate.fdrQValue <= 1));
 assert.ok(alpha.candidates.every((candidate) => candidate.realityCheckPValue > 0));
+assert.equal(new Set(alpha.candidates.map((candidate) => candidate.realityCheckPValue)).size, 1, 'White Reality Check is a family-wise test and should share one p-value across candidates');
 assert.ok(['CANDIDATE_FOR_INDEPENDENT_HOLDOUT', 'NO_ALPHA_PROMOTION'].includes(alpha.researchGate));
 
 const risk = runSystemicRiskObservatory(dataset);
@@ -88,6 +89,15 @@ assert.ok(Math.abs(governance.ensemble.weights.reduce((sum, model) => sum + mode
 const blocked = evaluateModelGovernance([{ ...baseModel, modelId: 'leaky-v1', family: 'xgboost', pointInTimeValidated: false, independentHoldout: false, oosSamples: 20 }]);
 assert.equal(blocked.evaluations[0].eligibleForPaper, false);
 assert.equal(blocked.ensemble.weights.length, 0);
+const singleEligible = evaluateModelGovernance([{ ...baseModel, modelId: 'single-v1', family: 'linear' }]);
+assert.equal(singleEligible.ensemble.allocatedWeightPct, 35);
+assert.equal(singleEligible.ensemble.unallocatedWeightPct, 65, 'Unused ensemble weight must remain explicit when the per-model cap binds');
+const twoEligible = evaluateModelGovernance([
+  { ...baseModel, modelId: 'pair-a', family: 'linear' },
+  { ...baseModel, modelId: 'pair-b', family: 'random_forest' },
+]);
+assert.equal(twoEligible.ensemble.allocatedWeightPct, 70);
+assert.equal(twoEligible.ensemble.unallocatedWeightPct, 30);
 assert.throws(() => evaluateModelGovernance([{ ...baseModel, modelId: 'dup', family: 'linear' }, { ...baseModel, modelId: 'dup', family: 'neural' }]), /Duplicate/);
 
 console.log('Advanced research engine tests passed.');
