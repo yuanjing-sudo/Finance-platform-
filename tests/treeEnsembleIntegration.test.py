@@ -12,7 +12,7 @@ SPEC.loader.exec_module(worker)
 
 
 class TreeEnsembleIntegrationTests(unittest.TestCase):
-    def test_all_three_models_fit_calibrate_evaluate_and_predict(self):
+    def test_all_sixteen_specialists_fit_calibrate_evaluate_and_predict(self):
         base = datetime(2024, 1, 1, tzinfo=timezone.utc)
         training = []
         for i in range(240):
@@ -50,10 +50,14 @@ class TreeEnsembleIntegrationTests(unittest.TestCase):
             "trainingCutoff": cutoff.isoformat(),
             "seed": 17,
         })
-        self.assertEqual(result["models"], ["random_forest", "xgboost", "catboost"])
+        self.assertEqual(len(result["models"]), 16)
+        self.assertEqual(len(set(result["models"])), 16)
+        self.assertIn("ebm", result["models"])
+        self.assertIn("lightgbm", result["models"])
         self.assertTrue(result["modelConfiguration"]["testFastMode"])
         self.assertIn("bestFor", result["modelRoles"]["random_forest"])
         self.assertIn("native categorical", result["modelRoles"]["catboost"]["advantage"].lower())
+        self.assertEqual(set(result["modelRoles"]), set(result["models"]))
         self.assertEqual(len(result["predictions"]), 2)
         self.assertGreaterEqual(result["evaluation"]["calibrationObservations"], 30)
         for model in result["models"]:
@@ -69,6 +73,8 @@ class TreeEnsembleIntegrationTests(unittest.TestCase):
         self.assertEqual(result["dataLineage"]["trainingRows"], 240)
         self.assertIn("xgboost", result["runtimeVersions"])
         self.assertIn("catboost", result["runtimeVersions"])
+        self.assertIn("lightgbm", result["runtimeVersions"])
+        self.assertIn("interpret", result["runtimeVersions"])
 
 
 if __name__ == "__main__":

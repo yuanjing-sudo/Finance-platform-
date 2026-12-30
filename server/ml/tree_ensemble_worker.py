@@ -15,24 +15,24 @@ from collections import Counter
 from datetime import datetime, timezone
 
 MODEL_ROLES = {
-    "random_forest": {
-        "bestFor": "Robust nonlinear baseline, interaction discovery, and noisy feature sets.",
-        "advantage": "Bagging decorrelates trees and reduces variance; useful as a stability benchmark.",
-        "watchout": "Can be less effective at smooth extrapolation and may dilute sparse, strong signals.",
-    },
-    "xgboost": {
-        "bestFor": "High-signal tabular numeric features and complex nonlinear interactions.",
-        "advantage": "Regularized gradient boosting captures residual structure with strong shrinkage and subsampling.",
-        "watchout": "Sensitive to tuning, regime drift and repeated research; needs strict temporal validation.",
-    },
-    "catboost": {
-        "bestFor": "Mixed financial data with meaningful sector, industry, event and business categories.",
-        "advantage": "Native categorical processing and ordered boosting avoid large one-hot expansions.",
-        "watchout": "Can be slower; category definitions and rare-category coverage must remain point-in-time.",
-    },
+    "random_forest": {"bestFor": "Bagged nonlinear baseline with robust interaction discovery.", "advantage": "Bootstrap aggregation reduces variance and exposes stable nonlinear structure.", "watchout": "Cannot extrapolate smoothly and can be insensitive to sparse effects."},
+    "extra_trees": {"bestFor": "High-variance tabular data and randomized tree-diversity benchmarking.", "advantage": "Stronger split randomization can reduce correlation with other tree ensembles.", "watchout": "Can underfit weak signals; calibration is still required."},
+    "xgboost": {"bestFor": "Regularized gradient boosting for nonlinear numeric interactions.", "advantage": "Shrinkage, row/column subsampling and regularization control complexity.", "watchout": "Sensitive to tuning, regime drift and repeated research."},
+    "catboost": {"bestFor": "Mixed numeric and categorical company or event features.", "advantage": "Ordered boosting and native categorical handling avoid one-hot leakage patterns.", "watchout": "Category definitions and rare-category coverage must be point-in-time."},
+    "lightgbm": {"bestFor": "Efficient gradient boosting on larger tabular datasets.", "advantage": "Histogram-based learning and leaf-wise growth capture nonlinear structure efficiently.", "watchout": "Leaf-wise growth can overfit small datasets without leaf and regularization constraints."},
+    "hist_gradient_boosting": {"bestFor": "Robust histogram boosting with nonlinear numeric effects.", "advantage": "Regularized histogram splits and native missing-value handling.", "watchout": "Requires bounded feature complexity and sufficient observations."},
+    "gradient_boosting": {"bestFor": "Conservative stage-wise boosting baseline.", "advantage": "Shallow trees and shrinkage provide a useful lower-complexity nonlinear comparator.", "watchout": "Sequential fitting can be slow and sensitive to noisy labels."},
+    "adaboost": {"bestFor": "Testing whether reweighted weak learners capture persistent structure.", "advantage": "Provides a distinct boosting hypothesis from gradient-boosted trees.", "watchout": "Can overweight mislabeled or outlier observations."},
+    "logistic_ridge": {"bestFor": "Stable linear probability baseline with correlated features.", "advantage": "L2 regularization shrinks unstable coefficients and supports probability estimation.", "watchout": "Cannot represent complex nonlinear interactions without engineered features."},
+    "logistic_elasticnet": {"bestFor": "Sparse linear signals with correlated predictors.", "advantage": "Combined L1/L2 regularization can reduce redundant feature influence.", "watchout": "Feature scaling and regularization strength materially affect results."},
+    "svm_rbf": {"bestFor": "Smooth nonlinear decision boundaries in compact feature spaces.", "advantage": "Kernel similarity captures nonlinear structure without explicit interaction expansion.", "watchout": "Scaling-sensitive and computationally expensive as sample size grows."},
+    "svm_linear": {"bestFor": "Margin-based linear decision boundary benchmark.", "advantage": "A distinct maximum-margin comparator to logistic probability models.", "watchout": "Needs probability calibration and cannot model nonlinear boundaries."},
+    "knn": {"bestFor": "Local-neighbour structure and nonlinear similarity checks.", "advantage": "Non-parametric benchmark can expose local clusters missed by global models.", "watchout": "Distance concentration and regime shifts can make neighbours uninformative."},
+    "mlp": {"bestFor": "Nonlinear interactions across scaled numeric and encoded categorical inputs.", "advantage": "Learns distributed nonlinear representations beyond tree partitions.", "watchout": "Requires careful regularization, scaling and stable sample sizes."},
+    "gaussian_nb": {"bestFor": "Fast probabilistic baseline under a simple conditional-independence assumption.", "advantage": "Low-variance, computationally cheap probability benchmark.", "watchout": "Its conditional-independence and Gaussian assumptions are often unrealistic."},
+    "ebm": {"bestFor": "Interpretable additive effects with selected pairwise interactions.", "advantage": "Produces inspectable feature-shape explanations alongside nonlinear learning.", "watchout": "Interpretability does not guarantee causality or predictive skill."},
 }
-
-MODEL_ORDER = ("random_forest", "xgboost", "catboost")
+MODEL_ORDER = tuple(MODEL_ROLES.keys())
 
 
 def parse_time(value: str) -> datetime:
@@ -224,57 +224,118 @@ def prepare_frame(rows, feature_names, categorical_names):
 
 
 def _make_models(feature_names, categorical_names, y_train, seed):
+    """Build 16 genuinely distinct specialists with fold-local preprocessing."""
     from sklearn.compose import ColumnTransformer
-    from sklearn.ensemble import RandomForestClassifier
+    from sklearn.ensemble import (
+        AdaBoostClassifier, ExtraTreesClassifier, GradientBoostingClassifier,
+        HistGradientBoostingClassifier, RandomForestClassifier,
+    )
     from sklearn.impute import SimpleImputer
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.naive_bayes import GaussianNB
+    from sklearn.neighbors import KNeighborsClassifier
+    from sklearn.neural_network import MLPClassifier
     from sklearn.pipeline import Pipeline
-    from sklearn.preprocessing import OneHotEncoder
+    from sklearn.preprocessing import OneHotEncoder, StandardScaler
+    from sklearn.svm import SVC
+    from sklearn.discriminant_analysis import QuadraticDiscriminantAnalysis
+    from sklearn.base import clone
     from xgboost import XGBClassifier
     from catboost import CatBoostClassifier
+    from lightgbm import LGBMClassifier
+    from interpret.glassbox import ExplainableBoostingClassifier
 
     numeric = [name for name in feature_names if name not in categorical_names]
     categorical = [name for name in feature_names if name in categorical_names]
-    transformers = []
-    if numeric:
-        transformers.append(("numeric", SimpleImputer(strategy="median", add_indicator=True), numeric))
-    if categorical:
-        cat_pipe = Pipeline([
-            ("imputer", SimpleImputer(strategy="constant", fill_value="__MISSING__")),
-            ("onehot", OneHotEncoder(handle_unknown="ignore", min_frequency=5)),
-        ])
-        transformers.append(("categorical", cat_pipe, categorical))
-    preprocessor = ColumnTransformer(transformers, remainder="drop", sparse_threshold=0.3)
-
-    from sklearn.base import clone
     fast_mode = os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1"
-    rf = Pipeline([
-        ("preprocess", clone(preprocessor)),
-        ("model", RandomForestClassifier(
-            n_estimators=40 if fast_mode else 600, max_features="sqrt", min_samples_leaf=5,
-            max_depth=12, max_samples=0.85, class_weight="balanced_subsample",
-            bootstrap=True, n_jobs=2, random_state=seed,
-        )),
-    ])
-    xgb = Pipeline([
-        ("preprocess", clone(preprocessor)),
-        ("model", XGBClassifier(
-            n_estimators=50 if fast_mode else 450, max_depth=3, learning_rate=0.025,
-            subsample=0.8, colsample_bytree=0.75, min_child_weight=10,
-            reg_alpha=0.5, reg_lambda=10.0, gamma=0.1, max_delta_step=1,
-            objective="binary:logistic", eval_metric="logloss",
-            tree_method="hist", n_jobs=2, random_state=seed,
-            scale_pos_weight=max(1.0, float((y_train == 0).sum()) / max(1, int((y_train == 1).sum()))),
-        )),
-    ])
-    models = {"random_forest": rf, "xgboost": xgb}
-    # CatBoost deliberately receives original categorical columns without one-hot expansion.
-    cat = CatBoostClassifier(
-        iterations=60 if fast_mode else 600, depth=5, learning_rate=0.025, loss_function="Logloss",
-        eval_metric="AUC", l2_leaf_reg=8.0, random_seed=seed,
-        boosting_type="Ordered", verbose=False, allow_writing_files=False,
-        auto_class_weights="Balanced", thread_count=2, random_strength=0.8,
-    )
-    models["catboost"] = cat
+    tree_transformers = []
+    scaled_transformers = []
+    dense_transformers = []
+    if numeric:
+        tree_transformers.append(("numeric", SimpleImputer(strategy="median", add_indicator=True), numeric))
+        scaled_transformers.append(("numeric", Pipeline([
+            ("imputer", SimpleImputer(strategy="median", add_indicator=True)),
+            ("scale", StandardScaler()),
+        ]), numeric))
+        dense_transformers.append(("numeric", SimpleImputer(strategy="median", add_indicator=True), numeric))
+    if categorical:
+        category_pipe = Pipeline([
+            ("imputer", SimpleImputer(strategy="constant", fill_value="__MISSING__")),
+            ("onehot", OneHotEncoder(handle_unknown="ignore", min_frequency=5, max_categories=100)),
+        ])
+        dense_category_pipe = Pipeline([
+            ("imputer", SimpleImputer(strategy="constant", fill_value="__MISSING__")),
+            ("onehot", OneHotEncoder(handle_unknown="ignore", min_frequency=5, max_categories=100, sparse_output=False)),
+        ])
+        tree_transformers.append(("categorical", clone(category_pipe), categorical))
+        scaled_transformers.append(("categorical", clone(dense_category_pipe), categorical))
+        dense_transformers.append(("categorical", clone(dense_category_pipe), categorical))
+    tree_preprocessor = ColumnTransformer(tree_transformers, remainder="drop", sparse_threshold=0.3)
+    scaled_preprocessor = ColumnTransformer(scaled_transformers, remainder="drop", sparse_threshold=0.0)
+    dense_preprocessor = ColumnTransformer(dense_transformers, remainder="drop", sparse_threshold=0.0)
+
+    def pipe(preprocessor, estimator):
+        return Pipeline([("preprocess", clone(preprocessor)), ("model", estimator)])
+
+    n_large = 35 if fast_mode else 500
+    n_medium = 25 if fast_mode else 250
+    positive = max(1, int((y_train == 1).sum()))
+    negative = max(1, int((y_train == 0).sum()))
+    imbalance = max(1.0, float(negative) / positive)
+    models = {
+        "random_forest": pipe(tree_preprocessor, RandomForestClassifier(
+            n_estimators=n_large, max_features="sqrt", min_samples_leaf=5, max_depth=12,
+            max_samples=0.85, class_weight="balanced_subsample", bootstrap=True, n_jobs=2, random_state=seed)),
+        "extra_trees": pipe(tree_preprocessor, ExtraTreesClassifier(
+            n_estimators=n_large, max_features="sqrt", min_samples_leaf=5, max_depth=12,
+            class_weight="balanced", n_jobs=2, random_state=seed)),
+        "xgboost": pipe(tree_preprocessor, XGBClassifier(
+            n_estimators=n_medium, max_depth=3, learning_rate=0.025, subsample=0.8,
+            colsample_bytree=0.75, min_child_weight=10, reg_alpha=0.5, reg_lambda=10.0,
+            gamma=0.1, max_delta_step=1, objective="binary:logistic", eval_metric="logloss",
+            tree_method="hist", n_jobs=2, random_state=seed, scale_pos_weight=imbalance)),
+        "catboost": CatBoostClassifier(
+            iterations=n_large, depth=5, learning_rate=0.025, loss_function="Logloss",
+            eval_metric="AUC", l2_leaf_reg=8.0, random_seed=seed, boosting_type="Ordered",
+            verbose=False, allow_writing_files=False, auto_class_weights="Balanced",
+            thread_count=2, random_strength=0.8),
+        "lightgbm": pipe(tree_preprocessor, LGBMClassifier(
+            n_estimators=n_medium, learning_rate=0.025, max_depth=4, num_leaves=15,
+            min_child_samples=20, subsample=0.8, colsample_bytree=0.75,
+            reg_alpha=0.5, reg_lambda=8.0, class_weight="balanced",
+            verbosity=-1, random_state=seed, n_jobs=2)),
+        "hist_gradient_boosting": pipe(dense_preprocessor, HistGradientBoostingClassifier(
+            max_iter=n_medium, learning_rate=0.04, max_leaf_nodes=15, l2_regularization=8.0,
+            min_samples_leaf=15, class_weight="balanced", random_state=seed)),
+        "gradient_boosting": pipe(dense_preprocessor, GradientBoostingClassifier(
+            n_estimators=n_medium, learning_rate=0.025, max_depth=2, min_samples_leaf=8,
+            subsample=0.8, max_features=0.8, random_state=seed)),
+        "adaboost": pipe(dense_preprocessor, AdaBoostClassifier(
+            n_estimators=n_medium, learning_rate=0.03, random_state=seed)),
+        "logistic_ridge": pipe(scaled_preprocessor, LogisticRegression(
+            C=0.15, penalty="l2", solver="lbfgs", class_weight="balanced", max_iter=1500, random_state=seed)),
+        "logistic_elasticnet": pipe(scaled_preprocessor, LogisticRegression(
+            C=0.12, penalty="elasticnet", l1_ratio=0.15, solver="saga",
+            class_weight="balanced", max_iter=2000, random_state=seed)),
+        "svm_rbf": pipe(scaled_preprocessor, SVC(
+            C=0.5, kernel="rbf", gamma="scale", probability=True, class_weight="balanced",
+            cache_size=512, random_state=seed)),
+        "svm_linear": pipe(scaled_preprocessor, SVC(
+            C=0.15, kernel="linear", probability=True, class_weight="balanced",
+            cache_size=512, random_state=seed)),
+        "knn": pipe(scaled_preprocessor, KNeighborsClassifier(
+            n_neighbors=25, weights="distance", p=2, n_jobs=2)),
+        "mlp": pipe(scaled_preprocessor, MLPClassifier(
+            hidden_layer_sizes=(32, 16), activation="relu", solver="adam",
+            alpha=0.02, batch_size="auto", learning_rate_init=0.001,
+            max_iter=100 if fast_mode else 250, early_stopping=False,
+            shuffle=False, random_state=seed)),
+        "gaussian_nb": pipe(dense_preprocessor, GaussianNB(var_smoothing=1e-8)),
+        "ebm": pipe(dense_preprocessor, ExplainableBoostingClassifier(
+            max_bins=64, max_interaction_bins=16, interactions=5, outer_bags=2 if fast_mode else 8,
+            learning_rate=0.01, max_rounds=40 if fast_mode else 400,
+            min_samples_leaf=4, n_jobs=2, random_state=seed)),
+    }
     return models, numeric, categorical
 
 
@@ -297,7 +358,12 @@ def fit_and_predict(train_rows, test_rows, feature_names, categorical_names, see
         else:
             model.fit(x_train, y_train)
             probabilities = model.predict_proba(x_test)[:, 1]
-        predictions[name] = [float(v) for v in probabilities]
+        values = np.asarray(probabilities, dtype=float)
+        if not np.isfinite(values).all() or (values < 0).any() or (values > 1).any():
+            raise ValueError("Specialist produced invalid probabilities: " + name)
+        predictions[name] = [float(v) for v in values]
+    if tuple(predictions.keys()) != MODEL_ORDER:
+        raise RuntimeError("Specialist registry and inference output are inconsistent.")
     return predictions
 
 
@@ -400,6 +466,8 @@ def run(payload):
     import pandas
     import xgboost
     import catboost
+    import lightgbm
+    import interpret
 
     training, prediction, cutoff, seed, feature_names, feature_types = validate(payload)
     ordered = sorted(training, key=lambda r: (parse_time(r["asOf"]), row_key(r)[0]))
@@ -485,16 +553,15 @@ def run(payload):
     prediction_fingerprint = hashlib.sha256(prediction_fingerprint_payload).hexdigest()
     fast_mode = os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1"
     return {
-        "modelVersion": "tree-ensembles-2.0.0",
+        "modelVersion": "tree-ensembles-3.0.0",
         "modelConfiguration": {
-            "random_forest": {"nEstimators": 40 if fast_mode else 600, "maxFeatures": "sqrt", "minSamplesLeaf": 5, "maxDepth": 12, "bootstrap": True, "maxSamples": 0.85, "classWeight": "balanced_subsample"},
-            "xgboost": {"nEstimators": 50 if fast_mode else 450, "maxDepth": 3, "learningRate": 0.025, "subsample": 0.8, "columnSubsample": 0.75, "minChildWeight": 10, "l1": 0.5, "l2": 10.0, "gamma": 0.1, "maxDeltaStep": 1},
-            "catboost": {"iterations": 60 if fast_mode else 600, "depth": 5, "learningRate": 0.025, "l2LeafRegularization": 8.0, "boostingType": "Ordered", "classWeights": "Balanced", "nativeCategoricalFeatures": True},
-            "categoricalPreprocessing": {"randomForestAndXGBoost": "one-hot with min_frequency=5 and unknown-category ignore", "catboost": "native categorical features"},
-            "calibration": "logistic sigmoid trained on purged expanding-window out-of-fold predictions",
+            "specialistCount": len(MODEL_ORDER),
+            "specialistOrder": list(MODEL_ORDER),
+            "preprocessing": "Fold-local numeric imputation; bounded one-hot encoding for categorical features; separate scaled pipelines for distance/margin/MLP specialists; native categorical handling for CatBoost.",
+            "calibration": "Each specialist is calibrated only on purged expanding-window out-of-fold predictions.",
             "randomSeed": seed,
-            "seedSchedule": {"oofFoldOffset": "fold index", "holdoutOffset": 100, "finalFitOffset": 200, "bootstrapOffset": "1000 + model index"},
             "testFastMode": fast_mode,
+            "complexityControls": "Regularized shallow tree ensembles, bounded categorical cardinality, fixed model budgets, deterministic seeds and worker thread limits.",
         },
         "models": list(MODEL_ORDER),
         "modelRoles": MODEL_ROLES,

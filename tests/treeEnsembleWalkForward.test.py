@@ -49,8 +49,8 @@ class TreeEnsembleWalkForwardTests(unittest.TestCase):
         result = worker.run_walk_forward(self.payload)
         self.assertEqual(result["evaluation"]["foldCount"], 3)
         self.assertGreaterEqual(result["evaluation"]["outOfSampleDates"], 40)
-        self.assertEqual(len(result["comparison"]), 3)
-        self.assertEqual(len(result["pairwiseTests"]), 3)
+        self.assertEqual(len(result["comparison"]), 16)
+        self.assertEqual(len(result["pairwiseTests"]), 120)
         self.assertTrue(all(fold["labelAvailabilityPurging"] for fold in result["foldDiagnostics"]))
         self.assertTrue(all(fold["calibratorFitOnlyOnEarlierOOF"] for fold in result["foldDiagnostics"]))
         for model in result["comparison"]:
