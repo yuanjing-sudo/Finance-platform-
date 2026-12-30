@@ -378,7 +378,7 @@ def fit_and_predict(train_rows, test_rows, feature_names, categorical_names, see
                 model.fit(cat_train, y_train, cat_features=categorical)
                 probabilities = model.predict_proba(cat_test)[:, 1]
             else:
-                fit_kwargs = {"sample_weight": balanced_weights} if name in weighted_fit_models else {}
+                fit_kwargs = {"model__sample_weight": balanced_weights} if name in weighted_fit_models else {}
                 fit_x, fit_y = x_train, y_train
                 if name in balanced_resample_models:
                     # Resample only within the current training fold; no validation rows enter this operation.
