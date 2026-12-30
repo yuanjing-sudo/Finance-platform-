@@ -28,7 +28,13 @@ export const RESEARCH_SPECIALISTS: readonly SpecialistDefinition[] = [
     focusKeys: ['technicals', 'technicalDeepDive', 'earlyMove', 'analoguesSummary', 'setupComponents'] },
   { id: 'RISK', name: 'Risk Analysis',
     mandate: 'Take the skeptical view: identify downside pathways, liquidity/positioning risks, data-quality weaknesses, thesis invalidation and what would falsify the bullish case.',
-    focusKeys: ['structure', 'penalties', 'newsEvidence', 'catalysts'] },
+    focusKeys: ['structure', 'penalties', 'newsEvidence', 'catalysts'] },,
+  { id: 'BULL_CASE', name: 'Independent Bull Analyst',
+    mandate: 'Construct the strongest evidence-grounded positive thesis. Identify what must go right, what evidence supports upside, and what would invalidate the bull case. Do not suppress counter-evidence.',
+    focusKeys: ['fundamentals', 'catalysts', 'technicals', 'competitors', 'marketRegime'] },
+  { id: 'BEAR_CASE', name: 'Independent Bear Analyst',
+    mandate: 'Construct the strongest evidence-grounded negative thesis. Stress-test valuation, cash generation, dilution, competitive threats, catalyst failure, liquidity and downside asymmetry. Do not invent risks unsupported by available facts.',
+    focusKeys: ['fundamentals', 'structure', 'newsEvidence', 'catalysts', 'analoguesSummary'] }
 ] as const;
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -81,6 +87,10 @@ export function buildResearchEvidenceLedger(packet: Record<string, unknown>): Re
   (Array.isArray(packet.analoguesSummary) ? packet.analoguesSummary : []).forEach((item, index) =>
     add('QUANT', 'Historical analogue ' + (index + 1), item, 'ANALOGUE_FEED',
       'Small or selected analogue sets are descriptive; inspect sample construction and survivorship/selection bias.'));
+  add('SHARED', 'Deterministic specialist research tools', packet.researchTools, 'DETERMINISTIC_RESEARCH_TOOL',
+    'Read-only registered tools structure platform data; tool output does not independently verify upstream facts or establish predictive validity.');
+  add('SHARED', 'Prior tenant research memory', packet.priorResearch, 'RESEARCH_MEMORY',
+    'Historical model-generated opinions, not verified facts. Preserve original timestamps and re-evaluate every claim against current evidence; do not treat prior conclusions as independent corroboration.');
   return records;
 }
 export function sanitizeEvidenceIds(ids: unknown, allowedIds: ReadonlySet<string>): string[] {
