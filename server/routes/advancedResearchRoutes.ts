@@ -4,7 +4,7 @@ import { and, desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../../src/db/index.ts';
 import { auditLogs, researchExperiments, researchModels } from '../../src/db/schema.ts';
-import { optionalAuth, requireAuth, requireRole, type AuthRequest } from '../../src/middleware/auth.ts';
+import { requireAuth, requireRole, type AuthRequest } from '../../src/middleware/auth.ts';
 import { createDistributedRateLimit } from '../../src/db/rateLimiter.ts';
 import {
   buildMarketIntelligenceGraph,
