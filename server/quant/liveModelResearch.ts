@@ -335,23 +335,25 @@ async function calculateAssessment(
   }
   const arenaPredictions: Array<{
     modelId: string; securityId: string; asOf: string; labelAvailableAt: string;
-    probabilityUp: number; expectedReturn: number; realizedUp: 0 | 1; realizedReturn: number;
+    probabilityUp: number; baselineProbability: number; expectedReturn: number; realizedUp: 0 | 1; realizedReturn: number;
   }> = [];
   for (const modelId of MODEL_NAMES) {
     const observations = Array.isArray(validationResult?.predictions?.[modelId])
       ? validationResult.predictions[modelId] : [];
     for (const observation of observations) {
       const probabilityUp = Number(observation.calibratedProbability);
+      const baselineProbability = Number(observation.baselineProbability);
       const expectedReturn = Number(observation.expectedReturn);
       const realizedReturn = Number(observation.realizedReturn);
       if (typeof observation.permanentId !== 'string' ||
           !Number.isFinite(probabilityUp) || probabilityUp < 0 || probabilityUp > 1 ||
+          !Number.isFinite(baselineProbability) || baselineProbability < 0 || baselineProbability > 1 ||
           !Number.isFinite(expectedReturn) || !Number.isFinite(realizedReturn) ||
           (observation.target !== 0 && observation.target !== 1) ||
           typeof observation.asOf !== 'string' || typeof observation.labelAvailableAt !== 'string') continue;
       arenaPredictions.push({
         modelId, securityId: observation.permanentId, asOf: observation.asOf,
-        labelAvailableAt: observation.labelAvailableAt, probabilityUp, expectedReturn,
+        labelAvailableAt: observation.labelAvailableAt, probabilityUp, baselineProbability, expectedReturn,
         realizedUp: observation.target, realizedReturn,
       });
     }
