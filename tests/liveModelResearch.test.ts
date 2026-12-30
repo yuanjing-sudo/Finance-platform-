@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { buildLiveTechnicalModelFeatures } from '../server/quant/pitFeatureStore.ts';
-import { buildLiveModelSignals } from '../server/quant/liveModelResearch.ts';
+import { buildLiveModelSignals, isExactSnapshotValidationReport } from '../server/quant/liveModelResearch.ts';
 import type { LiveSetup } from '../server/quant/liveSetupScanner.ts';
 
 function setup(): LiveSetup {
@@ -90,5 +90,25 @@ assert.equal(rejected.status,'NO_MODEL_PASSES_VALIDATION');
 assert.equal(rejected.probabilityOutperformSPY20dPct,null);
 assert.equal(rejected.researchRankScore,null);
 assert.equal(rejected.validatedModels,0);
+
+const reportNow=Date.parse('2026-12-30T00:00:00.000Z');
+const archiveFingerprint='a'.repeat(64);
+const exactReport={
+  createdAt:new Date(reportNow-60_000).toISOString(),
+  result:{
+    models:Array.from({length:16},(_,i)=>'model-'+i),
+    comparison:Array.from({length:16},(_,i)=>({model:'model-'+i})),
+    dataLineage:{trainingArchiveSha256:archiveFingerprint},
+  },
+};
+assert.equal(isExactSnapshotValidationReport(exactReport,archiveFingerprint,reportNow),true);
+assert.equal(isExactSnapshotValidationReport(exactReport,'b'.repeat(64),reportNow),false);
+assert.equal(isExactSnapshotValidationReport({
+  ...exactReport,
+  result:{...exactReport.result,models:exactReport.result.models.slice(1)},
+},archiveFingerprint,reportNow),false);
+assert.equal(isExactSnapshotValidationReport({
+  ...exactReport,createdAt:new Date(reportNow-15*24*60*60*1000).toISOString(),
+},archiveFingerprint,reportNow),false);
 
 console.log('Live ensemble research integration tests passed.');
