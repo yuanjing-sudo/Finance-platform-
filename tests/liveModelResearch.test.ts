@@ -37,10 +37,11 @@ function validation(passes:{random_forest:boolean;xgboost:boolean;catboost:boole
   ],dataLineage:{trainingArchiveSha256:'training-hash'}};
 }
 function inference(probabilities:{random_forest:number;xgboost:number;catboost:number}) {
+  const expected=(p:number)=>p*0.05-0.02;
   return {predictions:[{permanentId:'CIK:1',symbol:'AAA',models:{
-    random_forest:{calibratedProbability:probabilities.random_forest},
-    xgboost:{calibratedProbability:probabilities.xgboost},
-    catboost:{calibratedProbability:probabilities.catboost},
+    random_forest:{calibratedProbability:probabilities.random_forest,expectedReturn:expected(probabilities.random_forest)},
+    xgboost:{calibratedProbability:probabilities.xgboost,expectedReturn:expected(probabilities.xgboost)},
+    catboost:{calibratedProbability:probabilities.catboost,expectedReturn:expected(probabilities.catboost)},
   }}],dataLineage:{trainingRowsSha256:'training-hash'}};
 }
 const prediction=[{permanentId:'CIK:1',symbol:'AAA',asOf:'2026-12-26T00:00:00.000Z',
@@ -67,6 +68,7 @@ assert.ok('ebm' in consensusSignal.models);
 assert.equal(consensusSignal.validatedModels,2);
 assert.equal(consensusSignal.probabilityOutperformSPY20dPct,65);
 assert.equal(consensusSignal.probabilityDispersionPp,10);
+assert.equal(consensusSignal.expectedExcessReturn20dPct,1.25);
 assert.equal(consensusSignal.researchRankScore,77);
 assert.equal(consensusSignal.models.catboost.validationPassed,false);
 assert.equal(consensusSignal.models.catboost.calibratedProbabilityPct,95);
