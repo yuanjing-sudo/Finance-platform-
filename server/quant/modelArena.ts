@@ -6,6 +6,7 @@
  */
 export interface MaturedModelPrediction {
   modelId: string;
+  securityId: string;
   asOf: string;
   labelAvailableAt: string;
   probabilityUp: number;
@@ -120,6 +121,7 @@ export function buildModelArenaWeights(
   const rows: Parsed[] = [];
   for (const raw of input) {
     if (!raw || typeof raw.modelId !== "string" || !raw.modelId.trim() || raw.modelId.length > 120) throw new Error("Every prediction requires a modelId of 1–120 characters.");
+    if (typeof raw.securityId !== "string" || !raw.securityId.trim() || raw.securityId.length > 120) throw new Error("Every prediction requires a permanent securityId of 1–120 characters.");
     const time = timestamp(raw.asOf, "asOf");
     const labelTime = timestamp(raw.labelAvailableAt, "labelAvailableAt");
     if (labelTime <= time) throw new Error("labelAvailableAt must follow asOf.");
@@ -130,7 +132,7 @@ export function buildModelArenaWeights(
     const realizedReturn = finite(raw.realizedReturn, "realizedReturn");
     if (probabilityUp < 0 || probabilityUp > 1) throw new Error("probabilityUp must be in [0, 1].");
     if (raw.realizedUp !== 0 && raw.realizedUp !== 1) throw new Error("realizedUp must be binary.");
-    const key = raw.modelId + "|" + new Date(time).toISOString();
+    const key = raw.modelId + "|" + raw.securityId + "|" + new Date(time).toISOString();
     if (seen.has(key)) throw new Error("Duplicate modelId/asOf prediction: " + key);
     seen.add(key);
     rows.push({ ...raw, time, labelTime });
