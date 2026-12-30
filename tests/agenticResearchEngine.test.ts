@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict';
 import { buildResearchEvidenceLedger, normalizeSpecialistAssessment, RESEARCH_SPECIALISTS, summarizeSpecialistDisagreement } from '../server/engines/agenticResearchEngine.ts';
-const ledger = buildResearchEvidenceLedger({ ticker: 'TEST', price: 42, fundamentals: { revenueGrowthYoY: 12 }, news: [{ headline: 'Example headline' }], catalysts: [{ title: 'Earnings' }], analoguesSummary: [{ ticker: 'ABC', fwd60d: 8 }] });
+const ledger = buildResearchEvidenceLedger({ ticker: 'TEST', price: 42, fundamentals: { revenueGrowthYoY: 12 }, news: [{ headline: 'Example headline' }], catalysts: [{ title: 'Earnings' }], analoguesSummary: [{ ticker: 'ABC', fwd60d: 8 }], researchTools: [{ toolId: 'fundamental_quality' }], priorResearch: [{ generatedAt: '2026-12-01T00:00:00Z', investmentCase: 'Old thesis' }] });
 assert.ok(ledger.length >= 5);
 assert.equal(ledger[0].id, 'E001');
 assert.equal(new Set(ledger.map(x => x.id)).size, ledger.length);
 assert.ok(ledger.some(x => x.provenance === 'NEWS_FEED'));
 assert.ok(ledger.some(x => x.provenance === 'CATALYST_FEED'));
+assert.ok(ledger.some(x => x.provenance === 'DETERMINISTIC_RESEARCH_TOOL'));
+assert.ok(ledger.some(x => x.provenance === 'RESEARCH_MEMORY'));
+assert.equal(RESEARCH_SPECIALISTS.length, 6);
+assert.ok(RESEARCH_SPECIALISTS.some(x => x.id === 'BULL_CASE'));
+assert.ok(RESEARCH_SPECIALISTS.some(x => x.id === 'BEAR_CASE'));
 const allowed = new Set(ledger.map(x => x.id));
 const normalized = normalizeSpecialistAssessment({ stance: 'BULLISH', conclusion: 'Positive but conditional.', evidenceIds: [ledger[0].id, 'E999', ledger[0].id], confidence: 1.7, risks: ['Valuation'], limitations: [] }, RESEARCH_SPECIALISTS[0], allowed);
 assert.ok(normalized);
