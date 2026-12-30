@@ -72,6 +72,22 @@ The Jacobi check is a diagnostic, not a full numerical library. Mean-variance an
 ### Important boundary
 The current EVT implementation is a screening estimate, not filtered EVT, a stable calibrated tail forecast, or a guarantee. Volatility clustering, threshold sensitivity and regime shifts can materially invalidate it.
 
+## 4A. Specialist model research controls
+
+### Implemented
+- The 16 registered estimator families are included in the live research validation path and displayed individually in Live Research.
+- LightGBM row subsampling is enabled explicitly; the Extra Trees configuration is differentiated from Random Forest; SVM margins are calibrated by the worker's chronological purged OOF calibration rather than an estimator-internal probability CV.
+- Class imbalance is addressed with estimator-native class weights, balanced sample weights where supported, or deterministic resampling confined to the current training fold for KNN and MLP.
+- Estimators are fitted independently. A failed estimator is removed from the eligible set and its failure stage/type/message is retained; no replacement probability is synthesized.
+- Both calibration and outer walk-forward evaluation require at least three usable, chronological, label-purged folds. Live research requires at least 200 archived dates for its 120-date post-purge training window plus three 20-date OOS windows.
+
+### Still required
+- The 16 algorithms still share one binary excess-return target and the same technical feature schema; they are not 16 independent finance-domain models or independent alpha sources.
+- Model-specific hyperparameter selection must be nested inside each outer training window and frozen before its OOS test window. Current specialist configurations are regularized baselines, not proven optimal settings.
+- Add point-in-time fundamental, valuation, analyst-revision, guidance and catalyst features only after the required historical archives, availability timestamps and source-vintage controls exist.
+- Model Arena requires a separate continuous expected-return forecast and matured realized-return field. The binary probability output is not a valid substitute and is deliberately not coerced into that contract.
+- Predictive usefulness, net portfolio economics, regime robustness and vendor-data integrity require independent empirical evidence; passing software tests does not establish alpha or institutional certification.
+
 ## 5. Model governance and monitoring
 
 ### Implemented
