@@ -9,7 +9,8 @@ const migrations = [
   "0005_quantitative_platform_governance.sql",
   "0006_quality_governance_and_audit.sql",
   "0007_model_monitoring_evaluations.sql",
-  "0008_continuous_excess_return_labels.sql"
+  "0008_continuous_excess_return_labels.sql",
+  "0009_pit_source_ingestion_vintage.sql"
 ];
 for (const file of migrations) {
   const path = `sql/migrations/${file}`;
@@ -49,3 +50,7 @@ assert.match(m7, /UNIQUE \(tenant_id, model_id, model_version, observation_id\)/
 assert.match(m7, /model_monitoring_evaluations_append_only/);
 assert.match(m7, /FOREIGN KEY \(tenant_id, model_id, model_version\)/);
 assert.match(m7, /FOREIGN KEY \(tenant_id, observation_id\)/);
+
+const m9 = readFileSync("sql/migrations/0009_pit_source_ingestion_vintage.sql", "utf8");
+assert.match(m9, /source_ingested_at/);
+assert.match(m9, /SET source_ingested_at = ingested_at/);
