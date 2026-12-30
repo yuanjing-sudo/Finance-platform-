@@ -359,10 +359,13 @@ advancedResearchRouter.post('/research-platform/models/train', requireAuth, requ
   if (!workerUrl) return res.status(503).json({ error: 'ML_WORKER_URL is not configured. The Python model worker is optional and must be deployed on a private network.' });
   let endpoint: URL;
   try {
-    endpoint = new URL('/v1/train', workerUrl);
-    if (!['http:', 'https:'].includes(endpoint.protocol)) throw new Error('unsupported protocol');
+    const workerBase = new URL(workerUrl);
+    const localDevelopmentHost = ['localhost', '127.0.0.1', '[::1]'].includes(workerBase.hostname);
+    const explicitlyAllowedLocalHttp = process.env.ML_WORKER_ALLOW_INSECURE_HTTP === 'true' && localDevelopmentHost;
+    if (workerBase.protocol !== 'https:' && !explicitlyAllowedLocalHttp) throw new Error('HTTPS is required for the model-worker service URL; insecure HTTP is allowed only for explicitly enabled localhost development.');
+    endpoint = new URL('/v1/train', workerBase);
   } catch {
-    return res.status(500).json({ error: 'ML_WORKER_URL is invalid.' });
+    return res.status(500).json({ error: 'ML_WORKER_URL must use HTTPS. Insecure HTTP is permitted only for localhost development with ML_WORKER_ALLOW_INSECURE_HTTP=true.' });
   }
   try {
     const response = await fetch(endpoint, {
