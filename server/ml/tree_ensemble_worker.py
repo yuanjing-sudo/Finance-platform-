@@ -534,6 +534,7 @@ def run(payload):
     model_selection = resolve_model_selection(payload.get("modelSelection"))
     model_order = model_selection["baseModels"]
     challenger_models = model_selection["challengerModels"]
+    fast_mode = os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1"
     ordered = sorted(training, key=lambda r: (parse_time(r["asOf"]), row_key(r)[0]))
     # The holdout boundary is a UTC session date. Never split securities from
     # one trading session merely because their DB ingestion timestamps differ.
@@ -627,6 +628,7 @@ def run(payload):
         holdout_rows=holdout_rows, folds=folds, feature_names=feature_names,
         feature_types=feature_types, seed=seed, metrics_fn=metrics,
         bootstrap_fn=block_bootstrap_intervals, fast_mode=fast_mode,
+        selected_models=challenger_models,
     )
     challenger_rows = challenger.get("predictions", [])
     if challenger_rows and len(challenger_rows) != len(results):
@@ -642,7 +644,6 @@ def run(payload):
     prediction_fingerprint_payload = json.dumps(prediction, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     fingerprint = hashlib.sha256(fingerprint_payload).hexdigest()
     prediction_fingerprint = hashlib.sha256(prediction_fingerprint_payload).hexdigest()
-    fast_mode = os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1"
     return {
         "modelVersion": "tree-ensembles-3.1.0",
         "modelConfiguration": {
