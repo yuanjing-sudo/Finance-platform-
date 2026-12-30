@@ -118,6 +118,9 @@ export default function SecurityDetailView({
   const [aiAnalysis, setAiAnalysis] = useState<AIResearchAnalysis | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
+  const [researchHistory, setResearchHistory] = useState<Array<{ id: string; generated_at: string; question: string; report_json: AIResearchAnalysis }>>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
 
   // Web-grounded deep research state
   const [webQuery, setWebQuery] = useState('');
@@ -232,10 +235,27 @@ export default function SecurityDetailView({
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'AI research failed');
       setAiAnalysis(json);
+      await loadResearchHistory();
     } catch (err) {
       setAiError(err instanceof Error ? err.message : 'AI research error');
     } finally {
       setAiLoading(false);
+    }
+  }
+
+  async function loadResearchHistory() {
+    if (!sec) return;
+    setHistoryLoading(true);
+    setHistoryError(null);
+    try {
+      const res = await authFetch(`/api/ai/research/history/${encodeURIComponent(sec.ticker)}`);
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Research history is unavailable. Sign in to access saved research.');
+      setResearchHistory(Array.isArray(json.items) ? json.items : []);
+    } catch (err) {
+      setHistoryError(err instanceof Error ? err.message : 'Unable to load saved research.');
+    } finally {
+      setHistoryLoading(false);
     }
   }
 
@@ -1038,6 +1058,34 @@ export default function SecurityDetailView({
                 </div>
               </div>
             )}
+          </div>
+
+          <div className="border border-slate-800/80 bg-[#0F1522] p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold text-white">Research Memory</h3>
+                <p className="text-xs text-slate-400">Tenant-private, timestamped prior reports. Historical AI opinions are context, not verified facts.</p>
+              </div>
+              <button onClick={loadResearchHistory} disabled={historyLoading} className="border border-slate-700 px-3 py-2 text-xs text-slate-200 hover:border-sky-500 disabled:opacity-50">
+                {historyLoading ? 'Loading history…' : 'Load saved research'}
+              </button>
+            </div>
+            {historyError && <p className="mt-3 text-xs text-amber-300">{historyError}</p>}
+            {researchHistory.length > 0 ? (
+              <div className="mt-4 space-y-3">
+                {researchHistory.map((item) => (
+                  <div key={item.id} className="border border-slate-800 bg-[#0B101B] p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                      <span>{new Date(item.generated_at).toLocaleString()}</span>
+                      <span>{item.report_json?.confidence ?? 'Unrated'} · historical self-assessment</span>
+                    </div>
+                    <div className="mt-1 text-xs font-medium text-slate-200">{item.question}</div>
+                    <p className="mt-2 text-xs leading-relaxed text-slate-400">{item.report_json?.investmentCase ?? 'No stored thesis summary.'}</p>
+                    {item.report_json?.bearCase && <p className="mt-2 text-xs leading-relaxed text-slate-500">Bear case: {item.report_json.bearCase}</p>}
+                  </div>
+                ))}
+              </div>
+            ) : !historyLoading && !historyError ? <p className="mt-3 text-xs text-slate-500">No saved reports loaded. Sign in, then load history to retrieve prior research.</p> : null}
           </div>
 
           {/* Live Web-Grounded Deep Research */}
