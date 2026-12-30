@@ -48,6 +48,6 @@ jobs:
       - run: bun run test
       # A disposable CI database is provisioned from the current schema.
       # Production deployments must use reviewed, versioned migrations instead.
-      - run: bun run db:push
+      - run: bunx drizzle-kit push --force
       - run: bun run test:db
       - run: bun run build
