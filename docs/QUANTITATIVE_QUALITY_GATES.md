@@ -75,11 +75,13 @@ The current EVT implementation is a screening estimate, not filtered EVT, a stab
 ## 4A. Specialist model research controls
 
 ### Implemented
-- The 16 registered estimator families are included in the live research validation path and displayed individually in Live Research.
-- LightGBM row subsampling is enabled explicitly; the Extra Trees configuration is differentiated from Random Forest; SVM margins are calibrated by the worker's chronological purged OOF calibration rather than an estimator-internal probability CV.
-- Class imbalance is addressed with estimator-native class weights, balanced sample weights where supported, or deterministic resampling confined to the current training fold for KNN and MLP.
-- Estimators are fitted independently. A failed estimator is removed from the eligible set and its failure stage/type/message is retained; no replacement probability is synthesized.
-- Both calibration and outer walk-forward evaluation require at least three usable, chronological, label-purged folds. Live research requires at least 200 archived dates for its 120-date post-purge training window plus three 20-date OOS windows.
+- The 16 registered estimator families are included in the live research validation path and displayed individually in Live Research when their runtime dependencies initialize and their fits succeed.
+- LightGBM row subsampling is enabled explicitly; Extra Trees has a differentiated configuration; SVM margins use the worker's chronological purged OOF calibration rather than estimator-internal probability CV.
+- Class imbalance is addressed with estimator-native class weights, pipeline-routed balanced sample weights (including histogram boosting), or deterministic training-fold-only resampling for KNN and MLP. Empty numeric columns are retained consistently across fold-local imputers.
+- Specialist construction, optional dependency imports, fitting and inference are isolated. A failed estimator is removed from the eligible set and its stage/type/message is retained; no replacement probability is synthesized.
+- Both calibration and outer walk-forward evaluation require at least three usable, chronological, label-purged folds. Live research archives up to 220 UTC sessions, deduplicates to one latest snapshot per permanent security/session, and caps each session at 45 securities so at least 200 dates can fit within the worker's 10,000-row limit.
+- A persisted validation report is reused only when its training archive SHA-256 exactly matches the current inference archive; otherwise the walk-forward experiment is rerun. Consensus is withheld if the fingerprints still differ.
+- The validation acceptance rule requires all three OOS folds to contribute ROC-AUC and Brier stability statistics; two-fold evidence is not sufficient.
 
 ### Still required
 - The 16 algorithms still share one binary excess-return target and the same technical feature schema; they are not 16 independent finance-domain models or independent alpha sources.
