@@ -757,6 +757,7 @@ def run(payload):
             "randomSeed": seed,
             "testFastMode": fast_mode,
             "complexityControls": "Regularized shallow tree ensembles, bounded categorical cardinality, fixed model budgets, deterministic seeds and worker thread limits.",
+            "expectedReturnForecast": "Calibrated class probability combined with winsorized class-conditional realized excess-return means estimated only on the fit partition." if has_realized_returns else "Unavailable because continuous realized-return labels were not supplied.",
         },
         "models": all_models,
         "modelRoles": all_model_roles,
@@ -801,6 +802,7 @@ def run(payload):
             "Confidence intervals use date-clustered moving blocks; they do not remove selection bias from repeated experimentation.",
             "The caller must ensure point-in-time universe membership, delisted securities, corporate actions, feature provenance and label horizon correctness.",
             "No model is universally superior. Compare calibrated and raw metrics, uncertainty intervals, stability, and independent walk-forward results.",
+            *(["Expected return is a probability-conditioned class-mean baseline, not an independent feature-rich return regression or a guarantee of realized performance."] if has_realized_returns else []),
             "This endpoint performs research inference only; it does not place orders, size positions or generate personalized investment recommendations.",
         ],
     }
