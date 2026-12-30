@@ -15,6 +15,7 @@ import { runResearchTools } from './researchToolRegistry.ts';
 import {
   buildResearchEvidenceLedger,
   normalizeSpecialistAssessment,
+  normalizeResearchDebateReview,
   RESEARCH_SPECIALISTS,
   summarizeSpecialistDisagreement,
 } from './agenticResearchEngine.ts';
@@ -266,6 +267,37 @@ Rules:
 
   const disagreement = summarizeSpecialistDisagreement(specialistAssessments);
   const specialistPacket = JSON.stringify(specialistAssessments, null, 2);
+  const bullAssessment = specialistAssessments.find((item) => item.agent === 'Independent Bull Analyst');
+  const bearAssessment = specialistAssessments.find((item) => item.agent === 'Independent Bear Analyst');
+  let debateSummary = {
+    bullRebuttal: [] as string[], bearRebuttal: [] as string[], judgeFindings: [] as string[],
+    unresolvedDisputes: [] as string[], evidenceIds: [] as string[], available: false,
+  };
+  try {
+    if (!bullAssessment || !bearAssessment) throw new Error('Bull or Bear specialist report unavailable.');
+    const debateInteraction = await ai.interactions.create({
+      model: 'gemini-helium', store: false,
+      system_instruction: `You are an independent debate chair. Run exactly one structured rebuttal round between the Bull Analyst and Bear Analyst. Each side must address the strongest opposing argument, concede valid points, and identify what evidence would resolve remaining disputes. You are not a promoter or trade recommender. Use only the supplied evidence ledger and specialist reports; cite only valid E### IDs. Do not invent facts. The judge must distinguish factual disagreement from differences in assumptions or interpretation.`,
+      input: `FACT PACKET:\\n${packetText}\\n\\nEVIDENCE LEDGER:\\n${ledgerText}\\n\\nBULL REPORT:\\n${JSON.stringify(bullAssessment)}\\n\\nBEAR REPORT:\\n${JSON.stringify(bearAssessment)}`,
+      response_format: { type: 'text', mime_type: 'application/json', schema: {
+        type: 'object', properties: {
+          bullRebuttal: { type: 'array', items: { type: 'string' } },
+          bearRebuttal: { type: 'array', items: { type: 'string' } },
+          judgeFindings: { type: 'array', items: { type: 'string' } },
+          unresolvedDisputes: { type: 'array', items: { type: 'string' } },
+          evidenceIds: { type: 'array', items: { type: 'string' } },
+        }, required: ['bullRebuttal','bearRebuttal','judgeFindings','unresolvedDisputes','evidenceIds'],
+      } },
+    });
+    const debateText = debateInteraction.output_text?.trim();
+    if (!debateText) throw new Error('Debate chair returned an empty response.');
+    const normalizedDebate = normalizeResearchDebateReview(JSON.parse(debateText), allowedEvidenceIds);
+    if (!normalizedDebate) throw new Error('Debate chair returned an invalid rebuttal review.');
+    debateSummary = { ...normalizedDebate, available: true };
+  } catch (debateError) {
+    debateSummary = { ...debateSummary, available: false };
+    console.warn('Bull-bear debate stage unavailable:', debateError instanceof Error ? debateError.message : 'unknown');
+  }
   const challengeInteraction = await ai.interactions.create({
     model: 'gemini-helium',
     store: false,
@@ -351,6 +383,12 @@ Rules:
     ' (' + disagreement.status + ').');
   if (failedSpecialists.length) reconciled.push('Incomplete specialist coverage: ' + failedSpecialists.join('; '));
   reconciled.push(...challengeDisclosures);
+  if (debateSummary.available) {
+    reconciled.push(...debateSummary.judgeFindings.map((item) => 'Debate chair: ' + item));
+    reconciled.push(...debateSummary.unresolvedDisputes.map((item) => 'Unresolved bull/bear dispute: ' + item));
+  } else {
+    reconciled.push('Bull/bear rebuttal stage unavailable; no debate resolution is claimed.');
+  }
   const evidenceById = new Map(evidenceLedger.map((item) => [item.id, item]));
   const agentPerspectives = specialistAssessments.map((item) => ({
     agent: item.agent,
@@ -364,7 +402,7 @@ Rules:
     risks: [...item.risks, ...item.limitations.map((limitation) => 'Limitation: ' + limitation)],
   }));
   const confidence = parsed.confidence === 'High' &&
-    (specialistAssessments.length < RESEARCH_SPECIALISTS.length || disagreement.split || missingRequiredRoles.length > 0)
+    (specialistAssessments.length < RESEARCH_SPECIALISTS.length || disagreement.split || missingRequiredRoles.length > 0 || !debateSummary.available || debateSummary.unresolvedDisputes.length > 0)
       ? 'Moderate' : parsed.confidence;
   const invalidation = [...asStrings(parsed.invalidation), ...challengeSummary.invalidationTests];
 
