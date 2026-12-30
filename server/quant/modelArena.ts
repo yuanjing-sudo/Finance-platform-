@@ -24,6 +24,7 @@ export interface ModelArenaConfig {
 export interface ModelArenaScore {
   modelId: string;
   observations: number;
+  distinctDates: number;
   effectiveObservations: number;
   brierScore: number;
   brierSkill: number;
@@ -145,27 +146,40 @@ export function buildModelArenaWeights(
   const errors = new Map<string, Map<string, number>>();
   for (const [modelId, observations] of byModel) {
     observations.sort((a, b) => a.time - b.time);
-    const weights = observations.map(r => Math.pow(0.5, (cutoff - r.time) / 86_400_000 / recencyHalfLifeDays));
-    const brierLosses = observations.map(r => (r.probabilityUp - r.realizedUp) ** 2);
-    const absoluteErrors = observations.map(r => Math.abs(r.expectedReturn - r.realizedReturn));
-    const zeroForecastErrors = observations.map(r => Math.abs(r.realizedReturn));
-    const brierScore = weightedMean(brierLosses, weights);
-    const prevalence = weightedMean(observations.map(r => r.realizedUp), weights);
-    const brierBaseline = weightedMean(observations.map(r => (prevalence - r.realizedUp) ** 2), weights);
-    const returnMae = weightedMean(absoluteErrors, weights);
-    const returnBaseline = weightedMean(zeroForecastErrors, weights);
+    // One UTC date is one statistical unit. More securities improve the daily
+    // cross-sectional estimate but cannot inflate the independent sample count.
+    const byDate = new Map<string, Parsed[]>();
+    for (const row of observations) {
+      const date = new Date(row.time).toISOString().slice(0, 10);
+      byDate.set(date, [...(byDate.get(date) || []), row]);
+    }
+    const daily = [...byDate.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([date, rowsForDate]) => {
+      const prevalence = rowsForDate.reduce((sum, row) => sum + row.realizedUp, 0) / rowsForDate.length;
+      const brierLoss = rowsForDate.reduce((sum, row) => sum + (row.probabilityUp - row.realizedUp) ** 2, 0) / rowsForDate.length;
+      const brierBaseline = rowsForDate.reduce((sum, row) => sum + (prevalence - row.realizedUp) ** 2, 0) / rowsForDate.length;
+      const returnMae = rowsForDate.reduce((sum, row) => sum + Math.abs(row.expectedReturn - row.realizedReturn), 0) / rowsForDate.length;
+      const returnBaseline = rowsForDate.reduce((sum, row) => sum + Math.abs(row.realizedReturn), 0) / rowsForDate.length;
+      const time = Math.max(...rowsForDate.map(row => row.time));
+      return { date, time, brierLoss, brierBaseline, returnMae, returnBaseline, brierError: brierLoss - brierBaseline };
+    });
+    const weights = daily.map(row => Math.pow(0.5, (cutoff - row.time) / 86_400_000 / recencyHalfLifeDays));
+    const brierScore = weightedMean(daily.map(row => row.brierLoss), weights);
+    const brierBaseline = weightedMean(daily.map(row => row.brierBaseline), weights);
+    const returnMae = weightedMean(daily.map(row => row.returnMae), weights);
+    const returnBaseline = weightedMean(daily.map(row => row.returnBaseline), weights);
     const brierSkill = brierBaseline > 1e-12 ? 1 - brierScore / brierBaseline : 0;
     const returnMaeSkill = returnBaseline > 1e-12 ? 1 - returnMae / returnBaseline : 0;
     const rawSkill = 0.65 * Math.max(0, brierSkill) + 0.35 * Math.max(0, returnMaeSkill);
+    const distinctDates = daily.length;
     const effectiveObservations = effectiveSampleSize(weights);
     const confidenceShrinkage = effectiveObservations / (effectiveObservations + priorStrength);
-    const eligible = observations.length >= minimumObservations && effectiveObservations >= Math.min(minimumObservations, observations.length * 0.5) && rawSkill > 0;
+    const eligible = distinctDates >= minimumObservations && effectiveObservations >= Math.min(minimumObservations, distinctDates * 0.5) && rawSkill > 0;
     const reasons: string[] = [];
-    if (observations.length < minimumObservations) reasons.push("Insufficient matured observations.");
-    if (effectiveObservations < Math.min(minimumObservations, observations.length * 0.5)) reasons.push("Insufficient effective sample size after recency weighting.");
+    if (distinctDates < minimumObservations) reasons.push("Insufficient distinct matured OOS dates; cross-sectional securities do not count as independent dates.");
+    if (effectiveObservations < Math.min(minimumObservations, distinctDates * 0.5)) reasons.push("Insufficient effective date sample size after recency weighting.");
     if (rawSkill <= 0) reasons.push("No positive skill versus the declared naive baselines.");
-    preliminary.set(modelId, { modelId, observations: observations.length, effectiveObservations, brierScore, brierSkill, returnMae, returnMaeSkill, rawSkill, confidenceShrinkage, eligible, reasons });
-    errors.set(modelId, new Map(observations.map((r, i) => [new Date(r.time).toISOString(), brierLosses[i] - (prevalence - r.realizedUp) ** 2])));
+    preliminary.set(modelId, { modelId, observations: observations.length, distinctDates, effectiveObservations, brierScore, brierSkill, returnMae, returnMaeSkill, rawSkill, confidenceShrinkage, eligible, reasons });
+    errors.set(modelId, new Map(daily.map(row => [row.date, row.brierError])));
   }
 
   const ids = [...preliminary.keys()].sort();
