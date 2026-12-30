@@ -85,9 +85,21 @@ export function isExactSnapshotValidationReport(
   } catch {
     return false;
   }
+  const expectedNames = new Set<string>(MODEL_NAMES);
+  const reportedNames = Array.isArray(result?.models) ? result.models : [];
+  const comparisonNames = Array.isArray(result?.comparison)
+    ? result.comparison.map((item: any) => item?.model) : [];
+  const exactModelSet = reportedNames.length === MODEL_NAMES.length &&
+    comparisonNames.length === MODEL_NAMES.length &&
+    new Set(reportedNames).size === MODEL_NAMES.length &&
+    new Set(comparisonNames).size === MODEL_NAMES.length &&
+    reportedNames.every((name: string) => expectedNames.has(name)) &&
+    comparisonNames.every((name: string) => expectedNames.has(name));
   return Number.isFinite(createdAt) && ageMs >= 0 && ageMs <= 14 * 24 * 60 * 60 * 1000 &&
-    Array.isArray(result?.comparison) && result.comparison.length === MODEL_NAMES.length &&
-    Array.isArray(result?.models) && result.models.length === MODEL_NAMES.length &&
+    exactModelSet &&
+    Number(result?.evaluation?.foldCount) >= 3 &&
+    Array.isArray(result?.foldDiagnostics) && result.foldDiagnostics.length >= 3 &&
+    result?.dataLineage?.targetDefinitionVersion === LIVE_MODEL_TARGET &&
     result?.dataLineage?.trainingArchiveSha256 === currentTrainingFingerprint;
 }
 
