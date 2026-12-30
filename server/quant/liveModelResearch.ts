@@ -8,7 +8,7 @@ import { buildModelArenaWeights, type ModelArenaResult } from './modelArena.ts';
 export const LIVE_MODEL_FEATURE_SCHEMA = 'live-tech-v2';
 export const LIVE_MODEL_TARGET = 'EXCESS_RETURN_POSITIVE_20D_V1';
 const MIN_TRAINING_OBSERVATIONS = 500;
-const MIN_TRAINING_DATES = 200;
+const MIN_TRAINING_DATES = 220;
 const MIN_CLASS_OBSERVATIONS = 40;
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const MODEL_NAMES = ['random_forest', 'extra_trees', 'xgboost', 'catboost', 'lightgbm', 'hist_gradient_boosting', 'gradient_boosting', 'adaboost', 'logistic_ridge', 'logistic_elasticnet', 'svm_rbf', 'svm_linear', 'knn', 'mlp', 'gaussian_nb', 'ebm'] as const;
@@ -110,8 +110,8 @@ export function isExactSnapshotValidationReport(
     exactModelSet &&
     Array.isArray(result?.modelArena?.models) && result.modelArena.models.length === MODEL_NAMES.length &&
     result?.modelVersion === 'tree-ensemble-walk-forward-3.2.0' &&
-    Number(result?.evaluation?.foldCount) >= 3 &&
-    Array.isArray(result?.foldDiagnostics) && result.foldDiagnostics.length >= 3 &&
+    Number(result?.evaluation?.foldCount) >= 4 &&
+    Array.isArray(result?.foldDiagnostics) && result.foldDiagnostics.length >= 4 &&
     result?.dataLineage?.targetDefinitionVersion === LIVE_MODEL_TARGET &&
     result?.dataLineage?.trainingArchiveSha256 === currentTrainingFingerprint;
 }
@@ -190,14 +190,14 @@ export function buildLiveModelSignals(
       Number.isFinite(brier) && Number.isFinite(baselineBrier) && brier < baselineBrier,
       Number.isFinite(brierUpper) && Number.isFinite(baselineBrier) && brierUpper < baselineBrier,
       Number.isFinite(ece) && ece <= 0.15,
-      Number(foldStability.rocAuc?.foldsAvailable) >= 3,
+      Number(foldStability.rocAuc?.foldsAvailable) >= 4,
       Number.isFinite(Number(foldStability.rocAuc?.standardDeviation)) && Number(foldStability.rocAuc.standardDeviation) <= 0.10,
-      Number(foldStability.brierScore?.foldsAvailable) >= 3,
+      Number(foldStability.brierScore?.foldsAvailable) >= 4,
       Number.isFinite(Number(foldStability.brierScore?.standardDeviation)) && Number(foldStability.brierScore.standardDeviation) <= 0.05,
     ];
     const passed = checks.every(Boolean);
     const reason = passed ? 'Passed repeated purged walk-forward discrimination, calibration, fold-stability and date-block uncertainty gates.'
-      : 'Did not pass every repeated walk-forward gate: ROC-AUC > 0.52, 95% lower AUC bound > 0.50, Brier and its 95% upper bound below prevalence baseline, ECE <= 0.15, and at least three OOS folds with ROC-AUC standard deviation <= 0.10 and Brier standard deviation <= 0.05.';
+      : 'Did not pass every repeated walk-forward gate: ROC-AUC > 0.52, 95% lower AUC bound > 0.50, Brier and its 95% upper bound below prevalence baseline, ECE <= 0.15, and at least four OOS folds with ROC-AUC standard deviation <= 0.10 and Brier standard deviation <= 0.05.';
     const arenaWeight = arenaWeights ? Math.max(0, Number(arenaWeights.get(name) ?? 0)) : null;
     validationByModel[name] = {
       validationPassed: passed, rocAuc: Number.isFinite(auc) ? auc : null,
@@ -285,7 +285,7 @@ async function calculateAssessment(
   let byPermanentId = new Map<string, LiveSetupModelSignal>();
   if (training.length < MIN_TRAINING_OBSERVATIONS || dates.size < MIN_TRAINING_DATES ||
       classCounts[0] < MIN_CLASS_OBSERVATIONS || classCounts[1] < MIN_CLASS_OBSERVATIONS || prediction.length === 0) {
-    const reason = 'Repeated walk-forward validation requires at least 500 labelled observations, 200 UTC dates (to support three purged OOS windows), 40 examples of each class and one current completed-session CIK prediction.';
+    const reason = 'Repeated walk-forward validation requires at least 500 labelled observations, 220 UTC dates (to support four purged OOS windows), 40 examples of each class and one current completed-session CIK prediction.';
     for (const row of prediction) byPermanentId.set(row.permanentId, emptySignal('INSUFFICIENT_HISTORY', reason));
     summary = {
       status: 'INSUFFICIENT_HISTORY', featureSchemaVersion: LIVE_MODEL_FEATURE_SCHEMA,
@@ -323,7 +323,7 @@ async function calculateAssessment(
     validationResult = await runTreeEnsembleModels({
       mode: 'walk_forward', observations: training, evaluationCutoff: cutoff,
       targetDefinitionVersion: LIVE_MODEL_TARGET, minimumTrainingDates: 120,
-      testWindowDates: 20, stepDates: 20, maximumFolds: 3, seed: 20261226,
+      testWindowDates: 20, stepDates: 20, maximumFolds: 4, seed: 20261226,
     }) as any;
     validationCutoff = cutoff;
   }
