@@ -50,6 +50,27 @@ class TreeEnsembleIntegrationTests(unittest.TestCase):
         self.assertIn("synthetic specialist failure", failures["extra_trees"]["message"])
         self.assertEqual(len(predictions["random_forest"]), 1)
 
+    def test_optional_dependency_failure_does_not_abort_other_specialists(self):
+        import builtins
+        import numpy as np
+        from unittest.mock import patch
+
+        original_import = builtins.__import__
+
+        def selective_import(name, *args, **kwargs):
+            if name == "catboost":
+                raise ImportError("synthetic missing CatBoost runtime")
+            return original_import(name, *args, **kwargs)
+
+        with patch("builtins.__import__", side_effect=selective_import):
+            models, _, _, failures = worker._make_models(
+                ["momentum"], [], np.asarray([0, 1] * 20), 19,
+            )
+        self.assertIn("random_forest", models)
+        self.assertNotIn("catboost", models)
+        self.assertEqual(failures["catboost"]["status"], "INITIALIZATION_FAILED")
+        self.assertIn("synthetic missing CatBoost runtime", failures["catboost"]["message"])
+
     def test_balanced_sample_weights_reach_pipeline_estimators(self):
         import numpy as np
         from sklearn.pipeline import Pipeline
