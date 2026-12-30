@@ -529,6 +529,10 @@ quantResearchRouter.post('/model-feature-archive/labels', requireRole(['admin','
   }
 });
 
+const modelSelectionSchema = z.object({
+  tiers: z.array(z.enum(['core','gbdt','neural','foundation','interpretable','ensemble','all'])).min(1).max(7),
+  modelIds: z.array(z.string().min(1).max(80)).max(32).optional(),
+}).optional();
 const modelWalkForwardConfig = {
   evaluationCutoff: timestamp,
   minimumTrainingDates: z.number().int().min(60).max(2000).optional(),
@@ -546,7 +550,7 @@ quantResearchRouter.post('/tree-ensembles/walk-forward', requireRole(['admin','a
       .refine(value => Object.keys(value).length > 0 && Object.keys(value).length <= 100),
   });
   const parsed = z.object({
-    observations: z.array(row).min(300).max(10000), targetDefinitionVersion: z.string().min(1).max(100), ...modelWalkForwardConfig,
+    observations: z.array(row).min(300).max(10000), targetDefinitionVersion: z.string().min(1).max(100), modelSelection: modelSelectionSchema, ...modelWalkForwardConfig,
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid multi-period model validation request.', details: parsed.error.flatten() });
   try {
@@ -565,6 +569,7 @@ quantResearchRouter.post('/tree-ensembles/archive-walk-forward', requireRole(['a
   const parsed = z.object({
     featureSchemaVersion: z.string().min(1).max(80),
     targetDefinitionVersion: z.string().min(1).max(100),
+    modelSelection: modelSelectionSchema,
     ...modelWalkForwardConfig,
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid archived model validation request.', details: parsed.error.flatten() });
@@ -584,6 +589,7 @@ quantResearchRouter.post('/tree-ensembles/archive-walk-forward', requireRole(['a
       targetDefinitionVersion: parsed.data.targetDefinitionVersion,
       minimumTrainingDates: parsed.data.minimumTrainingDates, testWindowDates: parsed.data.testWindowDates,
       stepDates: parsed.data.stepDates, maximumFolds: parsed.data.maximumFolds, seed: parsed.data.seed,
+      modelSelection: parsed.data.modelSelection,
     });
     const runId = await saveModelValidationRun({
       tenantId: (req as AuthRequest).auth!.tenantId,
