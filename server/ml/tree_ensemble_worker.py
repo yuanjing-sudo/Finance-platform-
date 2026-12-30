@@ -258,14 +258,20 @@ def _make_models(feature_names, categorical_names, y_train, seed):
     tree_transformers = []
     scaled_transformers = []
     dense_transformers = []
+    ebm_transformers = []
     if numeric:
-        tree_transformers.append(("numeric", SimpleImputer(strategy="median", add_indicator=True), numeric))
+        numeric_imputer = SimpleImputer(strategy="median", add_indicator=True)
+        tree_transformers.append(("numeric", numeric_imputer, numeric))
         scaled_transformers.append(("numeric", Pipeline([
             ("imputer", SimpleImputer(strategy="median", add_indicator=True)),
             ("scale", StandardScaler()),
         ]), numeric))
         dense_transformers.append(("numeric", SimpleImputer(strategy="median", add_indicator=True), numeric))
+        ebm_transformers.append(("numeric", SimpleImputer(strategy="median", add_indicator=True), numeric))
     if categorical:
+        # EBM receives the original categorical levels as strings so it can
+        # learn nominal bins instead of explaining arbitrary one-hot columns.
+        ebm_transformers.append(("categorical", SimpleImputer(strategy="constant", fill_value="__MISSING__"), categorical))
         category_pipe = Pipeline([
             ("imputer", SimpleImputer(strategy="constant", fill_value="__MISSING__")),
             ("onehot", OneHotEncoder(handle_unknown="ignore", min_frequency=5, max_categories=100)),
@@ -280,6 +286,10 @@ def _make_models(feature_names, categorical_names, y_train, seed):
     tree_preprocessor = ColumnTransformer(tree_transformers, remainder="drop", sparse_threshold=0.3)
     scaled_preprocessor = ColumnTransformer(scaled_transformers, remainder="drop", sparse_threshold=0.0)
     dense_preprocessor = ColumnTransformer(dense_transformers, remainder="drop", sparse_threshold=0.0)
+    ebm_preprocessor = ColumnTransformer(
+        ebm_transformers, remainder="drop", sparse_threshold=0.0,
+        verbose_feature_names_out=False,
+    ).set_output(transform="pandas")
 
     def pipe(preprocessor, estimator):
         return Pipeline([("preprocess", clone(preprocessor)), ("model", estimator)])
@@ -337,7 +347,7 @@ def _make_models(feature_names, categorical_names, y_train, seed):
             max_iter=200 if fast_mode else 500, tol=1e-3, early_stopping=False,
             shuffle=True, random_state=seed)),
         "gaussian_nb": pipe(dense_preprocessor, GaussianNB(var_smoothing=1e-8)),
-        "ebm": pipe(dense_preprocessor, ExplainableBoostingClassifier(
+        "ebm": pipe(ebm_preprocessor, ExplainableBoostingClassifier(
             max_bins=64, max_interaction_bins=16, interactions=5, outer_bags=2 if fast_mode else 8,
             learning_rate=0.01, max_rounds=40 if fast_mode else 400,
             min_samples_leaf=4, n_jobs=2, random_state=seed)),
