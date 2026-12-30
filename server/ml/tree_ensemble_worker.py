@@ -618,7 +618,7 @@ def run(payload):
             raise RuntimeError("Challenger predictions failed symbol/asOf alignment.")
         base_row["models"].update(challenger_row.get("models", {}))
     all_models = list(active_models) + list(challenger.get("models", []))
-    all_model_roles = {**MODEL_ROLES, **challenger.get("modelRoles", {})}
+    all_model_roles = {**{name: MODEL_ROLES[name] for name in active_models}, **challenger.get("modelRoles", {})}
 
     fingerprint_payload = json.dumps(ordered, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     prediction_fingerprint_payload = json.dumps(prediction, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
