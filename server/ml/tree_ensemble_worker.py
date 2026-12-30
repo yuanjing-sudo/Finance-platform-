@@ -260,10 +260,10 @@ def _make_models(feature_names, categorical_names, y_train, seed):
     dense_transformers = []
     ebm_transformers = []
     if numeric:
-        numeric_imputer = SimpleImputer(strategy="median", add_indicator=True)
+        numeric_imputer = SimpleImputer(strategy="median", add_indicator=True, keep_empty_features=True)
         tree_transformers.append(("numeric", numeric_imputer, numeric))
         scaled_transformers.append(("numeric", Pipeline([
-            ("imputer", SimpleImputer(strategy="median", add_indicator=True)),
+            ("imputer", SimpleImputer(strategy="median", add_indicator=True, keep_empty_features=True)),
             ("scale", StandardScaler()),
         ]), numeric))
         dense_transformers.append(("numeric", SimpleImputer(strategy="median", add_indicator=True), numeric))
@@ -323,7 +323,7 @@ def _make_models(feature_names, categorical_names, y_train, seed):
             verbosity=-1, random_state=seed, n_jobs=2)),
         "hist_gradient_boosting": pipe(dense_preprocessor, HistGradientBoostingClassifier(
             max_iter=n_medium, learning_rate=0.04, max_leaf_nodes=15, l2_regularization=8.0,
-            min_samples_leaf=15, class_weight="balanced", random_state=seed)),
+            min_samples_leaf=15, random_state=seed)),
         "gradient_boosting": pipe(dense_preprocessor, GradientBoostingClassifier(
             n_estimators=n_medium, learning_rate=0.025, max_depth=2, min_samples_leaf=8,
             subsample=0.8, max_features=0.8, random_state=seed)),
@@ -369,7 +369,7 @@ def fit_and_predict(train_rows, test_rows, feature_names, categorical_names, see
         cat_train[name] = cat_train[name].astype(str)
         cat_test[name] = cat_test[name].astype(str)
     balanced_weights = compute_sample_weight(class_weight="balanced", y=y_train)
-    weighted_fit_models = {"gradient_boosting", "adaboost", "gaussian_nb", "ebm"}
+    weighted_fit_models = {"hist_gradient_boosting", "gradient_boosting", "adaboost", "gaussian_nb", "ebm"}
     balanced_resample_models = {"knn", "mlp"}
     predictions, failures = {}, {}
     for name, model in models.items():
