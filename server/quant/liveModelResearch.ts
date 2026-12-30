@@ -143,8 +143,9 @@ export function buildLiveModelSignals(
   const byPermanentId = new Map<string, LiveSetupModelSignal>();
   let validatedModels = 0;
   const positiveRatePct = Number(comparison[0]?.overallCalibratedMetrics?.positiveRatePct);
-  const prevalence = Number.isFinite(positiveRatePct) ? Math.min(1, Math.max(0, positiveRatePct / 100)) : NaN;
-  const baselineBrier = Number.isFinite(prevalence) ? prevalence * (1 - prevalence) : NaN;
+  const prevalenceValid = Number.isFinite(positiveRatePct) && positiveRatePct > 0 && positiveRatePct < 100;
+  const prevalence = prevalenceValid ? positiveRatePct / 100 : NaN;
+  const baselineBrier = prevalenceValid ? prevalence * (1 - prevalence) : NaN;
   const validationByModel = {} as Record<ModelName, Omit<LiveModelMetric, 'calibratedProbabilityPct'>>;
   for (const name of MODEL_NAMES) {
     const item = validationByName.get(name) ?? {};
@@ -157,6 +158,7 @@ export function buildLiveModelSignals(
     const brierUpper = Number(intervals.brierScore?.upper95);
     const ece = Number(calibrated.expectedCalibrationError10Bins);
     const checks = [
+      prevalenceValid,
       Number.isFinite(auc) && auc > 0.52,
       Number.isFinite(aucLower) && aucLower > 0.5,
       Number.isFinite(brier) && Number.isFinite(baselineBrier) && brier < baselineBrier,
@@ -191,11 +193,15 @@ export function buildLiveModelSignals(
     for (const name of MODEL_NAMES) {
       const probability = Number(row?.models?.[name]?.calibratedProbability);
       metrics[name] = {
-        calibratedProbabilityPct: Number.isFinite(probability) ? Number((probability * 100).toFixed(2)) : null,
+        calibratedProbabilityPct: Number.isFinite(probability) && probability >= 0 && probability <= 1
+        ? Number((probability * 100).toFixed(2)) : null,
         ...validationByModel[name],
       };
     }
-    const eligiblePredictions = eligible.filter(name => Number.isFinite(Number(row?.models?.[name]?.calibratedProbability)));
+    const eligiblePredictions = eligible.filter(name => {
+      const probability = Number(row?.models?.[name]?.calibratedProbability);
+      return Number.isFinite(probability) && probability >= 0 && probability <= 1;
+    });
     const probabilities = eligiblePredictions.map(name => Number(row.models[name].calibratedProbability));
     const consensus = probabilities.length ? probabilities.reduce((a, b) => a + b, 0) / probabilities.length : null;
     const dispersion = probabilities.length > 1 ? (Math.max(...probabilities) - Math.min(...probabilities)) * 100 : null;
@@ -203,7 +209,9 @@ export function buildLiveModelSignals(
     const allBelow = probabilities.length > 0 && probabilities.every(value => value < 0.5);
     const status: LiveSetupModelSignal['status'] = eligiblePredictions.length >= 2 ? 'VALIDATED_CONSENSUS'
       : eligiblePredictions.length === 1 ? 'LIMITED_VALIDATION' : 'NO_MODEL_PASSES_VALIDATION';
-    const technicalScore = technicalScores.get(prediction.symbol) ?? 0;
+    const rawTechnicalScore = Number(technicalScores.get(prediction.symbol) ?? 0);
+    const technicalScore = Number.isFinite(rawTechnicalScore)
+      ? Math.min(100, Math.max(0, rawTechnicalScore)) : 0;
     byPermanentId.set(prediction.permanentId, {
       status, targetDefinitionVersion: LIVE_MODEL_TARGET, validationRunId,
       probabilityOutperformSPY20dPct: consensus === null ? null : Number((consensus * 100).toFixed(2)),
