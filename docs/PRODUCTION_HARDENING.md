@@ -83,3 +83,9 @@ Add structured logs, distributed traces, metrics, alert routing, secrets rotatio
 - Operational monitoring, restore drills and documented incident procedures.
 
 Passing software tests demonstrates implementation consistency; it does not establish investment performance. Production promotion requires independent evidence.
+
+## Additional research schema changes in the advanced research branch
+
+The advanced research branch adds tenant-scoped `research_models` and `research_experiments` tables. The latter records completed, failed and aborted research runs; model versions are registered immutably and stage changes are audited. These schema additions are covered by ephemeral PostgreSQL CI tests, including tenant-isolation checks.
+
+They are not yet a reviewed production migration. Before deploying this branch to an existing database, generate and review a Drizzle migration, compare it with the live schema, back up and verify restore, then apply through the production migration process. Do not use `db:push` against production.

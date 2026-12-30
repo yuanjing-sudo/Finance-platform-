@@ -335,3 +335,59 @@ export const delistedSecurities = pgTable(
     sectorIdx: index('delisted_sector_idx').on(table.sector),
   }),
 );
+
+
+// ---------- Quant Research Model Registry & Experiment Ledger ----------
+
+export const researchModels = pgTable(
+  'research_models',
+  {
+    id: text('id').primaryKey(),
+    tenantId: text('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+    modelKey: text('model_key').notNull(),
+    version: text('version').notNull(),
+    family: text('family').notNull(),
+    task: text('task').notNull(),
+    datasetId: text('dataset_id').notNull(),
+    codeHash: text('code_hash').notNull(),
+    featureSchemaHash: text('feature_schema_hash').notNull(),
+    randomSeed: integer('random_seed').notNull(),
+    parameters: jsonb('parameters').$type<Record<string, unknown>>().notNull().default({}),
+    metrics: jsonb('metrics').$type<Record<string, unknown>>().notNull().default({}),
+    governance: jsonb('governance').$type<Record<string, unknown>>().notNull().default({}),
+    governanceScore: doublePrecision('governance_score').notNull().default(0),
+    proposedWeightPct: doublePrecision('proposed_weight_pct').notNull().default(0),
+    stage: text('stage').notNull().default('RESEARCH'),
+    status: text('status').notNull().default('CANDIDATE'),
+    createdByUserId: text('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => ({
+    tenantModelVersionUq: uniqueIndex('research_models_tenant_key_version_uq').on(table.tenantId, table.modelKey, table.version),
+    tenantCreatedIdx: index('research_models_tenant_created_idx').on(table.tenantId, table.createdAt),
+    stageIdx: index('research_models_stage_idx').on(table.tenantId, table.stage, table.status),
+  }),
+);
+
+export const researchExperiments = pgTable(
+  'research_experiments',
+  {
+    id: text('id').primaryKey(),
+    tenantId: text('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+    experimentFamily: text('experiment_family').notNull(),
+    datasetId: text('dataset_id').notNull(),
+    codeHash: text('code_hash').notNull(),
+    config: jsonb('config').$type<Record<string, unknown>>().notNull().default({}),
+    metrics: jsonb('metrics').$type<Record<string, unknown>>().notNull().default({}),
+    resultSummary: jsonb('result_summary').$type<Record<string, unknown>>().notNull().default({}),
+    status: text('status').notNull().default('COMPLETED'),
+    failureReason: text('failure_reason'),
+    createdByUserId: text('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => ({
+    tenantCreatedIdx: index('research_experiments_tenant_created_idx').on(table.tenantId, table.createdAt),
+    datasetIdx: index('research_experiments_dataset_idx').on(table.tenantId, table.datasetId),
+  }),
+);
