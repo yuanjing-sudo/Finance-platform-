@@ -9,7 +9,7 @@ export interface NewsEvidenceRecord {
 }
 export interface NewsEvidenceAssessment {
   asOf: string; totalItems: number; usableItems: number; uniqueClusters: number;
-  independentSources: number; sourceCoverage: Record<EvidenceSourceTier, number>;
+  distinctPublishers: number; sourceCoverage: Record<EvidenceSourceTier, number>;
   freshnessCoverage: Record<EvidenceFreshness, number>;
   sentimentConflicts: Array<{ ticker: string; positive: number; negative: number; neutral: number; clusterCount: number }>;
   evidence: NewsEvidenceRecord[]; warnings: string[];
@@ -69,7 +69,7 @@ export function assessNewsEvidence(articles: NewsArticle[], asOf = new Date().to
   const warnings: string[] = [];
   const evidence: NewsEvidenceRecord[] = [];
   const conflicts = new Map<string, { positive: number; negative: number; neutral: number; clusters: Set<string> }>();
-  const independentSources = new Set<string>();
+  const distinctPublishers = new Set<string>();
   for (const [clusterId, members] of grouped) {
     const valid = members.map(article => {
       const sourceTier = classifyEvidenceSource(article.source);
@@ -81,14 +81,16 @@ export function assessNewsEvidence(articles: NewsArticle[], asOf = new Date().to
     const best = valid[0];
     const publishers = new Set(valid.map(x => normalizedHost(x.article.source)).filter(Boolean));
     sourceCoverage[best.sourceTier] += 1; freshnessCoverage[best.freshness] += 1;
-    for (const publisher of publishers) independentSources.add(publisher);
+    for (const publisher of publishers) distinctPublishers.add(publisher);
     const ticker = best.article.ticker || 'MARKET';
     const conflict = conflicts.get(ticker) ?? { positive: 0, negative: 0, neutral: 0, clusters: new Set<string>() };
-    const sentiment = valid.some(x=>x.article.sentiment==='Positive') && valid.some(x=>x.article.sentiment==='Negative')
-      ? 'Neutral' : best.article.sentiment;
-    if (sentiment==='Positive') conflict.positive += 1;
-    else if (sentiment==='Negative') conflict.negative += 1;
-    else conflict.neutral += 1;
+    const hasPositive = valid.some(x=>x.article.sentiment==='Positive');
+    const hasNegative = valid.some(x=>x.article.sentiment==='Negative');
+    const hasNeutral = valid.some(x=>x.article.sentiment==='Neutral');
+    if (hasPositive) conflict.positive += 1;
+    if (hasNegative) conflict.negative += 1;
+    if (hasNeutral || (!hasPositive && !hasNegative)) conflict.neutral += 1;
+    const sentiment = hasPositive && hasNegative ? 'Neutral' : best.article.sentiment;
     conflict.clusters.add(clusterId); conflicts.set(ticker, conflict);
     evidence.push({
       id: best.article.id, ticker, headline: best.article.headline.trim(), source: best.article.source,
@@ -106,7 +108,7 @@ export function assessNewsEvidence(articles: NewsArticle[], asOf = new Date().to
   if (articles.length>evidence.length) warnings.push('Duplicate clusters or invalid timestamps were excluded from independent-evidence counts.');
   return {
     asOf, totalItems:articles.length, usableItems:evidence.length, uniqueClusters:evidence.length,
-    independentSources:independentSources.size, sourceCoverage, freshnessCoverage, sentimentConflicts,
+    distinctPublishers:distinctPublishers.size, sourceCoverage, freshnessCoverage, sentimentConflicts,
     evidence:evidence.slice(0,40), warnings,
   };
 }
