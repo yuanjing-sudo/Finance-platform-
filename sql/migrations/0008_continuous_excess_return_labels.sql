@@ -13,10 +13,12 @@ WITH candidates AS (
   CROSS JOIN LATERAL (
     SELECT
       (f.feature_payload->>'referenceBarTime')::timestamptz AS base_time,
-      substring(
-        l.source_record_id
-        FROM position(':20-session-excess:' IN l.source_record_id) + length(':20-session-excess:')
-      )::timestamptz AS future_time
+      CASE WHEN position(':20-session-excess:' IN l.source_record_id) > 0 THEN
+        substring(
+          l.source_record_id
+          FROM position(':20-session-excess:' IN l.source_record_id) + length(':20-session-excess:')
+        )::timestamptz
+      ELSE NULL END AS future_time
   ) t
   JOIN LATERAL (
     SELECT close FROM research_price_bars
@@ -62,6 +64,10 @@ WITH candidates AS (
     AND l.realized_excess_return IS NULL
     AND position(':20-session-excess:' IN l.source_record_id) > 0
     AND bs.close > 0 AND fs.close > 0 AND bb.close > 0 AND fb.close > 0
+    AND l.target = CASE
+      WHEN ((fs.close / bs.close - 1.0) - (fb.close / bb.close - 1.0)) > 0 THEN 1
+      ELSE 0
+    END
 )
 UPDATE pit_model_labels l
 SET realized_excess_return = c.excess_return
