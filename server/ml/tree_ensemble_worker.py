@@ -874,6 +874,11 @@ def run_walk_forward(payload):
             "distinctTrainingDates": len({parse_time(r["asOf"]).date() for r in train}),
             "labelAvailabilityPurging": True,
             "calibratorFitOnlyOnEarlierOOF": True,
+            "challengerTier": {
+                "status": fold_result.get("challengerTier", {}).get("status", "not_reported"),
+                "availability": fold_result.get("challengerTier", {}).get("availability", {}),
+                "warnings": fold_result.get("challengerTier", {}).get("warnings", []),
+            },
         })
 
     all_rows = {name: predictions[name] for name in model_names}
@@ -979,6 +984,11 @@ def run_walk_forward(payload):
             "challengerModels": [name for name in model_names if name in CHALLENGER_MODEL_IDS],
             "autoIncludedBaselines": model_selection["autoIncludedBaselines"],
             "selectionMode": model_selection["selectionMode"],
+        },
+        "challengerTier": {
+            "selected": model_selection["challengerModels"],
+            "evaluated": [name for name in model_names if name in CHALLENGER_MODEL_IDS],
+            "foldStatuses": [item.get("challengerTier", {}) for item in fold_diagnostics],
         },
         "comparison": comparison,
         "pairwiseTests": pairwise,
