@@ -103,6 +103,11 @@ class WorkerValidationTests(unittest.TestCase):
                 seen_validation.add(key)
         self.assertEqual(len(seen_validation), 108)
 
+    def test_calibration_requires_three_usable_folds(self):
+        rows = self.sample(180)
+        with self.assertRaisesRegex(ValueError, "At least three purged chronological calibration folds"):
+            worker.build_purged_temporal_folds(rows, n_splits=2)
+
     def test_same_utc_session_is_never_split_across_calibration_folds(self):
         base = datetime(2024, 1, 1, tzinfo=timezone.utc)
         rows = []
