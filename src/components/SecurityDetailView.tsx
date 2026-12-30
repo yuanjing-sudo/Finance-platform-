@@ -960,7 +960,7 @@ export default function SecurityDetailView({
               <div>
                 <h3 className="text-sm font-semibold text-white">Multi-Agent Institutional Research</h3>
                 <p className="text-xs text-slate-400">
-                  Coordinates Market, Technical, Fundamental, Catalyst, Risk, and Quant analysts grounded strictly in verified snapshot data.
+                  Runs four independent Equity, Macro, Quant and Risk specialists, followed by a skeptical challenge and final synthesis. Outputs cite the supplied evidence ledger; reference-data caveats remain visible.
                 </p>
               </div>
               <button
@@ -1027,7 +1027,7 @@ export default function SecurityDetailView({
                       <div key={ag.agent} className="border border-slate-800 bg-[#0B101B] p-3">
                         <div className="flex items-center justify-between">
                           <span className="font-mono font-semibold text-sky-300">{ag.agent}</span>
-                          <span className="font-mono text-[11px] text-slate-400">{Math.round(ag.confidence * 100)}% conf</span>
+                          <span className="font-mono text-[11px] text-slate-400">{ag.stance || "MIXED"} · {Math.round(ag.confidence * 100)}% self-rated</span>
                         </div>
                         <p className="mt-1.5 text-slate-200">{ag.conclusion}</p>
                         <div className="mt-2 text-[11px] text-slate-500">Risk: {ag.risks[0] || '—'}</div>
