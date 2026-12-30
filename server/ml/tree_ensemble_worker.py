@@ -313,6 +313,16 @@ def _make_models(feature_names, categorical_names, y_train, seed):
     tree_preprocessor = ColumnTransformer(tree_transformers, remainder="drop", sparse_threshold=0.3)
     scaled_preprocessor = ColumnTransformer(scaled_transformers, remainder="drop", sparse_threshold=0.0)
     dense_preprocessor = ColumnTransformer(dense_transformers, remainder="drop", sparse_threshold=0.0)
+    knn_transformers = [("numeric", Pipeline([
+        ("imputer", SimpleImputer(strategy="median", add_indicator=True, keep_empty_features=True)),
+        ("scale", StandardScaler()),
+    ]), numeric + ["__time_index"])]
+    if categorical:
+        knn_transformers.append(("categorical", clone(category_pipe), categorical))
+    knn_preprocessor = ColumnTransformer(
+        knn_transformers, remainder="drop", sparse_threshold=0.0,
+        transformer_weights={"categorical": 2.0} if categorical else None,
+    )
     ebm_preprocessor = ColumnTransformer(
         ebm_transformers, remainder="drop", sparse_threshold=0.0,
         verbose_feature_names_out=False,
@@ -368,7 +378,7 @@ def _make_models(feature_names, categorical_names, y_train, seed):
         "svm_linear": lambda: pipe(scaled_preprocessor, SVC(
             C=0.15, kernel="linear", probability=False, class_weight="balanced",
             cache_size=512, random_state=seed)),
-        "knn": lambda: pipe(scaled_preprocessor, KNeighborsClassifier(
+        "knn": lambda: pipe(knn_preprocessor, KNeighborsClassifier(
             n_neighbors=25, weights="distance", p=2, n_jobs=2)),
         "mlp": lambda: pipe(scaled_preprocessor, MLPClassifier(
             hidden_layer_sizes=(32, 16), activation="relu", solver="adam",
@@ -427,7 +437,14 @@ def fit_and_predict(train_rows, test_rows, feature_names, categorical_names, see
                 probabilities = model.predict_proba(cat_test)[:, 1]
             else:
                 fit_kwargs = {"model__sample_weight": balanced_weights} if name in weighted_fit_models else {}
-                fit_x, fit_y = x_train, y_train
+                fit_x, fit_y, predict_x = x_train, y_train, x_test
+                if name == "knn":
+                    train_time = np.asarray([parse_time(row["asOf"]).timestamp() / 86400.0 for row in train_rows])
+                    test_time = np.asarray([parse_time(row["asOf"]).timestamp() / 86400.0 for row in test_rows])
+                    fit_x = x_train.copy()
+                    predict_x = x_test.copy()
+                    fit_x["__time_index"] = train_time
+                    predict_x["__time_index"] = test_time
                 if name in balanced_resample_models:
                     # Resample only within the current training fold; no validation rows enter this operation.
                     rng = np.random.default_rng(seed + MODEL_ORDER.index(name))
@@ -441,10 +458,10 @@ def fit_and_predict(train_rows, test_rows, feature_names, categorical_names, see
                     fit_x, fit_y = x_train.iloc[sampled], y_train[sampled]
                 model.fit(fit_x, fit_y, **fit_kwargs)
                 if name in ("svm_rbf", "svm_linear"):
-                    margins = np.asarray(model.decision_function(x_test), dtype=float)
+                    margins = np.asarray(model.decision_function(predict_x), dtype=float)
                     probabilities = 1.0 / (1.0 + np.exp(-np.clip(margins, -30.0, 30.0)))
                 else:
-                    probabilities = model.predict_proba(x_test)[:, 1]
+                    probabilities = model.predict_proba(predict_x)[:, 1]
             values = np.asarray(probabilities, dtype=float)
             if not np.isfinite(values).all() or (values < 0).any() or (values > 1).any():
                 raise ValueError("Estimator returned non-finite or out-of-range probabilities.")
