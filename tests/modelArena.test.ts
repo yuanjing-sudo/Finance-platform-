@@ -42,6 +42,12 @@ assert.throws(() => buildModelArenaWeights([
   { ...rows("bad-probability", 1)[0], probabilityUp: 1.5 },
 ], { evaluationCutoff: cutoff }));
 
+const sameTimestampDifferentSecurities = buildModelArenaWeights([
+  ...rows("cross-sectional", 1),
+  { ...rows("cross-sectional", 1)[0], securityId: "SEC:OTHER" },
+], { evaluationCutoff: cutoff, minimumObservations: 30 });
+assert.equal(sameTimestampDifferentSecurities.models[0].observations, 2);
+
 const noSkill = buildModelArenaWeights(rows("all-bad", 80, "bad"), {
   evaluationCutoff: cutoff, minimumObservations: 30,
 });
