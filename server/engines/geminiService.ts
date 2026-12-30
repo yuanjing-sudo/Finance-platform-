@@ -144,7 +144,11 @@ export async function semanticSearchSecurities(query: string, limit = 8): Promis
 }
 
 // ---------- Multi-Agent Institutional Research (gemini-helium) ----------
-export async function runMultiAgentResearch(ticker: string, question?: string): Promise<AIResearchAnalysis> {
+export async function runMultiAgentResearch(
+  ticker: string,
+  question?: string,
+  priorResearch: Array<{ generatedAt: string; question: string; investmentCase: string; bearCase: string; confidence: string }> = [],
+): Promise<AIResearchAnalysis> {
   const sec = getSecurityByTicker(ticker);
   if (!sec) throw new Error(`Unknown ticker: ${ticker}`);
   const regime = getMarketRegime();
@@ -187,6 +191,11 @@ export async function runMultiAgentResearch(ticker: string, question?: string): 
     competitors: sec.competitors,
     marketRegime: { primaryRegime: regime.primaryRegime, regimeScore: regime.regimeScore },
     analoguesSummary: sec.analogues.slice(0, 5).map((a) => ({ ticker: a.ticker, period: a.period, fwd60d: a.forwardReturn60d, outcome: a.outcome })),
+    priorResearch: priorResearch.slice(0, 3).map((item) => ({
+      generatedAt: item.generatedAt, question: item.question.slice(0, 500),
+      investmentCase: item.investmentCase.slice(0, 1200), bearCase: item.bearCase.slice(0, 1200),
+      confidence: item.confidence,
+    })),
   };
 
   const userQuestion = question?.trim() || `Why is ${sec.ticker} interesting right now, and what could invalidate the thesis?`;
