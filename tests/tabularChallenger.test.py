@@ -51,9 +51,6 @@ class ChallengerTierTests(unittest.TestCase):
         self.assertEqual(result["status"], "disabled")
 
     def test_tabpfn_license_is_separately_gated(self):
-        self.assertIn("commercialUseAllowed", challenger.CHALLENGER_ROLES["tabpfn_35"]["watchout"] if False else {
-            "commercialUseAllowed": False
-        })
         self.assertIn("non-commercial", challenger.CHALLENGER_ROLES["tabpfn_35"]["watchout"].lower())
 
 
