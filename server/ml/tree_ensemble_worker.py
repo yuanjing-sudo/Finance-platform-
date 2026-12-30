@@ -115,6 +115,12 @@ def validate(payload):
             raise ValueError("Training label is not yet available at trainingCutoff.")
         if isinstance(row.get("target"), bool) or row.get("target") not in (0, 1):
             raise ValueError("Training target must be binary integer 0 or 1.")
+        if "realizedExcessReturn" in row:
+            value = row.get("realizedExcessReturn")
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+                raise ValueError("realizedExcessReturn must be finite when supplied.")
+            if int(row["target"]) != int(float(value) > 0):
+                raise ValueError("Binary target must match the sign of realizedExcessReturn.")
         features = row.get("features")
         if not isinstance(features, dict) or not features:
             raise ValueError("Each row requires a non-empty features object.")
@@ -134,6 +140,9 @@ def validate(payload):
                 raise ValueError("Feature column mixes numeric and categorical values: " + name)
             feature_types[name] = value_type
 
+    return_presence = ["realizedExcessReturn" in row for row in training]
+    if any(return_presence) and not all(return_presence):
+        raise ValueError("Continuous excess-return labels must be present for every training row or none.")
     if not feature_names:
         raise ValueError("No model features supplied.")
     categorical_cardinality_total = 0
@@ -152,8 +161,8 @@ def validate(payload):
     for row in prediction:
         if not isinstance(row, dict):
             raise ValueError("Each prediction observation must be an object.")
-        if "target" in row or "labelAvailableAt" in row:
-            raise ValueError("Prediction rows must not contain target labels or label-availability timestamps.")
+        if "target" in row or "labelAvailableAt" in row or "realizedExcessReturn" in row:
+            raise ValueError("Prediction rows must not contain target labels, realized returns or label-availability timestamps.")
         key = row_key(row)
         if not key[0] or key in seen or key in prediction_seen:
             raise ValueError("Prediction rows must be unique and cannot overlap training symbol/asOf observations.")
@@ -544,6 +553,28 @@ def block_bootstrap_intervals(y_true, probabilities, dates, seed, iterations=300
     return {"method": "300-iteration circular moving-block bootstrap clustered by observation date", "blockLengthDates": block, "intervals": result}
 
 
+def _conditional_return_means(rows):
+    """Robust class-conditional realized-return means fitted only on training rows."""
+    import numpy as np
+    grouped = {
+        label: np.asarray([float(row["realizedExcessReturn"]) for row in rows if int(row["target"]) == label], dtype=float)
+        for label in (0, 1)
+    }
+    if any(values.size < 10 for values in grouped.values()):
+        raise ValueError("Each binary class requires at least ten continuous-return observations.")
+    means = {}
+    for label, values in grouped.items():
+        lower, upper = np.quantile(values, [0.05, 0.95])
+        means[label] = float(np.mean(np.clip(values, lower, upper)))
+    return means
+
+
+def _expected_returns(probabilities, conditional_means):
+    import numpy as np
+    p = np.asarray(probabilities, dtype=float)
+    return p * conditional_means[1] + (1.0 - p) * conditional_means[0]
+
+
 def _optional_distribution_version(metadata_module, distribution_name):
     try:
         return metadata_module.version(distribution_name)
@@ -618,6 +649,9 @@ def run(payload):
         raise RuntimeError("No specialist completed both OOF calibration and chronological holdout evaluation.")
     holdout_labels = [r["target"] for r in holdout_rows]
     holdout_dates = [parse_time(r["asOf"]).date().isoformat() for r in holdout_rows]
+    has_realized_returns = all("realizedExcessReturn" in row for row in training)
+    fit_return_means = _conditional_return_means(fit_rows) if has_realized_returns else None
+    holdout_realized_returns = [float(row["realizedExcessReturn"]) for row in holdout_rows] if has_realized_returns else None
     evaluation = {}
     oof_evaluation = {name: metrics(oof_labels, oof_predictions[name]) for name in active_models}
     for name in active_models:
@@ -635,11 +669,26 @@ def run(payload):
                 "slope": round(float(calibrators[name].coef_[0][0]), 6),
             },
         }
+        if has_realized_returns:
+            expected = _expected_returns(calibrated, fit_return_means)
+            errors = expected - np.asarray(holdout_realized_returns, dtype=float)
+            baseline_mae = float(np.mean(np.abs(holdout_realized_returns)))
+            mae = float(np.mean(np.abs(errors)))
+            evaluation[name]["returnForecast"] = {
+                "method": "calibrated class probability times winsorized class-conditional excess-return means fitted on the purged training partition",
+                "mae": round(mae, 6),
+                "rmse": round(float(np.sqrt(np.mean(errors ** 2))), 6),
+                "zeroForecastMae": round(baseline_mae, 6),
+                "maeSkillVsZero": round(1.0 - mae / baseline_mae, 6) if baseline_mae > 1e-12 else None,
+                "conditionalMeanNegative": round(fit_return_means[0], 6),
+                "conditionalMeanPositive": round(fit_return_means[1], 6),
+            }
 
     final_counts = Counter(r["target"] for r in training)
     if min(final_counts.get(0, 0), final_counts.get(1, 0)) < 20:
         raise ValueError("Final training sample requires at least 20 examples of each class.")
     final_raw, final_failures = fit_and_predict(training, prediction, feature_names, categorical, seed + 200)
+    final_return_means = _conditional_return_means(training) if has_realized_returns else None
     for name, failure in final_failures.items():
         model_failures[name].append({"stage": "final_inference", **failure})
     active_models = [name for name in active_models if name in final_raw]
@@ -655,6 +704,10 @@ def run(payload):
             models[name] = {
                 "rawProbability": round(final_raw[name][i], 6),
                 "calibratedProbability": round(calibrate(calibrators[name], [final_raw[name][i]])[0], 6),
+                "expectedReturn": round(float(_expected_returns(
+                    [calibrate(calibrators[name], [final_raw[name][i]])[0]], final_return_means
+                )[0]), 6) if has_realized_returns else None,
+                "expectedReturnUnit": "decimal_20_session_excess_return" if has_realized_returns else None,
                 "role": MODEL_ROLES[name],
             }
         results.append({"permanentId": row.get("permanentId"), "symbol": row["symbol"].upper(), "asOf": row["asOf"], "models": models})
@@ -800,6 +853,12 @@ def run_walk_forward(payload):
             raise ValueError("Every evaluated label must become available after its observation and by evaluationCutoff.")
         if row.get("target") not in (0, 1) or isinstance(row.get("target"), bool):
             raise ValueError("Every archived outcome must have a binary target.")
+        if "realizedExcessReturn" in row:
+            value = row.get("realizedExcessReturn")
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+                raise ValueError("Every supplied realizedExcessReturn must be finite.")
+            if int(row["target"]) != int(float(value) > 0):
+                raise ValueError("Binary target must match the sign of realizedExcessReturn.")
         features = row.get("features")
         if not isinstance(features, dict) or not features or len(features) > 100:
             raise ValueError("Each observation requires 1–100 feature columns.")
@@ -815,6 +874,10 @@ def run_walk_forward(payload):
                 if prior and prior != kind:
                     raise ValueError("Feature column mixes numeric and categorical values: " + name)
                 feature_types[name] = kind
+    return_presence = ["realizedExcessReturn" in row for row in rows]
+    if any(return_presence) and not all(return_presence):
+        raise ValueError("Continuous excess-return labels must be present for every walk-forward observation or none.")
+    has_realized_returns = bool(return_presence and all(return_presence))
     rows = sorted(rows, key=lambda r: (parse_time(r["asOf"]), row_key(r)[0]))
     dates = sorted({parse_time(r["asOf"]).date() for r in rows})
     if len(dates) < minimum_dates + 2 * test_dates:
@@ -861,7 +924,8 @@ def run_walk_forward(payload):
             raise ValueError("Fold " + str(fold_index + 1) + " requires both target classes in its OOS sample.")
         prediction_rows = []
         for row in test:
-            prediction_rows.append({k: v for k, v in row.items() if k not in ("target", "labelAvailableAt")})
+            prediction_rows.append({k: v for k, v in row.items()
+                                    if k not in ("target", "labelAvailableAt", "realizedExcessReturn")})
         fold_cutoff = (test_start - timedelta(microseconds=1)).isoformat()
         fold_seed = (seed + fold_index * 1009) % 2147483647
         fold_result = run({
@@ -882,6 +946,8 @@ def run_walk_forward(payload):
         else:
             model_names = [name for name in model_names if name in current_names]
         actual_by_key = {row_key(r): int(r["target"]) for r in test}
+        actual_return_by_key = {row_key(r): float(r["realizedExcessReturn"]) for r in test} if has_realized_returns else {}
+        label_available_by_key = {row_key(r): parse_time(r["labelAvailableAt"]).isoformat() for r in test}
         date_by_key = {row_key(r): parse_time(r["asOf"]).date().isoformat() for r in test}
         prediction_by_key = {}
         for prediction in fold_result["predictions"]:
@@ -897,13 +963,20 @@ def run_walk_forward(payload):
             fold_dates.append(date_by_key[key])
             for name in model_names:
                 per_model[name].append(float(prediction_by_key[key]["models"][name]["calibratedProbability"]))
-                predictions[name].append({
+                prediction_record = {
                     "fold": fold_index + 1, "permanentId": key[0],
                     "asOf": key[1], "target": actual_by_key[key],
                     "date": date_by_key[key],
                     "rawProbability": float(prediction_by_key[key]["models"][name]["rawProbability"]),
                     "calibratedProbability": float(prediction_by_key[key]["models"][name]["calibratedProbability"]),
-                })
+                }
+                if has_realized_returns:
+                    prediction_record.update({
+                        "labelAvailableAt": label_available_by_key[key],
+                        "expectedReturn": float(prediction_by_key[key]["models"][name]["expectedReturn"]),
+                        "realizedReturn": actual_return_by_key[key],
+                    })
+                predictions[name].append(prediction_record)
         for name in model_names:
             fold_metrics[name].append(metrics(labels, per_model[name]))
         fold_diagnostics.append({
