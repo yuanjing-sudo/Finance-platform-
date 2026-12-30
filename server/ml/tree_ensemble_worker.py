@@ -360,6 +360,7 @@ def fit_and_predict(train_rows, test_rows, feature_names, categorical_names, see
         cat_test[name] = cat_test[name].astype(str)
     balanced_weights = compute_sample_weight(class_weight="balanced", y=y_train)
     weighted_fit_models = {"gradient_boosting", "adaboost", "gaussian_nb", "ebm"}
+    balanced_resample_models = {"knn", "mlp"}
     predictions, failures = {}, {}
     for name, model in models.items():
         try:
@@ -368,7 +369,19 @@ def fit_and_predict(train_rows, test_rows, feature_names, categorical_names, see
                 probabilities = model.predict_proba(cat_test)[:, 1]
             else:
                 fit_kwargs = {"sample_weight": balanced_weights} if name in weighted_fit_models else {}
-                model.fit(x_train, y_train, **fit_kwargs)
+                fit_x, fit_y = x_train, y_train
+                if name in balanced_resample_models:
+                    # Resample only within the current training fold; no validation rows enter this operation.
+                    rng = np.random.default_rng(seed + MODEL_ORDER.index(name))
+                    class_indices = [np.flatnonzero(y_train == label) for label in (0, 1)]
+                    target_count = max(len(indices) for indices in class_indices)
+                    sampled = np.concatenate([
+                        rng.choice(indices, size=target_count, replace=len(indices) < target_count)
+                        for indices in class_indices
+                    ])
+                    rng.shuffle(sampled)
+                    fit_x, fit_y = x_train.iloc[sampled], y_train[sampled]
+                model.fit(fit_x, fit_y, **fit_kwargs)
                 if name in ("svm_rbf", "svm_linear"):
                     margins = np.asarray(model.decision_function(x_test), dtype=float)
                     probabilities = 1.0 / (1.0 + np.exp(-np.clip(margins, -30.0, 30.0)))
