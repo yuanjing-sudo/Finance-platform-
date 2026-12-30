@@ -656,7 +656,7 @@ def run(payload):
             "specialistFailures": {name: failures for name, failures in model_failures.items() if failures},
             "challengerCount": len(challenger.get("models", [])),
             "challengerOrder": list(challenger.get("models", [])),
-            "preprocessing": "Fold-local numeric imputation; bounded one-hot encoding for categorical features; separate scaled pipelines for distance/margin/MLP specialists; native categorical handling for CatBoost.",
+            "preprocessing": "Fold-local numeric imputation; bounded one-hot encoding for tree and scaled pipelines; EBM receives string categorical columns directly; CatBoost retains native categorical handling.",
             "calibration": "Each specialist is calibrated only on purged expanding-window out-of-fold predictions.",
             "randomSeed": seed,
             "testFastMode": fast_mode,
