@@ -96,3 +96,8 @@ The LLM is an interpretation layer, not a market-data provider, calculation engi
 - Add property-based, numerical-reference, API authorization, tenant-isolation, load and disaster-recovery tests.
 
 Passing tests proves software behavior against fixtures. It does not prove data authenticity, generalization, live execution quality or investment performance.
+
+
+## Promotion safety boundary
+
+Research-to-paper transitions require a completed experiment record from the same tenant and dataset. Production promotion is deliberately disabled until independently authenticated point-in-time lineage, signed paper-performance evidence, deployment controls and rollback verification exist. Free-form evidence IDs and caller-supplied approval booleans are not sufficient production evidence. Registry stage changes never deploy artifacts or route live orders.
