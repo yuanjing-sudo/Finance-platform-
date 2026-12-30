@@ -23,8 +23,8 @@ const MEDIA_HOSTS = new Set([
 ]);
 function normalizedHost(source: string): string {
   const raw = source.trim(); if (!raw) return '';
-  try { return new URL(raw.includes('://') ? raw : 'https://' + raw).hostname.toLowerCase().replace(/^www\\./, ''); }
-  catch { return raw.toLowerCase().replace(/^www\\./, ''); }
+  try { return new URL(raw.includes('://') ? raw : 'https://' + raw).hostname.toLowerCase().replace(/^www\./, ''); }
+  catch { return raw.toLowerCase().replace(/^www\./, ''); }
 }
 function hostMatches(host: string, allowed: Set<string>): boolean {
   return [...allowed].some(domain => host === domain || host.endsWith('.' + domain));
@@ -45,8 +45,8 @@ function freshnessOf(publishedAt: string, asOfMs: number): EvidenceFreshness {
   return 'STALE';
 }
 function titleKey(value: string): string {
-  return value.toLowerCase().normalize('NFKC').replace(/[^a-z0-9\\u4e00-\\u9fff]+/g, ' ')
-    .trim().replace(/\\s+/g, ' ').slice(0, 180);
+  return value.toLowerCase().normalize('NFKC').replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ')
+    .trim().replace(/\s+/g, ' ').slice(0, 180);
 }
 function weightFor(tier: EvidenceSourceTier, freshness: EvidenceFreshness): number {
   const sourceWeight = tier === 'PRIMARY' ? 1 : tier === 'ESTABLISHED_MEDIA' ? 0.7 : 0.35;
