@@ -87,7 +87,7 @@ The current EVT implementation is a screening estimate, not filtered EVT, a stab
 - The 16 algorithms still share one binary excess-return target and the same technical feature schema; they are not 16 independent finance-domain models or independent alpha sources.
 - Model-specific hyperparameter selection must be nested inside each outer training window and frozen before its OOS test window. Current specialist configurations are regularized baselines, not proven optimal settings.
 - Add point-in-time fundamental, valuation, analyst-revision, guidance and catalyst features only after the required historical archives, availability timestamps and source-vintage controls exist.
-- Model Arena requires a separate continuous expected-return forecast and matured realized-return field. The binary probability output is not a valid substitute and is deliberately not coerced into that contract.
+- The worker now stores a continuous 20-session excess-return label and emits an expected-return baseline from calibrated probability and training-only winsorized class-conditional return means. Matured OOS probability/return/realized-return records feed Model Arena, which weights live consensus. This is not yet an independent feature-rich regression model; it must be evaluated as a conditional-expectation baseline.
 - Predictive usefulness, net portfolio economics, regime robustness and vendor-data integrity require independent empirical evidence; passing software tests does not establish alpha or institutional certification.
 
 ## 5. Model governance and monitoring
