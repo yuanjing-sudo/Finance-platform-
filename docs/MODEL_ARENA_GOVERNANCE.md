@@ -22,6 +22,10 @@ Arena observations are uniquely keyed by model, permanent security identity and 
 - A hard per-model cap is enforced with iterative redistribution.
 - If no model clears the evidence gates, weights remain zero rather than manufacturing a fully invested ensemble.
 
+## Live application and persistence
+
+The live scanner applies the Arena weights only to specialists that also pass the separate repeated walk-forward validation gates. It does not renormalize the surviving weights after this filter: unused weight remains on the OOS prevalence baseline for probability and the zero-excess-return baseline for expected return. This preserves the 20% per-model concentration cap even when validation excludes otherwise Arena-eligible models. The resulting Arena scores, configuration and weights are stored in the append-only tenant-scoped model validation report alongside its exact training archive fingerprint and evaluation cutoff.
+
 ## Important interpretation
 The default composite is 65% Brier skill and 35% return-MAE skill, with a 90-day recency half-life, 30 matured observations, prior strength 30 and 20% per-model cap. These are governance defaults, not empirically proven optimal constants. They must be selected inside training/validation windows and frozen before final out-of-sample evaluation.
 
