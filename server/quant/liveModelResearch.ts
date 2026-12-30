@@ -36,6 +36,7 @@ export interface LiveSetupModelSignal {
   targetDefinitionVersion: string;
   probabilityOutperformSPY20dPct: number | null;
   expectedExcessReturn20dPct: number | null;
+  independentReturnForecast20dPct: number | null;
   researchRankScore: number | null;
   modelAgreement: 'AGREE_OUTPERFORM' | 'AGREE_UNDERPERFORM' | 'MIXED' | 'UNAVAILABLE';
   probabilityDispersionPp: number | null;
@@ -125,7 +126,7 @@ function emptyMetric(reason: string): LiveModelMetric {
 function emptySignal(status: LiveSetupModelSignal['status'], reason: string): LiveSetupModelSignal {
   return {
     status, targetDefinitionVersion: LIVE_MODEL_TARGET, probabilityOutperformSPY20dPct: null,
-    expectedExcessReturn20dPct: null, researchRankScore: null, modelAgreement: 'UNAVAILABLE', probabilityDispersionPp: null, validatedModels: 0,
+    expectedExcessReturn20dPct: null, independentReturnForecast20dPct: null, researchRankScore: null, modelAgreement: 'UNAVAILABLE', probabilityDispersionPp: null, validatedModels: 0,
     models: Object.fromEntries(MODEL_NAMES.map(name => [name, emptyMetric(reason)])) as Record<ModelName, LiveModelMetric>,
   };
 }
@@ -264,6 +265,7 @@ export function buildLiveModelSignals(
       status, targetDefinitionVersion: LIVE_MODEL_TARGET, validationRunId,
       probabilityOutperformSPY20dPct: consensus === null ? null : Number((consensus * 100).toFixed(2)),
       expectedExcessReturn20dPct: expectedExcessReturn === null ? null : Number((expectedExcessReturn * 100).toFixed(2)),
+      independentReturnForecast20dPct: Number.isFinite(Number(row?.independentReturnForecast)) ? Number((Number(row.independentReturnForecast) * 100).toFixed(2)) : null,
       researchRankScore: eligiblePredictions.length >= 2 && consensus !== null
         ? Number((technicalScore * 0.8 + consensus * 100 * 0.2).toFixed(2)) : null,
       modelAgreement: probabilities.length < 2 ? 'UNAVAILABLE' : allAbove ? 'AGREE_OUTPERFORM' : allBelow ? 'AGREE_UNDERPERFORM' : 'MIXED',
