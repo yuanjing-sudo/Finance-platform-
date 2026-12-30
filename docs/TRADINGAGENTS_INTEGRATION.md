@@ -29,6 +29,10 @@ The projects are different applications and data stacks. Meridian remains TypeSc
 - Publisher tiers are heuristic diagnostics, not measured publisher reliability.
 - Failed specialist calls are visible as incomplete coverage; missing reports must never be fabricated.
 
+## Persistent research memory
+
+Authenticated research requests load the latest three prior reports for the same tenant and ticker, then append the completed report with a SHA-256 digest. The database trigger prevents updates and deletes. The history endpoint is tenant-scoped and returns at most twenty reports. Anonymous requests remain stateless. Memory failures are non-fatal to report generation and are surfaced through the `X-Research-Memory` response header.
+
 ## Upstream concepts intentionally not copied wholesale
 
 TradingAgents is a larger agentic research framework with role-specific analysts, bull/bear debate, risk discussion, research manager, tools and memory. Meridian now has a first bounded deterministic tool registry, explicit Bull/Bear roles and tenant-scoped historical research memory. It still does not implement adaptive multi-round rebuttal loops, a complete model-directed tool-call loop, scheduled source ingestion, source-health monitoring, or independently verified article retrieval. These remain separate milestones; do not describe them as completed.
