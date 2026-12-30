@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { buildResearchEvidenceLedger, normalizeSpecialistAssessment, RESEARCH_SPECIALISTS, summarizeSpecialistDisagreement } from '../server/engines/agenticResearchEngine.ts';
+import { buildResearchEvidenceLedger, normalizeSpecialistAssessment, normalizeResearchDebateReview, RESEARCH_SPECIALISTS, summarizeSpecialistDisagreement } from '../server/engines/agenticResearchEngine.ts';
 const ledger = buildResearchEvidenceLedger({ ticker: 'TEST', price: 42, fundamentals: { revenueGrowthYoY: 12 }, news: [{ headline: 'Example headline' }], catalysts: [{ title: 'Earnings' }], analoguesSummary: [{ ticker: 'ABC', fwd60d: 8 }], researchTools: [{ toolId: 'fundamental_quality' }], priorResearch: [{ generatedAt: '2026-12-01T00:00:00Z', investmentCase: 'Old thesis' }] });
 assert.ok(ledger.length >= 5);
 assert.equal(ledger[0].id, 'E001');
@@ -22,3 +22,15 @@ assert.equal(disagreement.status, 'MATERIAL_DISAGREEMENT');
 assert.equal(disagreement.split, true);
 assert.equal(disagreement.completedAgents, 2);
 console.log('Agentic research engine tests passed.');
+
+const debate = normalizeResearchDebateReview({
+  bullRebuttal: ['Bull concedes the data is incomplete.'],
+  bearRebuttal: ['Bear accepts revenue growth is positive.'],
+  judgeFindings: ['Both cases depend on unverified forward assumptions.'],
+  unresolvedDisputes: ['The catalyst probability is unknown.'],
+  evidenceIds: [ledger[0].id, 'E999'],
+}, allowed);
+assert.ok(debate);
+assert.deepEqual(debate.evidenceIds, [ledger[0].id]);
+assert.equal(normalizeResearchDebateReview({ bullRebuttal: [], bearRebuttal: ['x'], judgeFindings: ['y'] }, allowed), null);
+console.log('Research debate normalization tests passed.');
