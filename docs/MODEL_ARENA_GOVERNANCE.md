@@ -22,6 +22,10 @@ Arena observations are uniquely keyed by model, permanent security identity and 
 - A hard per-model cap is enforced with iterative redistribution.
 - If no model clears the evidence gates, weights remain zero rather than manufacturing a fully invested ensemble.
 
+## Dependence controls
+
+Model scores are first aggregated cross-sectionally by UTC date. Multiple securities on one date improve that date's estimate but count as one date for minimum-sample and effective-sample gates. Pairwise redundancy is measured from matched daily cross-sectional Brier-error residuals. This removes the most direct cross-sectional pseudo-replication. The 20-session forward labels still overlap across adjacent dates, so Arena weight uncertainty is not yet fully block-bootstrap/HAC adjusted; the separate walk-forward engine's date-block bootstrap does not automatically make the Arena's weight estimates independent.
+
 ## Live application and persistence
 
 The live scanner applies the Arena weights only to specialists that also pass the separate repeated walk-forward validation gates. It does not renormalize the surviving weights after this filter: unused weight remains on the OOS prevalence baseline for probability and the zero-excess-return baseline for expected return. This preserves the 20% per-model concentration cap even when validation excludes otherwise Arena-eligible models. The resulting Arena scores, configuration and weights are stored in the append-only tenant-scoped model validation report alongside its exact training archive fingerprint and evaluation cutoff.
