@@ -25,8 +25,8 @@ function metric(passed:boolean) {
       expectedCalibrationError10Bins:passed?0.05:0.2},
     calibratedMetricConfidenceIntervals:{intervals:{rocAuc:{lower95:passed?0.55:0.42},
       brierScore:{upper95:passed?0.20:0.30}}},
-    foldStability:{rocAuc:{foldsAvailable:2,mean:passed?0.65:0.49,standardDeviation:passed?0.03:0.08},
-      brierScore:{foldsAvailable:2,mean:passed?0.15:0.27,standardDeviation:passed?0.01:0.05}},
+    foldStability:{rocAuc:{foldsAvailable:3,mean:passed?0.65:0.49,standardDeviation:passed?0.03:0.08},
+      brierScore:{foldsAvailable:3,mean:passed?0.15:0.27,standardDeviation:passed?0.01:0.05}},
   };
 }
 function validation(passes:{random_forest:boolean;xgboost:boolean;catboost:boolean}) {
