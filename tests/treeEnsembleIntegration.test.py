@@ -50,6 +50,44 @@ class TreeEnsembleIntegrationTests(unittest.TestCase):
         self.assertIn("synthetic specialist failure", failures["extra_trees"]["message"])
         self.assertEqual(len(predictions["random_forest"]), 1)
 
+    def test_balanced_sample_weights_reach_pipeline_estimators(self):
+        import numpy as np
+        from sklearn.pipeline import Pipeline
+        from unittest.mock import patch
+
+        class WeightedEstimator:
+            def fit(self, x, y, sample_weight=None):
+                self.received_weights = sample_weight
+                return self
+
+            def predict_proba(self, x):
+                return np.tile(np.array([[0.5, 0.5]]), (len(x), 1))
+
+        base = datetime(2024, 1, 1, tzinfo=timezone.utc)
+        train = [{
+            "symbol": f"S{i}", "asOf": (base + timedelta(days=i)).isoformat(),
+            "featureAvailableAt": (base + timedelta(days=i) - timedelta(hours=1)).isoformat(),
+            "labelAvailableAt": (base + timedelta(days=i) + timedelta(days=1)).isoformat(),
+            "target": 1 if i < 3 else 0, "features": {"momentum": float(i)},
+        } for i in range(12)]
+        test_time = base + timedelta(days=20)
+        test = [{
+            "symbol": "NEXT", "asOf": test_time.isoformat(),
+            "featureAvailableAt": (test_time - timedelta(hours=1)).isoformat(),
+            "features": {"momentum": 0.5},
+        }]
+        estimators = {name: WeightedEstimator() for name in ("gradient_boosting", "adaboost", "gaussian_nb", "ebm")}
+        models = {name: Pipeline([("preprocess", "passthrough"), ("model", estimator)])
+                  for name, estimator in estimators.items()}
+        with patch.object(worker, "_make_models", return_value=(models, ["momentum"], [])):
+            predictions, failures = worker.fit_and_predict(train, test, ["momentum"], [], 11)
+        self.assertEqual(set(predictions), set(estimators))
+        self.assertEqual(failures, {})
+        for estimator in estimators.values():
+            self.assertIsNotNone(estimator.received_weights)
+            self.assertEqual(len(estimator.received_weights), len(train))
+            self.assertAlmostEqual(float(np.mean(estimator.received_weights)), 1.0, places=6)
+
     def test_all_sixteen_specialists_fit_calibrate_evaluate_and_predict(self):
         base = datetime(2024, 1, 1, tzinfo=timezone.utc)
         training = []
