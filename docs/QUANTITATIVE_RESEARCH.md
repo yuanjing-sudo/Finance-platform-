@@ -26,11 +26,19 @@ Authenticated calculation endpoints in `quantResearchRouter` are mounted under `
 | `POST /stock-selection/validate` | Independent expanding-window walk-forward validation for each method, with training-only parameter selection, execution costs, market-regime slices and out-of-sample hit-rate intervals |
 | `POST /stock-selection/composite-backtest` | Point-in-time 100-point Setup Spotting score, as-of fundamentals/valuation/revisions/guidance/catalysts, historical universe membership and top-N portfolio simulation |
 | `POST /model-feature-archive/features` and `/labels` | Append-only, versioned point-in-time model feature snapshots and separately available forward labels |
-| `POST /tree-ensembles/walk-forward` | Multi-period expanding-window comparison of Random Forest, XGBoost and CatBoost with purged labels, per-fold OOF calibration, date-block bootstrap and Holm-adjusted paired comparisons |
+| `POST /tree-ensembles/walk-forward` | Multi-period expanding-window comparison of up to 16 registered specialist estimators with purged labels, per-fold OOF calibration, date-block bootstrap and Holm-adjusted paired comparisons |
 | `POST /tree-ensembles/archive-walk-forward` | Load the durable PIT feature archive, evaluate all models across independent OOS windows and persist the report in the tenant model-run ledger |
 | `GET /tree-ensembles/runs` and `/runs/:id` | List and retrieve validation reports scoped to the authenticated tenant |
 | `GET /api/research/live-setups` | Live-only technical candidate ranking, fresh setup references, score changes, SEC-filed fundamental context and coverage warnings; `?refresh=1` requests a market refresh |
 | `GET /api/research/archive/:ticker` | Server-side PostgreSQL query for versioned adjusted daily OHLCV bars; supports `limit` and `asOf` query parameters |
+
+## Sixteen-model specialist suite
+
+The tree-ensemble worker registers 16 distinct estimator families: Random Forest, Extra Trees, XGBoost, CatBoost, LightGBM, Histogram Gradient Boosting, Gradient Boosting, AdaBoost, Logistic Ridge, Logistic ElasticNet, RBF SVM, Linear SVM, KNN, MLP, Gaussian Naive Bayes and Explainable Boosting Machine (EBM). The live research path now evaluates the same registered suite; a model contributes to consensus only when its independent walk-forward evidence passes the declared gates.
+
+Each estimator is fitted independently. A specialist that fails in any calibration fold, chronological holdout or final inference stage is excluded from the published set, with its stage, exception type and bounded diagnostic message retained. The worker never substitutes a fabricated probability for a failed estimator. Calibration remains chronological and external to the SVM margin estimator; LightGBM row bagging is explicitly enabled; MLP mini-batch shuffling is confined to the training fold; and selected estimators without native class-weight parameters receive balanced sample weights.
+
+This remains one shared, versioned binary target and feature contract—not 16 separate finance domains or 16 independent sources of alpha. The current live feature contract is primarily technical/market-regime data. Fundamental, valuation, estimate-revision and catalyst specialists require separate point-in-time feature archives and validation before they can be represented as model inputs. Algorithm count alone is not evidence of diversification or performance.
 
 ## Three-method stock discovery framework
 
