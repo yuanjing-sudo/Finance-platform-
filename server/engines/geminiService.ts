@@ -214,6 +214,7 @@ export async function runMultiAgentResearch(ticker: string, question?: string): 
       store: false,
       system_instruction: `You are the ${agent.name} specialist in Meridian's bounded research process.
 Mandate: ${agent.mandate}
+Prioritize these packet fields: ${agent.focusKeys.join(', ')}.
 Rules:
 - Use only facts explicitly present in the fact packet or evidence ledger. Never invent data, URLs, dates, filings, metrics or provider status.
 - Cite factual claims by evidenceIds drawn exactly from the supplied ledger. Never create an ID. If evidence is insufficient, say so and leave evidenceIds empty.
@@ -332,6 +333,7 @@ Rules:
   const evidenceById = new Map(evidenceLedger.map((item) => [item.id, item]));
   const agentPerspectives = specialistAssessments.map((item) => ({
     agent: item.agent,
+    stance: item.stance,
     conclusion: item.conclusion,
     evidence: item.evidenceIds.map((id) => {
       const record = evidenceById.get(id);
