@@ -6,3 +6,6 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Generated production server bundle (created by `bun run build`)
+/server.js

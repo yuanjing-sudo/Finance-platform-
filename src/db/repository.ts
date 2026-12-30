@@ -36,7 +36,14 @@ import { getSecurityByTicker } from '../../server/engines/quantEngine.ts';
 
 export type UserRole = 'admin' | 'trader' | 'analyst' | 'viewer';
 
-const BOOTSTRAP_ADMIN_EMAILS = new Set<string>(['cindylovemellow@gmail.com']);
+// Never embed privileged identities in source control. Only explicitly configured,
+// Firebase-verified email addresses may receive the bootstrap administrator role.
+const BOOTSTRAP_ADMIN_EMAILS = new Set(
+  (process.env.BOOTSTRAP_ADMIN_EMAILS ?? '')
+    .split(',')
+    .map((email) => email.trim().toLowerCase())
+    .filter(Boolean),
+);
 
 export interface AuthenticatedUserContext {
   userId: string;

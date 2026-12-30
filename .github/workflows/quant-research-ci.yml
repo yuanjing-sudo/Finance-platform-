@@ -1,14 +1,43 @@
 name: Quant Research CI
+
 on:
   push:
     branches: [main, 'feat/**']
   pull_request:
     branches: [main]
+
 permissions:
   contents: read
+
+concurrency:
+  group: quant-research-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: finance_platform
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d finance_platform"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      SQL_HOST: 127.0.0.1
+      SQL_PORT: 5432
+      SQL_USER: postgres
+      SQL_PASSWORD: postgres
+      SQL_DB_NAME: finance_platform
+      SQL_SSL: "false"
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -17,4 +46,8 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run lint
       - run: bun run test
+      # A disposable CI database is provisioned from the current schema.
+      # Production deployments must use reviewed, versioned migrations instead.
+      - run: bunx drizzle-kit push --force
+      - run: bun run test:db
       - run: bun run build
