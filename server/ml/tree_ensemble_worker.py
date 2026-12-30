@@ -225,6 +225,7 @@ def prepare_frame(rows, feature_names, categorical_names):
 
 def _make_models(feature_names, categorical_names, y_train, seed):
     """Build 16 genuinely distinct specialists with fold-local preprocessing."""
+    from sklearn import __version__ as sklearn_version
     from sklearn.compose import ColumnTransformer
     from sklearn.ensemble import (
         AdaBoostClassifier, ExtraTreesClassifier, GradientBoostingClassifier,
@@ -243,6 +244,13 @@ def _make_models(feature_names, categorical_names, y_train, seed):
     from catboost import CatBoostClassifier
     from lightgbm import LGBMClassifier
     from interpret.glassbox import ExplainableBoostingClassifier
+
+    version_parts = tuple(int(part) for part in sklearn_version.split(".")[:2])
+    elasticnet_kwargs = {"C": 0.12, "l1_ratio": 0.15, "solver": "saga",
+                         "class_weight": "balanced", "max_iter": 2000,
+                         "random_state": seed}
+    if version_parts < (1, 8):
+        elasticnet_kwargs["penalty"] = "elasticnet"
 
     numeric = [name for name in feature_names if name not in categorical_names]
     categorical = [name for name in feature_names if name in categorical_names]
@@ -312,12 +320,11 @@ def _make_models(feature_names, categorical_names, y_train, seed):
         "adaboost": pipe(dense_preprocessor, AdaBoostClassifier(
             n_estimators=n_medium, learning_rate=0.03, random_state=seed)),
         "logistic_ridge": pipe(scaled_preprocessor, LogisticRegression(
-            C=0.15, penalty="l2", solver="lbfgs", class_weight="balanced", max_iter=1500, random_state=seed)),
+            C=0.15, solver="lbfgs", class_weight="balanced", max_iter=1500, random_state=seed)),
         "logistic_elasticnet": pipe(scaled_preprocessor, LogisticRegression(
-            C=0.12, penalty="elasticnet", l1_ratio=0.15, solver="saga",
-            class_weight="balanced", max_iter=2000, random_state=seed)),
+            **elasticnet_kwargs)),
         "svm_rbf": pipe(scaled_preprocessor, SVC(
-            C=0.5, kernel="rbf", gamma="scale", probability=True, class_weight="balanced",
+            C=0.5, kernel="rbf", gamma="scale", probability=False, class_weight="balanced",
             cache_size=512, random_state=seed)),
         "svm_linear": pipe(scaled_preprocessor, SVC(
             C=0.15, kernel="linear", probability=True, class_weight="balanced",
@@ -327,7 +334,7 @@ def _make_models(feature_names, categorical_names, y_train, seed):
         "mlp": pipe(scaled_preprocessor, MLPClassifier(
             hidden_layer_sizes=(32, 16), activation="relu", solver="adam",
             alpha=0.02, batch_size="auto", learning_rate_init=0.001,
-            max_iter=100 if fast_mode else 250, early_stopping=False,
+            max_iter=200 if fast_mode else 500, tol=1e-3, early_stopping=False,
             shuffle=False, random_state=seed)),
         "gaussian_nb": pipe(dense_preprocessor, GaussianNB(var_smoothing=1e-8)),
         "ebm": pipe(dense_preprocessor, ExplainableBoostingClassifier(
@@ -356,7 +363,11 @@ def fit_and_predict(train_rows, test_rows, feature_names, categorical_names, see
             probabilities = model.predict_proba(cat_test)[:, 1]
         else:
             model.fit(x_train, y_train)
-            probabilities = model.predict_proba(x_test)[:, 1]
+            if name in ("svm_rbf", "svm_linear"):
+                margins = np.asarray(model.decision_function(x_test), dtype=float)
+                probabilities = 1.0 / (1.0 + np.exp(-np.clip(margins, -30.0, 30.0)))
+            else:
+                probabilities = model.predict_proba(x_test)[:, 1]
         values = np.asarray(probabilities, dtype=float)
         if not np.isfinite(values).all() or (values < 0).any() or (values > 1).any():
             raise ValueError("Specialist produced invalid probabilities: " + name)
