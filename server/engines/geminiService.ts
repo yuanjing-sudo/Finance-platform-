@@ -247,9 +247,12 @@ Rules:
     result.status === 'rejected'
       ? [RESEARCH_SPECIALISTS[index].name + ': ' + (result.reason instanceof Error ? result.reason.message : 'unavailable')]
       : []);
-  if (specialistAssessments.length < 3) {
-    throw new Error('Agentic research stopped: fewer than three specialist assessments completed. ' +
-      failedSpecialists.join(' | '));
+  const completedRoles = new Set(specialistAssessments.map((item) => item.agent));
+  const requiredRoles = ['Risk Analysis', 'Independent Bull Analyst', 'Independent Bear Analyst'];
+  const missingRequiredRoles = requiredRoles.filter((role) => !completedRoles.has(role));
+  if (specialistAssessments.length < 4 || missingRequiredRoles.length > 0) {
+    throw new Error('Agentic research stopped: minimum coverage not met. Requires at least four of six specialists and Risk/Bull/Bear coverage. Missing: ' +
+      missingRequiredRoles.join(', ') + '. ' + failedSpecialists.join(' | '));
   }
 
   const disagreement = summarizeSpecialistDisagreement(specialistAssessments);
@@ -296,7 +299,7 @@ Use only the supplied fact packet, evidence ledger and specialist reports. Ident
     model: 'gemini-helium',
     store: false,
     system_instruction: `You are Meridian's final research synthesis chair.
-Synthesize the independent Equity, Macro, Quant, Risk, Bull and Bear specialist reports after the skeptical review.
+Synthesize the independent Equity, Macro, Quant, Risk, Bull and Bear specialist reports after the skeptical review. Require explicit engagement with the strongest bull argument, strongest bear argument and risk officer's invalidation conditions.
 Rules:
 1. Use only the fact packet and cited evidence IDs. Never invent prices, earnings, ratings, catalysts or metrics.
 2. Preserve genuine disagreement. Do not manufacture consensus or silently resolve conflicting views.
@@ -352,7 +355,7 @@ Rules:
     risks: [...item.risks, ...item.limitations.map((limitation) => 'Limitation: ' + limitation)],
   }));
   const confidence = parsed.confidence === 'High' &&
-    (specialistAssessments.length < RESEARCH_SPECIALISTS.length || disagreement.split)
+    (specialistAssessments.length < RESEARCH_SPECIALISTS.length || disagreement.split || missingRequiredRoles.length > 0)
       ? 'Moderate' : parsed.confidence;
   const invalidation = [...asStrings(parsed.invalidation), ...challengeSummary.invalidationTests];
 
