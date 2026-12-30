@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import { createHash } from 'node:crypto';
 import path from 'path';
 import fs from 'fs';
 import { z } from 'zod';
@@ -44,6 +45,7 @@ import { liveRouter } from './server/routes/liveRoutes.ts';
 import { quantResearchRouter } from './server/routes/quantResearchRoutes.ts';
 import { getPublicReferencePortfolio } from './server/store.ts';
 import { createDistributedRateLimit } from './src/db/rateLimiter.ts';
+import { pool } from './src/db/index.ts';
 import {
   cancelPaperOrderPg,
   createAlertPg,
@@ -634,12 +636,59 @@ app.post('/api/search/semantic', aiRateLimit, async (req, res) => {
   }
 });
 
-app.post('/api/ai/research', aiRateLimit, async (req, res) => {
+app.get('/api/ai/research/history/:ticker', requireAuth, async (req: AuthRequest, res) => {
+  const ticker = String(req.params.ticker ?? '').toUpperCase();
+  if (!/^[A-Z0-9.\\-]{1,12}$/.test(ticker)) return res.status(400).json({ error: 'Invalid ticker.' });
+  try {
+    const result = await pool.query(
+      'SELECT id, ticker, question, generated_at, content_sha256, report_json, created_at FROM agent_research_runs WHERE tenant_id = $1 AND ticker = $2 ORDER BY generated_at DESC LIMIT 20',
+      [req.auth!.tenantId, ticker],
+    );
+    return res.json({ items: result.rows, count: result.rowCount ?? result.rows.length });
+  } catch (err) {
+    console.error('Research memory read failed:', err instanceof Error ? err.message : 'unknown');
+    return res.status(503).json({ error: 'Research history is temporarily unavailable.' });
+  }
+});
+
+app.post('/api/ai/research', optionalAuth, aiRateLimit, async (req: AuthRequest, res) => {
   const schema = z.object({ ticker: z.string().min(1).max(10), question: z.string().max(400).optional() });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid research request.' });
   try {
-    const analysis = await runMultiAgentResearch(parsed.data.ticker, parsed.data.question);
+    const ticker = parsed.data.ticker.toUpperCase();
+    let priorResearch: Array<{ generatedAt: string; question: string; investmentCase: string; bearCase: string; confidence: string }> = [];
+    if (req.auth) {
+      try {
+        const history = await pool.query(
+          "SELECT generated_at, question, report_json->>'investmentCase' AS investment_case, report_json->>'bearCase' AS bear_case, report_json->>'confidence' AS confidence FROM agent_research_runs WHERE tenant_id = $1 AND ticker = $2 ORDER BY generated_at DESC LIMIT 3",
+          [req.auth.tenantId, ticker],
+        );
+        priorResearch = history.rows.map((row) => ({
+          generatedAt: new Date(row.generated_at).toISOString(), question: String(row.question ?? ''),
+          investmentCase: String(row.investment_case ?? ''), bearCase: String(row.bear_case ?? ''),
+          confidence: String(row.confidence ?? 'Low'),
+        }));
+      } catch (memoryError) {
+        console.warn('Research memory unavailable; continuing without historical context:', memoryError instanceof Error ? memoryError.message : 'unknown');
+      }
+    }
+    const analysis = await runMultiAgentResearch(ticker, parsed.data.question, priorResearch);
+    let memoryPersisted = false;
+    if (req.auth) {
+      try {
+        const serialized = JSON.stringify(analysis);
+        const digest = createHash('sha256').update(serialized).digest('hex');
+        await pool.query(
+          'INSERT INTO agent_research_runs (tenant_id, user_id, ticker, question, generated_at, content_sha256, report_json) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb)',
+          [req.auth.tenantId, req.auth.userId, ticker, analysis.question, analysis.generatedAt, digest, serialized],
+        );
+        memoryPersisted = true;
+      } catch (memoryError) {
+        console.warn('Research memory persistence failed:', memoryError instanceof Error ? memoryError.message : 'unknown');
+      }
+    }
+    res.setHeader('X-Research-Memory', req.auth ? (memoryPersisted ? 'saved' : 'unavailable') : 'not-authenticated');
     res.json(analysis);
   } catch (err) {
     const { status, message } = getErrStatusAndMessage(err);
