@@ -10,6 +10,7 @@ export interface MaturedModelPrediction {
   asOf: string;
   labelAvailableAt: string;
   probabilityUp: number;
+  baselineProbability: number;
   expectedReturn: number;
   realizedUp: 0 | 1;
   realizedReturn: number;
@@ -129,14 +130,16 @@ export function buildModelArenaWeights(
     if (labelTime > cutoff) continue; // Unmatured labels are never scored.
     if (time > cutoff) throw new Error("Prediction asOf cannot be after evaluationCutoff.");
     const probabilityUp = finite(raw.probabilityUp, "probabilityUp");
+    const baselineProbability = finite(raw.baselineProbability, "baselineProbability");
     const expectedReturn = finite(raw.expectedReturn, "expectedReturn");
     const realizedReturn = finite(raw.realizedReturn, "realizedReturn");
     if (probabilityUp < 0 || probabilityUp > 1) throw new Error("probabilityUp must be in [0, 1].");
+    if (baselineProbability < 0 || baselineProbability > 1) throw new Error("baselineProbability must be in [0, 1].");
     if (raw.realizedUp !== 0 && raw.realizedUp !== 1) throw new Error("realizedUp must be binary.");
     const key = raw.modelId + "|" + raw.securityId + "|" + new Date(time).toISOString();
-    if (seen.has(key)) throw new Error("Duplicate modelId/asOf prediction: " + key);
+    if (seen.has(key)) throw new Error("Duplicate modelId/securityId/asOf prediction: " + key);
     seen.add(key);
-    rows.push({ ...raw, time, labelTime });
+    rows.push({ ...raw, probabilityUp, baselineProbability, expectedReturn, realizedReturn, time, labelTime });
   }
 
   const byModel = new Map<string, Parsed[]>();
@@ -154,9 +157,8 @@ export function buildModelArenaWeights(
       byDate.set(date, [...(byDate.get(date) || []), row]);
     }
     const daily = [...byDate.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([date, rowsForDate]) => {
-      const prevalence = rowsForDate.reduce((sum, row) => sum + row.realizedUp, 0) / rowsForDate.length;
       const brierLoss = rowsForDate.reduce((sum, row) => sum + (row.probabilityUp - row.realizedUp) ** 2, 0) / rowsForDate.length;
-      const brierBaseline = rowsForDate.reduce((sum, row) => sum + (prevalence - row.realizedUp) ** 2, 0) / rowsForDate.length;
+      const brierBaseline = rowsForDate.reduce((sum, row) => sum + (row.baselineProbability - row.realizedUp) ** 2, 0) / rowsForDate.length;
       const returnMae = rowsForDate.reduce((sum, row) => sum + Math.abs(row.expectedReturn - row.realizedReturn), 0) / rowsForDate.length;
       const returnBaseline = rowsForDate.reduce((sum, row) => sum + Math.abs(row.realizedReturn), 0) / rowsForDate.length;
       const time = Math.max(...rowsForDate.map(row => row.time));
