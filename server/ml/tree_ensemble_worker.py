@@ -546,6 +546,8 @@ def run(payload):
             }
         results.append({"permanentId": row.get("permanentId"), "symbol": row["symbol"].upper(), "asOf": row["asOf"], "models": models})
 
+    fast_mode = os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1"
+
     # Optional neural/foundation-model challenger tier. The core 16 models
     # remain available if the optional stack is not installed or is disabled.
     import importlib.util
