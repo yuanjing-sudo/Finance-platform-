@@ -48,6 +48,15 @@ const sameTimestampDifferentSecurities = buildModelArenaWeights([
 ], { evaluationCutoff: cutoff, minimumObservations: 30 });
 assert.equal(sameTimestampDifferentSecurities.models[0].observations, 2);
 
+const pseudoReplicatedCrossSection = buildModelArenaWeights(
+  Array.from({length:100},(_,i)=>({...rows("one-date",1)[0],securityId:"SEC:"+i})),
+  {evaluationCutoff:cutoff,minimumObservations:30},
+);
+assert.equal(pseudoReplicatedCrossSection.models[0].observations,100);
+assert.equal(pseudoReplicatedCrossSection.models[0].distinctDates,1);
+assert.equal(pseudoReplicatedCrossSection.models[0].effectiveObservations,1);
+assert.equal(pseudoReplicatedCrossSection.models[0].eligible,false);
+
 const noSkill = buildModelArenaWeights(rows("all-bad", 80, "bad"), {
   evaluationCutoff: cutoff, minimumObservations: 30,
 });
