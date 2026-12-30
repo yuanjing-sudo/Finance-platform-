@@ -202,8 +202,8 @@ def build_purged_temporal_folds(rows, n_splits=3, minimum_train_fraction=0.4):
         if len({r["target"] for r in valid}) < 2:
             continue
         folds.append({"fit": fit, "valid": valid, "validationStart": start})
-    if len(folds) < 2:
-        raise ValueError("Insufficient purged chronological folds with both classes; provide more history.")
+    if len(folds) < 3:
+        raise ValueError("At least three purged chronological calibration folds with both classes are required; provide more history.")
     return folds
 
 
@@ -308,7 +308,7 @@ def _make_models(feature_names, categorical_names, y_train, seed):
             thread_count=2, random_strength=0.8),
         "lightgbm": pipe(tree_preprocessor, LGBMClassifier(
             n_estimators=n_medium, learning_rate=0.025, max_depth=4, num_leaves=15,
-            min_child_samples=20, subsample=0.8, colsample_bytree=0.75,
+            min_child_samples=20, subsample=0.8, subsample_freq=1, colsample_bytree=0.75,
             reg_alpha=0.5, reg_lambda=8.0, class_weight="balanced",
             verbosity=-1, random_state=seed, n_jobs=2)),
         "hist_gradient_boosting": pipe(dense_preprocessor, HistGradientBoostingClassifier(
@@ -335,7 +335,7 @@ def _make_models(feature_names, categorical_names, y_train, seed):
             hidden_layer_sizes=(32, 16), activation="relu", solver="adam",
             alpha=0.02, batch_size="auto", learning_rate_init=0.001,
             max_iter=200 if fast_mode else 500, tol=1e-3, early_stopping=False,
-            shuffle=False, random_state=seed)),
+            shuffle=True, random_state=seed)),
         "gaussian_nb": pipe(dense_preprocessor, GaussianNB(var_smoothing=1e-8)),
         "ebm": pipe(dense_preprocessor, ExplainableBoostingClassifier(
             max_bins=64, max_interaction_bins=16, interactions=5, outer_bags=2 if fast_mode else 8,
@@ -672,8 +672,8 @@ def run_walk_forward(payload):
     seed = int(payload.get("seed", 20261226))
     if minimum_dates < 60 or minimum_dates > 2000 or test_dates < 10 or test_dates > 126:
         raise ValueError("Use 60–2,000 minimum training dates after label purging and 10–126 dates per test window.")
-    if step_dates < test_dates or step_dates > 252 or max_folds < 2 or max_folds > 4:
-        raise ValueError("Walk-forward folds must be non-overlapping; use 2–4 folds and stepDates >= testWindowDates.")
+    if step_dates < test_dates or step_dates > 252 or max_folds < 3 or max_folds > 4:
+        raise ValueError("Walk-forward validation requires 3–4 non-overlapping folds and stepDates >= testWindowDates.")
     if seed < 0 or seed > 2147483647:
         raise ValueError("seed must be between 0 and 2,147,483,647.")
 
@@ -728,8 +728,8 @@ def run_walk_forward(payload):
         if len(eligible_training_dates) >= minimum_dates:
             starts.append(candidate_index)
     starts = starts[-max_folds:]
-    if len(starts) < 2:
-        raise ValueError("At least two complete non-overlapping out-of-sample folds with the configured minimum number of post-purge training dates are required.")
+    if len(starts) < 3:
+        raise ValueError("At least three complete non-overlapping out-of-sample folds with the configured minimum number of post-purge training dates are required.")
 
     predictions = {}
     fold_metrics = {}
