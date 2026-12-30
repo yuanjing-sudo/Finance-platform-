@@ -14,7 +14,8 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:check": "drizzle-kit check",
-    "test:db": "tsx tests/db.integration.test.ts"
+    "test:db": "tsx tests/db.integration.test.ts",
+    "db:push": "drizzle-kit push"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
