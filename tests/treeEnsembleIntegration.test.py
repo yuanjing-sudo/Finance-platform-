@@ -76,7 +76,7 @@ class TreeEnsembleIntegrationTests(unittest.TestCase):
             "featureAvailableAt": (test_time - timedelta(hours=1)).isoformat(),
             "features": {"momentum": 0.5},
         }]
-        estimators = {name: WeightedEstimator() for name in ("gradient_boosting", "adaboost", "gaussian_nb", "ebm")}
+        estimators = {name: WeightedEstimator() for name in ("hist_gradient_boosting", "gradient_boosting", "adaboost", "gaussian_nb", "ebm")}
         models = {name: Pipeline([("preprocess", "passthrough"), ("model", estimator)])
                   for name, estimator in estimators.items()}
         with patch.object(worker, "_make_models", return_value=(models, ["momentum"], [])):
