@@ -94,12 +94,18 @@ export function isExactSnapshotValidationReport(
   const reportedNames = Array.isArray(result?.models) ? result.models : [];
   const comparisonNames = Array.isArray(result?.comparison)
     ? result.comparison.map((item: any) => item?.model) : [];
+  const arenaModels = Array.isArray(result?.modelArena?.models) ? result.modelArena.models : [];
+  const arenaNames = arenaModels.map((item: any) => item?.modelId);
   const exactModelSet = reportedNames.length === MODEL_NAMES.length &&
     comparisonNames.length === MODEL_NAMES.length &&
+    arenaNames.length === MODEL_NAMES.length &&
     new Set(reportedNames).size === MODEL_NAMES.length &&
     new Set(comparisonNames).size === MODEL_NAMES.length &&
+    new Set(arenaNames).size === MODEL_NAMES.length &&
     reportedNames.every((name: string) => expectedNames.has(name)) &&
-    comparisonNames.every((name: string) => expectedNames.has(name));
+    comparisonNames.every((name: string) => expectedNames.has(name)) &&
+    arenaNames.every((name: string) => expectedNames.has(name)) &&
+    arenaModels.every((item: any) => Number.isFinite(item?.weight) && item.weight >= 0 && item.weight <= 0.20 + 1e-9);
   return Number.isFinite(createdAt) && ageMs >= 0 && ageMs <= 14 * 24 * 60 * 60 * 1000 &&
     exactModelSet &&
     Array.isArray(result?.modelArena?.models) && result.modelArena.models.length === MODEL_NAMES.length &&
