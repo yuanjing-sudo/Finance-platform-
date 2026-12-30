@@ -11,6 +11,7 @@ import { getPublicReferencePortfolio } from '../store.ts';
 import { getTenantPortfolioState } from '../../src/db/repository.ts';
 import { assessNewsEvidence } from './evidenceFusionEngine.ts';
 import { buildTechnicalDeepDive } from './technicalLibrary.ts';
+import { runResearchTools } from './researchToolRegistry.ts';
 import {
   buildResearchEvidenceLedger,
   normalizeSpecialistAssessment,
@@ -190,9 +191,14 @@ export async function runMultiAgentResearch(ticker: string, question?: string): 
 
   const userQuestion = question?.trim() || `Why is ${sec.ticker} interesting right now, and what could invalidate the thesis?`;
 
-  const evidenceLedger = buildResearchEvidenceLedger(factPacket);
+  // Run a bounded, read-only deterministic tool suite before any model call.
+  // Each specialist then receives only the tools selected for its mandate.
+  const allResearchTools = runResearchTools(factPacket,
+    RESEARCH_SPECIALISTS.flatMap((agent) => agent.focusKeys), 7);
+  const researchPacket = { ...factPacket, researchTools: allResearchTools };
+  const evidenceLedger = buildResearchEvidenceLedger(researchPacket);
   const allowedEvidenceIds = new Set(evidenceLedger.map((item) => item.id));
-  const packetText = JSON.stringify(factPacket, null, 2);
+  const packetText = JSON.stringify(researchPacket, null, 2);
   const ledgerText = JSON.stringify(evidenceLedger, null, 2);
 
   const specialistSchema = {
@@ -208,9 +214,10 @@ export async function runMultiAgentResearch(ticker: string, question?: string): 
     required: ['stance', 'conclusion', 'evidenceIds', 'risks', 'confidence', 'limitations'],
   } as const;
 
-  // TradingAgents-inspired specialist separation: four independent domain reports,
+  // TradingAgents-inspired specialist separation: domain specialists plus independent bull/bear analysts,
   // each constrained to the same immutable packet and evidence ledger.
   const specialistResults = await Promise.allSettled(RESEARCH_SPECIALISTS.map(async (agent) => {
+    const specialistTools = runResearchTools(factPacket, agent.focusKeys);
     const interaction = await ai.interactions.create({
       model: 'gemini-helium',
       store: false,
@@ -289,7 +296,7 @@ Use only the supplied fact packet, evidence ledger and specialist reports. Ident
     model: 'gemini-helium',
     store: false,
     system_instruction: `You are Meridian's final research synthesis chair.
-Synthesize the independent Equity, Macro, Quant and Risk specialist reports after the skeptical review.
+Synthesize the independent Equity, Macro, Quant, Risk, Bull and Bear specialist reports after the skeptical review.
 Rules:
 1. Use only the fact packet and cited evidence IDs. Never invent prices, earnings, ratings, catalysts or metrics.
 2. Preserve genuine disagreement. Do not manufacture consensus or silently resolve conflicting views.
@@ -361,7 +368,8 @@ Rules:
     confidence: confidence === 'High' || confidence === 'Moderate' ? confidence : 'Low',
     confidenceExplanation: (typeof parsed.confidenceExplanation === 'string' ? parsed.confidenceExplanation : '') +
       ' LLM self-assessment only; not statistically calibrated. Completed specialists: ' +
-      specialistAssessments.length + '/' + RESEARCH_SPECIALISTS.length + '.',
+      specialistAssessments.length + '/' + RESEARCH_SPECIALISTS.length + '. Registered deterministic tools: ' +
+      allResearchTools.map((tool) => tool.toolId).join(', ') + '.',
     disagreementsReconciled: reconciled,
     agentPerspectives,
     sources: sec.news.map((n) => ({ title: `${n.source}: ${n.headline}`, url: '' })).slice(0, 4),
