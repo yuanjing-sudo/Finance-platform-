@@ -224,7 +224,7 @@ def prepare_frame(rows, feature_names, categorical_names):
 
 
 def _make_models(feature_names, categorical_names, y_train, seed):
-    """Build 16 genuinely distinct specialists with fold-local preprocessing."""
+    """Construct each specialist independently with fold-local preprocessing."""
     from sklearn import __version__ as sklearn_version
     from sklearn.compose import ColumnTransformer
     from sklearn.ensemble import (
@@ -240,45 +240,63 @@ def _make_models(feature_names, categorical_names, y_train, seed):
     from sklearn.preprocessing import OneHotEncoder, StandardScaler
     from sklearn.svm import SVC
     from sklearn.base import clone
-    from xgboost import XGBClassifier
-    from catboost import CatBoostClassifier
-    from lightgbm import LGBMClassifier
-    from interpret.glassbox import ExplainableBoostingClassifier
+
+    initial_failures = {}
+
+    def optional_class(module_name, class_name, model_name):
+        try:
+            module = __import__(module_name, fromlist=[class_name])
+            return getattr(module, class_name)
+        except Exception as exc:
+            initial_failures[model_name] = {
+                "status": "INITIALIZATION_FAILED",
+                "errorType": type(exc).__name__,
+                "message": str(exc)[:500],
+            }
+            return None
+
+    XGBClassifier = optional_class("xgboost", "XGBClassifier", "xgboost")
+    CatBoostClassifier = optional_class("catboost", "CatBoostClassifier", "catboost")
+    LGBMClassifier = optional_class("lightgbm", "LGBMClassifier", "lightgbm")
+    ExplainableBoostingClassifier = optional_class(
+        "interpret.glassbox", "ExplainableBoostingClassifier", "ebm"
+    )
 
     version_parts = tuple(int(part) for part in sklearn_version.split(".")[:2])
-    elasticnet_kwargs = {"C": 0.12, "l1_ratio": 0.15, "solver": "saga",
-                         "class_weight": "balanced", "max_iter": 2000,
-                         "random_state": seed}
+    elasticnet_kwargs = {
+        "C": 0.12, "l1_ratio": 0.15, "solver": "saga",
+        "class_weight": "balanced", "max_iter": 2000, "random_state": seed,
+    }
     if version_parts < (1, 8):
         elasticnet_kwargs["penalty"] = "elasticnet"
 
     numeric = [name for name in feature_names if name not in categorical_names]
     categorical = [name for name in feature_names if name in categorical_names]
     fast_mode = os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1"
-    tree_transformers = []
-    scaled_transformers = []
-    dense_transformers = []
-    ebm_transformers = []
+    tree_transformers, scaled_transformers, dense_transformers, ebm_transformers = [], [], [], []
     if numeric:
-        numeric_imputer = SimpleImputer(strategy="median", add_indicator=True, keep_empty_features=True)
-        tree_transformers.append(("numeric", numeric_imputer, numeric))
+        tree_transformers.append(("numeric", SimpleImputer(
+            strategy="median", add_indicator=True, keep_empty_features=True), numeric))
         scaled_transformers.append(("numeric", Pipeline([
             ("imputer", SimpleImputer(strategy="median", add_indicator=True, keep_empty_features=True)),
             ("scale", StandardScaler()),
         ]), numeric))
-        dense_transformers.append(("numeric", SimpleImputer(strategy="median", add_indicator=True), numeric))
-        ebm_transformers.append(("numeric", SimpleImputer(strategy="median", add_indicator=True), numeric))
+        dense_transformers.append(("numeric", SimpleImputer(
+            strategy="median", add_indicator=True, keep_empty_features=True), numeric))
+        ebm_transformers.append(("numeric", SimpleImputer(
+            strategy="median", add_indicator=True, keep_empty_features=True), numeric))
     if categorical:
-        # EBM receives the original categorical levels as strings so it can
-        # learn nominal bins instead of explaining arbitrary one-hot columns.
-        ebm_transformers.append(("categorical", SimpleImputer(strategy="constant", fill_value="__MISSING__"), categorical))
+        # EBM receives nominal levels directly rather than arbitrary one-hot columns.
+        ebm_transformers.append(("categorical", SimpleImputer(
+            strategy="constant", fill_value="__MISSING__"), categorical))
         category_pipe = Pipeline([
             ("imputer", SimpleImputer(strategy="constant", fill_value="__MISSING__")),
             ("onehot", OneHotEncoder(handle_unknown="ignore", min_frequency=5, max_categories=100)),
         ])
         dense_category_pipe = Pipeline([
             ("imputer", SimpleImputer(strategy="constant", fill_value="__MISSING__")),
-            ("onehot", OneHotEncoder(handle_unknown="ignore", min_frequency=5, max_categories=100, sparse_output=False)),
+            ("onehot", OneHotEncoder(handle_unknown="ignore", min_frequency=5,
+                                     max_categories=100, sparse_output=False)),
         ])
         tree_transformers.append(("categorical", clone(category_pipe), categorical))
         scaled_transformers.append(("categorical", clone(dense_category_pipe), categorical))
@@ -299,61 +317,75 @@ def _make_models(feature_names, categorical_names, y_train, seed):
     positive = max(1, int((y_train == 1).sum()))
     negative = max(1, int((y_train == 0).sum()))
     imbalance = max(1.0, float(negative) / positive)
-    models = {
-        "random_forest": pipe(tree_preprocessor, RandomForestClassifier(
+
+    factories = {
+        "random_forest": lambda: pipe(tree_preprocessor, RandomForestClassifier(
             n_estimators=n_large, max_features="sqrt", min_samples_leaf=5, max_depth=12,
-            max_samples=0.85, class_weight="balanced_subsample", bootstrap=True, n_jobs=2, random_state=seed)),
-        "extra_trees": pipe(tree_preprocessor, ExtraTreesClassifier(
+            max_samples=0.85, class_weight="balanced_subsample", bootstrap=True,
+            n_jobs=2, random_state=seed)),
+        "extra_trees": lambda: pipe(tree_preprocessor, ExtraTreesClassifier(
             n_estimators=n_large, max_features=0.8, min_samples_leaf=8, max_depth=10,
             class_weight="balanced", n_jobs=2, random_state=seed)),
-        "xgboost": pipe(tree_preprocessor, XGBClassifier(
+        "xgboost": lambda: pipe(tree_preprocessor, XGBClassifier(
             n_estimators=n_medium, max_depth=3, learning_rate=0.025, subsample=0.8,
             colsample_bytree=0.75, min_child_weight=10, reg_alpha=0.5, reg_lambda=10.0,
             gamma=0.1, max_delta_step=1, objective="binary:logistic", eval_metric="logloss",
             tree_method="hist", n_jobs=2, random_state=seed, scale_pos_weight=imbalance)),
-        "catboost": CatBoostClassifier(
+        "catboost": lambda: CatBoostClassifier(
             iterations=n_large, depth=5, learning_rate=0.025, loss_function="Logloss",
             eval_metric="AUC", l2_leaf_reg=8.0, random_seed=seed, boosting_type="Ordered",
             verbose=False, allow_writing_files=False, auto_class_weights="Balanced",
             thread_count=2, random_strength=0.8),
-        "lightgbm": pipe(tree_preprocessor, LGBMClassifier(
+        "lightgbm": lambda: pipe(tree_preprocessor, LGBMClassifier(
             n_estimators=n_medium, learning_rate=0.025, max_depth=4, num_leaves=15,
             min_child_samples=20, subsample=0.8, subsample_freq=1, colsample_bytree=0.75,
             reg_alpha=0.5, reg_lambda=8.0, class_weight="balanced",
             verbosity=-1, random_state=seed, n_jobs=2)),
-        "hist_gradient_boosting": pipe(dense_preprocessor, HistGradientBoostingClassifier(
+        "hist_gradient_boosting": lambda: pipe(dense_preprocessor, HistGradientBoostingClassifier(
             max_iter=n_medium, learning_rate=0.04, max_leaf_nodes=15, l2_regularization=8.0,
             min_samples_leaf=15, random_state=seed)),
-        "gradient_boosting": pipe(dense_preprocessor, GradientBoostingClassifier(
+        "gradient_boosting": lambda: pipe(dense_preprocessor, GradientBoostingClassifier(
             n_estimators=n_medium, learning_rate=0.025, max_depth=2, min_samples_leaf=8,
             subsample=0.8, max_features=0.8, random_state=seed)),
-        "adaboost": pipe(dense_preprocessor, AdaBoostClassifier(
+        "adaboost": lambda: pipe(dense_preprocessor, AdaBoostClassifier(
             n_estimators=n_medium, learning_rate=0.03, random_state=seed)),
-        "logistic_ridge": pipe(scaled_preprocessor, LogisticRegression(
+        "logistic_ridge": lambda: pipe(scaled_preprocessor, LogisticRegression(
             C=0.15, solver="lbfgs", class_weight="balanced", max_iter=1500, random_state=seed)),
-        "logistic_elasticnet": pipe(scaled_preprocessor, LogisticRegression(
+        "logistic_elasticnet": lambda: pipe(scaled_preprocessor, LogisticRegression(
             **elasticnet_kwargs)),
-        "svm_rbf": pipe(scaled_preprocessor, SVC(
+        "svm_rbf": lambda: pipe(scaled_preprocessor, SVC(
             C=0.5, kernel="rbf", gamma="scale", probability=False, class_weight="balanced",
             cache_size=512, random_state=seed)),
-        "svm_linear": pipe(scaled_preprocessor, SVC(
+        "svm_linear": lambda: pipe(scaled_preprocessor, SVC(
             C=0.15, kernel="linear", probability=False, class_weight="balanced",
             cache_size=512, random_state=seed)),
-        "knn": pipe(scaled_preprocessor, KNeighborsClassifier(
+        "knn": lambda: pipe(scaled_preprocessor, KNeighborsClassifier(
             n_neighbors=25, weights="distance", p=2, n_jobs=2)),
-        "mlp": pipe(scaled_preprocessor, MLPClassifier(
+        "mlp": lambda: pipe(scaled_preprocessor, MLPClassifier(
             hidden_layer_sizes=(32, 16), activation="relu", solver="adam",
             alpha=0.02, batch_size="auto", learning_rate_init=0.001,
             max_iter=200 if fast_mode else 500, tol=1e-3, early_stopping=False,
             shuffle=True, random_state=seed)),
-        "gaussian_nb": pipe(dense_preprocessor, GaussianNB(var_smoothing=1e-8)),
-        "ebm": pipe(ebm_preprocessor, ExplainableBoostingClassifier(
-            max_bins=64, max_interaction_bins=16, interactions=5, outer_bags=2 if fast_mode else 8,
-            learning_rate=0.01, max_rounds=40 if fast_mode else 400,
-            min_samples_leaf=4, n_jobs=2, random_state=seed)),
+        "gaussian_nb": lambda: pipe(dense_preprocessor, GaussianNB(var_smoothing=1e-8)),
+        "ebm": lambda: pipe(ebm_preprocessor, ExplainableBoostingClassifier(
+            max_bins=64, max_interaction_bins=16, interactions=5,
+            outer_bags=2 if fast_mode else 8, learning_rate=0.01,
+            max_rounds=40 if fast_mode else 400, min_samples_leaf=4,
+            n_jobs=2, random_state=seed)),
     }
-    return models, numeric, categorical
 
+    models = {}
+    for name in MODEL_ORDER:
+        try:
+            models[name] = factories[name]()
+            initial_failures.pop(name, None)
+        except Exception as exc:
+            initial_failures[name] = {
+                "status": "INITIALIZATION_FAILED",
+                "errorType": type(exc).__name__,
+                "message": str(exc)[:500],
+            }
+    return models, numeric, categorical, initial_failures
 
 def fit_and_predict(train_rows, test_rows, feature_names, categorical_names, seed):
     """Fit specialists independently; one estimator failure must not erase peers."""
