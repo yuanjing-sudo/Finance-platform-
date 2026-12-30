@@ -706,6 +706,7 @@ def run(payload):
         raise ValueError("Final training sample requires at least 20 examples of each class.")
     final_raw, final_failures = fit_and_predict(training, prediction, feature_names, categorical, seed + 200)
     final_return_means = _conditional_return_means(training) if has_realized_returns else None
+    baseline_probability = float(np.mean([row["target"] for row in training]))
     for name, failure in final_failures.items():
         model_failures[name].append({"stage": "final_inference", **failure})
     active_models = [name for name in active_models if name in final_raw]
@@ -727,7 +728,10 @@ def run(payload):
                 "expectedReturnUnit": "decimal_20_session_excess_return" if has_realized_returns else None,
                 "role": MODEL_ROLES[name],
             }
-        results.append({"permanentId": row.get("permanentId"), "symbol": row["symbol"].upper(), "asOf": row["asOf"], "models": models})
+        results.append({
+            "permanentId": row.get("permanentId"), "symbol": row["symbol"].upper(), "asOf": row["asOf"],
+            "baselineProbability": round(baseline_probability, 6), "models": models,
+        })
 
     fast_mode = os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1"
 
@@ -986,6 +990,7 @@ def run_walk_forward(payload):
                     "fold": fold_index + 1, "permanentId": key[0],
                     "asOf": key[1], "target": actual_by_key[key],
                     "date": date_by_key[key],
+                    "baselineProbability": float(prediction_by_key[key]["baselineProbability"]),
                     "rawProbability": float(prediction_by_key[key]["models"][name]["rawProbability"]),
                     "calibratedProbability": float(prediction_by_key[key]["models"][name]["calibratedProbability"]),
                 }
