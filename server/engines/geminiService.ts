@@ -10,6 +10,7 @@ import { getMarketRegime, getSecurityByTicker, getSecurityUniverse } from './qua
 import { getPublicReferencePortfolio } from '../store.ts';
 import { getTenantPortfolioState } from '../../src/db/repository.ts';
 import { assessNewsEvidence } from './evidenceFusionEngine.ts';
+import { buildTechnicalDeepDive } from './technicalLibrary.ts';
 import {
   buildResearchEvidenceLedger,
   normalizeSpecialistAssessment,
@@ -161,6 +162,7 @@ export async function runMultiAgentResearch(ticker: string, question?: string): 
     penalties: sec.setup.penalties,
     earlyMove: { score: sec.earlyMove.score, state: sec.earlyMove.state, metrics: sec.earlyMove.metrics },
     technicals: sec.technicals,
+    technicalDeepDive: buildTechnicalDeepDive(sec.ticker),
     fundamentals: {
       revenueGrowthYoY: sec.fundamentals.revenueGrowthYoY,
       revenueAcceleration: sec.fundamentals.revenueAcceleration,
