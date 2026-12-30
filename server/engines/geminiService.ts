@@ -576,7 +576,7 @@ const modelArenaPassSchema = {
     questions: { type: 'array', items: { type: 'string' } },
   },
   required: ['reviewer', 'findings', 'strengths', 'risks', 'evidenceGaps', 'questions'],
-};
+} as const;
 
 const modelArenaSynthesisSchema = {
   type: 'object',
@@ -608,13 +608,14 @@ const modelArenaSynthesisSchema = {
   },
   required: ['executiveSummary', 'validationVerdict', 'modelAssessments', 'ensembleInsights',
     'disagreementAnalysis', 'riskFlags', 'dataGaps', 'nextResearchSteps', 'confidence', 'confidenceExplanation'],
-};
+} as const;
 
 function boundedJson(value: unknown, maximumCharacters = 90000): string {
-  let serialized: string;
+  let serialized: string | undefined;
   try { serialized = JSON.stringify(value); }
   catch { throw new Error('Model Arena review payload must be JSON serializable.'); }
-  if (typeof serialized !== 'string' || serialized.length > maximumCharacters) {
+  if (typeof serialized !== 'string') throw new Error('Model Arena review payload must be JSON serializable.');
+  if (serialized.length > maximumCharacters) {
     throw new Error('Model Arena review payload exceeds the 90,000-character analysis limit.');
   }
   return serialized;
