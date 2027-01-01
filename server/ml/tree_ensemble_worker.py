@@ -940,7 +940,7 @@ def run(payload):
     prediction_fingerprint = hashlib.sha256(prediction_fingerprint_payload).hexdigest()
     fast_mode = os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1"
     return {
-        "modelVersion": "tree-ensembles-3.4.0",
+        "modelVersion": "tree-ensembles-3.5.0",
         "modelConfiguration": {
             "specialistCount": len(active_models),
             "specialistOrder": list(active_models),
@@ -1391,7 +1391,7 @@ def run_walk_forward(payload):
             ],
         }
     return {
-        "modelVersion": "tree-ensemble-walk-forward-3.2.0",
+        "modelVersion": "tree-ensemble-walk-forward-3.3.0",
         "modelConfiguration": model_configuration,
         "runtimeVersions": runtime_versions,
         "models": list(model_names),
