@@ -449,8 +449,10 @@ def fit_and_predict(train_rows, test_rows, feature_names, categorical_names, see
     else:  # Backward-compatible test doubles and external callers.
         models, _, categorical = built
         initial_failures = {}
-    cat_train = x_train.copy()
-    cat_test = x_test.copy()
+    # CatBoost gets only caller-declared features and its native categorical
+    # columns; the synthetic temporal coordinate is a KNN-only feature.
+    cat_train = x_train.loc[:, feature_names].copy()
+    cat_test = x_test.loc[:, feature_names].copy()
     for name in categorical:
         cat_train[name] = cat_train[name].astype(str)
         cat_test[name] = cat_test[name].astype(str)
@@ -466,13 +468,6 @@ def fit_and_predict(train_rows, test_rows, feature_names, categorical_names, see
             else:
                 fit_kwargs = {"model__sample_weight": balanced_weights} if name in weighted_fit_models else {}
                 fit_x, fit_y, predict_x = x_train, y_train, x_test
-                if name == "knn":
-                    train_time = np.asarray([parse_time(row["asOf"]).timestamp() / 86400.0 for row in train_rows])
-                    test_time = np.asarray([parse_time(row["asOf"]).timestamp() / 86400.0 for row in test_rows])
-                    fit_x = x_train.copy()
-                    predict_x = x_test.copy()
-                    fit_x["__time_index"] = train_time
-                    predict_x["__time_index"] = test_time
                 if name in balanced_resample_models:
                     # Resample only within the current training fold; no validation rows enter this operation.
                     rng = np.random.default_rng(seed + MODEL_ORDER.index(name))
@@ -483,7 +478,7 @@ def fit_and_predict(train_rows, test_rows, feature_names, categorical_names, see
                         for indices in class_indices
                     ])
                     rng.shuffle(sampled)
-                    fit_x, fit_y = x_train.iloc[sampled], y_train[sampled]
+                    fit_x, fit_y = fit_x.iloc[sampled], y_train[sampled]
                 model.fit(fit_x, fit_y, **fit_kwargs)
                 if name in ("svm_rbf", "svm_linear"):
                     margins = np.asarray(model.decision_function(predict_x), dtype=float)
