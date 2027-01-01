@@ -1538,12 +1538,19 @@ def run_walk_forward(payload):
                 "oosPredictions": return_regression_oos,
             }
     return {
-        "modelVersion": "tree-ensemble-walk-forward-3.2.0",
+        "modelVersion": "tree-ensemble-walk-forward-3.3.0",
         "modelConfiguration": model_configuration,
         "runtimeVersions": runtime_versions,
         "models": list(model_names),
         "modelRoles": {name: model_roles.get(name, {}) for name in model_names},
         "comparison": comparison,
+        "predictions": {name: all_rows[name][:500] for name in model_names},
+        "predictionPayload": {
+            "maxRowsPerModel": 500,
+            "totalRowsByModel": {name: len(all_rows[name]) for name in model_names},
+            "truncated": any(len(all_rows[name]) > 500 for name in model_names),
+            "ordering": "Chronological outer-fold order; at most the first 500 OOS observations per specialist are returned.",
+        },
         "returnRegression": return_regression_summary,
         "pairwiseTests": pairwise,
         "foldDiagnostics": fold_diagnostics,
