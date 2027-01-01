@@ -187,7 +187,7 @@ def validate(payload):
     return training, prediction, cutoff, seed, list(feature_names), feature_types
 
 
-def build_purged_temporal_folds(rows, n_splits=3, minimum_train_fraction=0.4):
+def build_purged_temporal_folds(rows, n_splits=3, minimum_train_fraction=0.4, minimum_valid_folds=3):
     """Expanding folds grouped by date; purge labels unavailable at validation start."""
     # Group by UTC calendar date, not exact ingestion timestamp: all securities
     # observed in one session must stay together in the same fold.
@@ -215,8 +215,10 @@ def build_purged_temporal_folds(rows, n_splits=3, minimum_train_fraction=0.4):
         if len({r["target"] for r in valid}) < 2:
             continue
         folds.append({"fit": fit, "valid": valid, "validationStart": start})
-    if len(folds) < 3:
-        raise ValueError("At least three purged chronological calibration folds with both classes are required; provide more history.")
+    if len(folds) < minimum_valid_folds:
+        raise ValueError(
+            f"At least {minimum_valid_folds} purged chronological folds with both classes are required; provide more history."
+        )
     return folds
 
 
@@ -535,7 +537,7 @@ def _nested_tune_models(train_rows, feature_names, categorical, seed):
         return {}, report
     try:
         inner_folds = build_purged_temporal_folds(
-            train_rows, n_splits=2, minimum_train_fraction=0.55,
+            train_rows, n_splits=2, minimum_train_fraction=0.55, minimum_valid_folds=2,
         )
     except Exception as exc:
         report["status"] = "INNER_FOLD_CONSTRUCTION_FAILED"
