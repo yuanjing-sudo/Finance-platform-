@@ -10,6 +10,31 @@ import server.ml.tree_ensemble_worker as worker
 
 
 class TreeEnsembleIntegrationTests(unittest.TestCase):
+    def test_knn_temporal_coordinate_uses_training_reference_for_future_rows(self):
+        base = datetime(2024, 1, 1, tzinfo=timezone.utc)
+        train = [{
+            "asOf": (base + timedelta(days=offset)).isoformat(),
+            "features": {"momentum": float(offset)},
+        } for offset in (0, 10, 20)]
+        future = [{
+            "asOf": (base + timedelta(days=30)).isoformat(),
+            "features": {"momentum": 30.0},
+        }]
+        origin = worker.parse_time(train[0]["asOf"]).timestamp() / 86400.0
+        scale = (
+            worker.parse_time(train[-1]["asOf"]).timestamp() / 86400.0
+            - origin
+        )
+        x_train = worker.prepare_frame(train, ["momentum"], [], origin, scale)
+        x_future = worker.prepare_frame(future, ["momentum"], [], origin, scale)
+
+        self.assertIn("__time_index", x_train.columns)
+        self.assertEqual(x_train["__time_index"].tolist(), [0.0, 0.5, 1.0])
+        self.assertEqual(x_future["__time_index"].tolist(), [1.5])
+        # Future observations use the unchanged fit-window scale; they do not
+        # get independently normalized back to zero.
+        self.assertGreater(x_future["__time_index"].iloc[0], x_train["__time_index"].max())
+
     def test_specialist_fit_failures_are_isolated(self):
         import numpy as np
         from unittest.mock import patch
