@@ -147,7 +147,6 @@ function distributionDiagnostics(returns: number[], minimumDailyReturn: number, 
     historicalExpectedShortfallPct: Math.max(0, mean(tailLosses)) * 100,
     expectedShortfallTailCount: tailLosses.length,
     downsideDeviationPct: downsideDeviation * 100,
-    sortinoRatio: safeRatio(mean(excess) * Math.sqrt(returns.length ? 1 : 0), downsideDeviation),
     omegaRatio: lossesBelowThreshold > 1e-14 ? gainsAboveThreshold / lossesBelowThreshold : null,
     gainLossRatio: positive.length && negative.length
       ? mean(positive.map(value => value - minimumDailyReturn)) / mean(negative.map(value => minimumDailyReturn - value))
@@ -212,8 +211,8 @@ export function calculatePortfolioRiskDiagnostics(input: PortfolioRiskDiagnostic
   const volatility = sampleStd(returns);
   const excessVolatility = sampleStd(excess);
   const meanExcess = mean(excess);
-  const downsideExcess = excess.map(value => Math.min(0, value));
-  const downsideDeviation = Math.sqrt(mean(downsideExcess.map(value => value * value)));
+  const downsideMinimum = returns.map(value => Math.min(0, value - dailyMinimum));
+  const downsideDeviation = Math.sqrt(mean(downsideMinimum.map(value => value * value)));
   const annualizedReturn = mean(returns) * periodsPerYear;
   const geometricAnnualizedReturn = Math.pow(returns.reduce((wealth, value) => wealth * (1 + value), 1), periodsPerYear / returns.length) - 1;
   if (!finite(geometricAnnualizedReturn)) throw new Error("Annualized compounded return overflowed.");
