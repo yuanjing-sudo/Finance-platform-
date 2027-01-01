@@ -456,7 +456,7 @@ def _nested_tuning_candidates(model_name, fast_mode):
                 {"model__n_estimators": 40 if fast_mode else 250, "model__learning_rate": 0.015},
                 {"model__n_estimators": 60 if fast_mode else 300, "model__learning_rate": 0.01}]
     if model_name == "logistic_ridge":
-        return [{"model__C": 0.05}, {"model__C": 0.15}, {"model__C": 0.25}, {"model__C": 0.4}, {"model__C": 0.8}]
+        return [{"model__C": 0.05}, {"model__C": 0.15}, {"model__C": 0.25}, {"model__C": 0.4}]
     if model_name == "logistic_elasticnet":
         return [{"model__C": 0.05, "model__l1_ratio": 0.1},
                 {"model__C": 0.12, "model__l1_ratio": 0.15},
@@ -468,7 +468,7 @@ def _nested_tuning_candidates(model_name, fast_mode):
                 {"model__C": 0.75, "model__gamma": "scale"},
                 {"model__C": 1.2, "model__gamma": "scale"}]
     if model_name == "svm_linear":
-        return [{"model__C": 0.05}, {"model__C": 0.15}, {"model__C": 0.4}]
+        return [{"model__C": 0.05}, {"model__C": 0.15}, {"model__C": 0.4}, {"model__C": 0.8}]
     if model_name == "knn":
         return [{"model__n_neighbors": 15, "model__weights": "distance"},
                 {"model__n_neighbors": 25, "model__weights": "distance"},
