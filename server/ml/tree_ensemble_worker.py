@@ -1674,6 +1674,7 @@ def run_walk_forward(payload):
         "models": list(model_names),
         "modelRoles": {name: model_roles.get(name, {}) for name in model_names},
         "comparison": comparison,
+        "predictions": predictions,
         "baselineBenchmark": {
             "name": "historical_prevalence_baseline",
             "method": "Each fold's positive-class prevalence estimated only from that fold's purged training partition.",
