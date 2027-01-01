@@ -2,8 +2,14 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { requireAuth, type AuthRequest } from '../../src/middleware/auth.ts';
 import { enqueueAiJob, getAiJob } from '../engines/aiJobQueue.ts';
+import { aiProviders } from '../engines/aiProviderRegistry.ts';
 
 export const aiGatewayRouter = Router();
+
+aiGatewayRouter.get('/providers', requireAuth, (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ selected: process.env.AI_PROVIDER?.trim() || 'gemini', providers: aiProviders.list() });
+});
 
 const submitSchema = z.object({
   message: z.string().trim().min(2).max(6000),
