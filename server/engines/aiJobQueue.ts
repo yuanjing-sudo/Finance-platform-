@@ -1,12 +1,12 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { pool } from '../../src/db/index.ts';
-import { runCopilotQuery } from './geminiService.ts';
+import { runAiCopilot } from './aiProviderRegistry.ts';
 
 export type AiJobStatus = 'queued' | 'running' | 'succeeded' | 'failed';
 export interface AiJob {
   id: string;
   status: AiJobStatus;
-  result: Awaited<ReturnType<typeof runCopilotQuery>> | null;
+  result: Awaited<ReturnType<typeof runAiCopilot>> | null;
   error: string | null;
   attempts: number;
   createdAt: string;
@@ -163,7 +163,7 @@ async function processOne(): Promise<boolean> {
       .catch((err) => console.warn('AI job lease heartbeat failed:', safeError(err)));
   }, 30_000);
   try {
-    const result = await runCopilotQuery(job.prompt, job.tenant_id);
+    const result = await runAiCopilot(job.prompt, job.tenant_id);
     await pool.query(
       `UPDATE ai_jobs SET status='succeeded',result=$2::jsonb,error_message=NULL,
        locked_until=NULL,completed_at=now(),updated_at=now() WHERE id=$1`,
