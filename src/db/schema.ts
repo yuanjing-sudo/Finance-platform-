@@ -280,7 +280,7 @@ export const aiJobs = pgTable(
     completedAt: timestamp('completed_at', { withTimezone: true }),
   },
   (table) => ({
-    tenantIdempotencyUq: uniqueIndex('ai_jobs_idempotency_uq').on(table.tenantId, table.idempotencyKey),
+    tenantIdempotencyUq: uniqueIndex('ai_jobs_idempotency_uq').on(table.tenantId, table.userId, table.idempotencyKey),
     claimIdx: index('ai_jobs_claim_idx').on(table.status, table.nextAttemptAt, table.createdAt),
     tenantCreatedIdx: index('ai_jobs_tenant_created_idx').on(table.tenantId, table.createdAt),
   }),
