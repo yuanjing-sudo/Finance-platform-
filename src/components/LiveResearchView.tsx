@@ -9,7 +9,7 @@ interface ModelMetric {
 }
 interface ModelSignal {
   status:'VALIDATED_CONSENSUS'|'LIMITED_VALIDATION'|'NO_MODEL_PASSES_VALIDATION'|'INSUFFICIENT_HISTORY'|'RUNTIME_UNAVAILABLE'|'MODEL_FITTING';
-  targetDefinitionVersion:string;probabilityOutperformSPY20dPct:number|null;expectedExcessReturn20dPct:number|null;researchRankScore:number|null;
+  targetDefinitionVersion:string;probabilityOutperformSPY20dPct:number|null;expectedExcessReturn20dPct:number|null;independentReturnForecast20dPct:number|null;researchRankScore:number|null;
   modelAgreement:'AGREE_OUTPERFORM'|'AGREE_UNDERPERFORM'|'MIXED'|'UNAVAILABLE';probabilityDispersionPp:number|null;validatedModels:number;
   models:Record<string,ModelMetric>;validationRunId?:string;
 }
@@ -75,7 +75,7 @@ export default function LiveResearchView({onSelectTicker}:{onSelectTicker:(ticke
           ['Qualified research',String(data.coverage.qualified)],
           ['SEC fundamentals',String(data.coverage.fundamentalsVerified)],
           ['Archive',data.archive.available?'Persisting':'Not connected'],
-          ['Model validation',data.modelResearch.validatedModels+'/3 passed'],
+          ['Model validation',data.modelResearch.validatedModels+'/16 passed'],
         ].map(([label,value])=><div key={label} className="border border-slate-800 bg-[#0F1522] p-3"><div className="text-[10px] uppercase tracking-wide text-slate-500">{label}</div><div className="mt-1 text-lg font-semibold text-slate-100">{value}</div></div>)}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
