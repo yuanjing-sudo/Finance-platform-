@@ -25,6 +25,8 @@ assert.equal(result.models.find(x => x.modelId === "insufficient")!.eligible, fa
 assert.ok(result.models.every(x => x.weight <= 0.2 + 1e-10));
 assert.ok(result.models.reduce((s, x) => s + x.weight, 0) <= 1 + 1e-8);
 assert.equal(result.models.find(x => x.modelId === "specialist-a")!.weight, 0.2);
+assert.ok(result.models.find(x => x.modelId === "specialist-a")!.blockLength >= 20);
+assert.ok(result.models.find(x => x.modelId === "specialist-a")!.hacStandardError >= 0);
 
 const unmatured = buildModelArenaWeights([
   ...rows("matured", 40),
