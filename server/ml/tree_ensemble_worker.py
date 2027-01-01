@@ -35,6 +35,27 @@ MODEL_ROLES = {
 MODEL_ORDER = tuple(MODEL_ROLES.keys())
 
 
+_RETURN_REGRESSION_MODULE = None
+
+
+def _load_return_regression_module():
+    """Load the sibling regression module independently of the worker import style."""
+    global _RETURN_REGRESSION_MODULE
+    if _RETURN_REGRESSION_MODULE is not None:
+        return _RETURN_REGRESSION_MODULE
+    import importlib.util
+    from pathlib import Path
+
+    module_path = Path(__file__).with_name("return_regression.py")
+    spec = importlib.util.spec_from_file_location("finance_platform_return_regression", module_path)
+    if spec is None or spec.loader is None:
+        raise ImportError("Unable to load the sibling return_regression.py module.")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    _RETURN_REGRESSION_MODULE = module
+    return module
+
+
 def parse_time(value: str) -> datetime:
     if not isinstance(value, str) or not value:
         raise ValueError("Every timestamp must be a non-empty ISO-8601 string.")
@@ -827,8 +848,8 @@ def run(payload):
     has_realized_returns = all("realizedExcessReturn" in row for row in training)
     fit_return_means = _conditional_return_means(fit_rows) if has_realized_returns else None
     holdout_realized_returns = [float(row["realizedExcessReturn"]) for row in holdout_rows] if has_realized_returns else None
-    from return_regression import evaluate_return_regressors, fit_return_regressors
-    return_regression_holdout = evaluate_return_regressors(
+    return_regression_module = _load_return_regression_module()
+    return_regression_holdout = return_regression_module.evaluate_return_regressors(
         fit_rows, holdout_rows, feature_names, categorical, seed + 700,
         fast_mode=os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1",
     ) if has_realized_returns else {"available": False, "reason": "Continuous realized-return labels are unavailable."}
@@ -879,7 +900,7 @@ def run(payload):
         training, prediction, feature_names, categorical, seed + 200,
         parameter_overrides=final_tuned_parameters)
     final_return_means = _conditional_return_means(training) if has_realized_returns else None
-    final_return_regression = fit_return_regressors(
+    final_return_regression = return_regression_module.fit_return_regressors(
         training, prediction, feature_names, categorical, seed + 900,
         fast_mode=os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1",
     ) if has_realized_returns else {"available": False, "models": {}, "predictions": []}
