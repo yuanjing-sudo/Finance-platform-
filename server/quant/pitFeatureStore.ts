@@ -242,7 +242,7 @@ export async function loadLatestSecFundamentalFeatures(
   };
   return {
     features,
-    sourceRecordId: latest ? String(latest.source_record_id) : null,
+    sourceRecordId: latest ? [String(latest.source_record_id), prior ? String(prior.source_record_id) : null].filter(Boolean).join('|').slice(0, 240) : null,
     availableAt: latest ? new Date(latest.available_at).toISOString() : null,
   };
 }
@@ -461,7 +461,7 @@ export async function persistLiveTechnicalFeatureSnapshots(input: {
   if (!rows.length) return { received: 0, inserted: 0, eligiblePermanentIds: 0 };
   const result = await ingestPITFeatureSnapshots({
     featureSchemaVersion: 'live-tech-fundamental-v3',
-    sourceVendor: 'Yahoo Finance Chart API + SEC CompanyFacts',
+    sourceVendor: 'Yahoo Finance Chart API + SEC CompanyFacts + FMP',
     sourceDatasetId: 'live-research-multidomain-v3',
     rows,
   });
