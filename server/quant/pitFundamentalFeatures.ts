@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { ingestPITFeatureSnapshots, type PITFeatureInput } from './pitFeatureStore.ts';
 
 export interface PITSourceVintage<T> {
@@ -142,19 +143,44 @@ export function buildPITFundamentalFeatures(input: PITFundamentalSnapshot): PITF
     hasAnalystEstimates: estimates ? 1 : 0,
     hasGuidance: guidance ? 1 : 0,
     hasKnownCatalyst: catalyst ? 1 : 0,
-    fundamentalsVendor: input.fundamentals?.vendor ?? null,
-    estimatesVendor: input.estimates?.vendor ?? null,
-    guidanceVendor: input.guidance?.vendor ?? null,
-    catalystVendor: input.catalyst?.vendor ?? null,
+    // Preserve the exact source vintage for every domain. The normalized
+    // ingest adapter is not a substitute for original vendor provenance.
+    fundamentalsVendor: fundamentals ? input.fundamentals!.vendor : null,
+    fundamentalsDatasetId: fundamentals ? input.fundamentals!.datasetId : null,
+    fundamentalsSourceRecordId: fundamentals ? input.fundamentals!.sourceRecordId : null,
+    fundamentalsAvailableAt: fundamentals ? input.fundamentals!.availableAt : null,
+    fundamentalsSourceIngestedAt: fundamentals ? input.fundamentals!.sourceIngestedAt : null,
+    estimatesVendor: estimates ? input.estimates!.vendor : null,
+    estimatesDatasetId: estimates ? input.estimates!.datasetId : null,
+    estimatesSourceRecordId: estimates ? input.estimates!.sourceRecordId : null,
+    estimatesAvailableAt: estimates ? input.estimates!.availableAt : null,
+    estimatesSourceIngestedAt: estimates ? input.estimates!.sourceIngestedAt : null,
+    guidanceVendor: guidance ? input.guidance!.vendor : null,
+    guidanceDatasetId: guidance ? input.guidance!.datasetId : null,
+    guidanceSourceRecordId: guidance ? input.guidance!.sourceRecordId : null,
+    guidanceAvailableAt: guidance ? input.guidance!.availableAt : null,
+    guidanceSourceIngestedAt: guidance ? input.guidance!.sourceIngestedAt : null,
+    catalystVendor: catalyst ? input.catalyst!.vendor : null,
+    catalystDatasetId: catalyst ? input.catalyst!.datasetId : null,
+    catalystSourceRecordId: catalyst ? input.catalyst!.sourceRecordId : null,
+    catalystAvailableAt: catalyst ? input.catalyst!.availableAt : null,
+    catalystSourceIngestedAt: catalyst ? input.catalyst!.sourceIngestedAt : null,
   };
-  const sourceIds = sources.map(source => source.sourceRecordId).sort();
+  // Hash the complete, ordered provenance tuple rather than truncating a
+  // concatenated identifier, which could create collisions between vintages.
+  const sourceIdentity = sources.map(source => [
+    source.vendor, source.datasetId, source.sourceRecordId,
+    source.availableAt, source.sourceIngestedAt,
+  ]).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+  const sourceRecordId = 'pit-fundamental:' + crypto.createHash('sha256')
+    .update(JSON.stringify(sourceIdentity)).digest('hex');
   return {
     permanentId: input.permanentId,
     ticker: input.ticker,
     observedAt: new Date(observed).toISOString(),
     featureAvailableAt: new Date(Math.max(...availableTimes)).toISOString(),
     sourceIngestedAt: new Date(Math.max(...sourceIngestTimes)).toISOString(),
-    sourceRecordId: sourceIds.join('|').slice(0, 240),
+    sourceRecordId,
     features,
   };
 }
