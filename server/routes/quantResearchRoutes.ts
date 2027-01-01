@@ -51,6 +51,22 @@ quantResearchRouter.use((req, res, next) => {
 }, researchLimit);
 
 const timestamp = z.string().datetime({ offset: true });
+
+function canonicalizeExperimentValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalizeExperimentValue);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value as Record<string, unknown>)
+      .filter(([, item]) => item !== undefined)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([key, item]) => [key, canonicalizeExperimentValue(item)]));
+  }
+  return value;
+}
+function fingerprintExperimentValue(value: unknown): string {
+  return createHash('sha256')
+    .update(JSON.stringify(canonicalizeExperimentValue(value)))
+    .digest('hex');
+}
 const periodicReturn = z.object({ time: timestamp, return: z.number().finite().gt(-1) });
 const factorObservation = z.object({
   time: timestamp, portfolioReturn: z.number().finite().gt(-1),
@@ -63,6 +79,183 @@ const researchObservation = z.object({
   score: z.number().finite().min(0).max(100), forwardReturnPct: z.number().finite().gt(-100),
 });
 const pairObservation = z.object({ time: timestamp, x: z.number().positive().finite(), y: z.number().positive().finite() });
+
+const experimentIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const experimentFingerprint = z.string().regex(/^[0-9a-f]{64}$/i);
+const experimentDataFingerprint = z.object({
+  datasetId: z.string().min(1).max(160),
+  source: z.string().min(1).max(160),
+  sha256: experimentFingerprint,
+  asOf: timestamp,
+  recordCount: z.number().int().min(0).max(1_000_000_000).optional(),
+});
+const experimentArtifact = z.object({
+  name: z.string().min(1).max(240),
+  mediaType: z.string().min(1).max(120),
+  bytes: z.number().int().min(0).max(1_000_000_000),
+  sha256: experimentFingerprint,
+});
+
+quantResearchRouter.post('/experiments', async (req: AuthRequest, res) => {
+  const schema = z.object({
+    name: z.string().trim().min(1).max(160),
+    description: z.string().max(4000).default(''),
+    tags: z.array(z.string().trim().min(1).max(80)).max(50).default([]),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid research experiment.', details: parsed.error.flatten() });
+  try {
+    const saved = await pool.query(
+      'INSERT INTO research_experiments (tenant_id,name,description,tags_json,created_by) VALUES ($1,$2,$3,$4::jsonb,$5) RETURNING id,name,description,tags_json,created_at',
+      [req.auth!.tenantId, parsed.data.name, parsed.data.description, JSON.stringify(parsed.data.tags), req.auth!.userId],
+    );
+    return res.status(201).json({ experiment: saved.rows[0] });
+  } catch (error) {
+    if ((error as { code?: string })?.code === '23505') return res.status(409).json({ error: 'An experiment with this name already exists in this tenant.' });
+    return res.status(503).json({ error: 'Research experiment could not be persisted.' });
+  }
+});
+
+quantResearchRouter.get('/experiments', async (req: AuthRequest, res) => {
+  const rawLimit = Number(req.query.limit ?? 50);
+  if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 100) return res.status(400).json({ error: 'limit must be between 1 and 100.' });
+  try {
+    const result = await pool.query(
+      `SELECT e.id,e.name,e.description,e.tags_json,e.created_at,
+              COUNT(r.id)::INTEGER AS run_count,
+              MAX(r.recorded_at) AS last_run_at
+         FROM research_experiments e
+         LEFT JOIN research_experiment_runs r
+           ON r.tenant_id=e.tenant_id AND r.experiment_id=e.id
+        WHERE e.tenant_id=$1
+        GROUP BY e.id
+        ORDER BY e.created_at DESC,e.id
+        LIMIT $2`,
+      [req.auth!.tenantId, rawLimit],
+    );
+    return res.json({ experiments: result.rows });
+  } catch {
+    return res.status(503).json({ error: 'Research experiment history is unavailable; apply migration 0010.' });
+  }
+});
+
+quantResearchRouter.get('/experiments/:id/runs', async (req: AuthRequest, res) => {
+  if (!experimentIdPattern.test(req.params.id)) return res.status(400).json({ error: 'Invalid experiment ID.' });
+  const rawLimit = Number(req.query.limit ?? 50);
+  if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 100) return res.status(400).json({ error: 'limit must be between 1 and 100.' });
+  try {
+    const result = await pool.query(
+      `SELECT id,run_number,run_key,status,started_at,finished_at,recorded_at,
+              code_revision,data_manifest_sha256,config_sha256,result_sha256,
+              data_fingerprints_json,parameters_json,metrics_json,artifacts_json,
+              warnings_json,tags_json,summary,created_by
+         FROM research_experiment_runs
+        WHERE tenant_id=$1 AND experiment_id=$2
+        ORDER BY run_number DESC
+        LIMIT $3`,
+      [req.auth!.tenantId, req.params.id, rawLimit],
+    );
+    return res.json({ runs: result.rows });
+  } catch {
+    return res.status(503).json({ error: 'Research run history is unavailable; apply migration 0010.' });
+  }
+});
+
+quantResearchRouter.post('/experiments/:id/runs', async (req: AuthRequest, res) => {
+  if (!experimentIdPattern.test(req.params.id)) return res.status(400).json({ error: 'Invalid experiment ID.' });
+  const schema = z.object({
+    runKey: z.string().min(8).max(120).regex(/^[A-Za-z0-9._:-]+$/),
+    status: z.enum(['COMPLETED','FAILED','CANCELLED']),
+    startedAt: timestamp,
+    finishedAt: timestamp,
+    codeRevision: z.string().regex(/^[0-9a-f]{7,64}$/i),
+    dataFingerprints: z.array(experimentDataFingerprint).min(1).max(100),
+    parameters: z.record(z.string().min(1).max(120), z.unknown()).default({}),
+    metrics: z.record(z.string().min(1).max(120), z.number().finite()).default({}),
+    artifacts: z.array(experimentArtifact).max(100).default([]),
+    warnings: z.array(z.string().max(1000)).max(100).default([]),
+    tags: z.array(z.string().trim().min(1).max(80)).max(50).default([]),
+    summary: z.string().max(4000).default(''),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid experiment run.', details: parsed.error.flatten() });
+  if (Date.parse(parsed.data.startedAt) > Date.parse(parsed.data.finishedAt)) {
+    return res.status(400).json({ error: 'finishedAt must not precede startedAt.' });
+  }
+  const payloadBytes = Buffer.byteLength(JSON.stringify(parsed.data), 'utf8');
+  if (payloadBytes > 131072) return res.status(413).json({ error: 'Experiment run metadata exceeds the 128 KiB limit.' });
+
+  const dataManifestSha256 = fingerprintExperimentValue(parsed.data.dataFingerprints);
+  const configSha256 = fingerprintExperimentValue({ parameters: parsed.data.parameters, tags: parsed.data.tags });
+  const resultSha256 = fingerprintExperimentValue({
+    status: parsed.data.status, startedAt: parsed.data.startedAt, finishedAt: parsed.data.finishedAt,
+    metrics: parsed.data.metrics, artifacts: parsed.data.artifacts,
+    warnings: parsed.data.warnings, summary: parsed.data.summary,
+  });
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const experiment = await client.query(
+      'SELECT id FROM research_experiments WHERE tenant_id=$1 AND id=$2 FOR UPDATE',
+      [req.auth!.tenantId, req.params.id],
+    );
+    if (!experiment.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Research experiment not found.' });
+    }
+    const existing = await client.query(
+      `SELECT id,run_number,status,data_manifest_sha256,config_sha256,result_sha256,recorded_at
+         FROM research_experiment_runs
+        WHERE tenant_id=$1 AND experiment_id=$2 AND run_key=$3`,
+      [req.auth!.tenantId, req.params.id, parsed.data.runKey],
+    );
+    if (existing.rowCount) {
+      const prior = existing.rows[0];
+      const samePayload = prior.data_manifest_sha256 === dataManifestSha256 &&
+        prior.config_sha256 === configSha256 && prior.result_sha256 === resultSha256 &&
+        prior.status === parsed.data.status;
+      await client.query('COMMIT');
+      if (!samePayload) return res.status(409).json({ error: 'runKey was already used for a different immutable run payload.' });
+      return res.status(200).json({ run: prior, idempotentReplay: true });
+    }
+    const sequence = await client.query(
+      'SELECT COALESCE(MAX(run_number),0)::INTEGER + 1 AS next_run_number FROM research_experiment_runs WHERE tenant_id=$1 AND experiment_id=$2',
+      [req.auth!.tenantId, req.params.id],
+    );
+    const runNumber = Number(sequence.rows[0].next_run_number);
+    const inserted = await client.query(
+      `INSERT INTO research_experiment_runs (
+        tenant_id,experiment_id,run_key,run_number,status,started_at,finished_at,
+        code_revision,data_manifest_sha256,config_sha256,result_sha256,
+        data_fingerprints_json,parameters_json,metrics_json,artifacts_json,
+        warnings_json,tags_json,summary,created_by
+      ) VALUES (
+        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13::jsonb,$14::jsonb,
+        $15::jsonb,$16::jsonb,$17::jsonb,$18,$19
+      ) RETURNING id,run_number,run_key,status,started_at,finished_at,recorded_at,
+        code_revision,data_manifest_sha256,config_sha256,result_sha256,
+        data_fingerprints_json,parameters_json,metrics_json,artifacts_json,
+        warnings_json,tags_json,summary,created_by`,
+      [
+        req.auth!.tenantId, req.params.id, parsed.data.runKey, runNumber, parsed.data.status,
+        parsed.data.startedAt, parsed.data.finishedAt, parsed.data.codeRevision,
+        dataManifestSha256, configSha256, resultSha256,
+        JSON.stringify(parsed.data.dataFingerprints), JSON.stringify(parsed.data.parameters),
+        JSON.stringify(parsed.data.metrics), JSON.stringify(parsed.data.artifacts),
+        JSON.stringify(parsed.data.warnings), JSON.stringify(parsed.data.tags),
+        parsed.data.summary, req.auth!.userId,
+      ],
+    );
+    await client.query('COMMIT');
+    return res.status(201).json({ run: inserted.rows[0], idempotentReplay: false });
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    if ((error as { code?: string })?.code === '23505') return res.status(409).json({ error: 'A conflicting run number or idempotency key was recorded; retry with a new runKey.' });
+    return res.status(503).json({ error: 'Research run could not be persisted.' });
+  } finally {
+    client.release();
+  }
+});
 
 quantResearchRouter.post('/performance', (req, res) => {
   const schema = z.object({
