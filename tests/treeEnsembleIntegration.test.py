@@ -212,6 +212,8 @@ class TreeEnsembleIntegrationTests(unittest.TestCase):
                             if item.get("status") == "TUNED"))
         self.assertIn("nestedTemporalTuning", result["returnRegression"])
         self.assertTrue(result["returnRegression"]["holdoutMetricsByModel"])
+        self.assertTrue(all(len(item["candidates"]) == 3 for item in result["returnRegression"]["nestedTemporalTuning"]["models"].values()
+                            if item.get("status") == "TUNED"))
         self.assertGreaterEqual(result["evaluation"]["calibrationObservations"], 30)
         for model in result["models"]:
             self.assertIn("raw", result["evaluation"]["metrics"][model])
