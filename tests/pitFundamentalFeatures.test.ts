@@ -38,6 +38,14 @@ assert.equal(row.features.analystEpsRevision30d, 0.9 / 0.85 - 1);
 assert.equal(row.features.hasGuidance, 1);
 assert.equal(row.features.catalystType, 'earnings');
 assert.ok(typeof row.sourceRecordId === 'string' && row.sourceRecordId.length > 0);
+assert.equal(row.sourceRecordId.length, 'pit-fundamental:'.length + 64);
+assert.equal(row.features.fundamentalsVendor, 'LicensedProvider');
+assert.equal(row.features.fundamentalsDatasetId, 'fundamentals-v1');
+assert.equal(row.features.fundamentalsSourceRecordId, 'fundamentals:2026Q1:issuer-1');
+assert.equal(row.features.estimatesDatasetId, 'estimates-v1');
+assert.equal(row.features.guidanceSourceRecordId, 'guidance:2026-05-10');
+assert.equal(row.features.catalystAvailableAt, vintage.availableAt);
+assert.equal(futureOnly.features.fundamentalsSourceRecordId, null);
 
 const futureOnly = buildPITFundamentalFeatures({
   permanentId: 'CIK:0000000002', ticker: 'FUTR', observedAt,
