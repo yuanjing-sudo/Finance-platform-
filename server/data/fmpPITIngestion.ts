@@ -6,6 +6,9 @@ type JsonRecord = Record<string, any>;
 type Snapshot = { dataset_id: string; source_record_id: string; observed_at: Date | string; available_at: Date | string; payload: unknown };
 const API_ROOT = 'https://financialmodelingprep.com/stable';
 const syncCache = new Map<string, number>();
+let calendarCacheRows: JsonRecord[] = [];
+let calendarCacheAt = 0;
+let calendarCacheObservedAt: string | null = null;
 let activeSync: Promise<FmpPITSyncResult> | null = null;
 
 export interface FmpPITSyncResult {
@@ -144,15 +147,20 @@ export async function syncFmpPITSnapshots(tickers: string[], asOf = new Date().t
     let snapshotsInserted = 0, annualEstimateSnapshots = 0, quarterlyEstimateSnapshots = 0, earningsCalendarSnapshots = 0;
     const today = dateOnly(asOf);
     const to = new Date(observed.getTime() + 89 * 86_400_000).toISOString().slice(0, 10);
-    let calendarRows: JsonRecord[] = [];
-    let calendarObservedAt: string | null = null;
+    let calendarRows: JsonRecord[] = calendarCacheRows;
+    let calendarObservedAt: string | null = calendarCacheObservedAt;
     let calendarError: string | null = null;
-    try {
-      const data = await requestFmp('earnings-calendar', { from: today, to, page: '0', includeReportTimes: 'false' }, apiKey);
-      calendarRows = Array.isArray(data) ? data as JsonRecord[] : [];
-      calendarObservedAt = new Date().toISOString();
-    } catch (error) {
-      calendarError = error instanceof Error ? error.message : 'FMP earnings calendar failed.';
+    if (!calendarObservedAt || Date.now() - calendarCacheAt >= 20 * 60 * 60 * 1000) {
+      try {
+        const data = await requestFmp('earnings-calendar', { from: today, to, page: '0', includeReportTimes: 'false' }, apiKey);
+        calendarRows = Array.isArray(data) ? data as JsonRecord[] : [];
+        calendarObservedAt = new Date().toISOString();
+        calendarCacheRows = calendarRows;
+        calendarCacheObservedAt = calendarObservedAt;
+        calendarCacheAt = Date.now();
+      } catch (error) {
+        calendarError = error instanceof Error ? error.message : 'FMP earnings calendar failed.';
+      }
     }
     let next = 0;
     const workers = Array.from({ length: 3 }, async () => {
@@ -163,6 +171,15 @@ export async function syncFmpPITSnapshots(tickers: string[], asOf = new Date().t
         try {
           const identity = await resolveSecurityPermanentId(ticker);
           if (identity.identity !== 'SEC_CIK' || !identity.permanentId) continue;
+          const prior = await pool.query(
+            'SELECT MAX(observed_at) AS latest FROM pit_external_source_snapshots WHERE permanent_id=$1 AND vendor=$2 AND dataset_id=$3',
+            [identity.permanentId, 'FMP', 'analyst-estimates-annual'],
+          );
+          const lastObserved = prior.rows?.[0]?.latest ? new Date(prior.rows[0].latest).getTime() : 0;
+          if (Date.now() - lastObserved < 20 * 60 * 60 * 1000) {
+            syncCache.set(ticker, Date.now());
+            continue;
+          }
           const [annual, quarterly] = await Promise.all([
             requestFmp('analyst-estimates', { symbol: ticker, period: 'annual', page: '0', limit: '10' }, apiKey),
             requestFmp('analyst-estimates', { symbol: ticker, period: 'quarter', page: '0', limit: '10' }, apiKey),
