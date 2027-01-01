@@ -1562,7 +1562,8 @@ def run_walk_forward(payload):
             # Each pair is (date, forecast, realized); resample 20-session circular
             # blocks of dates so same-day securities and overlapping labels are clustered.
             grouped = {}
-            for date_value, forecast_value, realized_value in pairs:
+            for pair in pairs:
+                date_value, forecast_value, realized_value = pair[:3]
                 if forecast_value is None:
                     continue
                 forecast_number, realized_number = float(forecast_value), float(realized_value)
