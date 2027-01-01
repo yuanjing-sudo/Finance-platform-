@@ -236,7 +236,7 @@ def prepare_frame(rows, feature_names, categorical_names):
     return pd.DataFrame(data, columns=feature_names)
 
 
-def _make_models(feature_names, categorical_names, y_train, seed):
+def _make_models(feature_names, categorical_names, y_train, seed, parameter_overrides=None, selected_models=None):
     """Construct each specialist independently with fold-local preprocessing."""
     from sklearn import __version__ as sklearn_version
     from sklearn.compose import ColumnTransformer
@@ -398,11 +398,15 @@ def _make_models(feature_names, categorical_names, y_train, seed):
     }
 
     models = {}
+    selected = set(selected_models) if selected_models is not None else set(MODEL_ORDER)
     for name in MODEL_ORDER:
-        if name in initial_failures:
+        if name not in selected or name in initial_failures:
             continue
         try:
             models[name] = factories[name]()
+            overrides = (parameter_overrides or {}).get(name, {})
+            if overrides:
+                models[name].set_params(**overrides)
             initial_failures.pop(name, None)
         except Exception as exc:
             initial_failures[name] = {
@@ -412,14 +416,20 @@ def _make_models(feature_names, categorical_names, y_train, seed):
             }
     return models, numeric, categorical, initial_failures
 
-def fit_and_predict(train_rows, test_rows, feature_names, categorical_names, seed):
+def fit_and_predict(train_rows, test_rows, feature_names, categorical_names, seed, parameter_overrides=None, selected_models=None):
     """Fit specialists independently; one estimator failure must not erase peers."""
     import numpy as np
     from sklearn.utils.class_weight import compute_sample_weight
     x_train = prepare_frame(train_rows, feature_names, categorical_names)
     x_test = prepare_frame(test_rows, feature_names, categorical_names)
     y_train = np.asarray([r["target"] for r in train_rows], dtype=int)
-    built = _make_models(feature_names, categorical_names, y_train, seed)
+    try:
+        built = _make_models(feature_names, categorical_names, y_train, seed,
+                              parameter_overrides=parameter_overrides, selected_models=selected_models)
+    except TypeError as exc:
+        if "unexpected keyword argument" not in str(exc):
+            raise
+        built = _make_models(feature_names, categorical_names, y_train, seed)
     if len(built) == 4:
         models, _, categorical, initial_failures = built
     else:  # Backward-compatible test doubles and external callers.
@@ -603,6 +613,88 @@ def _optional_distribution_version(metadata_module, distribution_name):
         return None
 
 
+
+SPECIALIST_CANDIDATES = {
+    "random_forest": [{"model__min_samples_leaf": 3}, {"model__min_samples_leaf": 8}],
+    "extra_trees": [{"model__min_samples_leaf": 4}, {"model__min_samples_leaf": 10}],
+    "xgboost": [{"model__max_depth": 2}, {"model__max_depth": 4}],
+    "catboost": [{"depth": 4}, {"depth": 6}],
+    "lightgbm": [{"model__num_leaves": 7}, {"model__num_leaves": 23}],
+    "hist_gradient_boosting": [{"model__max_leaf_nodes": 7}, {"model__max_leaf_nodes": 23}],
+    "gradient_boosting": [{"model__max_depth": 1}, {"model__max_depth": 3}],
+    "adaboost": [{"model__learning_rate": 0.015}, {"model__learning_rate": 0.06}],
+    "logistic_ridge": [{"model__C": 0.05}, {"model__C": 0.5}],
+    "logistic_elasticnet": [{"model__C": 0.05}, {"model__C": 0.5}],
+    "svm_rbf": [{"model__C": 0.2}, {"model__C": 1.0}],
+    "svm_linear": [{"model__C": 0.05}, {"model__C": 0.5}],
+    "knn": [{"model__n_neighbors": 15}, {"model__n_neighbors": 35}],
+    "mlp": [{"model__alpha": 0.01}, {"model__alpha": 0.05}],
+    "gaussian_nb": [{"model__var_smoothing": 1e-9}, {"model__var_smoothing": 1e-7}],
+    "ebm": [{"model__max_bins": 32}, {"model__max_bins": 64}],
+}
+
+
+def tune_specialist_configs(training_rows, feature_names, categorical_names, seed):
+    """Tune each specialist only inside the caller's current training partition."""
+    import numpy as np
+    folds = build_purged_temporal_folds(training_rows, n_splits=3)
+    selected, diagnostics = {}, {}
+    for model_index, model_name in enumerate(MODEL_ORDER):
+        candidates = []
+        for candidate_index, parameters in enumerate(SPECIALIST_CANDIDATES[model_name]):
+            scores = []
+            failure = None
+            for fold_index, fold in enumerate(folds):
+                try:
+                    predicted, failures = fit_and_predict(
+                        fold["fit"], fold["valid"], feature_names, categorical_names,
+                        seed + model_index * 100003 + candidate_index * 1009 + fold_index,
+                        parameter_overrides={model_name: parameters},
+                        selected_models=[model_name],
+                    )
+                    if model_name not in predicted:
+                        raise RuntimeError(failures.get(model_name, {}).get("message", "specialist unavailable"))
+                    y = np.asarray([row["target"] for row in fold["valid"]], dtype=float)
+                    p = np.asarray(predicted[model_name], dtype=float)
+                    if len(y) != len(p) or not np.isfinite(p).all():
+                        raise ValueError("Invalid inner-fold prediction vector.")
+                    scores.append(float(np.mean((p - y) ** 2)))
+                except Exception as exc:
+                    failure = {"errorType": type(exc).__name__, "message": str(exc)[:300]}
+                    break
+            if failure is None and len(scores) == len(folds):
+                candidates.append({"parameters": dict(parameters), "meanBrier": float(np.mean(scores)), "foldBrier": scores})
+        if not candidates:
+            selected[model_name] = {}
+            diagnostics[model_name] = {
+                "status": "BASELINE_FALLBACK", "selectedParameters": {},
+                "candidateCount": len(SPECIALIST_CANDIDATES[model_name]),
+                "reason": "No candidate completed every purged inner fold.",
+            }
+            continue
+        candidates.sort(key=lambda item: (
+            item["meanBrier"],
+            json.dumps(item["parameters"], sort_keys=True, separators=(",", ":")),
+        ))
+        winner = candidates[0]
+        selected[model_name] = winner["parameters"]
+        diagnostics[model_name] = {
+            "status": "TUNED", "selectedParameters": winner["parameters"],
+            "selectedMeanInnerBrier": round(winner["meanBrier"], 8),
+            "candidateResults": [
+                {"parameters": item["parameters"], "meanBrier": round(item["meanBrier"], 8),
+                 "foldBrier": [round(value, 8) for value in item["foldBrier"]]}
+                for item in candidates
+            ],
+            "candidateCount": len(SPECIALIST_CANDIDATES[model_name]), "foldCount": len(folds),
+        }
+    return selected, {
+        "method": "per-specialist expanding-window inner temporal search; date-grouped, label-purged; mean Brier minimized",
+        "outerTestUsed": False, "tuningRows": len(training_rows),
+        "innerFoldCount": len(folds), "specialists": diagnostics,
+    }
+
+
 def run(payload):
     import numpy as np
     import sklearn
@@ -632,6 +724,9 @@ def run(payload):
         raise ValueError("Chronological holdout requires at least five examples of each class.")
 
     categorical = [name for name, kind in feature_types.items() if kind == "categorical"]
+    tuned_parameters, tuning_diagnostics = tune_specialist_configs(
+        fit_rows, feature_names, categorical, seed + 30000
+    )
     folds = build_purged_temporal_folds(fit_rows, n_splits=3)
     oof_predictions = {name: [] for name in MODEL_ORDER}
     oof_labels = []
@@ -639,7 +734,8 @@ def run(payload):
     model_failures = {name: [] for name in MODEL_ORDER}
     for fold_index, fold in enumerate(folds):
         fold_predictions, fold_failures = fit_and_predict(
-            fold["fit"], fold["valid"], feature_names, categorical, seed + fold_index)
+            fold["fit"], fold["valid"], feature_names, categorical, seed + fold_index,
+            parameter_overrides=tuned_parameters)
         labels = [r["target"] for r in fold["valid"]]
         oof_labels.extend(labels)
         for name in MODEL_ORDER:
@@ -661,7 +757,9 @@ def run(payload):
         raise RuntimeError("No specialist completed every purged calibration fold; no calibrated outputs can be published.")
     calibrators = fit_calibrators({name: oof_predictions[name] for name in active_models}, oof_labels)
 
-    holdout_raw, holdout_failures = fit_and_predict(fit_rows, holdout_rows, feature_names, categorical, seed + 100)
+    holdout_raw, holdout_failures = fit_and_predict(
+        fit_rows, holdout_rows, feature_names, categorical, seed + 100,
+        parameter_overrides=tuned_parameters)
     for name, failure in holdout_failures.items():
         model_failures[name].append({"stage": "chronological_holdout", **failure})
     active_models = [name for name in active_models if name in holdout_raw]
@@ -713,7 +811,9 @@ def run(payload):
     final_counts = Counter(r["target"] for r in training)
     if min(final_counts.get(0, 0), final_counts.get(1, 0)) < 20:
         raise ValueError("Final training sample requires at least 20 examples of each class.")
-    final_raw, final_failures = fit_and_predict(training, prediction, feature_names, categorical, seed + 200)
+    final_raw, final_failures = fit_and_predict(
+        training, prediction, feature_names, categorical, seed + 200,
+        parameter_overrides=tuned_parameters)
     final_return_means = _conditional_return_means(training) if has_realized_returns else None
     final_return_regression = fit_return_regressors(
         training, prediction, feature_names, categorical, seed + 900,
@@ -790,6 +890,7 @@ def run(payload):
         "modelVersion": "tree-ensembles-3.4.0",
         "modelConfiguration": {
             "specialistCount": len(active_models),
+            "nestedHyperparameterTuning": tuning_diagnostics,
             "specialistOrder": list(active_models),
             "specialistFailures": {name: failures for name, failures in model_failures.items() if failures},
             "challengerCount": len(challenger.get("models", [])),
