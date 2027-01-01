@@ -49,7 +49,7 @@ function neweyWestMeanStandardError(values: number[]): number {
   return Math.sqrt(Math.max(0, longRunVariance) / n);
 }
 
-function blockBootstrapMeanInterval(values: number[], iterations: number, seedInput: number) {
+function blockBootstrapMeanInterval(values: number[], periodsPerYear: number, iterations: number, seedInput: number) {
   if (values.length < 30) return {
     status: "INSUFFICIENT_SAMPLE" as const, blockLength: null, iterations: 0,
     lowerAnnualizedPct: null, upperAnnualizedPct: null, probabilityPositive: null,
@@ -77,8 +77,8 @@ function blockBootstrapMeanInterval(values: number[], iterations: number, seedIn
     status: "AVAILABLE" as const,
     blockLength,
     iterations,
-    lowerAnnualizedPct: quantile(samples, 0.025),
-    upperAnnualizedPct: quantile(samples, 0.975),
+    lowerAnnualizedPct: quantile(samples, 0.025) * periodsPerYear * 100,
+    upperAnnualizedPct: quantile(samples, 0.975) * periodsPerYear * 100,
     probabilityPositive: samples.filter(value => value > 0).length / iterations,
   };
 }
@@ -144,7 +144,7 @@ function distributionDiagnostics(returns: number[], minimumDailyReturn: number, 
     historicalVaRLossPct: Math.max(0, varLoss) * 100,
     historicalExpectedShortfallPct: Math.max(0, mean(tailLosses)) * 100,
     expectedShortfallTailCount: tailLosses.length,
-    downsideDeviationPct: downsideDeviation * 100,
+    periodicDownsideDeviationPct: downsideDeviation * 100,
     omegaRatio: lossesBelowThreshold > 1e-14 ? gainsAboveThreshold / lossesBelowThreshold : null,
     gainLossRatio: positive.length && negative.length
       ? mean(positive.map(value => value - minimumDailyReturn)) / mean(negative.map(value => minimumDailyReturn - value))
@@ -216,7 +216,7 @@ export function calculatePortfolioRiskDiagnostics(input: PortfolioRiskDiagnostic
   if (!finite(geometricAnnualizedReturn)) throw new Error("Annualized compounded return overflowed.");
   const distribution = distributionDiagnostics(returns, dailyMinimum, confidence);
   const drawdown = drawdownDiagnostics(returns, confidence);
-  const bootstrap = blockBootstrapMeanInterval(excess, bootstrapIterations, seed);
+  const bootstrap = blockBootstrapMeanInterval(excess, periodsPerYear, bootstrapIterations, seed);
   const result = {
     observations: returns.length,
     periodsPerYear,
