@@ -215,7 +215,12 @@ class TreeEnsembleIntegrationTests(unittest.TestCase):
         self.assertTrue(all(len(item["candidates"]) == 3 for item in result["returnRegression"]["nestedTemporalTuning"]["models"].values()
                             if item.get("status") == "TUNED"))
         self.assertGreaterEqual(result["evaluation"]["calibrationObservations"], 30)
+        drift = result["evaluation"]["featureDistributionDrift"]
+        self.assertEqual(drift["referenceRows"], result["evaluation"]["trainingObservations"])
+        self.assertEqual(drift["comparisonRows"], result["evaluation"]["holdoutObservations"])
+        self.assertIn("momentum", drift["features"])
         for model in result["models"]:
+            self.assertEqual(result["evaluation"]["metrics"][model]["temporalStability"]["sliceCount"], 3)
             self.assertIn("raw", result["evaluation"]["metrics"][model])
             self.assertIn("calibrated", result["evaluation"]["metrics"][model])
             self.assertIn("calibratedConfidenceIntervals", result["evaluation"]["metrics"][model])
