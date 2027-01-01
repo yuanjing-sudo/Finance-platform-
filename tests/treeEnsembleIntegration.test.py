@@ -136,6 +136,7 @@ class TreeEnsembleIntegrationTests(unittest.TestCase):
             momentum = math.sin(i * 0.11)
             training.append({
                 "asOf": asof.isoformat(),
+                "labelAvailableAt": (asof + timedelta(days=21)).isoformat(),
                 "realizedExcessReturn": 0.025 * momentum + 0.004 * math.cos(i * 0.07),
                 "features": {"momentum": momentum, "volatility": abs(math.cos(i * 0.09)),
                              "sector": ("technology", "healthcare")[i % 2]},
