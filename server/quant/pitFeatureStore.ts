@@ -434,7 +434,7 @@ export async function persistLiveTechnicalFeatureSnapshots(input: {
     if (identity.identity !== 'SEC_CIK') continue;
     const observedAt = new Date().toISOString();
     const fundamentals = await loadLatestSecFundamentalFeatures(identity.permanentId, setup.price, observedAt);
-    const external = await loadLatestFmpPITFeatures(identity.permanentId, setup.symbol, observedAt);
+    const external = await loadLatestFmpPITFeatures(identity.permanentId, observedAt);
     const sourceTimes = [technicalAvailableAt, fundamentals.availableAt, external.availableAt]
       .filter((value): value is string => Boolean(value));
     const featureAvailableAt = new Date(Math.max(...sourceTimes.map(value => Date.parse(value)))).toISOString();
