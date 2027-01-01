@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { calculateSelectionInference } from "./statisticalInference.ts";
 import { buildResearchRobustness } from "./researchRobustness.ts";
+import { estimateFixedFrictionBps, estimateOrderCapacity, estimateSquareRootImpactBps } from "./executionCostModel.ts";
 /**
  * End-to-end nested, point-in-time portfolio research engine.
  *
@@ -224,7 +225,7 @@ function simulate(
   const returns:number[]=[],turnovers:number[]=[],costs:number[]=[];
   const selectedCounts=new Map<string,number>();
   let nav=1,requestedOrderNotional=0,filledOrderNotional=0,partialFillCount=0;
-  const baseCostBps=execution.transactionCostBpsPerSide+execution.slippageBpsPerSide;
+  const baseCostBps=estimateFixedFrictionBps(execution.transactionCostBpsPerSide,execution.slippageBpsPerSide);
   for(let i=start;i<endExclusive;i++){
     const current=sessions[i],decisionIndex=i-1,decisionTime=sessions[decisionIndex].close;
     let openFactor=cashWeight;
@@ -274,7 +275,8 @@ function simulate(
       const asset=assetBySymbol.get(order.symbol)!;
       const liquidity=trailingLiquidity(barMaps.get(asset.permanentId)!,decisionIndex,decisionTime);
       const adv=liquidity?.averageDollarVolume??0;
-      const maxNotional=adv*execution.maximumParticipationPct/100;
+      const requestedNotional=Math.abs(delta)*capitalAtOpen;
+      const maxNotional=adv>0?estimateOrderCapacity({orderNotional:requestedNotional,averageDailyDollarVolume:adv,maxParticipationPct:execution.maximumParticipationPct}).maximumDailyFillNotional:0;
       const maxWeight=capitalAtOpen>0?maxNotional/capitalAtOpen:0;
       let fill=0;
       if(delta<0)fill=-Math.min(-delta,maxWeight);
@@ -291,7 +293,7 @@ function simulate(
       if(notional>0){
         const participation=adv>0?notional/adv:1;
         const volatility=liquidity?.dailyVolatility??0;
-        const impactBps=execution.impactCoefficient*volatility*Math.sqrt(participation)*10000;
+        const impactBps=estimateSquareRootImpactBps(volatility,participation,execution.impactCoefficient);
         executionCostNotional+=notional*(baseCostBps+impactBps)/10000;
       }
     }
@@ -340,7 +342,7 @@ function simulate(
     const liquidity=trailingLiquidity(barMaps.get(asset.permanentId)!,endExclusive-1,sessions[endExclusive-1].close);
     const notional=weight*terminalCapital,adv=liquidity?.averageDollarVolume??0;
     const participation=adv>0?notional/adv:1;
-    const impactBps=execution.impactCoefficient*(liquidity?.dailyVolatility??0)*Math.sqrt(participation)*10000;
+    const impactBps=estimateSquareRootImpactBps(liquidity?.dailyVolatility??0,participation,execution.impactCoefficient);
     terminalCostNotional+=notional*(baseCostBps+impactBps)/10000;
   }
   if(!finite(terminalCapital)||terminalCapital<=0||!finite(terminalCostNotional))throw new Error('Terminal portfolio valuation overflowed.');
