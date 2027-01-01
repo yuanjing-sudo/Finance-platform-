@@ -236,13 +236,22 @@ export async function syncFmpPITSnapshots(tickers: string[], asOf = new Date().t
 export async function loadLatestFmpPITFeatures(
   permanentId: string, ticker: string, asOf: string,
 ): Promise<{ features: Record<string, number | string | null>; sourceRecordId: string | null; availableAt: string | null }> {
-  const result = await pool.query(
-    'SELECT dataset_id, source_record_id, observed_at, available_at, payload ' +
-    'FROM pit_external_source_snapshots WHERE permanent_id=$1 AND vendor=$2 ' +
-    'AND dataset_id IN ($3,$4,$5) AND observed_at <= $6::timestamptz ' +
-    'ORDER BY dataset_id, observed_at DESC, ingested_at DESC, source_record_id DESC LIMIT 90',
-    [permanentId, 'FMP', 'analyst-estimates-annual', 'analyst-estimates-quarterly', 'earnings-calendar', asOf],
-  );
+  let result: { rows: any[] };
+  try {
+    const result = await pool.query(
+      'SELECT dataset_id, source_record_id, observed_at, available_at, payload ' +
+      'FROM pit_external_source_snapshots WHERE permanent_id=$1 AND vendor=$2 ' +
+      'AND dataset_id IN ($3,$4,$5) AND observed_at <= $6::timestamptz ' +
+      'ORDER BY dataset_id, observed_at DESC, ingested_at DESC, source_record_id DESC LIMIT 90',
+      [permanentId, 'FMP', 'analyst-estimates-annual', 'analyst-estimates-quarterly', 'earnings-calendar', asOf],
+    );
+  
+  } catch {
+    return {
+      features: buildFmpPITFeatureValues({ asOf, annualCurrent: [], quarterlyCurrent: [], calendarCurrent: [] }),
+      sourceRecordId: null, availableAt: null,
+    };
+  }
   const grouped = new Map<string, Snapshot[]>();
   for (const row of result.rows ?? []) {
     const item: Snapshot = row;
