@@ -191,7 +191,7 @@ export function buildLiveTechnicalModelFeatures(setup: LiveSetup, marketRegime: 
   };
 }
 
-/** Persist live, completed-session scanner features under a versioned schema. */
+/** Load the latest annual SEC filing vintage that was public by the observation time. */
 export async function loadLatestSecFundamentalFeatures(
   permanentId: string, price: number, asOf: string,
 ): Promise<{ features: Record<string, number | string | null>; sourceRecordId: string | null; availableAt: string | null }> {
@@ -200,43 +200,50 @@ export async function loadLatestSecFundamentalFeatures(
     throw new Error('PIT fundamental asOf must be timezone-qualified.');
   }
   const result = await pool.query(
-    `SELECT DISTINCT ON (fiscal_period)
-       fiscal_period, available_at, source_record_id, source_vendor,
-       revenue_m, eps_diluted, gross_margin_pct, operating_margin_pct,
-       free_cash_flow_m, shares_diluted_m
-     FROM pit_fundamentals
-     WHERE permanent_id=$1 AND source_vendor='SEC CompanyFacts'
-       AND fiscal_period ~ '^FY[0-9]{4}
-  setups: LiveSetup[]; benchmarkClose: number; marketRegime: string; fetchedAt: string;
-}) {
-  const rows: PITFeatureInput[] = [];
-  const availableAt = new Date(Date.now() - 5000).toISOString();
-  for (const setup of input.setups) {
-    // Do not train on provisional ticker identities; CIK reconciliation is required.
-    if (setup.dataQuality.identity !== 'SEC_CIK' || setup.dataQuality.status !== 'LIVE' || isUsRegularSessionOpen(setup.asOf)) continue;
-    const identity = await resolveSecurityPermanentId(setup.symbol);
-    if (identity.identity !== 'SEC_CIK') continue;
-    rows.push({
-      permanentId: identity.permanentId, ticker: setup.symbol,
-      featureAvailableAt: availableAt,
-      sourceRecordId: setup.symbol + ':' + setup.asOf + ':live-tech-v2',
-      features: {
-        ...buildLiveTechnicalModelFeatures(setup, input.marketRegime),
-        referenceClose: setup.price,
-        referenceBenchmarkClose: input.benchmarkClose,
-        referenceBarTime: setup.asOf,
-        referenceAdjustmentDate: input.fetchedAt.slice(0, 10),
-      },
-    });
-  }
-  if (!rows.length) return { received: 0, inserted: 0, eligiblePermanentIds: 0 };
-  const result = await ingestPITFeatureSnapshots({
-    featureSchemaVersion: 'live-tech-v2',
-    sourceVendor: 'Yahoo Finance Chart API',
-    sourceDatasetId: 'live-research-scanner-v1',
-    rows,
-  });
-  return { ...result, eligiblePermanentIds: rows.length };
+    'SELECT DISTINCT ON (fiscal_period) fiscal_period, available_at, source_record_id, source_vendor, ' +
+    'revenue_m, eps_diluted, gross_margin_pct, operating_margin_pct, free_cash_flow_m, shares_diluted_m ' +
+    'FROM pit_fundamentals WHERE permanent_id=$1 AND source_vendor=$3 ' +
+    "AND fiscal_period ~ '^FY[0-9]{4}$' AND published_at <= $2::timestamptz AND available_at <= $2::timestamptz " +
+    'ORDER BY fiscal_period, available_at DESC, revision_number DESC',
+    [permanentId, asOf, 'SEC CompanyFacts'],
+  );
+  const rows = (result.rows ?? []).filter((row: any) => new Date(row.available_at).getTime() <= cutoff.getTime())
+    .sort((a: any, b: any) => String(b.fiscal_period).localeCompare(String(a.fiscal_period)));
+  const latest = rows[0];
+  const year = latest ? Number(String(latest.fiscal_period).slice(2)) : NaN;
+  const prior = rows.find((row: any) => row.fiscal_period === 'FY' + (year - 1));
+  const revenue = latest ? Number(latest.revenue_m) : null;
+  const eps = latest ? Number(latest.eps_diluted) : null;
+  const fcf = latest ? Number(latest.free_cash_flow_m) : null;
+  const shares = latest ? Number(latest.shares_diluted_m) : null;
+  const marketCapM = Number.isFinite(price) && price > 0 && shares !== null && Number.isFinite(shares) ? price * shares : null;
+  const validRatio = (a: number | null, b: number | null) =>
+    a !== null && b !== null && Number.isFinite(a) && Number.isFinite(b) && Math.abs(b) > 1e-12 ? a / b : null;
+  const priorRevenue = prior ? Number(prior.revenue_m) : null;
+  const priorEps = prior ? Number(prior.eps_diluted) : null;
+  const priorShares = prior ? Number(prior.shares_diluted_m) : null;
+  const availableMs = latest ? new Date(latest.available_at).getTime() : NaN;
+  const ageDays = Number.isFinite(availableMs) ? Math.max(0, (cutoff.getTime() - availableMs) / 86_400_000) : null;
+  const features: Record<string, number | string | null> = {
+    secFundamentalsAvailable: latest ? 1 : 0,
+    secRevenueGrowthYoY: validRatio(revenue !== null && priorRevenue !== null ? revenue - priorRevenue : null, priorRevenue),
+    secEpsGrowthYoY: validRatio(eps !== null && priorEps !== null ? eps - priorEps : null, priorEps),
+    secGrossMarginPct: latest ? Number(latest.gross_margin_pct) : null,
+    secOperatingMarginPct: latest ? Number(latest.operating_margin_pct) : null,
+    secFreeCashFlowMarginPct: validRatio(fcf, revenue) === null ? null : validRatio(fcf, revenue)! * 100,
+    secFreeCashFlowYield: validRatio(fcf, marketCapM),
+    secPriceToSales: validRatio(marketCapM, revenue),
+    secPriceToEarnings: eps !== null && eps > 0 && Number.isFinite(price) && price > 0 ? price / eps : null,
+    secDilutedSharesGrowthYoY: validRatio(shares !== null && priorShares !== null ? shares - priorShares : null, priorShares),
+    secFundamentalAgeDays: ageDays,
+    secFiscalPeriod: latest ? String(latest.fiscal_period) : null,
+    secSourceVendor: latest ? String(latest.source_vendor) : null,
+  };
+  return {
+    features,
+    sourceRecordId: latest ? String(latest.source_record_id) : null,
+    availableAt: latest ? new Date(latest.available_at).toISOString() : null,
+  };
 }
 
 /**
@@ -468,7 +475,7 @@ export async function materializeDuePITModelLabels() {
               (f.feature_payload->>'referenceClose')::double precision AS reference_close,
               (f.feature_payload->>'referenceBenchmarkClose')::double precision AS reference_benchmark_close
          FROM pit_model_feature_snapshots f
-        WHERE f.feature_schema_version='live-tech-v2'
+        WHERE f.feature_schema_version='live-tech-fundamental-v3'
           AND f.feature_payload ? 'referenceBarTime'
           AND NOT EXISTS (
             SELECT 1 FROM pit_model_labels l
