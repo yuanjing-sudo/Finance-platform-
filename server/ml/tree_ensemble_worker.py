@@ -1072,6 +1072,8 @@ def run(payload):
             "permanentId": row.get("permanentId"), "symbol": row["symbol"].upper(), "asOf": row["asOf"],
             "baselineProbability": round(baseline_probability, 6), "models": models,
             "independentReturnForecast": round(float(independent_return[i]), 6) if i < len(independent_return) else None,
+            "independentReturnBaselineForecast": round(float(final_return_regression["trainingMeanBaselineForecast"]), 6)
+                if final_return_regression.get("trainingMeanBaselineForecast") is not None else None,
             "independentReturnRegressors": {
                 model_id: round(float(values["predictions"][i]), 6)
                 for model_id, values in independent_models.items()
@@ -1372,6 +1374,7 @@ def run_walk_forward(payload):
                         "expectedReturn": float(prediction_by_key[key]["models"][name]["expectedReturn"]),
                         "realizedReturn": actual_return_by_key[key],
                         "independentReturnForecast": prediction_by_key[key].get("independentReturnForecast"),
+                        "independentReturnBaselineForecast": prediction_by_key[key].get("independentReturnBaselineForecast"),
                         "independentReturnRegressors": prediction_by_key[key].get("independentReturnRegressors", {}),
                     })
                     return_regression_oos.append({
@@ -1379,6 +1382,7 @@ def run_walk_forward(payload):
                         "date": date_by_key[key], "labelAvailableAt": label_available_by_key[key],
                         "realizedReturn": actual_return_by_key[key],
                         "forecast": prediction_by_key[key].get("independentReturnForecast"),
+                        "baselineForecast": prediction_by_key[key].get("independentReturnBaselineForecast"),
                         "models": prediction_by_key[key].get("independentReturnRegressors", {}),
                     })
                 predictions[name].append(prediction_record)
@@ -1563,17 +1567,25 @@ def run_walk_forward(payload):
                     continue
                 forecast_number, realized_number = float(forecast_value), float(realized_value)
                 if math.isfinite(forecast_number) and math.isfinite(realized_number):
-                    grouped.setdefault(date_value, []).append((forecast_number, realized_number))
+                    baseline_value = pair[3] if len(pair) > 3 else None
+                if baseline_value is None:
+                    continue
+                baseline_number = float(baseline_value)
+                if math.isfinite(baseline_number):
+                    grouped.setdefault(date_value, []).append((forecast_number, realized_number, baseline_number))
             unique = sorted(grouped)
             if not unique:
                 return {"observations": 0, "distinctDates": 0, "mae": None, "rmse": None,
                         "r2": None, "zeroForecastMae": None, "maeSkillVsZero": None,
+                        "trainingMeanBaselineMae": None, "maeSkillVsTrainingMean": None,
                         "directionalAccuracy": None, "bootstrap": {"available": False}}
             flat = [pair for date_value in unique for pair in grouped[date_value]]
             pred = np.asarray([pair[0] for pair in flat], dtype=float)
             actual_values = np.asarray([pair[1] for pair in flat], dtype=float)
+            baseline_pred = np.asarray([pair[2] for pair in flat], dtype=float)
             mae_value = float(mean_absolute_error(actual_values, pred))
             zero_mae_value = float(np.mean(np.abs(actual_values)))
+            training_mean_baseline_mae = float(np.mean(np.abs(actual_values - baseline_pred)))
             base = {
                 "observations": len(flat), "distinctDates": len(unique),
                 "mae": round(mae_value, 6),
@@ -1581,6 +1593,8 @@ def run_walk_forward(payload):
                 "r2": round(float(r2_score(actual_values, pred)), 6) if len(flat) > 1 else None,
                 "zeroForecastMae": round(zero_mae_value, 6),
                 "maeSkillVsZero": round(1 - mae_value / zero_mae_value, 6) if zero_mae_value > 1e-12 else None,
+                "trainingMeanBaselineMae": round(training_mean_baseline_mae, 6),
+                "maeSkillVsTrainingMean": round(1 - mae_value / training_mean_baseline_mae, 6) if training_mean_baseline_mae > 1e-12 else None,
                 "directionalAccuracy": round(float(np.mean(np.sign(pred) == np.sign(actual_values))), 6),
             }
             if len(unique) < 20:
@@ -1588,7 +1602,7 @@ def run_walk_forward(payload):
                 return base
             block_length = min(len(unique), max(20, int(round(len(unique) ** (1 / 3)))))
             rng = np.random.default_rng(seed_value)
-            mae_draws, skill_draws = [], []
+            mae_draws, skill_draws, training_mean_skill_draws = [], [], []
             iterations = 100 if os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1" else 500
             for _ in range(iterations):
                 chosen = []
@@ -1598,24 +1612,39 @@ def run_walk_forward(payload):
                 sampled_pairs = [pair for date_value in chosen[:len(unique)] for pair in grouped[date_value]]
                 sample_pred = np.asarray([pair[0] for pair in sampled_pairs], dtype=float)
                 sample_actual = np.asarray([pair[1] for pair in sampled_pairs], dtype=float)
+                sample_baseline = np.asarray([pair[2] for pair in sampled_pairs], dtype=float)
                 sample_mae = float(np.mean(np.abs(sample_pred - sample_actual)))
                 sample_zero = float(np.mean(np.abs(sample_actual)))
+                sample_training_mean_mae = float(np.mean(np.abs(sample_baseline - sample_actual)))
                 mae_draws.append(sample_mae)
                 skill_draws.append(1 - sample_mae / sample_zero if sample_zero > 1e-12 else 0.0)
+                training_mean_skill_draws.append(
+                    1 - sample_mae / sample_training_mean_mae if sample_training_mean_mae > 1e-12 else 0.0
+                )
             base["bootstrap"] = {
                 "available": True, "method": "circular moving-block bootstrap clustered by date",
                 "iterations": iterations, "blockLengthSessions": block_length,
                 "mae95": [round(float(np.quantile(mae_draws, .025)), 6), round(float(np.quantile(mae_draws, .975)), 6)],
                 "maeSkillVsZero95": [round(float(np.quantile(skill_draws, .025)), 6), round(float(np.quantile(skill_draws, .975)), 6)],
+                "maeSkillVsTrainingMean95": [
+                    round(float(np.quantile(training_mean_skill_draws, .025)), 6),
+                    round(float(np.quantile(training_mean_skill_draws, .975)), 6),
+                ],
             }
             return base
 
-        ensemble_pairs = [(row["date"], row["forecast"], row["realizedReturn"]) for row in return_regression_oos]
+        ensemble_pairs = [
+            (row["date"], row["forecast"], row["realizedReturn"], row.get("baselineForecast"))
+            for row in return_regression_oos
+        ]
         ensemble_metrics = date_block_metrics(ensemble_pairs, seed + 31000)
         model_metrics = {}
         model_ids = sorted({model_id for row in return_regression_oos for model_id in row["models"]})
         for model_index, model_id in enumerate(model_ids):
-            pairs = [(row["date"], row["models"].get(model_id), row["realizedReturn"]) for row in return_regression_oos]
+            pairs = [
+                (row["date"], row["models"].get(model_id), row["realizedReturn"], row.get("baselineForecast"))
+                for row in return_regression_oos
+            ]
             model_metrics[model_id] = date_block_metrics(pairs, seed + 32000 + model_index)
         return_regression_summary = {
             "available": ensemble_metrics["observations"] > 0,
