@@ -1394,6 +1394,7 @@ def run_walk_forward(payload):
     if any(return_presence) and not all(return_presence):
         raise ValueError("Continuous excess-return labels must be present for every walk-forward observation or none.")
     has_realized_returns = bool(return_presence and all(return_presence))
+    categorical_names = [name for name, kind in feature_types.items() if kind == "categorical"]
     rows = sorted(rows, key=lambda r: (parse_time(r["asOf"]), row_key(r)[0]))
     dates = sorted({parse_time(r["asOf"]).date() for r in rows})
     if len(dates) < minimum_dates + 2 * test_dates:
@@ -1506,6 +1507,13 @@ def run_walk_forward(payload):
                 predictions[name].append(prediction_record)
         for name in model_names:
             fold_metrics[name].append(metrics(labels, per_model[name]))
+        fold_feature_drift = feature_distribution_drift(train, test, feature_names, categorical_names)
+        fold_temporal_stability = {
+            name: temporal_slice_metrics(
+                labels, per_model[name], fold_dates, slices=3, minimum_observations=10
+            )
+            for name in model_names
+        }
         fold_diagnostics.append({
             "fold": fold_index + 1,
             "seed": fold_seed,
@@ -1520,6 +1528,8 @@ def run_walk_forward(payload):
             "calibratorFitOnlyOnEarlierOOF": True,
             "successfulSpecialists": list(current_names),
             "failedSpecialists": fold_result.get("modelConfiguration", {}).get("specialistFailures", {}),
+            "featureDistributionDrift": fold_feature_drift,
+            "temporalStabilityByModel": fold_temporal_stability,
         })
 
     all_rows = {name: predictions[name] for name in model_names}
