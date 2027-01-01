@@ -1261,6 +1261,7 @@ def run_walk_forward(payload):
                 if prior and prior != kind:
                     raise ValueError("Feature column mixes numeric and categorical values: " + name)
                 feature_types[name] = kind
+    categorical_names = [name for name, kind in feature_types.items() if kind == "categorical"]
     return_presence = ["realizedExcessReturn" in row for row in rows]
     if any(return_presence) and not all(return_presence):
         raise ValueError("Continuous excess-return labels must be present for every walk-forward observation or none.")
