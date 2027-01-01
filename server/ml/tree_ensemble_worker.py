@@ -1341,6 +1341,15 @@ def run(payload):
     }
 
 
+def _require_integer(payload, name, default, minimum, maximum):
+    value = payload.get(name, default)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(name + " must be an integer.")
+    if value < minimum or value > maximum:
+        raise ValueError(name + " must be between " + str(minimum) + " and " + str(maximum) + ".")
+    return value
+
+
 def run_walk_forward(payload):
     """Repeated, expanding-window, purged OOS evaluation of all 16 specialist models."""
     import numpy as np
@@ -1356,17 +1365,11 @@ def run_walk_forward(payload):
     target_version = payload.get("targetDefinitionVersion")
     if not isinstance(target_version, str) or not target_version.strip() or len(target_version) > 100:
         raise ValueError("targetDefinitionVersion must be a non-empty versioned target identifier of at most 100 characters.")
-    minimum_dates = int(payload.get("minimumTrainingDates", 120))
-    test_dates = int(payload.get("testWindowDates", 20))
-    step_dates = int(payload.get("stepDates", test_dates))
-    max_folds = int(payload.get("maximumFolds", 3))
-    seed = int(payload.get("seed", 20261226))
-    if minimum_dates < 60 or minimum_dates > 2000 or test_dates < 10 or test_dates > 126:
-        raise ValueError("Use 60–2,000 minimum training dates after label purging and 10–126 dates per test window.")
-    if step_dates < test_dates or step_dates > 252 or max_folds < 3 or max_folds > 4:
-        raise ValueError("Walk-forward validation requires 3–4 non-overlapping folds and stepDates >= testWindowDates.")
-    if seed < 0 or seed > 2147483647:
-        raise ValueError("seed must be between 0 and 2,147,483,647.")
+    minimum_dates = _require_integer(payload, "minimumTrainingDates", 120, 60, 2000)
+    test_dates = _require_integer(payload, "testWindowDates", 20, 10, 126)
+    step_dates = _require_integer(payload, "stepDates", test_dates, test_dates, 252)
+    max_folds = _require_integer(payload, "maximumFolds", 3, 3, 4)
+    seed = _require_integer(payload, "seed", 20261226, 0, 2147483647)
 
     seen, feature_names, feature_types = set(), None, {}
     for row in rows:
@@ -1403,6 +1406,8 @@ def run_walk_forward(payload):
         elif names != feature_names:
             raise ValueError("Feature archive contains mixed schemas; select one featureSchemaVersion.")
         for name, value in features.items():
+            if not isinstance(name, str) or not name.strip() or len(name) > 80:
+                raise ValueError("Feature names must be non-empty strings of at most 80 characters.")
             kind = _feature_value_type(value, name)
             if kind is not None:
                 prior = feature_types.get(name)
@@ -1488,7 +1493,10 @@ def run_walk_forward(payload):
         date_by_key = {row_key(r): parse_time(r["asOf"]).date().isoformat() for r in test}
         prediction_by_key = {}
         for prediction in fold_result["predictions"]:
-            key = ((prediction.get("permanentId") or prediction["symbol"]), parse_time(prediction["asOf"]).isoformat())
+            # Reuse the canonical identity normalizer used by the archive
+            # validator so whitespace/case and timezone offsets cannot break
+            # otherwise valid OOS prediction-to-label joins.
+            key = row_key(prediction)
             prediction_by_key[key] = prediction
         if set(prediction_by_key) != set(actual_by_key):
             raise ValueError("OOS prediction/label alignment failed in fold " + str(fold_index + 1) + ".")
