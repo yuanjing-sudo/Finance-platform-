@@ -208,12 +208,26 @@ def evaluate_return_regressors(train_rows, test_rows, feature_names, categorical
     actual = np.asarray([float(row["realizedExcessReturn"]) for row in test_rows], dtype=float)
     forecasts = np.asarray(result["predictions"], dtype=float)
     baseline_mae = float(np.mean(np.abs(actual)))
-    result["holdoutMetrics"] = {
-        "observations": int(len(actual)),
-        "mae": float(mean_absolute_error(actual, forecasts)),
-        "rmse": float(np.sqrt(mean_squared_error(actual, forecasts))),
-        "r2": float(r2_score(actual, forecasts)) if len(actual) > 1 else None,
-        "zeroForecastMae": baseline_mae,
-        "maeSkillVsZero": float(1 - mean_absolute_error(actual, forecasts) / baseline_mae) if baseline_mae > 1e-12 else None,
-    }
+    def metrics_for(predicted):
+        mae = float(mean_absolute_error(actual, predicted))
+        return {
+            "observations": int(len(actual)), "mae": mae,
+            "rmse": float(np.sqrt(mean_squared_error(actual, predicted))),
+            "r2": float(r2_score(actual, predicted)) if len(actual) > 1 else None,
+            "zeroForecastMae": baseline_mae,
+            "maeSkillVsZero": float(1 - mae / baseline_mae) if baseline_mae > 1e-12 else None,
+            "directionalAccuracy": float(np.mean(np.sign(predicted) == np.sign(actual))),
+        }
+    result["holdoutMetrics"] = metrics_for(forecasts)
+    per_model = {}
+    for model_id, detail in result.get("models", {}).items():
+        values = np.asarray(detail.get("predictions", []), dtype=float)
+        if len(values) == len(actual) and np.isfinite(values).all():
+            per_model[model_id] = metrics_for(values)
+    result["holdoutMetricsByModel"] = per_model
+    result["validationWarnings"] = [
+        "All holdout metrics are computed on the untouched chronological holdout.",
+        "The zero-return forecast is the naive benchmark; positive MAE skill is required before considering a regression family useful.",
+        "Directional accuracy is descriptive and does not account for transaction costs, turnover or portfolio constraints.",
+    ]
     return result
