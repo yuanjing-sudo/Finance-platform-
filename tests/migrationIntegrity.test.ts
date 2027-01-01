@@ -62,5 +62,7 @@ assert.match(m10, /research_experiment_runs/);
 assert.match(m10, /UNIQUE \(tenant_id, experiment_id, run_key\)/);
 assert.match(m10, /data_manifest_sha256/);
 assert.match(m10, /config_sha256/);
+assert.match(m10, /result_sha256/);
+assert.match(m10, /research_experiments_append_only/);
 assert.match(m10, /research_experiment_runs_append_only/);
 assert.match(m10, /FOREIGN KEY \(tenant_id, experiment_id\)/);
