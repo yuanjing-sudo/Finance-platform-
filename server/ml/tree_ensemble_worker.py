@@ -377,10 +377,10 @@ def _make_models(feature_names, categorical_names, y_train, seed):
         "logistic_elasticnet": lambda: pipe(scaled_preprocessor, LogisticRegression(
             **elasticnet_kwargs)),
         "svm_rbf": lambda: pipe(scaled_preprocessor, SVC(
-            C=0.5, kernel="rbf", gamma="scale", probability=False, class_weight="balanced",
+            C=0.5, kernel="rbf", gamma="scale", class_weight="balanced",
             cache_size=512, random_state=seed)),
         "svm_linear": lambda: pipe(scaled_preprocessor, SVC(
-            C=0.15, kernel="linear", probability=False, class_weight="balanced",
+            C=0.15, kernel="linear", class_weight="balanced",
             cache_size=512, random_state=seed)),
         "knn": lambda: pipe(knn_preprocessor, KNeighborsClassifier(
             n_neighbors=25, weights="distance", p=2, n_jobs=2)),
