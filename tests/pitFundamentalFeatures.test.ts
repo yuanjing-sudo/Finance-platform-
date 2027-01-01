@@ -62,4 +62,8 @@ assert.throws(() => buildPITFundamentalFeatures({
   permanentId: 'CIK:0000000004', ticker: 'BAD', observedAt,
   fundamentals: { ...vintage, values: { revenueTtm: Number.NaN } },
 }), /must be finite/);
+assert.throws(() => buildPITFundamentalFeatures({
+  permanentId: 'CIK:0000000005', ticker: 'TIME', observedAt,
+  fundamentals: { ...vintage, sourceIngestedAt: '2026-05-01T11:00:00.000Z', values: { revenueTtm: 1 } },
+}), /cannot precede vendor availability/);
 console.log('Point-in-time multi-domain feature tests passed.');
