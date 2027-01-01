@@ -421,59 +421,71 @@ def _nested_tuning_candidates(model_name, fast_mode):
     if model_name == "random_forest":
         return [{"model__max_depth": 10, "model__min_samples_leaf": 5},
                 {"model__max_depth": 12, "model__min_samples_leaf": 5},
-                {"model__max_depth": 14, "model__min_samples_leaf": 10}]
+                {"model__max_depth": 14, "model__min_samples_leaf": 10},
+                {"model__max_depth": 16, "model__min_samples_leaf": 8}]
     if model_name == "extra_trees":
         return [{"model__max_depth": 8, "model__min_samples_leaf": 8},
                 {"model__max_depth": 10, "model__min_samples_leaf": 8},
-                {"model__max_depth": 12, "model__min_samples_leaf": 5}]
+                {"model__max_depth": 12, "model__min_samples_leaf": 5},
+                {"model__max_depth": 14, "model__min_samples_leaf": 10}]
     if model_name == "xgboost":
         return [{"model__max_depth": 2, "model__min_child_weight": 10, "model__reg_lambda": 10.0},
                 {"model__max_depth": 3, "model__min_child_weight": 10, "model__reg_lambda": 10.0},
-                {"model__max_depth": 4, "model__min_child_weight": 20, "model__reg_lambda": 15.0}]
+                {"model__max_depth": 4, "model__min_child_weight": 20, "model__reg_lambda": 15.0},
+                {"model__max_depth": 3, "model__min_child_weight": 30, "model__reg_lambda": 20.0}]
     if model_name == "catboost":
-        return [{"depth": 4, "l2_leaf_reg": 8.0}, {"depth": 5, "l2_leaf_reg": 8.0}, {"depth": 5, "l2_leaf_reg": 12.0}]
+        return [{"depth": 4, "l2_leaf_reg": 8.0}, {"depth": 5, "l2_leaf_reg": 8.0}, {"depth": 5, "l2_leaf_reg": 12.0}, {"depth": 6, "l2_leaf_reg": 15.0}]
     if model_name == "lightgbm":
         return [{"model__num_leaves": 7, "model__min_child_samples": 25, "model__reg_lambda": 10.0},
                 {"model__num_leaves": 15, "model__min_child_samples": 20, "model__reg_lambda": 8.0},
-                {"model__num_leaves": 15, "model__min_child_samples": 40, "model__reg_lambda": 15.0}]
+                {"model__num_leaves": 15, "model__min_child_samples": 40, "model__reg_lambda": 15.0},
+                {"model__num_leaves": 31, "model__min_child_samples": 40, "model__reg_lambda": 20.0}]
     if model_name == "hist_gradient_boosting":
         return [{"model__max_leaf_nodes": 7, "model__l2_regularization": 8.0},
                 {"model__max_leaf_nodes": 15, "model__l2_regularization": 8.0},
-                {"model__max_leaf_nodes": 31, "model__l2_regularization": 16.0}]
+                {"model__max_leaf_nodes": 31, "model__l2_regularization": 16.0},
+                {"model__max_leaf_nodes": 31, "model__l2_regularization": 25.0}]
     if model_name == "gradient_boosting":
         return [{"model__max_depth": 1, "model__min_samples_leaf": 8},
                 {"model__max_depth": 2, "model__min_samples_leaf": 8},
-                {"model__max_depth": 2, "model__min_samples_leaf": 15}]
+                {"model__max_depth": 2, "model__min_samples_leaf": 15},
+                {"model__max_depth": 3, "model__min_samples_leaf": 20}]
     if model_name == "adaboost":
         return [{"model__n_estimators": 25 if fast_mode else 250, "model__learning_rate": 0.03},
                 {"model__n_estimators": 25 if fast_mode else 150, "model__learning_rate": 0.03},
-                {"model__n_estimators": 40 if fast_mode else 250, "model__learning_rate": 0.015}]
+                {"model__n_estimators": 40 if fast_mode else 250, "model__learning_rate": 0.015},
+                {"model__n_estimators": 60 if fast_mode else 300, "model__learning_rate": 0.01}]
     if model_name == "logistic_ridge":
-        return [{"model__C": 0.05}, {"model__C": 0.15}, {"model__C": 0.25}]
+        return [{"model__C": 0.05}, {"model__C": 0.15}, {"model__C": 0.25}, {"model__C": 0.4}, {"model__C": 0.8}]
     if model_name == "logistic_elasticnet":
         return [{"model__C": 0.05, "model__l1_ratio": 0.1},
                 {"model__C": 0.12, "model__l1_ratio": 0.15},
-                {"model__C": 0.25, "model__l1_ratio": 0.35}]
+                {"model__C": 0.25, "model__l1_ratio": 0.35},
+                {"model__C": 0.4, "model__l1_ratio": 0.5}]
     if model_name == "svm_rbf":
         return [{"model__C": 0.1, "model__gamma": "scale"},
                 {"model__C": 0.5, "model__gamma": "scale"},
-                {"model__C": 0.75, "model__gamma": "scale"}]
+                {"model__C": 0.75, "model__gamma": "scale"},
+                {"model__C": 1.2, "model__gamma": "scale"}]
     if model_name == "svm_linear":
         return [{"model__C": 0.05}, {"model__C": 0.15}, {"model__C": 0.4}]
     if model_name == "knn":
         return [{"model__n_neighbors": 15, "model__weights": "distance"},
                 {"model__n_neighbors": 25, "model__weights": "distance"},
-                {"model__n_neighbors": 35, "model__weights": "uniform"}]
+                {"model__n_neighbors": 35, "model__weights": "uniform"},
+                {"model__n_neighbors": 45, "model__weights": "distance"}]
     if model_name == "mlp":
         return [{"model__hidden_layer_sizes": (16,), "model__alpha": 0.05},
                 {"model__hidden_layer_sizes": (32, 16), "model__alpha": 0.02},
-                {"model__hidden_layer_sizes": (32, 16), "model__alpha": 0.1}]
+                {"model__hidden_layer_sizes": (32, 16), "model__alpha": 0.1},
+                {"model__hidden_layer_sizes": (64, 32), "model__alpha": 0.1}]
     if model_name == "gaussian_nb":
-        return [{"model__var_smoothing": 1e-9}, {"model__var_smoothing": 1e-8}, {"model__var_smoothing": 1e-7}]
+        return [{"model__var_smoothing": 1e-9}, {"model__var_smoothing": 1e-8}, {"model__var_smoothing": 1e-7}, {"model__var_smoothing": 1e-6}]
     if model_name == "ebm":
         return [{"model__max_bins": 32, "model__interactions": 0},
                 {"model__max_bins": 64, "model__interactions": 5},
-                {"model__max_bins": 64, "model__interactions": 10}]
+                {"model__max_bins": 64, "model__interactions": 10},
+                {"model__max_bins": 128, "model__interactions": 15}]
     return []
 
 
@@ -526,11 +538,11 @@ def _fit_one_specialist(name, model, train_rows, test_rows, feature_names, categ
 def _nested_tune_models(train_rows, feature_names, categorical, seed):
     """Select each specialist's hyperparameters using only purged inner temporal folds."""
     import numpy as np
-    from sklearn.base import clone
+    from sklearn.metrics import log_loss, roc_auc_score
     fast_mode = os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1"
     dates = {parse_time(row["asOf"]).date() for row in train_rows}
     report = {
-        "method": "Model-specific nested expanding-window tuning; inner folds are grouped by UTC date and purge labels unavailable before validation start; objective is mean raw-probability Brier score.",
+        "method": "Model-specific nested expanding-window tuning; three UTC-date grouped folds with label-availability purging; robust objective combines mean Brier, Brier dispersion and log-loss, with AUC as tie-break.",
         "innerFoldCount": 0, "models": {},
     }
     if len(dates) < 24 or len(train_rows) < 100:
@@ -539,7 +551,7 @@ def _nested_tune_models(train_rows, feature_names, categorical, seed):
         return {}, report
     try:
         inner_folds = build_purged_temporal_folds(
-            train_rows, n_splits=2, minimum_train_fraction=0.55, minimum_valid_folds=2,
+            train_rows, n_splits=3, minimum_train_fraction=0.4, minimum_valid_folds=3,
         )
     except Exception as exc:
         report["status"] = "INNER_FOLD_CONSTRUCTION_FAILED"
@@ -576,22 +588,42 @@ def _nested_tune_models(train_rows, feature_names, categorical, seed):
                         model_name, model, fit_rows, valid_rows, feature_names, categorical,
                         seed + model_index * 1000 + candidate_index * 100 + fold_index,
                     )
-                    labels = np.asarray([row["target"] for row in valid_rows], dtype=float)
-                    fold_scores.append(float(np.mean((np.asarray(probabilities) - labels) ** 2)))
+                    labels = np.asarray([row["target"] for row in valid_rows], dtype=int)
+                    probability_array = np.clip(np.asarray(probabilities, dtype=float), 1e-7, 1 - 1e-7)
+                    fold_brier = float(np.mean((probability_array - labels) ** 2))
+                    fold_log_loss = float(log_loss(labels, probability_array, labels=[0, 1]))
+                    fold_auc = float(roc_auc_score(labels, probability_array)) if len(set(labels)) == 2 else None
+                    fold_scores.append({
+                        "brier": fold_brier, "logLoss": fold_log_loss, "rocAuc": fold_auc,
+                    })
                 except Exception as exc:
                     fold_failures.append({"fold": fold_index + 1, "errorType": type(exc).__name__, "reason": str(exc)[:300]})
+            mean_brier = float(np.mean([score["brier"] for score in fold_scores])) if fold_scores else None
+            std_brier = float(np.std([score["brier"] for score in fold_scores], ddof=1)) if len(fold_scores) > 1 else 0.0
+            mean_log_loss = float(np.mean([score["logLoss"] for score in fold_scores])) if fold_scores else None
+            auc_values = [score["rocAuc"] for score in fold_scores if score["rocAuc"] is not None]
+            mean_auc = float(np.mean(auc_values)) if auc_values else None
+            robust_score = mean_brier + 0.15 * std_brier + 0.02 * mean_log_loss if mean_brier is not None else None
             candidate_results.append({
-                "parameters": parameters, "foldScores": [round(score, 8) for score in fold_scores],
-                "meanBrier": float(np.mean(fold_scores)) if fold_scores else None,
+                "parameters": parameters,
+                "foldScores": [{key: round(value, 8) if value is not None else None for key, value in score.items()} for score in fold_scores],
+                "meanBrier": mean_brier, "stdBrier": std_brier,
+                "meanLogLoss": mean_log_loss, "meanRocAuc": mean_auc,
+                "robustScore": robust_score,
                 "successfulFolds": len(fold_scores), "failures": fold_failures,
             })
-        viable = [item for item in candidate_results if item["meanBrier"] is not None and item["successfulFolds"] == len(inner_folds)]
+        viable = [item for item in candidate_results if item["robustScore"] is not None and item["successfulFolds"] == len(inner_folds)]
         if viable:
-            best = min(viable, key=lambda item: item["meanBrier"])
+            best = min(viable, key=lambda item: (item["robustScore"], -(item["meanRocAuc"] or 0.0)))
             selected[model_name] = best["parameters"]
             report["models"][model_name] = {
                 "status": "TUNED", "selectedParameters": best["parameters"],
-                "innerMeanBrier": round(best["meanBrier"], 8), "candidates": candidate_results,
+                "innerMeanBrier": round(best["meanBrier"], 8),
+                "innerBrierStd": round(best["stdBrier"], 8),
+                "innerMeanLogLoss": round(best["meanLogLoss"], 8),
+                "innerMeanRocAuc": round(best["meanRocAuc"], 8) if best["meanRocAuc"] is not None else None,
+                "selectedRobustScore": round(best["robustScore"], 8),
+                "candidates": candidate_results,
             }
         else:
             report["models"][model_name] = {
