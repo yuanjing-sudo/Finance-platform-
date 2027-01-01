@@ -1753,7 +1753,7 @@ def run_walk_forward(payload):
             "testWindowDates": test_dates,
             "stepDates": step_dates,
             "primaryComparisonMetric": "calibrated Brier score; lower is better, compared against a fold-specific historical-prevalence benchmark and across specialists with paired date-block bootstrap and Holm adjustment",
-            "pairwiseHypothesisCount": pairwise.length,
+            "pairwiseHypothesisCount": len(pairwise),
             "multipleTestingCorrection": "Holm-Bonferroni across all specialist-vs-specialist and specialist-vs-prevalence-baseline Brier comparisons",
             "ranking": "Descriptive mean rank across six calibration/discrimination metrics; not a model-selection guarantee.",
         },
