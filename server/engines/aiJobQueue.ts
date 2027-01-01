@@ -23,7 +23,7 @@ async function ensureSchema(): Promise<void> {
       CREATE TABLE IF NOT EXISTS ai_jobs (
         id text PRIMARY KEY,
         tenant_id text NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-        user_id text NOT NULL,
+        user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         prompt text NOT NULL,
         status text NOT NULL DEFAULT 'queued'
           CHECK (status IN ('queued','running','succeeded','failed')),
