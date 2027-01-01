@@ -100,6 +100,33 @@ class TreeEnsembleWalkForwardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "cannot be in the future"):
             worker.run_walk_forward(payload)
 
+    def test_non_integer_walk_forward_configuration_is_rejected(self):
+        for field, value in (
+            ("minimumTrainingDates", True),
+            ("testWindowDates", 15.5),
+            ("stepDates", "15"),
+            ("maximumFolds", False),
+            ("seed", 41.0),
+        ):
+            with self.subTest(field=field, value=value):
+                payload = dict(self.payload)
+                payload[field] = value
+                with self.assertRaisesRegex(ValueError, "must be an integer"):
+                    worker.run_walk_forward(payload)
+
+    def test_row_identity_normalization_is_stable_for_permanent_ids_and_offsets(self):
+        original = {
+            "symbol": "sym",
+            "permanentId": "  PERM-1  ",
+            "asOf": "2024-01-01T00:00:00+00:00",
+        }
+        equivalent = {
+            "symbol": "SYM",
+            "permanentId": "PERM-1",
+            "asOf": "2023-12-31T19:00:00-05:00",
+        }
+        self.assertEqual(worker.row_key(original), worker.row_key(equivalent))
+
     def test_overlapping_test_windows_are_rejected(self):
         payload = dict(self.payload)
         payload["stepDates"] = 10
