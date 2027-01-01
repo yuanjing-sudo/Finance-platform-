@@ -584,9 +584,15 @@ def feature_distribution_drift(reference_rows, comparison_rows, feature_names, c
             quantiles = np.quantile(ref_values, np.linspace(0.0, 1.0, max(3, int(bins) + 1)))
             internal_edges = np.unique(quantiles[1:-1])
             edges = np.concatenate(([-np.inf], internal_edges, [np.inf]))
-            ref_counts = np.histogram(ref_values, bins=edges)[0].astype(float)
-            cmp_counts = np.histogram(cmp_values, bins=edges)[0].astype(float)
-            method = "reference-window quantile-binned numeric PSI"
+            ref_counts = np.concatenate((
+                np.histogram(ref_values, bins=edges)[0].astype(float),
+                [float(len(reference) - ref_values.size)],
+            ))
+            cmp_counts = np.concatenate((
+                np.histogram(cmp_values, bins=edges)[0].astype(float),
+                [float(len(comparison) - cmp_values.size)],
+            ))
+            method = "reference-window quantile-binned numeric PSI with explicit missing-value bin"
 
         expected = (ref_counts + epsilon) / (ref_counts.sum() + epsilon * len(ref_counts))
         actual = (cmp_counts + epsilon) / (cmp_counts.sum() + epsilon * len(cmp_counts))
