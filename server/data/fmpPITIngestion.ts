@@ -238,7 +238,7 @@ export async function loadLatestFmpPITFeatures(
 ): Promise<{ features: Record<string, number | string | null>; sourceRecordId: string | null; availableAt: string | null }> {
   let result: { rows: any[] };
   try {
-    const result = await pool.query(
+    result = await pool.query(
       'SELECT dataset_id, source_record_id, observed_at, available_at, payload ' +
       'FROM pit_external_source_snapshots WHERE permanent_id=$1 AND vendor=$2 ' +
       'AND dataset_id IN ($3,$4,$5) AND observed_at <= $6::timestamptz ' +
