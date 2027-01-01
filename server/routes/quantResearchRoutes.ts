@@ -911,7 +911,7 @@ quantResearchRouter.post('/quality/nested-walk-forward', requireRole(['admin','a
 });
 
 
-quantResearchRouter.post('/quality/nested-research', requireRole(['admin','analyst']), (req,res)=>{
+quantResearchRouter.post('/quality/nested-research', requireRole(['admin','analyst']), async (req: AuthRequest,res)=>{
   const bar=z.object({
     sessionTime:timestamp,open:z.number().positive().finite(),high:z.number().positive().finite(),
     low:z.number().positive().finite(),close:z.number().positive().finite(),volume:z.number().min(0).finite(),
