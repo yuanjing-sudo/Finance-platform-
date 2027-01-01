@@ -104,7 +104,7 @@ def fit_return_regressors(train_rows, prediction_rows, feature_names, categorica
                      (end is None or pd.Timestamp(row["asOf"]).tz_convert("UTC") < end)]
             if len(fit) >= 40 and len(valid) >= 10:
                 folds.append((fit, valid))
-        return folds
+        return folds if len(folds) == 2 else []
 
     tuning_grids = {
         "elastic_net": [{"model__alpha": 0.003, "model__l1_ratio": 0.1}, {"model__alpha": 0.01, "model__l1_ratio": 0.25}, {"model__alpha": 0.03, "model__l1_ratio": 0.5}],
