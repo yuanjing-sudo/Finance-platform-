@@ -81,14 +81,22 @@ The current EVT implementation is a screening estimate, not filtered EVT, a stab
 - Specialist construction, optional dependency imports, fitting and inference are isolated. A failed estimator is removed from the eligible set and its stage/type/message is retained; no replacement probability is synthesized.
 - Calibration requires at least three usable, chronological, label-purged folds; live outer walk-forward research requires four non-overlapping OOS folds. Live research requires at least 220 matured UTC sessions and archives up to 220 UTC sessions, deduplicates to one latest snapshot per permanent security/session, and caps each session at 45 securities so at least 200 dates can fit within the worker's 10,000-row limit.
 - A persisted validation report is reused only when its training archive SHA-256 exactly matches the current inference archive; otherwise the walk-forward experiment is rerun. Consensus is withheld if the fingerprints still differ.
-- The validation acceptance rule requires all three OOS folds to contribute ROC-AUC and Brier stability statistics; two-fold evidence is not sufficient.
+- The live validation acceptance rule requires four non-overlapping outer OOS folds to contribute ROC-AUC and Brier stability statistics; fewer folds are rejected for live consensus.
 
-### Still required
-- The 16 algorithms still share one binary excess-return target and the same technical feature schema; they are not 16 independent finance-domain models or independent alpha sources.
-- Model-specific hyperparameter selection must be nested inside each outer training window and frozen before its OOS test window. Current specialist configurations are regularized baselines, not proven optimal settings.
-- Add point-in-time fundamental, valuation, analyst-revision, guidance and catalyst features only after the required historical archives, availability timestamps and source-vintage controls exist.
-- The worker now stores a continuous 20-session excess-return label and emits an expected-return baseline from calibrated probability and training-only winsorized class-conditional return means. Matured OOS probability/return/realized-return records feed Model Arena, which weights live consensus. This is not yet an independent feature-rich regression model; it must be evaluated as a conditional-expectation baseline.
-- Predictive usefulness, net portfolio economics, regime robustness and vendor-data integrity require independent empirical evidence; passing software tests does not establish alpha or institutional certification.
+### Implemented in this branch
+- All 16 classifiers now have three pre-registered, model-specific hyperparameter candidates. Selection runs inside two expanding, date-grouped inner folds with label-availability purging; each calibration fold, chronological holdout and final inference window selects parameters only from its own training partition. The outer OOS test fold is never used for selection. If a training window lacks at least 24 dates and 100 observations, defaults are retained and the report explicitly records insufficient inner history.
+- The independent return-regression challenger suite has its own three-candidate grids and two purged expanding temporal folds for up to eight model families. It uses separate fold-local preprocessing, training-only target winsorization, a zero-return naive baseline, per-family holdout/OOS MAE, RMSE, R² and directional accuracy, and date-clustered circular moving-block confidence intervals with 20-session blocks.
+- Live feature schema `live-tech-fundamental-v3` combines technical data with annual SEC CompanyFacts fundamentals and derived valuation factors. Optional FMP analyst-estimate and earnings-calendar snapshots are stored prospectively in an append-only source-vintage ledger; first-observed timestamps are never backdated. Model inputs are built with the same SEC/FMP feature loaders used by archive ingestion.
+- Model Arena now uses at least 80 distinct matured OOS dates, circular moving-block bootstrap blocks of at least 20 sessions and HAC standard errors with at least 19 lags before allocating weights.
+- The worker still emits the classifier's training-only probability-conditioned class-mean expected-return baseline. The separate regression forecast is evaluated and displayed independently; it is not silently blended into Arena weights.
+
+### Still required / external gates
+- Three-candidate grids are bounded research searches, not exhaustive optimization or proof of globally optimal hyperparameters. Larger Bayesian/Hyperband searches, nested regime-conditioned selection and stability analysis across more market eras remain future improvements.
+- FMP analyst estimates and earnings-calendar endpoints require `FMP_API_KEY` and appropriate plan entitlements. The adapter captures prospective snapshots only; historical analyst revision data is not backfilled. If FMP is unavailable, those features remain null.
+- Numeric management guidance is not yet populated in the live model schema. The generic PIT feature builder accepts guidance vintages, but a verified source adapter and historical source-vintage archive are still needed. Do not treat null guidance as zero.
+- SEC annual filing features do not replace full quarterly, balance-sheet, valuation, transcript, estimate-revision and corporate-action histories. Coverage remains limited to the curated CIK-reconciled universe.
+- The 16 algorithms share one target and overlapping feature families; they are estimator families, not 16 independent sources of alpha.
+- Predictive usefulness, net portfolio economics, regime robustness and vendor-data integrity require independent empirical evidence. Software tests do not establish alpha, institutional certification or production readiness.
 
 ## 5. Model governance and monitoring
 
@@ -112,12 +120,12 @@ Scheduled evaluation of recorded monitoring snapshots and durable alert creation
 
 ### Implemented
 - CI now runs the new quality tests and static migration-order checks.
-- CI provisions PostgreSQL 16, creates the minimum pre-existing application schema required by the SQL migration chain, applies migrations 0001–0007, and repeats the sequence to test idempotency.
+- CI provisions PostgreSQL 16, creates the minimum pre-existing application schema required by the SQL migration chain, applies migrations 0001–0010, and repeats the sequence to test idempotency.
 - Type-check, backend/data-integrity tests, ML integration and production build remain required CI gates.
 
 ### Deployment requirements
 1. Back up the target PostgreSQL database.
-2. Apply migrations 0001–0006 in order using a migration identity. Migrations 0006–0007 are required for durable data-audit history, submitter provenance, governance reviews, drift-alert lifecycle and the monitoring evaluation ledger.
+2. Apply migrations 0001–0010 in order using a migration identity. Migrations 0008–0010 add continuous return labels, source-ingestion vintage and the append-only external PIT snapshot ledger.
 3. Verify schema and indexes, then run tenant-isolation and append-only tests.
 4. Configure secrets and monitored vendor user-agent details in the deployment environment.
 5. Run health, restore, load, rate-limit and security tests before production rollout.
