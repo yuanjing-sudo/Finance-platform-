@@ -426,25 +426,27 @@ export async function persistLiveTechnicalFeatureSnapshots(input: {
   setups: LiveSetup[]; benchmarkClose: number; marketRegime: string; fetchedAt: string;
 }) {
   const rows: PITFeatureInput[] = [];
-  const technicalAvailableAt = new Date(Date.now() - 5000).toISOString();
+  const technicalAvailableAt = input.fetchedAt;
   for (const setup of input.setups) {
     // Do not train on provisional ticker identities; CIK reconciliation is required.
     if (setup.dataQuality.identity !== 'SEC_CIK' || setup.dataQuality.status !== 'LIVE' || isUsRegularSessionOpen(setup.asOf)) continue;
     const identity = await resolveSecurityPermanentId(setup.symbol);
     if (identity.identity !== 'SEC_CIK') continue;
-    const fundamentals = await loadLatestSecFundamentalFeatures(identity.permanentId, setup.price, input.fetchedAt);
-    const external = await loadLatestFmpPITFeatures(identity.permanentId, setup.symbol, input.fetchedAt);
     const observedAt = new Date().toISOString();
+    const fundamentals = await loadLatestSecFundamentalFeatures(identity.permanentId, setup.price, observedAt);
+    const external = await loadLatestFmpPITFeatures(identity.permanentId, setup.symbol, observedAt);
     const sourceTimes = [technicalAvailableAt, fundamentals.availableAt, external.availableAt]
       .filter((value): value is string => Boolean(value));
     const featureAvailableAt = new Date(Math.max(...sourceTimes.map(value => Date.parse(value)))).toISOString();
+    const provenance = [fundamentals.sourceRecordId ?? 'no-sec-filing', external.sourceRecordId ?? 'no-fmp-snapshot'].join(':');
+    const sourceRecordId = setup.symbol + ':' + setup.asOf + ':live-tech-fundamental-v3:' +
+      crypto.createHash('sha256').update(provenance).digest('hex');
     rows.push({
       permanentId: identity.permanentId, ticker: setup.symbol,
       observedAt,
       featureAvailableAt,
       sourceIngestedAt: featureAvailableAt,
-      sourceRecordId: setup.symbol + ':' + setup.asOf + ':live-tech-fundamental-v3:' +
-        (fundamentals.sourceRecordId ?? 'no-sec-filing') + ':' + (external.sourceRecordId ?? 'no-fmp-snapshot'),
+      sourceRecordId,
       features: {
         ...buildLiveTechnicalModelFeatures(setup, input.marketRegime),
         ...fundamentals.features,
