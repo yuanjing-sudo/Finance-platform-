@@ -94,9 +94,10 @@ def fit_return_regressors(train_rows, prediction_rows, feature_names, categorica
         boundaries = [first, first + remaining // 2, len(dates)]
         folds = []
         for fold_index in range(2):
-            start_day, end_day = dates[boundaries[fold_index]], dates[boundaries[fold_index + 1]]
+            start_day = dates[boundaries[fold_index]]
+            end_day = dates[boundaries[fold_index + 1]] if boundaries[fold_index + 1] < len(dates) else None
             start = pd.Timestamp(start_day, tz="UTC")
-            end = pd.Timestamp(end_day, tz="UTC") if boundaries[fold_index + 1] < len(dates) else None
+            end = pd.Timestamp(end_day, tz="UTC") if end_day is not None else None
             fit = [row for row in rows if pd.Timestamp(row["asOf"]).tz_convert("UTC") < start and
                    pd.Timestamp(row["labelAvailableAt"]).tz_convert("UTC") < start]
             valid = [row for row in rows if pd.Timestamp(row["asOf"]).tz_convert("UTC") >= start and
