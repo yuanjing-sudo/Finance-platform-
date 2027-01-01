@@ -214,8 +214,14 @@ class TreeEnsembleIntegrationTests(unittest.TestCase):
                             for item in classifier_tuning["models"].values()
                             if item.get("status") == "TUNED"))
         self.assertIn("nestedTemporalTuning", result["returnRegression"])
+        self.assertEqual(result["returnRegression"]["nestedTemporalTuning"]["innerFoldCount"], 3)
         self.assertTrue(result["returnRegression"]["holdoutMetricsByModel"])
-        self.assertTrue(all(len(item["candidates"]) == 3 for item in result["returnRegression"]["nestedTemporalTuning"]["models"].values()
+        self.assertIn("trainingMeanBaselineMae", result["returnRegression"]["holdoutMetrics"])
+        self.assertIn("maeSkillVsTrainingMean", result["returnRegression"]["holdoutMetrics"])
+        self.assertTrue(all(len(item["candidates"]) == 4 for item in result["returnRegression"]["nestedTemporalTuning"]["models"].values()
+                            if item.get("status") == "TUNED"))
+        self.assertTrue(all(item.get("selectedRobustScore") is not None
+                            for item in result["returnRegression"]["nestedTemporalTuning"]["models"].values()
                             if item.get("status") == "TUNED"))
         self.assertGreaterEqual(result["evaluation"]["calibrationObservations"], 30)
         drift = result["evaluation"]["featureDistributionDrift"]
