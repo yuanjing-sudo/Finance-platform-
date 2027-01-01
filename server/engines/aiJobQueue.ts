@@ -38,7 +38,7 @@ async function ensureSchema(): Promise<void> {
         created_at timestamptz NOT NULL DEFAULT now(),
         updated_at timestamptz NOT NULL DEFAULT now(),
         completed_at timestamptz,
-        CONSTRAINT ai_jobs_idempotency_uq UNIQUE (tenant_id, idempotency_key)
+        CONSTRAINT ai_jobs_idempotency_uq UNIQUE (tenant_id, user_id, idempotency_key)
       );
       CREATE INDEX IF NOT EXISTS ai_jobs_claim_idx
         ON ai_jobs (status, next_attempt_at, created_at);
@@ -75,7 +75,7 @@ export async function enqueueAiJob(input: {
   const result = await pool.query(
     `INSERT INTO ai_jobs (id, tenant_id, user_id, prompt, idempotency_key)
      VALUES ($1,$2,$3,$4,$5)
-     ON CONFLICT (tenant_id, idempotency_key)
+     ON CONFLICT (tenant_id, user_id, idempotency_key)
      DO UPDATE SET idempotency_key = EXCLUDED.idempotency_key
      RETURNING id,status,result,error_message,attempts,created_at,updated_at`,
     [id, input.tenantId, input.userId, input.prompt, input.idempotencyKey ?? null],
