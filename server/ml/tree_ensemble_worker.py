@@ -633,10 +633,29 @@ SPECIALIST_CANDIDATES = {
 def tune_specialist_configs(training_rows, feature_names, categorical_names, seed):
     """Tune each specialist only inside the caller's current training partition."""
     import numpy as np
-    folds = build_purged_temporal_folds(training_rows, n_splits=3)
     selected, diagnostics = {}, {}
+    try:
+        folds = build_purged_temporal_folds(training_rows, n_splits=3)
+    except ValueError as exc:
+        for model_name in MODEL_ORDER:
+            selected[model_name] = {}
+            diagnostics[model_name] = {
+                "status": "BASELINE_FALLBACK",
+                "selectedParameters": {},
+                "candidateCount": len(SPECIALIST_CANDIDATES[model_name]),
+                "reason": "Insufficient purged temporal history for nested tuning.",
+                "errorType": type(exc).__name__,
+                "detail": str(exc)[:300],
+            }
+        return selected, {
+            "method": "per-specialist expanding-window inner temporal search; date-grouped, label-purged; mean Brier minimized",
+            "outerTestUsed": False, "tuningRows": len(training_rows),
+            "innerFoldCount": 0, "status": "BASELINE_FALLBACK",
+            "specialists": diagnostics,
+        }
     for model_index, model_name in enumerate(MODEL_ORDER):
         candidates = []
+        rejected_candidates = []
         for candidate_index, parameters in enumerate(SPECIALIST_CANDIDATES[model_name]):
             scores = []
             failure = None
@@ -660,12 +679,18 @@ def tune_specialist_configs(training_rows, feature_names, categorical_names, see
                     break
             if failure is None and len(scores) == len(folds):
                 candidates.append({"parameters": dict(parameters), "meanBrier": float(np.mean(scores)), "foldBrier": scores})
+            else:
+                rejected_candidates.append({
+                    "parameters": dict(parameters),
+                    **(failure or {"errorType": "IncompleteEvaluation", "message": "Candidate did not complete every inner fold."}),
+                })
         if not candidates:
             selected[model_name] = {}
             diagnostics[model_name] = {
                 "status": "BASELINE_FALLBACK", "selectedParameters": {},
                 "candidateCount": len(SPECIALIST_CANDIDATES[model_name]),
-                "reason": "No candidate completed every purged inner fold.",
+                "reason": "No candidate completed every purged inner fold; registered estimator defaults were retained.",
+                "rejectedCandidates": rejected_candidates,
             }
             continue
         candidates.sort(key=lambda item: (
@@ -683,6 +708,7 @@ def tune_specialist_configs(training_rows, feature_names, categorical_names, see
                 for item in candidates
             ],
             "candidateCount": len(SPECIALIST_CANDIDATES[model_name]), "foldCount": len(folds),
+            "rejectedCandidates": rejected_candidates,
         }
     return selected, {
         "method": "per-specialist expanding-window inner temporal search; date-grouped, label-purged; mean Brier minimized",
