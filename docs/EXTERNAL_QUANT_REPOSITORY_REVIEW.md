@@ -37,10 +37,31 @@ The output includes assumptions and warnings. The function does not fetch data, 
 - This change implements the documented risk-measure concepts independently in TypeScript; it does not copy source files or vendor dependencies from those projects.
 - If future work copies or adapts any third-party source, preserve its required notices and license terms in the relevant source files and distribution materials. Do not assume every repository under an organization's account uses the same license; inspect the exact repository and file before reuse.
 
+## Implemented after the initial review
+
+### Qlib-inspired experiment/run recorder
+
+Added migration `0010_research_experiment_run_ledger.sql` and tenant-scoped endpoints:
+
+- `POST /api/quant-research/experiments`
+- `GET /api/quant-research/experiments`
+- `POST /api/quant-research/experiments/:id/runs`
+- `GET /api/quant-research/experiments/:id/runs`
+
+The recorder stores immutable experiment definitions and terminal run records with:
+- tenant and user ownership;
+- monotonically assigned run numbers, serialized per experiment with a row lock;
+- idempotency keys, rejecting reuse with a different payload;
+- code revision, canonical SHA-256 fingerprints for the data manifest, configuration and result;
+- source dataset IDs, provider/source names, source hashes, as-of timestamps and optional row counts;
+- parameters, numeric metrics, artifact metadata (never executable artifact bytes), warnings, tags and summaries;
+- append-only database triggers and composite tenant foreign keys.
+
+A run is recorded as `COMPLETED`, `FAILED` or `CANCELLED`; it is not mutated through a RUNNING lifecycle. This avoids treating an editable status row as immutable evidence. The caller is responsible for hashing the actual source data and recording trustworthy data-vintage metadata; a hash does not independently prove data correctness.
+
 ## Next integration opportunities
 
-1. Qlib-style experiment/run recorder: immutable run metadata, parameter and metric snapshots, dataset fingerprints, code revision, artifact manifests and comparison across runs.
-2. LEAN-style explicit market/session and fill-model interfaces shared by all backtests, so costs, partial fills, corporate actions and market calendars are not independently reimplemented by each engine.
-3. skfolio-style portfolio construction interface with benchmark portfolios, risk budgets, group/turnover constraints and transaction-cost-aware evaluation. Optimizers must be compared with simple baselines and tested out-of-sample; a mathematically optimal in-sample solution is not evidence of future performance.
+1. LEAN-style explicit market/session and fill-model interfaces shared by all backtests, so costs, partial fills, corporate actions and market calendars are not independently reimplemented by each engine.
+2. skfolio-style portfolio construction interface with benchmark portfolios, risk budgets, group/turnover constraints and transaction-cost-aware evaluation. Optimizers must be compared with simple baselines and tested out-of-sample; a mathematically optimal in-sample solution is not evidence of future performance.
 
 These are research-system design references, not evidence that this platform is production-ready or that any model has predictive skill.
