@@ -101,6 +101,7 @@ export async function getLiveSetupScan(force=false,refreshFeeds=true):Promise<Li
           eligiblePermanentIds:features.eligiblePermanentIds,
           labelsInserted:labels.labelsInserted,
           targetDefinitionVersion:labels.targetDefinitionVersion,
+          externalSources: modelArchive.externalSources,
         };
       }catch(error){
         modelArchive={...modelArchive,reason:error instanceof Error?error.message:'Point-in-time model archive update failed.'};
