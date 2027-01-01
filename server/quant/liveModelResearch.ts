@@ -83,7 +83,7 @@ interface CachedAssessment {
 const cachedAssessments = new Map<string, CachedAssessment>();
 const inFlightAssessments = new Map<string, Promise<CachedAssessment>>();
 const failedAssessments = new Map<string, { failedAt: number; reason: string }>();
-function summarizeFeatureDrift(validationResult: any): LiveFeatureDriftSummary {
+export function summarizeFeatureDrift(validationResult: any): LiveFeatureDriftSummary {
   const foldDiagnostics = Array.isArray(validationResult?.foldDiagnostics) ? validationResult.foldDiagnostics : [];
   const byFeature = new Map<string, Array<{ psi: number; missingDelta: number; status: string }>>();
   for (const fold of foldDiagnostics) {
