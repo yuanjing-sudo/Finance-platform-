@@ -216,7 +216,13 @@ def build_purged_temporal_folds(rows, n_splits=3, minimum_train_fraction=0.4):
     return folds
 
 
-def prepare_frame(rows, feature_names, categorical_names):
+def prepare_frame(rows, feature_names, categorical_names, time_origin_days=None, time_scale_days=1.0):
+    """Build a feature frame and a fold-local, shared-scale temporal coordinate.
+
+    The temporal coordinate is used only by the KNN specialist. Its origin and
+    scale are supplied from the fitting partition so validation/prediction rows
+    cannot change the reference distribution or leak future-window statistics.
+    """
     import numpy as np
     import pandas as pd
     data = []
@@ -228,8 +234,12 @@ def prepare_frame(rows, feature_names, categorical_names):
                 values[name] = "__MISSING__" if value is None else str(value)
             else:
                 values[name] = np.nan if value is None else float(value)
+        if time_origin_days is not None:
+            observed_days = parse_time(row["asOf"]).timestamp() / 86400.0
+            values["__time_index"] = (observed_days - time_origin_days) / max(float(time_scale_days), 1.0)
         data.append(values)
-    return pd.DataFrame(data, columns=feature_names)
+    columns = list(feature_names) + (["__time_index"] if time_origin_days is not None else [])
+    return pd.DataFrame(data, columns=columns)
 
 
 def _make_models(feature_names, categorical_names, y_train, seed, parameter_overrides=None, selected_models=None):
@@ -416,8 +426,16 @@ def fit_and_predict(train_rows, test_rows, feature_names, categorical_names, see
     """Fit specialists independently; one estimator failure must not erase peers."""
     import numpy as np
     from sklearn.utils.class_weight import compute_sample_weight
-    x_train = prepare_frame(train_rows, feature_names, categorical_names)
-    x_test = prepare_frame(test_rows, feature_names, categorical_names)
+    # Fit the KNN temporal coordinate on the training partition only and
+    # apply that exact reference to test rows. Do not independently normalize
+    # validation/test dates, which would erase temporal separation.
+    train_days = [parse_time(row["asOf"]).timestamp() / 86400.0 for row in train_rows]
+    time_origin_days = min(train_days)
+    time_scale_days = max(1.0, max(train_days) - time_origin_days)
+    x_train = prepare_frame(train_rows, feature_names, categorical_names,
+                            time_origin_days, time_scale_days)
+    x_test = prepare_frame(test_rows, feature_names, categorical_names,
+                           time_origin_days, time_scale_days)
     y_train = np.asarray([r["target"] for r in train_rows], dtype=int)
     try:
         built = _make_models(feature_names, categorical_names, y_train, seed,
