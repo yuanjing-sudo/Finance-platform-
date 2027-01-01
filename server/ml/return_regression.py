@@ -106,14 +106,14 @@ def fit_return_regressors(train_rows, prediction_rows, feature_names, categorica
         return folds
 
     tuning_grids = {
-        "elastic_net": [{"model__alpha": 0.003, "model__l1_ratio": 0.1}, {"model__alpha": 0.03, "model__l1_ratio": 0.5}],
-        "random_forest": [{"model__max_depth": 8, "model__min_samples_leaf": 5}, {"model__max_depth": 12, "model__min_samples_leaf": 10}],
-        "extra_trees": [{"model__max_depth": 8, "model__min_samples_leaf": 8}, {"model__max_depth": 12, "model__min_samples_leaf": 5}],
-        "hist_gradient_boosting": [{"model__max_leaf_nodes": 7, "model__l2_regularization": 5.0}, {"model__max_leaf_nodes": 15, "model__l2_regularization": 12.0}],
-        "gradient_boosting": [{"model__max_depth": 1, "model__min_samples_leaf": 8}, {"model__max_depth": 2, "model__min_samples_leaf": 15}],
-        "xgboost": [{"model__max_depth": 2, "model__reg_lambda": 10.0}, {"model__max_depth": 3, "model__reg_lambda": 15.0}],
-        "lightgbm": [{"model__num_leaves": 7, "model__min_child_samples": 25}, {"model__num_leaves": 15, "model__min_child_samples": 40}],
-        "catboost": [{"model__depth": 4, "model__l2_leaf_reg": 8.0}, {"model__depth": 5, "model__l2_leaf_reg": 12.0}],
+        "elastic_net": [{"model__alpha": 0.003, "model__l1_ratio": 0.1}, {"model__alpha": 0.01, "model__l1_ratio": 0.25}, {"model__alpha": 0.03, "model__l1_ratio": 0.5}],
+        "random_forest": [{"model__max_depth": 8, "model__min_samples_leaf": 5}, {"model__max_depth": 10, "model__min_samples_leaf": 5}, {"model__max_depth": 12, "model__min_samples_leaf": 10}],
+        "extra_trees": [{"model__max_depth": 8, "model__min_samples_leaf": 8}, {"model__max_depth": 10, "model__min_samples_leaf": 5}, {"model__max_depth": 12, "model__min_samples_leaf": 5}],
+        "hist_gradient_boosting": [{"model__max_leaf_nodes": 7, "model__l2_regularization": 5.0}, {"model__max_leaf_nodes": 15, "model__l2_regularization": 5.0}, {"model__max_leaf_nodes": 15, "model__l2_regularization": 12.0}],
+        "gradient_boosting": [{"model__max_depth": 1, "model__min_samples_leaf": 8}, {"model__max_depth": 2, "model__min_samples_leaf": 8}, {"model__max_depth": 2, "model__min_samples_leaf": 15}],
+        "xgboost": [{"model__max_depth": 2, "model__reg_lambda": 10.0}, {"model__max_depth": 3, "model__reg_lambda": 10.0}, {"model__max_depth": 3, "model__reg_lambda": 15.0}],
+        "lightgbm": [{"model__num_leaves": 7, "model__min_child_samples": 25}, {"model__num_leaves": 15, "model__min_child_samples": 20}, {"model__num_leaves": 15, "model__min_child_samples": 40}],
+        "catboost": [{"model__depth": 4, "model__l2_leaf_reg": 8.0}, {"model__depth": 5, "model__l2_leaf_reg": 8.0}, {"model__depth": 5, "model__l2_leaf_reg": 12.0}],
     }
     inner_folds = temporal_folds(train_rows)
     tuning = {
