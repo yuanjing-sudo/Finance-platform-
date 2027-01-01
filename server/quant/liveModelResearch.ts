@@ -369,7 +369,7 @@ async function calculateAssessment(
     }
   }
   const modelArena = buildModelArenaWeights(arenaPredictions, {
-    evaluationCutoff: cutoff, minimumObservations: 30,
+    evaluationCutoff: cutoff, minimumObservations: 80,
     recencyHalfLifeDays: 90, priorStrength: 30, maxWeight: 0.20,
   });
   if (!hasExactSnapshotReport) {
