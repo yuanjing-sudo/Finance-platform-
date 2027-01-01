@@ -691,6 +691,59 @@ def tune_specialist_configs(training_rows, feature_names, categorical_names, see
     }
 
 
+def fit_nested_oof_calibration(training_rows, feature_names, categorical_names, seed):
+    """Generate calibration OOF predictions with hyperparameter selection nested per fold.
+
+    Each calibration fold's validation labels are excluded from that fold's
+    hyperparameter search. The search itself uses only the fold's purged training
+    partition, preventing the same validation outcomes from selecting parameters
+    and fitting the probability calibrator.
+    """
+    folds = build_purged_temporal_folds(training_rows, n_splits=3)
+    oof_predictions = {name: [] for name in MODEL_ORDER}
+    oof_labels = []
+    fold_diagnostics = []
+    model_failures = {name: [] for name in MODEL_ORDER}
+
+    for fold_index, fold in enumerate(folds):
+        fold_seed = seed + fold_index * 1000003
+        tuned_parameters, tuning_diagnostics = tune_specialist_configs(
+            fold["fit"], feature_names, categorical_names, fold_seed + 30000
+        )
+        fold_predictions, fold_failures = fit_and_predict(
+            fold["fit"], fold["valid"], feature_names, categorical_names,
+            fold_seed, parameter_overrides=tuned_parameters,
+        )
+        labels = [row["target"] for row in fold["valid"]]
+        oof_labels.extend(labels)
+        for name in MODEL_ORDER:
+            if name in fold_predictions:
+                probabilities = fold_predictions[name]
+                if len(probabilities) != len(labels):
+                    raise ValueError("Nested OOF prediction count does not match validation labels for " + name + ".")
+                if not all(math.isfinite(float(value)) and 0 <= float(value) <= 1 for value in probabilities):
+                    raise ValueError("Nested OOF probabilities must be finite and within [0, 1] for " + name + ".")
+                oof_predictions[name].extend(float(value) for value in probabilities)
+            else:
+                model_failures[name].append({
+                    "stage": "nested_calibration_fold", "fold": fold_index + 1,
+                    **fold_failures.get(name, {}),
+                })
+        fold_diagnostics.append({
+            "fold": fold_index + 1,
+            "validationStart": fold["validationStart"].isoformat(),
+            "trainingObservations": len(fold["fit"]),
+            "validationObservations": len(fold["valid"]),
+            "trainingLabelAvailabilityPurged": True,
+            "hyperparameterSelectionScope": "fold_training_only",
+            "hyperparameterTuning": tuning_diagnostics,
+            "successfulSpecialists": list(fold_predictions),
+            "failedSpecialists": fold_failures,
+        })
+
+    return oof_predictions, oof_labels, fold_diagnostics, model_failures, folds
+
+
 def run(payload):
     import numpy as np
     import sklearn
@@ -720,34 +773,15 @@ def run(payload):
         raise ValueError("Chronological holdout requires at least five examples of each class.")
 
     categorical = [name for name, kind in feature_types.items() if kind == "categorical"]
-    tuned_parameters, tuning_diagnostics = tune_specialist_configs(
+    (oof_predictions, oof_labels, fold_diagnostics, model_failures, folds) = fit_nested_oof_calibration(
         fit_rows, feature_names, categorical, seed + 30000
     )
-    folds = build_purged_temporal_folds(fit_rows, n_splits=3)
-    oof_predictions = {name: [] for name in MODEL_ORDER}
-    oof_labels = []
-    fold_diagnostics = []
-    model_failures = {name: [] for name in MODEL_ORDER}
-    for fold_index, fold in enumerate(folds):
-        fold_predictions, fold_failures = fit_and_predict(
-            fold["fit"], fold["valid"], feature_names, categorical, seed + fold_index,
-            parameter_overrides=tuned_parameters)
-        labels = [r["target"] for r in fold["valid"]]
-        oof_labels.extend(labels)
-        for name in MODEL_ORDER:
-            if name in fold_predictions:
-                oof_predictions[name].extend(fold_predictions[name])
-            else:
-                model_failures[name].append({"stage": "calibration_fold", "fold": fold_index + 1, **fold_failures.get(name, {})})
-        fold_diagnostics.append({
-            "fold": fold_index + 1,
-            "validationStart": fold["validationStart"].isoformat(),
-            "trainingObservations": len(fold["fit"]),
-            "validationObservations": len(fold["valid"]),
-            "trainingLabelAvailabilityPurged": True,
-            "successfulSpecialists": list(fold_predictions),
-            "failedSpecialists": fold_failures,
-        })
+    # The chronological holdout is never used by this search. Its parameters are
+    # selected once on the complete purged fit partition, then reused for final
+    # inference so the holdout remains a valid evaluation of the selected pipeline.
+    tuned_parameters, holdout_tuning_diagnostics = tune_specialist_configs(
+        fit_rows, feature_names, categorical, seed + 60000
+    )
     active_models = [name for name in MODEL_ORDER if len(oof_predictions[name]) == len(oof_labels)]
     if not active_models:
         raise RuntimeError("No specialist completed every purged calibration fold; no calibrated outputs can be published.")
@@ -883,10 +917,10 @@ def run(payload):
     prediction_fingerprint = hashlib.sha256(prediction_fingerprint_payload).hexdigest()
     fast_mode = os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1"
     return {
-        "modelVersion": "tree-ensembles-3.4.0",
+        "modelVersion": "tree-ensembles-3.5.0",
         "modelConfiguration": {
             "specialistCount": len(active_models),
-            "nestedHyperparameterTuning": tuning_diagnostics,
+            "nestedHyperparameterTuning": {\n                "method": "fully nested purged temporal selection for OOF calibration; separate purged fit-only selection for chronological holdout and final inference",\n                "oofCalibrationFolds": [fold["hyperparameterTuning"] for fold in fold_diagnostics],\n                "holdoutAndFinalInference": holdout_tuning_diagnostics,\n            },
             "specialistOrder": list(active_models),
             "specialistFailures": {name: failures for name, failures in model_failures.items() if failures},
             "challengerCount": len(challenger.get("models", [])),
