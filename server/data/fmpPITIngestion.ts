@@ -234,10 +234,16 @@ export async function syncFmpPITSnapshots(tickers: string[], asOf = new Date().t
     });
     await Promise.all(workers);
     if (calendarError) errors.push({ ticker: '*', message: calendarError });
+    const available = snapshotsInserted > 0 || errors.length === 0;
+    const reason = calendarError
+      ? 'FMP earnings calendar ingestion failed; see per-ticker errors for analyst estimate coverage.'
+      : errors.length
+        ? 'FMP coverage is partial; inspect per-ticker errors and confirm plan entitlements.'
+        : undefined;
     return {
-      available: true, symbolsVisited: tickers.length, snapshotsInserted,
+      available, symbolsVisited: tickers.length, snapshotsInserted,
       annualEstimateSnapshots, quarterlyEstimateSnapshots, earningsCalendarSnapshots, errors,
-      ...(calendarError ? { reason: 'Analyst estimates may be available, but earnings calendar ingestion failed.' } : {}),
+      ...(reason ? { reason } : {}),
     };
   })();
   try { return await activeSync; } finally { activeSync = null; }
