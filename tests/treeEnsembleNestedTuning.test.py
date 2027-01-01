@@ -120,6 +120,34 @@ class NestedSpecialistTuningTests(unittest.TestCase):
         self.assertTrue(all(len(predictions[name]) == len(labels) for name in worker.MODEL_ORDER))
         self.assertFalse(failures)
 
+    def test_short_history_uses_explicit_baseline_fallback_instead_of_failing(self):
+        base = datetime(2024, 1, 1, tzinfo=timezone.utc)
+        rows = []
+        for day in range(10):
+            for security in range(2):
+                stamp = base + timedelta(days=day)
+                rows.append({
+                    "symbol": f"SEC{security}",
+                    "permanentId": f"PERM-{security}",
+                    "asOf": stamp.isoformat(),
+                    "labelAvailableAt": (stamp + timedelta(days=1)).isoformat(),
+                    "target": (day + security) % 2,
+                    "features": {"signal": float(day)},
+                })
+
+        selected, diagnostics = worker.tune_specialist_configs(
+            rows, ["signal"], [], seed=7
+        )
+        self.assertEqual(set(selected), set(worker.MODEL_ORDER))
+        self.assertTrue(all(not parameters for parameters in selected.values()))
+        self.assertEqual(diagnostics["status"], "BASELINE_FALLBACK")
+        self.assertEqual(diagnostics["innerFoldCount"], 0)
+        self.assertTrue(all(
+            item["status"] == "BASELINE_FALLBACK"
+            and "Insufficient purged temporal history" in item["reason"]
+            for item in diagnostics["specialists"].values()
+        ))
+
     def test_every_candidate_parameter_targets_a_supported_estimator_parameter(self):
         # Guard against typo-prone parameter names before expensive model fits.
         expected_prefixes = {
