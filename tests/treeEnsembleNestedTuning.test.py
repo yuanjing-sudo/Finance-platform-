@@ -55,6 +55,71 @@ class NestedSpecialistTuningTests(unittest.TestCase):
         self.assertTrue(all(item["status"] == "TUNED" for item in diagnostics["specialists"].values()))
         self.assertTrue(all(item["candidateCount"] == 2 for item in diagnostics["specialists"].values()))
 
+    def test_oof_calibration_reselects_parameters_inside_each_fold_training_window(self):
+        base = datetime(2024, 1, 1, tzinfo=timezone.utc)
+        rows = []
+        for day in range(150):
+            for security in range(2):
+                stamp = base + timedelta(days=day)
+                rows.append({
+                    "symbol": f"SEC{security}",
+                    "permanentId": f"PERM-{security}",
+                    "asOf": stamp.isoformat(),
+                    "labelAvailableAt": (stamp + timedelta(days=2)).isoformat(),
+                    "target": (day + security) % 2,
+                    "features": {"signal": float((day + security) % 2)},
+                })
+
+        original_tune = worker.tune_specialist_configs
+        original_fit = worker.fit_and_predict
+        tuning_calls = []
+        fit_calls = []
+
+        def deterministic_tune(training_rows, feature_names, categorical_names, seed):
+            training_dates = [worker.parse_time(row["asOf"]).date() for row in training_rows]
+            tuning_calls.append((set(id(row) for row in training_rows), max(training_dates), len(training_rows)))
+            return ({name: {} for name in worker.MODEL_ORDER}, {
+                "tuningRows": len(training_rows), "outerTestUsed": False,
+            })
+
+        def deterministic_fit(train_rows, valid_rows, feature_names, categorical_names, seed,
+                              parameter_overrides=None, selected_models=None):
+            fit_dates = [worker.parse_time(row["asOf"]).date() for row in train_rows]
+            valid_dates = [worker.parse_time(row["asOf"]).date() for row in valid_rows]
+            fit_calls.append((set(id(row) for row in train_rows), max(fit_dates), min(valid_dates)))
+            predictions = {
+                name: [0.75 if row["target"] else 0.25 for row in valid_rows]
+                for name in worker.MODEL_ORDER
+            }
+            return predictions, {}
+
+        worker.tune_specialist_configs = deterministic_tune
+        worker.fit_and_predict = deterministic_fit
+        try:
+            predictions, labels, diagnostics, failures, folds = worker.fit_nested_oof_calibration(
+                rows, ["signal"], [], 91
+            )
+        finally:
+            worker.tune_specialist_configs = original_tune
+            worker.fit_and_predict = original_fit
+
+        self.assertEqual(len(tuning_calls), len(folds))
+        self.assertEqual(len(fit_calls), len(folds))
+        for tuned, fitted, fold, diagnostic in zip(tuning_calls, fit_calls, folds, diagnostics):
+            self.assertEqual(tuned[0], fitted[0])
+            self.assertEqual(tuned[1], fitted[1])
+            self.assertLess(tuned[1], fitted[2])
+            self.assertEqual(tuned[2], diagnostic["hyperparameterTuning"]["tuningRows"])
+            self.assertEqual(diagnostic["hyperparameterSelectionScope"], "fold_training_only")
+            validation_start = fold["validationStart"]
+            self.assertTrue(all(
+                worker.parse_time(row["labelAvailableAt"]) < validation_start
+                for row in fold["fit"]
+            ))
+        self.assertEqual(len(labels), sum(len(fold["valid"]) for fold in folds))
+        self.assertTrue(all(len(predictions[name]) == len(labels) for name in worker.MODEL_ORDER))
+        self.assertFalse(failures)
+
     def test_every_candidate_parameter_targets_a_supported_estimator_parameter(self):
         # Guard against typo-prone parameter names before expensive model fits.
         expected_prefixes = {
