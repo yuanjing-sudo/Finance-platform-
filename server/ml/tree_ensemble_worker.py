@@ -1679,6 +1679,10 @@ def run_walk_forward(payload):
             "foldStability": stability[name],
             "overallRawMetrics": raw_metrics[name],
             "overallCalibratedMetrics": calibrated_metrics[name],
+            "brierSkillVsHistoricalPrevalence": round(
+                (baseline_metrics["brierScore"] - calibrated_metrics[name]["brierScore"])
+                / baseline_metrics["brierScore"], 6
+            ) if baseline_metrics["brierScore"] > 1e-12 else None,
             "calibratedMetricConfidenceIntervals": confidence[name],
         })
     comparison.sort(key=lambda x: (x["meanMetricRank"] if x["meanMetricRank"] is not None else 99, x["model"]))
