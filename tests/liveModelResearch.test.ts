@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { buildLiveTechnicalModelFeatures } from '../server/quant/pitFeatureStore.ts';
-import { buildLiveModelSignals, isExactSnapshotValidationReport } from '../server/quant/liveModelResearch.ts';
+import { buildLiveModelSignals, isExactSnapshotValidationReport, summarizeFeatureDrift } from '../server/quant/liveModelResearch.ts';
 import type { LiveSetup } from '../server/quant/liveSetupScanner.ts';
 
 function setup(): LiveSetup {
@@ -168,3 +168,32 @@ assert.equal(twoFoldSignal.validatedModels,0);
 assert.equal(twoFoldSignal.status,'NO_MODEL_PASSES_VALIDATION');
 
 console.log('Live ensemble research integration tests passed.');
+
+
+const driftSummary=summarizeFeatureDrift({
+  foldDiagnostics:[
+    {featureDistributionDrift:{features:{
+      momentum:{populationStabilityIndex:0.31,status:'MATERIAL_SHIFT',missingRateDelta:0.02},
+      sector:{populationStabilityIndex:0.12,status:'MODERATE_SHIFT',missingRateDelta:0},
+    }}},
+    {featureDistributionDrift:{features:{
+      momentum:{populationStabilityIndex:0.28,status:'MATERIAL_SHIFT',missingRateDelta:0.04},
+      sector:{populationStabilityIndex:0.08,status:'LOW_SHIFT',missingRateDelta:-0.01},
+    }}},
+    {featureDistributionDrift:{features:{
+      momentum:{populationStabilityIndex:0.06,status:'LOW_SHIFT',missingRateDelta:0},
+      sector:{populationStabilityIndex:0.09,status:'LOW_SHIFT',missingRateDelta:0},
+    }}},
+    {featureDistributionDrift:{features:{
+      momentum:{populationStabilityIndex:0.30,status:'MATERIAL_SHIFT',missingRateDelta:0.03},
+      sector:{populationStabilityIndex:0.11,status:'MODERATE_SHIFT',missingRateDelta:0.01},
+    }}},
+  ],
+});
+assert.equal(driftSummary.status,'MATERIAL');
+assert.equal(driftSummary.folds,4);
+assert.equal(driftSummary.materialShiftFeatureCount,1);
+assert.equal(driftSummary.features.momentum.materialShiftFolds,3);
+assert.equal(driftSummary.features.momentum.status,'MATERIAL');
+assert.equal(driftSummary.features.sector.status,'MODERATE');
+assert.equal(summarizeFeatureDrift({foldDiagnostics:[]}).status,'UNAVAILABLE');
