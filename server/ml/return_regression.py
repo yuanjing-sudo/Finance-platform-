@@ -87,13 +87,13 @@ def fit_return_regressors(train_rows, prediction_rows, feature_names, categorica
         dates = sorted({pd.Timestamp(row["asOf"]).date() for row in rows})
         if len(dates) < 24 or len(rows) < 100:
             return []
-        first = max(12, int(len(dates) * 0.55))
+        first = max(10, int(len(dates) * 0.4))
         remaining = len(dates) - first
-        if remaining < 2:
+        if remaining < 3:
             return []
-        boundaries = [first, first + remaining // 2, len(dates)]
+        boundaries = [first, first + remaining // 3, first + (2 * remaining) // 3, len(dates)]
         folds = []
-        for fold_index in range(2):
+        for fold_index in range(3):
             start_day = dates[boundaries[fold_index]]
             end_day = dates[boundaries[fold_index + 1]] if boundaries[fold_index + 1] < len(dates) else None
             start = pd.Timestamp(start_day, tz="UTC")
@@ -104,21 +104,21 @@ def fit_return_regressors(train_rows, prediction_rows, feature_names, categorica
                      (end is None or pd.Timestamp(row["asOf"]).tz_convert("UTC") < end)]
             if len(fit) >= 40 and len(valid) >= 10:
                 folds.append((fit, valid))
-        return folds if len(folds) == 2 else []
+        return folds if len(folds) == 3 else []
 
     tuning_grids = {
-        "elastic_net": [{"model__alpha": 0.003, "model__l1_ratio": 0.1}, {"model__alpha": 0.01, "model__l1_ratio": 0.25}, {"model__alpha": 0.03, "model__l1_ratio": 0.5}],
-        "random_forest": [{"model__max_depth": 8, "model__min_samples_leaf": 5}, {"model__max_depth": 10, "model__min_samples_leaf": 5}, {"model__max_depth": 12, "model__min_samples_leaf": 10}],
-        "extra_trees": [{"model__max_depth": 8, "model__min_samples_leaf": 8}, {"model__max_depth": 10, "model__min_samples_leaf": 5}, {"model__max_depth": 12, "model__min_samples_leaf": 5}],
-        "hist_gradient_boosting": [{"model__max_leaf_nodes": 7, "model__l2_regularization": 5.0}, {"model__max_leaf_nodes": 15, "model__l2_regularization": 5.0}, {"model__max_leaf_nodes": 15, "model__l2_regularization": 12.0}],
-        "gradient_boosting": [{"model__max_depth": 1, "model__min_samples_leaf": 8}, {"model__max_depth": 2, "model__min_samples_leaf": 8}, {"model__max_depth": 2, "model__min_samples_leaf": 15}],
-        "xgboost": [{"model__max_depth": 2, "model__reg_lambda": 10.0}, {"model__max_depth": 3, "model__reg_lambda": 10.0}, {"model__max_depth": 3, "model__reg_lambda": 15.0}],
-        "lightgbm": [{"model__num_leaves": 7, "model__min_child_samples": 25}, {"model__num_leaves": 15, "model__min_child_samples": 20}, {"model__num_leaves": 15, "model__min_child_samples": 40}],
-        "catboost": [{"model__depth": 4, "model__l2_leaf_reg": 8.0}, {"model__depth": 5, "model__l2_leaf_reg": 8.0}, {"model__depth": 5, "model__l2_leaf_reg": 12.0}],
+        "elastic_net": [{"model__alpha": 0.003, "model__l1_ratio": 0.1}, {"model__alpha": 0.01, "model__l1_ratio": 0.25}, {"model__alpha": 0.03, "model__l1_ratio": 0.5}, {"model__alpha": 0.06, "model__l1_ratio": 0.75}],
+        "random_forest": [{"model__max_depth": 8, "model__min_samples_leaf": 5}, {"model__max_depth": 10, "model__min_samples_leaf": 5}, {"model__max_depth": 12, "model__min_samples_leaf": 10}, {"model__max_depth": 14, "model__min_samples_leaf": 12}],
+        "extra_trees": [{"model__max_depth": 8, "model__min_samples_leaf": 8}, {"model__max_depth": 10, "model__min_samples_leaf": 5}, {"model__max_depth": 12, "model__min_samples_leaf": 5}, {"model__max_depth": 14, "model__min_samples_leaf": 10}],
+        "hist_gradient_boosting": [{"model__max_leaf_nodes": 7, "model__l2_regularization": 5.0}, {"model__max_leaf_nodes": 15, "model__l2_regularization": 5.0}, {"model__max_leaf_nodes": 15, "model__l2_regularization": 12.0}, {"model__max_leaf_nodes": 31, "model__l2_regularization": 20.0}],
+        "gradient_boosting": [{"model__max_depth": 1, "model__min_samples_leaf": 8}, {"model__max_depth": 2, "model__min_samples_leaf": 8}, {"model__max_depth": 2, "model__min_samples_leaf": 15}, {"model__max_depth": 3, "model__min_samples_leaf": 20}],
+        "xgboost": [{"model__max_depth": 2, "model__reg_lambda": 10.0}, {"model__max_depth": 3, "model__reg_lambda": 10.0}, {"model__max_depth": 3, "model__reg_lambda": 15.0}, {"model__max_depth": 4, "model__reg_lambda": 20.0}],
+        "lightgbm": [{"model__num_leaves": 7, "model__min_child_samples": 25}, {"model__num_leaves": 15, "model__min_child_samples": 20}, {"model__num_leaves": 15, "model__min_child_samples": 40}, {"model__num_leaves": 31, "model__min_child_samples": 50}],
+        "catboost": [{"model__depth": 4, "model__l2_leaf_reg": 8.0}, {"model__depth": 5, "model__l2_leaf_reg": 8.0}, {"model__depth": 5, "model__l2_leaf_reg": 12.0}, {"model__depth": 6, "model__l2_leaf_reg": 15.0}],
     }
     inner_folds = temporal_folds(train_rows)
     tuning = {
-        "method": "Two-fold expanding-window nested temporal tuning with forward-label availability purging; mean inner-fold MAE is minimized.",
+        "method": "Three-fold expanding-window nested temporal tuning with forward-label availability purging; robust score combines mean MAE, fold MAE dispersion and RMSE.",
         "innerFoldCount": len(inner_folds), "models": {},
     }
     selected_params = {}
@@ -147,21 +147,34 @@ def fit_return_regressors(train_rows, prediction_rows, feature_names, categorica
                         actual = np.asarray([float(row["realizedExcessReturn"]) for row in fold_valid], dtype=float)
                         if not np.isfinite(forecast).all():
                             raise ValueError("Non-finite inner forecast.")
-                        scores.append(float(mean_absolute_error(actual, forecast)))
+                        scores.append({
+                            "mae": float(mean_absolute_error(actual, forecast)),
+                            "rmse": float(np.sqrt(mean_squared_error(actual, forecast))),
+                        })
                     except Exception as exc:
                         errors.append("fold " + str(fold_index + 1) + ": " + type(exc).__name__ + ": " + str(exc)[:200])
+                mean_mae = float(np.mean([score["mae"] for score in scores])) if scores else None
+                std_mae = float(np.std([score["mae"] for score in scores], ddof=1)) if len(scores) > 1 else 0.0
+                mean_rmse = float(np.mean([score["rmse"] for score in scores])) if scores else None
+                robust_score = mean_mae + 0.15 * std_mae + 0.02 * mean_rmse if mean_mae is not None else None
                 results.append({
-                    "parameters": parameters, "foldMae": [round(value, 8) for value in scores],
-                    "meanMae": float(np.mean(scores)) if len(scores) == len(inner_folds) else None,
+                    "parameters": parameters,
+                    "foldScores": [{key: round(value, 8) for key, value in score.items()} for score in scores],
+                    "meanMae": mean_mae, "stdMae": std_mae, "meanRmse": mean_rmse,
+                    "robustScore": robust_score,
                     "successfulFolds": len(scores), "errors": errors,
                 })
-            viable = [item for item in results if item["meanMae"] is not None]
+            viable = [item for item in results if item["robustScore"] is not None and item["successfulFolds"] == len(inner_folds)]
             if viable:
-                best = min(viable, key=lambda item: item["meanMae"])
+                best = min(viable, key=lambda item: (item["robustScore"], item["meanMae"]))
                 selected_params[model_id] = best["parameters"]
                 tuning["models"][model_id] = {
                     "status": "TUNED", "selectedParameters": best["parameters"],
-                    "innerMeanMae": round(best["meanMae"], 8), "candidates": results,
+                    "innerMeanMae": round(best["meanMae"], 8),
+                    "innerMaeStd": round(best["stdMae"], 8),
+                    "innerMeanRmse": round(best["meanRmse"], 8),
+                    "selectedRobustScore": round(best["robustScore"], 8),
+                    "candidates": results,
                 }
             elif candidates:
                 tuning["models"][model_id] = {"status": "DEFAULTS_RETAINED", "candidates": results}
@@ -192,6 +205,7 @@ def fit_return_regressors(train_rows, prediction_rows, feature_names, categorica
         "target": "20-session split-and-distribution-adjusted excess return versus SPY",
         "trainingRows": len(train_rows),
         "trainingTargetWinsorization": {"lower1Pct": float(lower), "upper99Pct": float(upper)},
+        "trainingMeanBaselineForecast": float(np.mean(y_fit)),
         "ensembleMethod": "equal-weight median across successful independent regressors",
         "nestedTemporalTuning": tuning,
         "models": diagnostics,
@@ -209,6 +223,8 @@ def evaluate_return_regressors(train_rows, test_rows, feature_names, categorical
     actual = np.asarray([float(row["realizedExcessReturn"]) for row in test_rows], dtype=float)
     forecasts = np.asarray(result["predictions"], dtype=float)
     baseline_mae = float(np.mean(np.abs(actual)))
+    training_mean_forecast = float(result["trainingMeanBaselineForecast"])
+    training_mean_baseline_mae = float(np.mean(np.abs(actual - training_mean_forecast)))
     def metrics_for(predicted):
         mae = float(mean_absolute_error(actual, predicted))
         return {
@@ -217,6 +233,9 @@ def evaluate_return_regressors(train_rows, test_rows, feature_names, categorical
             "r2": float(r2_score(actual, predicted)) if len(actual) > 1 else None,
             "zeroForecastMae": baseline_mae,
             "maeSkillVsZero": float(1 - mae / baseline_mae) if baseline_mae > 1e-12 else None,
+            "trainingMeanForecast": training_mean_forecast,
+            "trainingMeanBaselineMae": training_mean_baseline_mae,
+            "maeSkillVsTrainingMean": float(1 - mae / training_mean_baseline_mae) if training_mean_baseline_mae > 1e-12 else None,
             "directionalAccuracy": float(np.mean(np.sign(predicted) == np.sign(actual))),
         }
     result["holdoutMetrics"] = metrics_for(forecasts)
