@@ -44,9 +44,9 @@ assert.deepEqual(
 );
 
 // Same multiset and compounded return, different path: drawdown must be path-dependent.
-const gainsFirst = [...Array(15).fill(0.01), ...Array(15).fill(-0.009)];
+const alternating = Array.from({ length: 15 }, () => [0.01, -0.009]).flat();
 const lossesFirst = [...Array(15).fill(-0.009), ...Array(15).fill(0.01)];
-const ordered = calculatePortfolioRiskDiagnostics({ returns: gainsFirst, periodsPerYear: 252, bootstrapIterations: 100 });
+const ordered = calculatePortfolioRiskDiagnostics({ returns: alternating, periodsPerYear: 252, bootstrapIterations: 100 });
 const reversed = calculatePortfolioRiskDiagnostics({ returns: lossesFirst, periodsPerYear: 252, bootstrapIterations: 100 });
 assert.ok(Math.abs(ordered.annualizedGeometricReturnPct - reversed.annualizedGeometricReturnPct) < 1e-10);
 assert.ok(reversed.drawdown.maximumDrawdownPct > ordered.drawdown.maximumDrawdownPct);
