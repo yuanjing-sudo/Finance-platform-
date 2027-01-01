@@ -45,7 +45,6 @@ assert.equal(row.features.fundamentalsSourceRecordId, 'fundamentals:2026Q1:issue
 assert.equal(row.features.estimatesDatasetId, 'estimates-v1');
 assert.equal(row.features.guidanceSourceRecordId, 'guidance:2026-05-10');
 assert.equal(row.features.catalystAvailableAt, vintage.availableAt);
-assert.equal(futureOnly.features.fundamentalsSourceRecordId, null);
 
 const futureOnly = buildPITFundamentalFeatures({
   permanentId: 'CIK:0000000002', ticker: 'FUTR', observedAt,
@@ -54,6 +53,7 @@ const futureOnly = buildPITFundamentalFeatures({
 });
 assert.equal(futureOnly.features.hasFundamentals, 0);
 assert.equal(futureOnly.features.hasAnalystEstimates, 1);
+assert.equal(futureOnly.features.fundamentalsSourceRecordId, null);
 assert.throws(() => buildPITFundamentalFeatures({
   permanentId: 'CIK:0000000003', ticker: 'NONE', observedAt,
   fundamentals: { ...vintage, availableAt: '2026-07-01T00:00:00.000Z', values: { revenueTtm: 1 } },
