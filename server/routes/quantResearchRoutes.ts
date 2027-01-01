@@ -213,7 +213,7 @@ quantResearchRouter.post('/experiments/:id/runs', async (req: AuthRequest, res) 
       const prior = existing.rows[0];
       const samePayload = prior.data_manifest_sha256 === dataManifestSha256 &&
         prior.config_sha256 === configSha256 && prior.result_sha256 === resultSha256 &&
-        prior.status === parsed.data.status;
+        prior.code_revision === parsed.data.codeRevision && prior.status === parsed.data.status;
       await client.query('COMMIT');
       if (!samePayload) return res.status(409).json({ error: 'runKey was already used for a different immutable run payload.' });
       return res.status(200).json({ run: prior, idempotentReplay: true });
