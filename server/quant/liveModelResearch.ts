@@ -72,8 +72,8 @@ export interface LiveModelResearchSummary {
   warning?: string;
   modelArena?: ModelArenaResult;
   returnRegression?: Record<string, unknown>;
-}
   featureDrift?: LiveFeatureDriftSummary;
+}
 interface CachedAssessment {
   key: string;
   createdAt: number;
