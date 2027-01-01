@@ -54,10 +54,12 @@ export async function recordExperimentRun(input: RecordExperimentRunInput) {
   }
   let serialized: string;
   try {
-    serialized = JSON.stringify({
+    const serializedValue = JSON.stringify({
       dataFingerprints: input.dataFingerprints, parameters: input.parameters, metrics: input.metrics,
       artifacts: input.artifacts, warnings: input.warnings, tags: input.tags, summary: input.summary,
     });
+    if (typeof serializedValue !== 'string') throw new Error('JSON serialization returned no content.');
+    serialized = serializedValue;
   } catch {
     throw new ExperimentRecorderError(400, 'Experiment run metadata must be JSON serializable.');
   }
