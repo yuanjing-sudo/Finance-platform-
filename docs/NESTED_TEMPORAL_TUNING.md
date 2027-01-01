@@ -14,7 +14,7 @@ The specialist worker now uses a separate inner temporal search for every OOF ca
 4. Predictions are generated only for the untouched calibration validation dates.
 5. The calibrator is fitted on the assembled OOF predictions after all folds complete.
 6. A separate hyperparameter search uses the full purged outer fit partition for the chronological holdout. The holdout labels are never passed into this search.
-7. The selected outer-fit configuration is reused for final inference. The final inference model may be refitted on the full available labelled training sample, while the reported holdout evaluation remains based on the earlier fit-only selection.
+7. After holdout evaluation is complete, final inference runs a separate inner search over all labels matured by the training cutoff, then refits on the full available labelled training sample. The reported holdout evaluation remains based only on the earlier fit-only selection.
 
 This creates a genuine nested selection boundary for the OOF calibration data and a separate untouched chronological holdout.
 
