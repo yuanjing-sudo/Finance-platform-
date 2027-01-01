@@ -205,6 +205,13 @@ class TreeEnsembleIntegrationTests(unittest.TestCase):
         self.assertEqual(set(result["modelRoles"]), set(result["models"]))
         self.assertEqual(len(result["predictions"]), 2)
         self.assertGreaterEqual(result["evaluation"]["calibrationObservations"], 30)
+        drift = result["evaluation"]["featureDistributionDrift"]
+        self.assertEqual(drift["referenceRows"], result["evaluation"]["trainingObservations"])
+        self.assertEqual(drift["comparisonRows"], result["evaluation"]["holdoutObservations"])
+        self.assertIn("momentum", drift["features"])
+        for model in result["models"]:
+            self.assertIn("temporalStability", result["evaluation"]["metrics"][model])
+            self.assertEqual(result["evaluation"]["metrics"][model]["temporalStability"]["sliceCount"], 3)
         for model in result["models"]:
             self.assertIn("raw", result["evaluation"]["metrics"][model])
             self.assertIn("calibrated", result["evaluation"]["metrics"][model])
