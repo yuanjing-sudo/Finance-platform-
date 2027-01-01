@@ -51,7 +51,28 @@ class TreeEnsembleWalkForwardTests(unittest.TestCase):
         self.assertEqual(result["evaluation"]["foldCount"], 3)
         self.assertGreaterEqual(result["evaluation"]["outOfSampleDates"], 40)
         self.assertEqual(len(result["comparison"]), 16)
-        self.assertEqual(len(result["pairwiseTests"]), 120)
+        self.assertEqual(len(result["pairwiseTests"]), 136)
+        self.assertEqual(result["evaluation"]["pairwiseHypothesisCount"], 136)
+        self.assertEqual(result["baselineBenchmark"]["name"], "historical_prevalence_baseline")
+        self.assertGreater(result["baselineBenchmark"]["overallCalibratedMetrics"]["observations"], 0)
+        self.assertEqual(len(result["baselineBenchmark"]["confidenceIntervals"]["intervals"]), 3)
+        self.assertEqual(len(result["baselineBenchmark"]["foldPositiveRates"]), 3)
+        for fold in result["foldDiagnostics"]:
+            fold_start = worker.parse_time(fold["testStart"])
+            purged_train = [
+                row for row in self.rows
+                if worker.parse_time(row["asOf"]).date() < fold_start.date()
+                and worker.parse_time(row["labelAvailableAt"]) < fold_start
+            ]
+            expected_prior = sum(row["target"] for row in purged_train) / len(purged_train)
+            self.assertAlmostEqual(fold["baselinePositiveRate"], expected_prior, places=7)
+            self.assertEqual(fold["baselineEstimationScope"], "purged_training_partition_only")
+            self.assertTrue(fold["featureDistributionDrift"]["features"])
+            self.assertEqual(len(fold["temporalStabilityByModel"]), 16)
+        self.assertTrue(all(
+            "brierSkillVsHistoricalPrevalence" in model
+            for model in result["comparison"]
+        ))
         self.assertTrue(all(fold["labelAvailabilityPurging"] for fold in result["foldDiagnostics"]))
         self.assertTrue(all(fold["calibratorFitOnlyOnEarlierOOF"] for fold in result["foldDiagnostics"]))
         self.assertTrue(all(len(fold["successfulSpecialists"]) == 16 for fold in result["foldDiagnostics"]))
@@ -60,6 +81,7 @@ class TreeEnsembleWalkForwardTests(unittest.TestCase):
             self.assertGreater(model["overallCalibratedMetrics"]["observations"], 0)
             self.assertIn("foldStability", model)
             self.assertIn("calibratedMetricConfidenceIntervals", model)
+            self.assertIn("brierSkillVsHistoricalPrevalence", model)
         for comparison in result["pairwiseTests"]:
             self.assertIn("holmAdjustedPValue", comparison)
             self.assertEqual(len(comparison["bootstrapCI95"]), 2)
@@ -100,6 +122,31 @@ class TreeEnsembleWalkForwardTests(unittest.TestCase):
         payload["observations"][-1]["features"] = {"momentum": 1.0, "volatility": 0.2}
         with self.assertRaisesRegex(ValueError, "mixed schemas"):
             worker.run_walk_forward(payload)
+
+    def test_non_integer_configuration_is_rejected_without_coercion(self):
+        for field, value in (
+            ("minimumTrainingDates", True),
+            ("testWindowDates", 15.5),
+            ("stepDates", "15"),
+            ("maximumFolds", False),
+            ("seed", 41.0),
+        ):
+            with self.subTest(field=field):
+                payload = dict(self.payload)
+                payload[field] = value
+                with self.assertRaisesRegex(ValueError, "must be an integer"):
+                    worker.run_walk_forward(payload)
+
+    def test_permanent_security_identity_normalizes_whitespace_and_timezone(self):
+        original = {
+            "symbol": "sym", "permanentId": " PERM-1 ",
+            "asOf": "2024-01-01T00:00:00+00:00",
+        }
+        equivalent = {
+            "symbol": "SYM", "permanentId": "PERM-1",
+            "asOf": "2023-12-31T19:00:00-05:00",
+        }
+        self.assertEqual(worker.row_key(original), worker.row_key(equivalent))
 
 
 if __name__ == "__main__":
