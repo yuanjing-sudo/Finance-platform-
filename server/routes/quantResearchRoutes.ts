@@ -954,14 +954,87 @@ quantResearchRouter.post('/quality/nested-research', requireRole(['admin','analy
     transactionCostBpsPerSide:z.number().min(0).max(500),
     slippageBpsPerSide:z.number().min(0).max(500),initialCapital:z.number().positive().max(1e12),
     maximumParticipationPct:z.number().gt(0).max(50),impactCoefficient:z.number().gt(0).max(3),
-    drawdownPenalty:z.number().min(0).max(10).optional()
+    drawdownPenalty:z.number().min(0).max(10).optional(),
+    recording:z.object({
+      experimentId:z.string().uuid(),
+      runKey:z.string().min(8).max(120).regex(/^[A-Za-z0-9._:-]+$/)
+    }).optional()
   });
   const p=schema.safeParse(req.body);
   if(!p.success)return res.status(400).json({error:'Invalid end-to-end nested research request.',details:p.error.flatten()});
+  const codeRevision=(process.env.GIT_COMMIT_SHA??process.env.VERCEL_GIT_COMMIT_SHA??process.env.GITHUB_SHA??process.env.COMMIT_SHA??'').toLowerCase();
+  if(p.data.recording&&!/^[0-9a-f]{7,64}$/.test(codeRevision))
+    return res.status(503).json({error:'Automatic experiment recording requires the deployment to expose its immutable Git commit as GIT_COMMIT_SHA.'});
+  const startedAt=new Date().toISOString();
+  let computedResult:ReturnType<typeof runEndToEndNestedResearch>|null=null;
   try{
-    const result=runEndToEndNestedResearch(p.data);
-    return res.json({result});
+    computedResult=runEndToEndNestedResearch(p.data);
+    if(p.data.recording){
+      const finishedAt=new Date().toISOString();
+      const dataSha256=fingerprintCanonicalResearchValue({
+        sessions:p.data.sessions,assets:p.data.assets,benchmark:p.data.benchmark
+      });
+      const asOf=computedResult.outOfSample.observationCloseTimes.at(-1)??p.data.sessions.at(-1)!.closeTime;
+      const recordCount=p.data.sessions.length+p.data.benchmark.bars.length+
+        p.data.assets.reduce((sum,asset)=>sum+asset.bars.length+asset.memberships.length,0);
+      const metricValues:Record<string,unknown>={
+        totalReturnPct:computedResult.outOfSample.totalReturnPct,
+        cagrPct:computedResult.outOfSample.cagrPct,
+        annualizedVolatilityPct:computedResult.outOfSample.annualizedVolatilityPct,
+        annualizedSharpe:computedResult.outOfSample.annualizedSharpe,
+        maxDrawdownPct:computedResult.outOfSample.maxDrawdownPct,
+        hitRatePct:computedResult.outOfSample.hitRatePct,
+        excessTotalReturnPct:computedResult.outOfSample.excessTotalReturnPct,
+        dailyActiveReturnMeanBps:computedResult.outOfSample.dailyActiveReturnMeanBps,
+        informationRatio:computedResult.outOfSample.informationRatio,
+        beta:computedResult.outOfSample.beta,
+        correlation:computedResult.outOfSample.correlation,
+        averageDailyTurnoverPct:computedResult.outOfSample.averageDailyTurnoverPct,
+        totalEstimatedTradingCostPct:computedResult.outOfSample.totalEstimatedTradingCostPct,
+        requestedOrderNotional:computedResult.outOfSample.requestedOrderNotional,
+        filledOrderNotional:computedResult.outOfSample.filledOrderNotional,
+        fillRatioPct:computedResult.outOfSample.fillRatioPct,
+        partialFillCount:computedResult.outOfSample.partialFillCount
+      };
+      const metrics:Record<string,number>={};
+      for(const [key,value] of Object.entries(metricValues))
+        if(typeof value==='number'&&Number.isFinite(value))metrics[key]=value;
+      const saved=await recordExperimentRun({
+        tenantId:req.auth!.tenantId,
+        experimentId:p.data.recording.experimentId,
+        userId:req.auth!.userId,
+        runKey:p.data.recording.runKey,
+        status:'COMPLETED',
+        startedAt,
+        finishedAt,
+        codeRevision,
+        dataFingerprints:[{
+          datasetId:'nested-research-input-panel-v1',
+          source:'caller-supplied-point-in-time-market-panel',
+          sha256:dataSha256,
+          asOf,
+          recordCount
+        }],
+        parameters:{
+          candidates:p.data.candidates,outer:p.data.outer,inner:p.data.inner,
+          periodsPerYear:p.data.periodsPerYear,annualRiskFreeRate:p.data.annualRiskFreeRate,
+          transactionCostBpsPerSide:p.data.transactionCostBpsPerSide,
+          slippageBpsPerSide:p.data.slippageBpsPerSide,initialCapital:p.data.initialCapital,
+          maximumParticipationPct:p.data.maximumParticipationPct,
+          impactCoefficient:p.data.impactCoefficient,drawdownPenalty:p.data.drawdownPenalty??0.25
+        },
+        metrics,
+        artifacts:[],
+        warnings:computedResult.warnings,
+        tags:['nested-walk-forward','out-of-sample','deterministic'],
+        summary:`Nested research ${computedResult.reproducibility.engineVersion}; ${computedResult.foldCount} outer folds.`
+      });
+      return res.json({result:computedResult,recording:saved});
+    }
+    return res.json({result:computedResult});
   }catch(e){
+    if(e instanceof ExperimentRecorderError&&computedResult)
+      return res.status(e.statusCode).json({result:computedResult,recording:{status:'FAILED',error:e.message}});
     return res.status(422).json({error:e instanceof Error?e.message:'End-to-end nested research failed.'});
   }
 });
