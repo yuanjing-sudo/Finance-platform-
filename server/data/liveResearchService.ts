@@ -4,6 +4,7 @@ import { GENERATED_BARS_CACHE, SPY_BARS } from './marketData.ts';
 import { getLiveDataSourceLabel, getLiveTimestamp, isTickerLive, isBenchmarkLive, resolveSecurityPermanentId, syncLiveEquitiesAndIndices, getLiveStatusSummary } from './liveMarketService.ts';
 import { persistLiveResearchArchive } from './researchArchiveService.ts';
 import { querySecFundamentalContexts } from './secFundamentalsIngestion.ts';
+import { syncFmpPITSnapshots, type FmpPITSyncResult } from './fmpPITIngestion.ts';
 import { scoreLiveSetup, type LiveSetup, type ScanBar } from '../quant/liveSetupScanner.ts';
 import { persistLiveTechnicalFeatureSnapshots, materializeDuePITModelLabels } from '../quant/pitFeatureStore.ts';
 import { LIVE_MODEL_FEATURE_SCHEMA, LIVE_MODEL_TARGET, type LiveModelResearchSummary } from '../quant/liveModelResearch.ts';
@@ -20,7 +21,7 @@ export interface LiveSetupScan {
   generatedAt:string;marketAsOf:string;source:string;marketRegime:'BULL'|'BEAR'|'SIDEWAYS'|'UNAVAILABLE';
   coverage:{universe:number;live:number;fresh:number;qualified:number;provisionalIdentity:number;fundamentalsVerified:number};
   archive:{available:boolean;priceRowsUpserted:number;signalRowsUpserted:number;reason?:string};
-  modelArchive:{featureSchemaVersion:string;featureSnapshotsInserted:number;eligiblePermanentIds:number;labelsInserted:number;targetDefinitionVersion:string;reason?:string};
+  modelArchive:{featureSchemaVersion:string;featureSnapshotsInserted:number;eligiblePermanentIds:number;labelsInserted:number;targetDefinitionVersion:string;externalSources?:Pick<FmpPITSyncResult,'available'|'snapshotsInserted'|'annualEstimateSnapshots'|'quarterlyEstimateSnapshots'|'earningsCalendarSnapshots'|'errors'|'reason'>;reason?:string};
   modelResearch:LiveModelResearchSummary;
   setups:LiveSetup[];
   warnings:string[];
@@ -70,11 +71,23 @@ export async function getLiveSetupScan(force=false,refreshFeeds=true):Promise<Li
     }
     const fundamentalContexts=await querySecFundamentalContexts(candidates.map(setup=>setup.symbol),new Date());
     for(const setup of candidates)setup.fundamentals=fundamentalContexts[setup.symbol];
+    let externalSources: FmpPITSyncResult;
+    try {
+      externalSources = await syncFmpPITSnapshots(candidates.map(setup=>setup.symbol), new Date().toISOString());
+    } catch (error) {
+      externalSources = { available: false, symbolsVisited: 0, snapshotsInserted: 0, annualEstimateSnapshots: 0,
+        quarterlyEstimateSnapshots: 0, earningsCalendarSnapshots: 0, errors: [],
+        reason: error instanceof Error ? error.message : 'FMP point-in-time sync failed.' };
+    }
     const archive=await persistLiveResearchArchive({barsBySymbol,setups:candidates,fetchedAt});
     let modelArchive:LiveSetupScan['modelArchive']={
       featureSchemaVersion:LIVE_MODEL_FEATURE_SCHEMA,
       featureSnapshotsInserted:0,eligiblePermanentIds:0,labelsInserted:0,
       targetDefinitionVersion:LIVE_MODEL_TARGET,
+      externalSources: { available: externalSources.available, snapshotsInserted: externalSources.snapshotsInserted,
+        annualEstimateSnapshots: externalSources.annualEstimateSnapshots, quarterlyEstimateSnapshots: externalSources.quarterlyEstimateSnapshots,
+        earningsCalendarSnapshots: externalSources.earningsCalendarSnapshots, errors: externalSources.errors.slice(0, 10),
+        ...(externalSources.reason ? { reason: externalSources.reason } : {}) },
     };
     if(archive.available&&benchmark.length){
       try{
