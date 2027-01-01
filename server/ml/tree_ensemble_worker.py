@@ -881,7 +881,10 @@ def run(payload):
     has_realized_returns = all("realizedExcessReturn" in row for row in training)
     fit_return_means = _conditional_return_means(fit_rows) if has_realized_returns else None
     holdout_realized_returns = [float(row["realizedExcessReturn"]) for row in holdout_rows] if has_realized_returns else None
-    from return_regression import evaluate_return_regressors, fit_return_regressors
+    try:
+        from .return_regression import evaluate_return_regressors, fit_return_regressors
+    except ImportError:  # Support direct execution from the ml_worker deployment directory.
+        from return_regression import evaluate_return_regressors, fit_return_regressors
     return_regression_holdout = evaluate_return_regressors(
         fit_rows, holdout_rows, feature_names, categorical, seed + 700,
         fast_mode=os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1",
