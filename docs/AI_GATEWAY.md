@@ -13,7 +13,7 @@ The gateway separates user-facing chat requests from inference execution:
 
 ## Important provider and billing facts
 
-This gateway is an orchestration layer, not a source of free model inference. The current Copilot engine uses the configured Gemini service and therefore still requires an eligible Gemini credential/quota. ChatGPT or DeepSeek browser sessions and Temporary Chats are not supported programmatic providers. Do not automate extraction from consumer chat websites.
+This gateway is an orchestration layer, not a source of free model inference. The provider registry currently registers Gemini as the only production Copilot adapter. It selects the provider through `AI_PROVIDER` (default `gemini`) and checks configuration before claiming a job. The current Copilot engine therefore still requires an eligible Gemini credential/quota. The registry is an extension point, not a claim that ChatGPT or DeepSeek web sessions are already supported. ChatGPT or DeepSeek browser sessions and Temporary Chats are not supported programmatic providers. Do not automate extraction from consumer chat websites.
 
 Provider implementations should conform to a server-side adapter contract and be selected by server configuration. Never place provider credentials in browser code, commit them, or accept provider URLs/credentials from user requests. Free hosted inference can be added only where the provider publishes an official API and a current free allowance.
 
@@ -21,6 +21,7 @@ Provider implementations should conform to a server-side adapter contract and be
 
 - `AI_JOB_WEBHOOK_URL` (optional): deployment-controlled HTTPS endpoint to receive completion events.
 - `AI_JOB_WEBHOOK_SECRET` (optional): shared secret used to HMAC-SHA256 sign the raw JSON body. Receiver verifies the `x-meridian-signature: sha256=<hex>` header.
+- `AI_PROVIDER`: registered provider identifier; currently `gemini` only.
 - `GEMINI_API_KEY`: existing credential required by the current Copilot engine.
 
 Webhook delivery is best-effort and does not affect job completion. It is attempted once; consumers should be idempotent. Do not configure a webhook URL supplied by an end user.
