@@ -49,7 +49,22 @@ class TreeEnsembleWalkForwardTests(unittest.TestCase):
         self.assertEqual(result["evaluation"]["foldCount"], 3)
         self.assertGreaterEqual(result["evaluation"]["outOfSampleDates"], 40)
         self.assertEqual(len(result["comparison"]), 16)
-        self.assertEqual(len(result["pairwiseTests"]), 120)
+        # 120 specialist-vs-specialist hypotheses plus 16 specialist-vs-
+        # prevalence-baseline hypotheses; Holm correction covers the full family.
+        self.assertEqual(len(result["pairwiseTests"]), 136)
+        self.assertEqual(result["evaluation"]["pairwiseHypothesisCount"], 136)
+        self.assertEqual(result["baselineBenchmark"]["name"], "historical_prevalence_baseline")
+        self.assertGreater(result["baselineBenchmark"]["overallCalibratedMetrics"]["observations"], 0)
+        self.assertEqual(len(result["baselineBenchmark"]["confidenceIntervals"]["intervals"]), 3)
+        self.assertTrue(all(
+            "brierSkillVsHistoricalPrevalence" in model
+            for model in result["comparison"]
+        ))
+        self.assertTrue(all(
+            0.0 <= test["rawBootstrapPValue"] <= 1.0
+            and 0.0 <= test["holmAdjustedPValue"] <= 1.0
+            for test in result["pairwiseTests"]
+        ))
         self.assertTrue(all(fold["labelAvailabilityPurging"] for fold in result["foldDiagnostics"]))
         self.assertTrue(all(fold["calibratorFitOnlyOnEarlierOOF"] for fold in result["foldDiagnostics"]))
         self.assertTrue(all(len(fold["successfulSpecialists"]) == 16 for fold in result["foldDiagnostics"]))
