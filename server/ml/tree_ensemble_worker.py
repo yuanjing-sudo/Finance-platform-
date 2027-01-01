@@ -416,48 +416,60 @@ def _nested_tuning_candidates(model_name, fast_mode):
     """Small, pre-registered model-specific grids; no data-dependent grid expansion."""
     if model_name == "random_forest":
         return [{"model__max_depth": 10, "model__min_samples_leaf": 5},
+                {"model__max_depth": 12, "model__min_samples_leaf": 5},
                 {"model__max_depth": 14, "model__min_samples_leaf": 10}]
     if model_name == "extra_trees":
         return [{"model__max_depth": 8, "model__min_samples_leaf": 8},
+                {"model__max_depth": 10, "model__min_samples_leaf": 8},
                 {"model__max_depth": 12, "model__min_samples_leaf": 5}]
     if model_name == "xgboost":
         return [{"model__max_depth": 2, "model__min_child_weight": 10, "model__reg_lambda": 10.0},
-                {"model__max_depth": 3, "model__min_child_weight": 20, "model__reg_lambda": 15.0}]
+                {"model__max_depth": 3, "model__min_child_weight": 10, "model__reg_lambda": 10.0},
+                {"model__max_depth": 4, "model__min_child_weight": 20, "model__reg_lambda": 15.0}]
     if model_name == "catboost":
-        return [{"depth": 4, "l2_leaf_reg": 8.0}, {"depth": 5, "l2_leaf_reg": 12.0}]
+        return [{"depth": 4, "l2_leaf_reg": 8.0}, {"depth": 5, "l2_leaf_reg": 8.0}, {"depth": 5, "l2_leaf_reg": 12.0}]
     if model_name == "lightgbm":
         return [{"model__num_leaves": 7, "model__min_child_samples": 25, "model__reg_lambda": 10.0},
+                {"model__num_leaves": 15, "model__min_child_samples": 20, "model__reg_lambda": 8.0},
                 {"model__num_leaves": 15, "model__min_child_samples": 40, "model__reg_lambda": 15.0}]
     if model_name == "hist_gradient_boosting":
         return [{"model__max_leaf_nodes": 7, "model__l2_regularization": 8.0},
-                {"model__max_leaf_nodes": 15, "model__l2_regularization": 16.0}]
+                {"model__max_leaf_nodes": 15, "model__l2_regularization": 8.0},
+                {"model__max_leaf_nodes": 31, "model__l2_regularization": 16.0}]
     if model_name == "gradient_boosting":
         return [{"model__max_depth": 1, "model__min_samples_leaf": 8},
+                {"model__max_depth": 2, "model__min_samples_leaf": 8},
                 {"model__max_depth": 2, "model__min_samples_leaf": 15}]
     if model_name == "adaboost":
-        return [{"model__n_estimators": 25 if fast_mode else 150, "model__learning_rate": 0.03},
+        return [{"model__n_estimators": 25 if fast_mode else 250, "model__learning_rate": 0.03},
+                {"model__n_estimators": 25 if fast_mode else 150, "model__learning_rate": 0.03},
                 {"model__n_estimators": 40 if fast_mode else 250, "model__learning_rate": 0.015}]
     if model_name == "logistic_ridge":
-        return [{"model__C": 0.05}, {"model__C": 0.25}]
+        return [{"model__C": 0.05}, {"model__C": 0.15}, {"model__C": 0.25}]
     if model_name == "logistic_elasticnet":
         return [{"model__C": 0.05, "model__l1_ratio": 0.1},
+                {"model__C": 0.12, "model__l1_ratio": 0.15},
                 {"model__C": 0.25, "model__l1_ratio": 0.35}]
     if model_name == "svm_rbf":
         return [{"model__C": 0.1, "model__gamma": "scale"},
+                {"model__C": 0.5, "model__gamma": "scale"},
                 {"model__C": 0.75, "model__gamma": "scale"}]
     if model_name == "svm_linear":
-        return [{"model__C": 0.05}, {"model__C": 0.4}]
+        return [{"model__C": 0.05}, {"model__C": 0.15}, {"model__C": 0.4}]
     if model_name == "knn":
         return [{"model__n_neighbors": 15, "model__weights": "distance"},
+                {"model__n_neighbors": 25, "model__weights": "distance"},
                 {"model__n_neighbors": 35, "model__weights": "uniform"}]
     if model_name == "mlp":
-        return [{"model__hidden_layer_sizes": (16,), "model__alpha": 0.02},
+        return [{"model__hidden_layer_sizes": (16,), "model__alpha": 0.05},
+                {"model__hidden_layer_sizes": (32, 16), "model__alpha": 0.02},
                 {"model__hidden_layer_sizes": (32, 16), "model__alpha": 0.1}]
     if model_name == "gaussian_nb":
-        return [{"model__var_smoothing": 1e-9}, {"model__var_smoothing": 1e-7}]
+        return [{"model__var_smoothing": 1e-9}, {"model__var_smoothing": 1e-8}, {"model__var_smoothing": 1e-7}]
     if model_name == "ebm":
         return [{"model__max_bins": 32, "model__interactions": 0},
-                {"model__max_bins": 64, "model__interactions": 5}]
+                {"model__max_bins": 64, "model__interactions": 5},
+                {"model__max_bins": 64, "model__interactions": 10}]
     return []
 
 
