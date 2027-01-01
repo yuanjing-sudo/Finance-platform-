@@ -103,7 +103,7 @@ const archiveFingerprint='a'.repeat(64);
 const exactReport={
   createdAt:new Date(reportNow-60_000).toISOString(),
   result:{
-    modelVersion:'tree-ensemble-walk-forward-3.2.0',
+    modelVersion:'tree-ensemble-walk-forward-3.3.0',
     models:specialistNames,
     comparison:specialistNames.map(model=>({model})),
     evaluation:{foldCount:4},
