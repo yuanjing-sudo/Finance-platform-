@@ -163,5 +163,33 @@ class NestedSpecialistTuningTests(unittest.TestCase):
                     self.assertTrue(key.startswith("model__"), (model, key))
 
 
+    def test_candidate_parameters_are_accepted_by_the_actual_registered_estimators(self):
+        import numpy as np
+        from sklearn.base import clone
+
+        # Construct the same estimator objects used by the worker. This catches
+        # incorrect Pipeline prefixes and dependency-specific parameter names
+        # before the much more expensive nested fitting path is executed.
+        models, _, _, failures = worker._make_models(
+            ["signal"], [], np.asarray([0, 1] * 20, dtype=int), seed=731
+        )
+        self.assertEqual(set(models) | set(failures), set(worker.MODEL_ORDER))
+        for model_name, candidates in worker.SPECIALIST_CANDIDATES.items():
+            if model_name not in models:
+                self.fail(
+                    f"{model_name} could not be initialized in the pinned ML CI "
+                    f"environment: {failures.get(model_name)}"
+                )
+            for parameters in candidates:
+                estimator = clone(models[model_name])
+                try:
+                    estimator.set_params(**parameters)
+                except Exception as exc:
+                    self.fail(
+                        f"{model_name} rejected candidate parameters "
+                        f"{parameters!r}: {type(exc).__name__}: {exc}"
+                    )
+
+
 if __name__ == "__main__":
     unittest.main()
