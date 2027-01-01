@@ -958,6 +958,7 @@ def run(payload):
                 "chronologicalHoldoutSelection": holdout_tuning_report,
                 "finalInferenceSelection": final_tuning_report,
             },
+            "returnRegressionNestedTuning": final_return_regression.get("nestedTemporalTuning", {}),
             "expectedReturnForecast": "Calibrated class probability combined with winsorized class-conditional realized excess-return means estimated only on the fit partition." if has_realized_returns else "Unavailable because continuous realized-return labels were not supplied.",
         },
         "models": all_models,
@@ -1208,6 +1209,8 @@ def run_walk_forward(payload):
             "calibratorFitOnlyOnEarlierOOF": True,
             "successfulSpecialists": list(current_names),
             "failedSpecialists": fold_result.get("modelConfiguration", {}).get("specialistFailures", {}),
+            "nestedTuning": fold_result.get("modelConfiguration", {}).get("nestedTemporalTuning", {}),
+            "returnRegressionTuning": fold_result.get("modelConfiguration", {}).get("returnRegressionNestedTuning", {}),
         })
 
     all_rows = {name: predictions[name] for name in model_names}
@@ -1304,38 +1307,89 @@ def run_walk_forward(payload):
     if has_realized_returns and return_regression_oos:
         import numpy as np
         from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
-        actual = np.asarray([row["realizedReturn"] for row in return_regression_oos], dtype=float)
-        forecast = np.asarray([row["forecast"] for row in return_regression_oos], dtype=float)
-        valid = np.isfinite(forecast) & np.isfinite(actual)
-        if valid.any():
-            zero_mae = float(np.mean(np.abs(actual[valid])))
-            mae = float(mean_absolute_error(actual[valid], forecast[valid]))
-            model_metrics = {}
-            model_ids = sorted({model_id for row in return_regression_oos for model_id in row["models"]})
-            for model_id in model_ids:
-                pairs = [(row["models"].get(model_id), row["realizedReturn"]) for row in return_regression_oos]
-                pairs = [(float(pred), float(real)) for pred, real in pairs if pred is not None and math.isfinite(float(pred))]
-                if pairs:
-                    pred_values = np.asarray([pair[0] for pair in pairs], dtype=float)
-                    real_values = np.asarray([pair[1] for pair in pairs], dtype=float)
-                    model_mae = float(mean_absolute_error(real_values, pred_values))
-                    model_metrics[model_id] = {
-                        "observations": len(pairs), "mae": round(model_mae, 6),
-                        "rmse": round(float(np.sqrt(mean_squared_error(real_values, pred_values))), 6),
-                        "maeSkillVsZero": round(1 - model_mae / float(np.mean(np.abs(real_values))), 6)
-                            if float(np.mean(np.abs(real_values))) > 1e-12 else None,
-                    }
-            return_regression_summary = {
-                "available": True,
-                "method": "Independent regression families; predictions are generated inside each purged outer training window and evaluated only on untouched OOS observations.",
-                "observations": int(valid.sum()), "mae": round(mae, 6),
-                "rmse": round(float(np.sqrt(mean_squared_error(actual[valid], forecast[valid]))), 6),
-                "r2": round(float(r2_score(actual[valid], forecast[valid])), 6) if valid.sum() > 1 else None,
-                "zeroForecastMae": round(zero_mae, 6),
-                "maeSkillVsZero": round(1 - mae / zero_mae, 6) if zero_mae > 1e-12 else None,
-                "models": model_metrics,
-                "oosPredictions": return_regression_oos,
+
+        def date_block_metrics(pairs, seed_value):
+            # Each pair is (date, forecast, realized); resample 20-session circular
+            # blocks of dates so same-day securities and overlapping labels are clustered.
+            grouped = {}
+            for date_value, forecast_value, realized_value in pairs:
+                if forecast_value is None:
+                    continue
+                forecast_number, realized_number = float(forecast_value), float(realized_value)
+                if math.isfinite(forecast_number) and math.isfinite(realized_number):
+                    grouped.setdefault(date_value, []).append((forecast_number, realized_number))
+            unique = sorted(grouped)
+            if not unique:
+                return {"observations": 0, "distinctDates": 0, "mae": None, "rmse": None,
+                        "r2": None, "zeroForecastMae": None, "maeSkillVsZero": None,
+                        "directionalAccuracy": None, "bootstrap": {"available": False}}
+            flat = [pair for date_value in unique for pair in grouped[date_value]]
+            pred = np.asarray([pair[0] for pair in flat], dtype=float)
+            actual_values = np.asarray([pair[1] for pair in flat], dtype=float)
+            mae_value = float(mean_absolute_error(actual_values, pred))
+            zero_mae_value = float(np.mean(np.abs(actual_values)))
+            base = {
+                "observations": len(flat), "distinctDates": len(unique),
+                "mae": round(mae_value, 6),
+                "rmse": round(float(np.sqrt(mean_squared_error(actual_values, pred))), 6),
+                "r2": round(float(r2_score(actual_values, pred)), 6) if len(flat) > 1 else None,
+                "zeroForecastMae": round(zero_mae_value, 6),
+                "maeSkillVsZero": round(1 - mae_value / zero_mae_value, 6) if zero_mae_value > 1e-12 else None,
+                "directionalAccuracy": round(float(np.mean(np.sign(pred) == np.sign(actual_values))), 6),
             }
+            if len(unique) < 20:
+                base["bootstrap"] = {"available": False, "reason": "At least 20 distinct OOS dates are required for a 20-session block bootstrap."}
+                return base
+            block_length = min(len(unique), max(20, int(round(len(unique) ** (1 / 3)))))
+            rng = np.random.default_rng(seed_value)
+            mae_draws, skill_draws = [], []
+            iterations = 100 if os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1" else 500
+            for _ in range(iterations):
+                chosen = []
+                while len(chosen) < len(unique):
+                    origin = int(rng.integers(0, len(unique)))
+                    chosen.extend(unique[(origin + offset) % len(unique)] for offset in range(block_length))
+                sampled_pairs = [pair for date_value in chosen[:len(unique)] for pair in grouped[date_value]]
+                sample_pred = np.asarray([pair[0] for pair in sampled_pairs], dtype=float)
+                sample_actual = np.asarray([pair[1] for pair in sampled_pairs], dtype=float)
+                sample_mae = float(np.mean(np.abs(sample_pred - sample_actual)))
+                sample_zero = float(np.mean(np.abs(sample_actual)))
+                mae_draws.append(sample_mae)
+                skill_draws.append(1 - sample_mae / sample_zero if sample_zero > 1e-12 else 0.0)
+            base["bootstrap"] = {
+                "available": True, "method": "circular moving-block bootstrap clustered by date",
+                "iterations": iterations, "blockLengthSessions": block_length,
+                "mae95": [round(float(np.quantile(mae_draws, .025)), 6), round(float(np.quantile(mae_draws, .975)), 6)],
+                "maeSkillVsZero95": [round(float(np.quantile(skill_draws, .025)), 6), round(float(np.quantile(skill_draws, .975)), 6)],
+            }
+            return base
+
+        ensemble_pairs = [(row["date"], row["forecast"], row["realizedReturn"]) for row in return_regression_oos]
+        ensemble_metrics = date_block_metrics(ensemble_pairs, seed + 31000)
+        model_metrics = {}
+        model_ids = sorted({model_id for row in return_regression_oos for model_id in row["models"]})
+        for model_index, model_id in enumerate(model_ids):
+            pairs = [(row["date"], row["models"].get(model_id), row["realizedReturn"]) for row in return_regression_oos]
+            model_metrics[model_id] = date_block_metrics(pairs, seed + 32000 + model_index)
+        return_regression_summary = {
+            "available": ensemble_metrics["observations"] > 0,
+            "method": "Independent regression families are tuned only inside each purged outer training window and evaluated on untouched, non-overlapping OOS folds.",
+            "target": "20-session excess return versus SPY",
+            "ensemble": ensemble_metrics,
+            "models": model_metrics,
+            "nestedTuningByOuterFold": [
+                {
+                    "fold": diagnostic["fold"],
+                    "regressionTuning": diagnostic.get("returnRegressionTuning", {}),
+                } for diagnostic in fold_diagnostics
+            ],
+            "oosPredictions": return_regression_oos,
+            "warnings": [
+                "Confidence intervals use 20-session circular moving blocks of UTC dates; overlapping securities within a date are resampled together.",
+                "The zero-return forecast is the naive benchmark. Positive lower confidence bounds on MAE skill are stronger evidence than a positive point estimate.",
+                "These metrics exclude transaction costs, borrow costs, slippage, capacity, turnover and portfolio constraints.",
+            ],
+        }
     return {
         "modelVersion": "tree-ensemble-walk-forward-3.2.0",
         "modelConfiguration": model_configuration,
