@@ -234,7 +234,7 @@ export async function syncFmpPITSnapshots(tickers: string[], asOf = new Date().t
 
 /** Read only snapshots observed no later than asOf; prior snapshots are used for genuine prospective revision deltas. */
 export async function loadLatestFmpPITFeatures(
-  permanentId: string, ticker: string, asOf: string,
+  permanentId: string, asOf: string,
 ): Promise<{ features: Record<string, number | string | null>; sourceRecordId: string | null; availableAt: string | null }> {
   let result: { rows: any[] };
   try {
