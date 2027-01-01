@@ -412,72 +412,211 @@ def _make_models(feature_names, categorical_names, y_train, seed):
             }
     return models, numeric, categorical, initial_failures
 
-def fit_and_predict(train_rows, test_rows, feature_names, categorical_names, seed):
-    """Fit specialists independently; one estimator failure must not erase peers."""
+def _nested_tuning_candidates(model_name, fast_mode):
+    """Small, pre-registered model-specific grids; no data-dependent grid expansion."""
+    if model_name == "random_forest":
+        return [{"model__max_depth": 10, "model__min_samples_leaf": 5},
+                {"model__max_depth": 14, "model__min_samples_leaf": 10}]
+    if model_name == "extra_trees":
+        return [{"model__max_depth": 8, "model__min_samples_leaf": 8},
+                {"model__max_depth": 12, "model__min_samples_leaf": 5}]
+    if model_name == "xgboost":
+        return [{"model__max_depth": 2, "model__min_child_weight": 10, "model__reg_lambda": 10.0},
+                {"model__max_depth": 3, "model__min_child_weight": 20, "model__reg_lambda": 15.0}]
+    if model_name == "catboost":
+        return [{"depth": 4, "l2_leaf_reg": 8.0}, {"depth": 5, "l2_leaf_reg": 12.0}]
+    if model_name == "lightgbm":
+        return [{"model__num_leaves": 7, "model__min_child_samples": 25, "model__reg_lambda": 10.0},
+                {"model__num_leaves": 15, "model__min_child_samples": 40, "model__reg_lambda": 15.0}]
+    if model_name == "hist_gradient_boosting":
+        return [{"model__max_leaf_nodes": 7, "model__l2_regularization": 8.0},
+                {"model__max_leaf_nodes": 15, "model__l2_regularization": 16.0}]
+    if model_name == "gradient_boosting":
+        return [{"model__max_depth": 1, "model__min_samples_leaf": 8},
+                {"model__max_depth": 2, "model__min_samples_leaf": 15}]
+    if model_name == "adaboost":
+        return [{"model__n_estimators": 25 if fast_mode else 150, "model__learning_rate": 0.03},
+                {"model__n_estimators": 40 if fast_mode else 250, "model__learning_rate": 0.015}]
+    if model_name == "logistic_ridge":
+        return [{"model__C": 0.05}, {"model__C": 0.25}]
+    if model_name == "logistic_elasticnet":
+        return [{"model__C": 0.05, "model__l1_ratio": 0.1},
+                {"model__C": 0.25, "model__l1_ratio": 0.35}]
+    if model_name == "svm_rbf":
+        return [{"model__C": 0.1, "model__gamma": "scale"},
+                {"model__C": 0.75, "model__gamma": "scale"}]
+    if model_name == "svm_linear":
+        return [{"model__C": 0.05}, {"model__C": 0.4}]
+    if model_name == "knn":
+        return [{"model__n_neighbors": 15, "model__weights": "distance"},
+                {"model__n_neighbors": 35, "model__weights": "uniform"}]
+    if model_name == "mlp":
+        return [{"model__hidden_layer_sizes": (16,), "model__alpha": 0.02},
+                {"model__hidden_layer_sizes": (32, 16), "model__alpha": 0.1}]
+    if model_name == "gaussian_nb":
+        return [{"model__var_smoothing": 1e-9}, {"model__var_smoothing": 1e-7}]
+    if model_name == "ebm":
+        return [{"model__max_bins": 32, "model__interactions": 0},
+                {"model__max_bins": 64, "model__interactions": 5}]
+    return []
+
+
+def _fit_one_specialist(name, model, train_rows, test_rows, feature_names, categorical, seed):
     import numpy as np
     from sklearn.utils.class_weight import compute_sample_weight
-    x_train = prepare_frame(train_rows, feature_names, categorical_names)
-    x_test = prepare_frame(test_rows, feature_names, categorical_names)
-    y_train = np.asarray([r["target"] for r in train_rows], dtype=int)
+    x_train = prepare_frame(train_rows, feature_names, categorical)
+    x_test = prepare_frame(test_rows, feature_names, categorical)
+    y_train = np.asarray([int(row["target"]) for row in train_rows], dtype=int)
+    cat_train, cat_test = x_train.copy(), x_test.copy()
+    for column in categorical:
+        cat_train[column] = cat_train[column].astype(str)
+        cat_test[column] = cat_test[column].astype(str)
+    balanced_weights = compute_sample_weight(class_weight="balanced", y=y_train)
+    fit_kwargs = {"model__sample_weight": balanced_weights} if name in {
+        "hist_gradient_boosting", "gradient_boosting", "adaboost", "gaussian_nb", "ebm"
+    } else {}
+    fit_x, fit_y, predict_x = x_train, y_train, x_test
+    if name == "catboost":
+        model.fit(cat_train, y_train, cat_features=categorical)
+        probabilities = model.predict_proba(cat_test)[:, 1]
+    else:
+        if name == "knn":
+            train_time = np.asarray([parse_time(row["asOf"]).timestamp() / 86400.0 for row in train_rows])
+            test_time = np.asarray([parse_time(row["asOf"]).timestamp() / 86400.0 for row in test_rows])
+            fit_x, predict_x = x_train.copy(), x_test.copy()
+            fit_x["__time_index"], predict_x["__time_index"] = train_time, test_time
+        if name in {"knn", "mlp"}:
+            rng = np.random.default_rng(seed + MODEL_ORDER.index(name))
+            class_indices = [np.flatnonzero(y_train == label) for label in (0, 1)]
+            target_count = max(len(indices) for indices in class_indices)
+            sampled = np.concatenate([
+                rng.choice(indices, size=target_count, replace=len(indices) < target_count)
+                for indices in class_indices
+            ])
+            rng.shuffle(sampled)
+            fit_x, fit_y = fit_x.iloc[sampled], fit_y[sampled]
+        model.fit(fit_x, fit_y, **fit_kwargs)
+        if name in {"svm_rbf", "svm_linear"}:
+            margins = np.asarray(model.decision_function(predict_x), dtype=float)
+            probabilities = 1.0 / (1.0 + np.exp(-np.clip(margins, -30.0, 30.0)))
+        else:
+            probabilities = model.predict_proba(predict_x)[:, 1]
+    values = np.asarray(probabilities, dtype=float)
+    if not np.isfinite(values).all() or (values < 0).any() or (values > 1).any():
+        raise ValueError("Estimator returned non-finite or out-of-range probabilities.")
+    return [float(value) for value in values]
+
+
+def _nested_tune_models(train_rows, feature_names, categorical, seed):
+    """Select each specialist's hyperparameters using only purged inner temporal folds."""
+    import numpy as np
+    from sklearn.base import clone
+    fast_mode = os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1"
+    dates = {parse_time(row["asOf"]).date() for row in train_rows}
+    report = {
+        "method": "Model-specific nested expanding-window tuning; inner folds are grouped by UTC date and purge labels unavailable before validation start; objective is mean raw-probability Brier score.",
+        "innerFoldCount": 0, "models": {},
+    }
+    if len(dates) < 24 or len(train_rows) < 100:
+        report["status"] = "INSUFFICIENT_INNER_HISTORY"
+        report["reason"] = "At least 24 distinct dates and 100 observations are required before nested tuning; fixed regularized defaults are retained."
+        return {}, report
+    try:
+        inner_folds = build_purged_temporal_folds(
+            train_rows, n_splits=2, minimum_train_fraction=0.55,
+        )
+    except Exception as exc:
+        report["status"] = "INNER_FOLD_CONSTRUCTION_FAILED"
+        report["reason"] = str(exc)[:500]
+        return {}, report
+    report["innerFoldCount"] = len(inner_folds)
+    selected = {}
+    for model_index, model_name in enumerate(MODEL_ORDER):
+        candidates = _nested_tuning_candidates(model_name, fast_mode)
+        if not candidates:
+            report["models"][model_name] = {"status": "NO_CANDIDATE_GRID"}
+            continue
+        candidate_results = []
+        for candidate_index, parameters in enumerate(candidates):
+            fold_scores, fold_failures = [], []
+            for fold_index, fold in enumerate(inner_folds):
+                fit_rows, valid_rows = fold["fit"], fold["valid"]
+                fit_counts = Counter(row["target"] for row in fit_rows)
+                if len(valid_rows) < 10 or min(fit_counts.get(0, 0), fit_counts.get(1, 0)) < 5:
+                    fold_failures.append({"fold": fold_index + 1, "reason": "Insufficient class support after temporal purge."})
+                    continue
+                y_fit = np.asarray([row["target"] for row in fit_rows], dtype=int)
+                models, _, _, initialization_failures = _make_models(
+                    feature_names, categorical, y_fit, seed + model_index * 1000 + fold_index,
+                )
+                model = models.get(model_name)
+                if model is None:
+                    fold_failures.append({"fold": fold_index + 1,
+                                          "reason": initialization_failures.get(model_name, {}).get("message", "Model unavailable.")})
+                    continue
+                try:
+                    model.set_params(**parameters)
+                    probabilities = _fit_one_specialist(
+                        model_name, model, fit_rows, valid_rows, feature_names, categorical,
+                        seed + model_index * 1000 + candidate_index * 100 + fold_index,
+                    )
+                    labels = np.asarray([row["target"] for row in valid_rows], dtype=float)
+                    fold_scores.append(float(np.mean((np.asarray(probabilities) - labels) ** 2)))
+                except Exception as exc:
+                    fold_failures.append({"fold": fold_index + 1, "errorType": type(exc).__name__, "reason": str(exc)[:300]})
+            candidate_results.append({
+                "parameters": parameters, "foldScores": [round(score, 8) for score in fold_scores],
+                "meanBrier": float(np.mean(fold_scores)) if fold_scores else None,
+                "successfulFolds": len(fold_scores), "failures": fold_failures,
+            })
+        viable = [item for item in candidate_results if item["meanBrier"] is not None and item["successfulFolds"] == len(inner_folds)]
+        if viable:
+            best = min(viable, key=lambda item: item["meanBrier"])
+            selected[model_name] = best["parameters"]
+            report["models"][model_name] = {
+                "status": "TUNED", "selectedParameters": best["parameters"],
+                "innerMeanBrier": round(best["meanBrier"], 8), "candidates": candidate_results,
+            }
+        else:
+            report["models"][model_name] = {
+                "status": "DEFAULTS_RETAINED", "reason": "No candidate completed every purged inner fold.",
+                "candidates": candidate_results,
+            }
+    report["status"] = "COMPLETED" if selected else "NO_MODELS_TUNED"
+    report["tunedModelCount"] = len(selected)
+    return selected, report
+
+
+def fit_and_predict(train_rows, test_rows, feature_names, categorical_names, seed, tuning_report=None):
+    """Tune within the supplied training window, then fit each specialist independently."""
+    import numpy as np
+    y_train = np.asarray([int(row["target"]) for row in train_rows], dtype=int)
+    parameter_overrides, report = _nested_tune_models(
+        train_rows, feature_names, categorical_names, seed,
+    )
+    if tuning_report is not None:
+        tuning_report.update(report)
     built = _make_models(feature_names, categorical_names, y_train, seed)
     if len(built) == 4:
-        models, _, categorical, initial_failures = built
-    else:  # Backward-compatible test doubles and external callers.
-        models, _, categorical = built
+        models, _, _, initial_failures = built
+    else:
+        models, _, _ = built
         initial_failures = {}
-    cat_train = x_train.copy()
-    cat_test = x_test.copy()
-    for name in categorical:
-        cat_train[name] = cat_train[name].astype(str)
-        cat_test[name] = cat_test[name].astype(str)
-    balanced_weights = compute_sample_weight(class_weight="balanced", y=y_train)
-    weighted_fit_models = {"hist_gradient_boosting", "gradient_boosting", "adaboost", "gaussian_nb", "ebm"}
-    balanced_resample_models = {"knn", "mlp"}
     predictions, failures = {}, dict(initial_failures)
     for name, model in models.items():
         try:
-            if name == "catboost":
-                model.fit(cat_train, y_train, cat_features=categorical)
-                probabilities = model.predict_proba(cat_test)[:, 1]
-            else:
-                fit_kwargs = {"model__sample_weight": balanced_weights} if name in weighted_fit_models else {}
-                fit_x, fit_y, predict_x = x_train, y_train, x_test
-                if name == "knn":
-                    train_time = np.asarray([parse_time(row["asOf"]).timestamp() / 86400.0 for row in train_rows])
-                    test_time = np.asarray([parse_time(row["asOf"]).timestamp() / 86400.0 for row in test_rows])
-                    fit_x = x_train.copy()
-                    predict_x = x_test.copy()
-                    fit_x["__time_index"] = train_time
-                    predict_x["__time_index"] = test_time
-                if name in balanced_resample_models:
-                    # Resample only within the current training fold; no validation rows enter this operation.
-                    rng = np.random.default_rng(seed + MODEL_ORDER.index(name))
-                    class_indices = [np.flatnonzero(y_train == label) for label in (0, 1)]
-                    target_count = max(len(indices) for indices in class_indices)
-                    sampled = np.concatenate([
-                        rng.choice(indices, size=target_count, replace=len(indices) < target_count)
-                        for indices in class_indices
-                    ])
-                    rng.shuffle(sampled)
-                    fit_x, fit_y = x_train.iloc[sampled], y_train[sampled]
-                model.fit(fit_x, fit_y, **fit_kwargs)
-                if name in ("svm_rbf", "svm_linear"):
-                    margins = np.asarray(model.decision_function(predict_x), dtype=float)
-                    probabilities = 1.0 / (1.0 + np.exp(-np.clip(margins, -30.0, 30.0)))
-                else:
-                    probabilities = model.predict_proba(predict_x)[:, 1]
-            values = np.asarray(probabilities, dtype=float)
-            if not np.isfinite(values).all() or (values < 0).any() or (values > 1).any():
-                raise ValueError("Estimator returned non-finite or out-of-range probabilities.")
-            predictions[name] = [float(v) for v in values]
+            if name in parameter_overrides:
+                model.set_params(**parameter_overrides[name])
+            predictions[name] = _fit_one_specialist(
+                name, model, train_rows, test_rows, feature_names, categorical_names, seed,
+            )
         except Exception as exc:
             failures[name] = {
-                "status": "FIT_FAILED",
-                "errorType": type(exc).__name__,
+                "status": "FIT_FAILED", "errorType": type(exc).__name__,
                 "message": str(exc)[:500],
             }
     if not predictions:
-        detail = "; ".join(f"{name}: {item['message']}" for name, item in failures.items())
+        detail = "; ".join(f"{name}: {item.get('message', item)}" for name, item in failures.items())
         raise RuntimeError("All specialist estimators failed independently. " + detail[:2000])
     return predictions, failures
 
