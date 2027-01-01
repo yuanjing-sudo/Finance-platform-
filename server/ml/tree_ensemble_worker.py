@@ -216,9 +216,11 @@ def build_purged_temporal_folds(rows, n_splits=3, minimum_train_fraction=0.4, mi
             continue
         folds.append({"fit": fit, "valid": valid, "validationStart": start})
     if len(folds) < minimum_valid_folds:
-        raise ValueError(
-            f"At least {minimum_valid_folds} purged chronological folds with both classes are required; provide more history."
-        )
+        if minimum_valid_folds == 3:
+            message = "At least three purged chronological calibration folds with both classes are required; provide more history."
+        else:
+            message = f"At least {minimum_valid_folds} purged chronological inner folds with both classes are required; provide more history."
+        raise ValueError(message)
     return folds
 
 
