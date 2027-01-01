@@ -1,8 +1,11 @@
 import math
 import os
+import sys
 import unittest
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import server.ml.tree_ensemble_worker as worker
 
 
