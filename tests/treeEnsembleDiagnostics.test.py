@@ -37,6 +37,12 @@ class DriftAndTemporalDiagnosticsTests(unittest.TestCase):
         self.assertAlmostEqual(feature["comparisonMissingRate"], 0.5)
         self.assertGreater(feature["populationStabilityIndex"], 0.25)
 
+    def test_single_class_holdout_marks_balanced_accuracy_unavailable(self):
+        result = worker.metrics([0, 0, 0], [0.1, 0.2, 0.3])
+        self.assertIsNone(result["rocAuc"])
+        self.assertIsNone(result["averagePrecision"])
+        self.assertIsNone(result["balancedAccuracyAt50Pct"])
+
     def test_temporal_stability_uses_contiguous_date_slices(self):
         dates = [f"2026-01-{day:02d}" for day in range(1, 31)]
         labels = [day % 2 for day in range(30)]
