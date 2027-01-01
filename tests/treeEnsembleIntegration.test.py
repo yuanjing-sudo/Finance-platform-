@@ -92,6 +92,7 @@ class TreeEnsembleIntegrationTests(unittest.TestCase):
         class WeightedEstimator(ClassifierMixin, BaseEstimator):
             def fit(self, x, y, sample_weight=None):
                 self.received_weights = sample_weight
+                self.classes_ = np.unique(y)
                 return self
 
             def predict_proba(self, x):
