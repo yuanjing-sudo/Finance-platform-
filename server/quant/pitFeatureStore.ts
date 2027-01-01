@@ -192,7 +192,21 @@ export function buildLiveTechnicalModelFeatures(setup: LiveSetup, marketRegime: 
 }
 
 /** Persist live, completed-session scanner features under a versioned schema. */
-export async function persistLiveTechnicalFeatureSnapshots(input: {
+export async function loadLatestSecFundamentalFeatures(
+  permanentId: string, price: number, asOf: string,
+): Promise<{ features: Record<string, number | string | null>; sourceRecordId: string | null; availableAt: string | null }> {
+  const cutoff = new Date(asOf);
+  if (!Number.isFinite(cutoff.getTime()) || !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(asOf)) {
+    throw new Error('PIT fundamental asOf must be timezone-qualified.');
+  }
+  const result = await pool.query(
+    `SELECT DISTINCT ON (fiscal_period)
+       fiscal_period, available_at, source_record_id, source_vendor,
+       revenue_m, eps_diluted, gross_margin_pct, operating_margin_pct,
+       free_cash_flow_m, shares_diluted_m
+     FROM pit_fundamentals
+     WHERE permanent_id=$1 AND source_vendor='SEC CompanyFacts'
+       AND fiscal_period ~ '^FY[0-9]{4}
   setups: LiveSetup[]; benchmarkClose: number; marketRegime: string; fetchedAt: string;
 }) {
   const rows: PITFeatureInput[] = [];
@@ -220,6 +234,220 @@ export async function persistLiveTechnicalFeatureSnapshots(input: {
     featureSchemaVersion: 'live-tech-v2',
     sourceVendor: 'Yahoo Finance Chart API',
     sourceDatasetId: 'live-research-scanner-v1',
+    rows,
+  });
+  return { ...result, eligiblePermanentIds: rows.length };
+}
+
+/**
+ * Creates labels only after a full 20-session forward window is archived.
+ * Baselines are re-read from the latest adjusted vintage known by the future-bar
+ * ingestion time; labels are skipped if corporate-action restatement changed the
+ * saved baseline materially, avoiding mismatched adjusted-price vintages.
+ */
+export async function materializeDuePITModelLabels() {
+  const targetVersion = 'EXCESS_RETURN_POSITIVE_20D_V1';
+  const result = await pool.query(
+    `WITH pending AS (
+       SELECT f.id, f.permanent_id, f.ticker, f.observed_at, f.feature_payload,
+              (f.feature_payload->>'referenceBarTime')::timestamptz AS base_time,
+              (f.feature_payload->>'referenceClose')::double precision AS reference_close,
+              (f.feature_payload->>'referenceBenchmarkClose')::double precision AS reference_benchmark_close
+         FROM pit_model_feature_snapshots f
+        WHERE f.feature_schema_version='live-tech-fundamental-v3'
+          AND f.feature_payload ? 'referenceBarTime'
+          AND NOT EXISTS (
+            SELECT 1 FROM pit_model_labels l
+             WHERE l.snapshot_id=f.id AND l.target_definition_version=$1
+          )
+        ORDER BY f.observed_at ASC
+        LIMIT 5000
+     ), future_security AS (
+       SELECT p.*,
+              sf.bar_time AS future_time, sf.close AS future_close,
+              sf.ingested_at AS security_ingested_at, sf.source_vendor,
+              sb.close AS base_close, sb.ingested_at AS base_ingested_at,
+              fb.close AS future_benchmark_close, fb.ingested_at AS future_benchmark_ingested_at,
+              bb.close AS base_benchmark_close, bb.ingested_at AS base_benchmark_ingested_at
+         FROM pending p
+         CROSS JOIN LATERAL (
+           SELECT bar_time, close, ingested_at, source_vendor
+             FROM (
+               SELECT DISTINCT ON (bar_time) bar_time, close, ingested_at, source_vendor, adjustment_as_of
+                 FROM research_price_bars
+                WHERE permanent_id=p.permanent_id
+                  AND bar_time>p.base_time
+                  AND ingested_at>p.observed_at
+                  AND adjustment_basis='SPLIT_AND_DISTRIBUTION_ADJUSTED'
+                ORDER BY bar_time, ingested_at DESC, adjustment_as_of DESC
+             ) ordered_bars
+            ORDER BY bar_time
+            OFFSET 19 LIMIT 1
+         ) sf
+         LEFT JOIN LATERAL (
+           SELECT close, ingested_at FROM research_price_bars
+            WHERE permanent_id=p.permanent_id AND bar_time=p.base_time
+              AND source_vendor=sf.source_vendor
+              AND adjustment_basis='SPLIT_AND_DISTRIBUTION_ADJUSTED'
+              AND ingested_at<=sf.ingested_at
+            ORDER BY ingested_at DESC, adjustment_as_of DESC LIMIT 1
+         ) sb ON TRUE
+         LEFT JOIN LATERAL (
+           SELECT close, ingested_at FROM research_price_bars
+            WHERE ticker='SPY' AND bar_time=sf.bar_time
+              AND source_vendor=sf.source_vendor
+              AND adjustment_basis='SPLIT_AND_DISTRIBUTION_ADJUSTED'
+              AND ingested_at>p.observed_at AND ingested_at<=statement_timestamp()
+            ORDER BY ingested_at DESC, adjustment_as_of DESC LIMIT 1
+         ) fb ON TRUE
+         LEFT JOIN LATERAL (
+           SELECT close, ingested_at FROM research_price_bars
+            WHERE ticker='SPY' AND bar_time=p.base_time
+              AND source_vendor=sf.source_vendor
+              AND adjustment_basis='SPLIT_AND_DISTRIBUTION_ADJUSTED'
+              AND ingested_at<=statement_timestamp()
+            ORDER BY ingested_at DESC, adjustment_as_of DESC LIMIT 1
+         ) bb ON TRUE
+     )
+     INSERT INTO pit_model_labels
+       (id,snapshot_id,target,realized_excess_return,label_available_at,target_definition_version,source_vendor,source_record_id,ingested_at)
+     SELECT md5(id || ':' || $1 || ':' || future_time::text),
+            id,
+            CASE WHEN (future_close/base_close-1) > (future_benchmark_close/base_benchmark_close-1) THEN 1 ELSE 0 END,
+            (future_close/base_close-1) - (future_benchmark_close/base_benchmark_close-1),
+            GREATEST(security_ingested_at,future_benchmark_ingested_at,COALESCE(base_ingested_at,security_ingested_at),COALESCE(base_benchmark_ingested_at,security_ingested_at)),
+            $1,source_vendor,
+            id || ':20-session-excess:' || future_time::text,
+            statement_timestamp()
+       FROM future_security
+      WHERE base_close IS NOT NULL AND future_benchmark_close IS NOT NULL AND base_benchmark_close IS NOT NULL
+        AND reference_close>0 AND reference_benchmark_close>0
+        AND abs(base_close/reference_close-1)<=0.0001
+        AND abs(base_benchmark_close/reference_benchmark_close-1)<=0.0001
+        AND GREATEST(security_ingested_at,future_benchmark_ingested_at,COALESCE(base_ingested_at,security_ingested_at),COALESCE(base_benchmark_ingested_at,security_ingested_at))>observed_at
+        AND GREATEST(security_ingested_at,future_benchmark_ingested_at,COALESCE(base_ingested_at,security_ingested_at),COALESCE(base_benchmark_ingested_at,security_ingested_at))<=statement_timestamp()
+     ON CONFLICT (snapshot_id,target_definition_version,source_vendor,source_record_id) DO NOTHING
+     RETURNING id`,
+    [targetVersion],
+  );
+  return { targetDefinitionVersion: targetVersion, labelsInserted: result.rowCount ?? 0, horizonTradingSessions: 20,
+    target: 'Positive split-and-distribution-adjusted return in excess of SPY over 20 completed sessions.' };
+}
+
+
+export async function listModelValidationRuns(tenantId: string, limit = 20) {
+  const result = await pool.query(
+    'SELECT id,model_family AS "modelFamily",model_version AS "modelVersion",feature_schema_version AS "featureSchemaVersion", ' +
+    'target_definition_version AS "targetDefinitionVersion",evaluation_cutoff AS "evaluationCutoff",created_at AS "createdAt" ' +
+    'FROM model_validation_runs WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT $2',
+    [tenantId, Math.min(50, Math.max(1, Math.floor(limit)))],
+  );
+  return result.rows;
+}
+
+export async function getModelValidationRun(tenantId: string, runId: string) {
+  const result = await pool.query(
+    'SELECT id,model_family AS "modelFamily",model_version AS "modelVersion",feature_schema_version AS "featureSchemaVersion", ' +
+    'target_definition_version AS "targetDefinitionVersion",evaluation_cutoff AS "evaluationCutoff",training_fingerprint AS "trainingFingerprint", ' +
+    'result_payload AS result,"created_at" AS "createdAt" FROM model_validation_runs WHERE tenant_id=$1 AND id=$2 LIMIT 1',
+    [tenantId, runId],
+  );
+  return result.rows[0] ?? null;
+}
+
+
+/** Latest tenant-scoped repeated walk-forward report for an exact feature/target contract. */
+export async function getLatestModelValidationRun(input: {
+  tenantId: string; featureSchemaVersion: string; targetDefinitionVersion: string;
+}) {
+  const result = await pool.query(
+    'SELECT id, evaluation_cutoff AS "evaluationCutoff", created_at AS "createdAt", ' +
+    'training_fingerprint AS "trainingFingerprint", result_payload AS result ' +
+    'FROM model_validation_runs WHERE tenant_id=$1 AND model_family=\'TREE_ENSEMBLE\' AND feature_schema_version=$2 AND target_definition_version=$3 ' +
+    'ORDER BY created_at DESC LIMIT 1',
+    [input.tenantId, input.featureSchemaVersion, input.targetDefinitionVersion],
+  );
+  return result.rows[0] ?? null;
+}
+
+       AND published_at <= $2::timestamptz
+       AND available_at <= $2::timestamptz
+     ORDER BY fiscal_period, available_at DESC, revision_number DESC`,
+    [permanentId, asOf],
+  );
+  const rows = (result.rows ?? []).filter((row: any) => new Date(row.available_at).getTime() <= cutoff.getTime())
+    .sort((a: any, b: any) => String(b.fiscal_period).localeCompare(String(a.fiscal_period)));
+  const latest = rows[0];
+  const year = latest ? Number(String(latest.fiscal_period).slice(2)) : NaN;
+  const prior = rows.find((row: any) => row.fiscal_period === 'FY' + (year - 1));
+  const revenue = latest ? Number(latest.revenue_m) : null;
+  const eps = latest ? Number(latest.eps_diluted) : null;
+  const fcf = latest ? Number(latest.free_cash_flow_m) : null;
+  const shares = latest ? Number(latest.shares_diluted_m) : null;
+  const marketCapM = Number.isFinite(price) && price > 0 && shares !== null && Number.isFinite(shares) ? price * shares : null;
+  const validRatio = (a: number | null, b: number | null) =>
+    a !== null && b !== null && Number.isFinite(a) && Number.isFinite(b) && Math.abs(b) > 1e-12 ? a / b : null;
+  const priorRevenue = prior ? Number(prior.revenue_m) : null;
+  const priorEps = prior ? Number(prior.eps_diluted) : null;
+  const priorShares = prior ? Number(prior.shares_diluted_m) : null;
+  const availableMs = latest ? new Date(latest.available_at).getTime() : NaN;
+  const ageDays = Number.isFinite(availableMs) ? Math.max(0, (cutoff.getTime() - availableMs) / 86_400_000) : null;
+  const features: Record<string, number | string | null> = {
+    secFundamentalsAvailable: latest ? 1 : 0,
+    secRevenueGrowthYoY: validRatio(revenue !== null && priorRevenue !== null ? revenue - priorRevenue : null, priorRevenue),
+    secEpsGrowthYoY: validRatio(eps !== null && priorEps !== null ? eps - priorEps : null, priorEps),
+    secGrossMarginPct: latest ? Number(latest.gross_margin_pct) : null,
+    secOperatingMarginPct: latest ? Number(latest.operating_margin_pct) : null,
+    secFreeCashFlowMarginPct: validRatio(fcf, revenue) === null ? null : validRatio(fcf, revenue)! * 100,
+    secFreeCashFlowYield: validRatio(fcf, marketCapM),
+    secPriceToSales: validRatio(marketCapM, revenue),
+    secPriceToEarnings: eps !== null && eps > 0 && Number.isFinite(price) && price > 0 ? price / eps : null,
+    secDilutedSharesGrowthYoY: validRatio(shares !== null && priorShares !== null ? shares - priorShares : null, priorShares),
+    secFundamentalAgeDays: ageDays,
+    secFiscalPeriod: latest ? String(latest.fiscal_period) : null,
+    secSourceVendor: latest ? String(latest.source_vendor) : null,
+  };
+  return {
+    features,
+    sourceRecordId: latest ? String(latest.source_record_id) : null,
+    availableAt: latest ? new Date(latest.available_at).toISOString() : null,
+  };
+}
+
+export async function persistLiveTechnicalFeatureSnapshots(input: {
+  setups: LiveSetup[]; benchmarkClose: number; marketRegime: string; fetchedAt: string;
+}) {
+  const rows: PITFeatureInput[] = [];
+  const technicalAvailableAt = new Date(Date.now() - 5000).toISOString();
+  for (const setup of input.setups) {
+    // Do not train on provisional ticker identities; CIK reconciliation is required.
+    if (setup.dataQuality.identity !== 'SEC_CIK' || setup.dataQuality.status !== 'LIVE' || isUsRegularSessionOpen(setup.asOf)) continue;
+    const identity = await resolveSecurityPermanentId(setup.symbol);
+    if (identity.identity !== 'SEC_CIK') continue;
+    const fundamentals = await loadLatestSecFundamentalFeatures(identity.permanentId, setup.price, input.fetchedAt);
+    const featureAvailableAt = fundamentals.availableAt && Date.parse(fundamentals.availableAt) > Date.parse(technicalAvailableAt)
+      ? fundamentals.availableAt : technicalAvailableAt;
+    rows.push({
+      permanentId: identity.permanentId, ticker: setup.symbol,
+      observedAt: input.fetchedAt,
+      featureAvailableAt,
+      sourceIngestedAt: featureAvailableAt,
+      sourceRecordId: setup.symbol + ':' + setup.asOf + ':live-tech-fundamental-v3:' + (fundamentals.sourceRecordId ?? 'no-sec-filing'),
+      features: {
+        ...buildLiveTechnicalModelFeatures(setup, input.marketRegime),
+        ...fundamentals.features,
+        referenceClose: setup.price,
+        referenceBenchmarkClose: input.benchmarkClose,
+        referenceBarTime: setup.asOf,
+        referenceAdjustmentDate: input.fetchedAt.slice(0, 10),
+      },
+    });
+  }
+  if (!rows.length) return { received: 0, inserted: 0, eligiblePermanentIds: 0 };
+  const result = await ingestPITFeatureSnapshots({
+    featureSchemaVersion: 'live-tech-fundamental-v3',
+    sourceVendor: 'Yahoo Finance Chart API + SEC CompanyFacts',
+    sourceDatasetId: 'live-research-multidomain-v3',
     rows,
   });
   return { ...result, eligiblePermanentIds: rows.length };
