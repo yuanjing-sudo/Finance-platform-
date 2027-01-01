@@ -97,6 +97,9 @@ export function buildFmpPITFeatureValues(input: {
     fmpNextQuarterEpsConsensus: quarterEps,
     fmpDaysToNextEarnings: daysToEarnings,
     fmpNextEarningsDate: nextEarnings?.date ?? null,
+    fmpNextEarningsDateStatus: nextEarnings ? 'VENDOR_CALENDAR_NOT_CONFIRMED' : null,
+    fmpCalendarEpsEstimate: finiteOrNull(nextEarnings?.epsEstimated),
+    fmpCalendarRevenueEstimate: finiteOrNull(nextEarnings?.revenueEstimated),
     fmpCatalystType: nextEarnings ? 'EARNINGS' : null,
   } satisfies Record<string, number | string | null>;
 }
