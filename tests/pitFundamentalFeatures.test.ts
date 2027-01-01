@@ -55,7 +55,7 @@ assert.equal(futureOnly.features.hasAnalystEstimates, 1);
 assert.equal(futureOnly.features.fundamentalsSourceRecordId, null);
 assert.throws(() => buildPITFundamentalFeatures({
   permanentId: 'CIK:0000000003', ticker: 'NONE', observedAt,
-  fundamentals: { ...vintage, availableAt: '2026-07-01T00:00:00.000Z', values: { revenueTtm: 1 } },
+  fundamentals: { ...vintage, availableAt: '2026-07-01T00:00:00.000Z', sourceIngestedAt: '2026-07-01T00:00:00.000Z', values: { revenueTtm: 1 } },
 }), /At least one source vintage/);
 assert.throws(() => buildPITFundamentalFeatures({
   permanentId: 'CIK:0000000004', ticker: 'BAD', observedAt,
