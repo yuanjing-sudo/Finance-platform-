@@ -24,6 +24,16 @@ class DriftAndTemporalDiagnosticsTests(unittest.TestCase):
         self.assertAlmostEqual(feature["comparisonMissingRate"], 0.1)
         self.assertAlmostEqual(feature["missingRateDelta"], 0.1)
 
+    def test_numeric_missingness_is_included_in_psi(self):
+        reference = [{"features": {"signal": float(i)}} for i in range(100)]
+        comparison = [{"features": {"signal": float(i)}} for i in range(50)]
+        comparison.extend({"features": {"signal": None}} for _ in range(50))
+        result = worker.feature_distribution_drift(reference, comparison, ["signal"], [])
+        feature = result["features"]["signal"]
+        self.assertEqual(feature["status"], "MATERIAL_SHIFT")
+        self.assertAlmostEqual(feature["comparisonMissingRate"], 0.5)
+        self.assertGreater(feature["populationStabilityIndex"], 0.25)
+
     def test_temporal_stability_uses_contiguous_date_slices(self):
         dates = [f"2026-01-{day:02d}" for day in range(1, 31)]
         labels = [day % 2 for day in range(30)]
