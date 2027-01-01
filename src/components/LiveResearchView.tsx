@@ -66,7 +66,7 @@ export default function LiveResearchView({onSelectTicker}:{onSelectTicker:(ticke
   const visible=useMemo(()=>data?.setups.filter(s=>(filter==='ALL'||s.status===filter)&&((s.symbol+' '+s.company+' '+s.sector).toLowerCase().includes(query.toLowerCase())))??[],[data,filter,query]);
   const active=data?.setups.find(s=>s.symbol===selected)??visible[0]??null;
   const returnRegression=data?.modelResearch.returnRegression as ReturnRegressionSummary|undefined;
-  const regressionMetrics=returnRegression?.available?returnRegression.ensemble:undefined;
+  const regressionMetrics=returnRegression?.available?regressionMetrics:undefined;
   return <div className="space-y-5">
     <div className="flex flex-col gap-3 border-b border-slate-800/80 pb-4 sm:flex-row sm:items-end sm:justify-between">
       <div><div className="flex items-center gap-2"><Activity className="h-5 w-5 text-sky-400"/><h1 className="text-xl font-semibold text-white">Live Research Setups</h1></div>
@@ -92,12 +92,12 @@ export default function LiveResearchView({onSelectTicker}:{onSelectTicker:(ticke
         <div className="text-[10px] uppercase tracking-wide text-slate-500">Independent return-regression validation · untouched outer OOS</div>
         <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-5">
           <div><div className="text-[9px] text-slate-500">MAE</div><div className="text-sm font-semibold text-slate-100">{regressionMetrics.mae?.toFixed(4)??'—'}</div></div>
-          <div><div className="text-[9px] text-slate-500">RMSE</div><div className="text-sm font-semibold text-slate-100">{returnRegression.ensemble.rmse?.toFixed(4)??'—'}</div></div>
-          <div><div className="text-[9px] text-slate-500">MAE skill vs zero</div><div className="text-sm font-semibold text-slate-100">{returnRegression.ensemble.maeSkillVsZero===undefined?'—':pct(returnRegression.ensemble.maeSkillVsZero*100)}</div></div>
-          <div><div className="text-[9px] text-slate-500">Directional accuracy</div><div className="text-sm font-semibold text-slate-100">{returnRegression.ensemble.directionalAccuracy===undefined?'—':(returnRegression.ensemble.directionalAccuracy*100).toFixed(1)+'%'}</div></div>
-          <div><div className="text-[9px] text-slate-500">OOS dates / rows</div><div className="text-sm font-semibold text-slate-100">{returnRegression.ensemble.distinctDates??0} / {returnRegression.ensemble.observations??0}</div></div>
+          <div><div className="text-[9px] text-slate-500">RMSE</div><div className="text-sm font-semibold text-slate-100">{regressionMetrics.rmse?.toFixed(4)??'—'}</div></div>
+          <div><div className="text-[9px] text-slate-500">MAE skill vs zero</div><div className="text-sm font-semibold text-slate-100">{regressionMetrics.maeSkillVsZero===undefined?'—':pct(regressionMetrics.maeSkillVsZero*100)}</div></div>
+          <div><div className="text-[9px] text-slate-500">Directional accuracy</div><div className="text-sm font-semibold text-slate-100">{regressionMetrics.directionalAccuracy===undefined?'—':(regressionMetrics.directionalAccuracy*100).toFixed(1)+'%'}</div></div>
+          <div><div className="text-[9px] text-slate-500">OOS dates / rows</div><div className="text-sm font-semibold text-slate-100">{regressionMetrics.distinctDates??0} / {regressionMetrics.observations??0}</div></div>
         </div>
-        <div className="mt-2 text-[9px] text-slate-500">Research diagnostic only. Date-block bootstrap uses {returnRegression.ensemble.bootstrap?.blockLengthSessions??'—'}-session blocks; this is not a guaranteed return forecast.</div>
+        <div className="mt-2 text-[9px] text-slate-500">Research diagnostic only. Date-block bootstrap uses {regressionMetrics.bootstrap?.blockLengthSessions??'—'}-session blocks; this is not a guaranteed return forecast.</div>
       </div>}
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
         <span className="inline-flex items-center gap-1.5"><Clock3 className="h-3 w-3"/>Scan {new Date(data.generatedAt).toLocaleString()} · bars through {data.marketAsOf}</span>
