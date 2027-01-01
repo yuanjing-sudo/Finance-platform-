@@ -56,6 +56,17 @@ class TreeEnsembleWalkForwardTests(unittest.TestCase):
         self.assertEqual(result["baselineBenchmark"]["name"], "historical_prevalence_baseline")
         self.assertGreater(result["baselineBenchmark"]["overallCalibratedMetrics"]["observations"], 0)
         self.assertEqual(len(result["baselineBenchmark"]["confidenceIntervals"]["intervals"]), 3)
+        self.assertEqual(len(result["baselineBenchmark"]["foldPositiveRates"]), 3)
+        for fold in result["foldDiagnostics"]:
+            fold_start = worker.parse_time(fold["testStart"])
+            purged_train = [
+                row for row in self.rows
+                if worker.parse_time(row["asOf"]).date() < fold_start.date()
+                and worker.parse_time(row["labelAvailableAt"]) < fold_start
+            ]
+            expected_prior = sum(row["target"] for row in purged_train) / len(purged_train)
+            self.assertAlmostEqual(fold["baselinePositiveRate"], expected_prior, places=7)
+            self.assertEqual(fold["baselineEstimationScope"], "purged_training_partition_only")
         self.assertTrue(all(
             "brierSkillVsHistoricalPrevalence" in model
             for model in result["comparison"]
