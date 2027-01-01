@@ -66,6 +66,7 @@ export default function LiveResearchView({onSelectTicker}:{onSelectTicker:(ticke
   const visible=useMemo(()=>data?.setups.filter(s=>(filter==='ALL'||s.status===filter)&&((s.symbol+' '+s.company+' '+s.sector).toLowerCase().includes(query.toLowerCase())))??[],[data,filter,query]);
   const active=data?.setups.find(s=>s.symbol===selected)??visible[0]??null;
   const returnRegression=data?.modelResearch.returnRegression as ReturnRegressionSummary|undefined;
+  const regressionMetrics=returnRegression?.available?returnRegression.ensemble:undefined;
   return <div className="space-y-5">
     <div className="flex flex-col gap-3 border-b border-slate-800/80 pb-4 sm:flex-row sm:items-end sm:justify-between">
       <div><div className="flex items-center gap-2"><Activity className="h-5 w-5 text-sky-400"/><h1 className="text-xl font-semibold text-white">Live Research Setups</h1></div>
@@ -87,10 +88,10 @@ export default function LiveResearchView({onSelectTicker}:{onSelectTicker:(ticke
           ['Model validation',data.modelResearch.validatedModels+'/16 passed'],
         ].map(([label,value])=><div key={label} className="border border-slate-800 bg-[#0F1522] p-3"><div className="text-[10px] uppercase tracking-wide text-slate-500">{label}</div><div className="mt-1 text-lg font-semibold text-slate-100">{value}</div></div>)}
       </div>
-      {returnRegression?.available&&returnRegression.ensemble&&<div className="border border-slate-800 bg-[#0F1522] p-3">
+      {regressionMetrics&&<div className="border border-slate-800 bg-[#0F1522] p-3">
         <div className="text-[10px] uppercase tracking-wide text-slate-500">Independent return-regression validation · untouched outer OOS</div>
         <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-5">
-          <div><div className="text-[9px] text-slate-500">MAE</div><div className="text-sm font-semibold text-slate-100">{returnRegression.ensemble.mae?.toFixed(4)??'—'}</div></div>
+          <div><div className="text-[9px] text-slate-500">MAE</div><div className="text-sm font-semibold text-slate-100">{regressionMetrics.mae?.toFixed(4)??'—'}</div></div>
           <div><div className="text-[9px] text-slate-500">RMSE</div><div className="text-sm font-semibold text-slate-100">{returnRegression.ensemble.rmse?.toFixed(4)??'—'}</div></div>
           <div><div className="text-[9px] text-slate-500">MAE skill vs zero</div><div className="text-sm font-semibold text-slate-100">{returnRegression.ensemble.maeSkillVsZero===undefined?'—':pct(returnRegression.ensemble.maeSkillVsZero*100)}</div></div>
           <div><div className="text-[9px] text-slate-500">Directional accuracy</div><div className="text-sm font-semibold text-slate-100">{returnRegression.ensemble.directionalAccuracy===undefined?'—':(returnRegression.ensemble.directionalAccuracy*100).toFixed(1)+'%'}</div></div>
