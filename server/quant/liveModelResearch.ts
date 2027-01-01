@@ -149,7 +149,7 @@ async function buildPredictionRows(setups: LiveSetup[], marketRegime: string, as
     if (identity.identity !== 'SEC_CIK' || !identity.permanentId) continue;
     permanentIdBySymbol.set(setup.symbol, identity.permanentId);
     const fundamentals = await loadLatestSecFundamentalFeatures(identity.permanentId, setup.price, asOf);
-    const external = await loadLatestFmpPITFeatures(identity.permanentId, setup.symbol, asOf);
+    const external = await loadLatestFmpPITFeatures(identity.permanentId, asOf);
     rows.push({
       permanentId: identity.permanentId,
       symbol: setup.symbol,
