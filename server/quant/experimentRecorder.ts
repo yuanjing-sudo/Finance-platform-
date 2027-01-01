@@ -45,8 +45,8 @@ export async function recordExperimentRun(input: RecordExperimentRunInput) {
   const dataManifestSha256 = fingerprintCanonicalResearchValue(input.dataFingerprints);
   const configSha256 = fingerprintCanonicalResearchValue({ parameters: input.parameters, tags: input.tags });
   const resultSha256 = fingerprintCanonicalResearchValue({
-    status: input.status, startedAt: input.startedAt, finishedAt: input.finishedAt,
-    metrics: input.metrics, artifacts: input.artifacts, warnings: input.warnings, summary: input.summary,
+    status: input.status, metrics: input.metrics, artifacts: input.artifacts,
+    warnings: input.warnings, summary: input.summary,
   });
   let client: import('pg').PoolClient;
   try { client = await pool.connect(); }
