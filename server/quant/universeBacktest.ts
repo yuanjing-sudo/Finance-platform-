@@ -1,4 +1,5 @@
 import { calculatePerformanceAnalytics } from './performanceAnalytics.ts';
+import { estimateFixedFrictionBps } from './executionCostModel.ts';
 
 export interface UniverseBacktestBar { time:string; open:number; high:number; low:number; close:number; volume:number }
 export interface UniverseBacktestAsset { symbol:string; sector:string; bars:UniverseBacktestBar[] }
@@ -76,6 +77,7 @@ export function runUniverseBacktest(input:UniverseBacktestInput){
   const benchmark=input.benchmarkBars;validateBars(benchmark,'Benchmark');
   const initial=input.initialCapital??100000,rebalance=input.rebalanceEveryBars??21;
   const cost=input.transactionCostBpsPerSide??5,slippage=input.slippageBpsPerSide??5,split=input.trainSplitPct??70;
+  const fixedFrictionBps=estimateFixedFrictionBps(cost,slippage);
   if(!finite(initial)||initial<=0||!Number.isInteger(rebalance)||rebalance<5||rebalance>252||![cost,slippage].every(x=>finite(x)&&x>=0&&x<=200)||!finite(split)||split<40||split>85)throw new Error('Invalid capital, rebalance, friction or train/test split parameters.');
   if(input.assets.length<1||input.assets.length>50)throw new Error('Supply between 1 and 50 assets.');
   const seen=new Set<string>();for(const a of input.assets){const s=a.symbol.toUpperCase();if(seen.has(s))throw new Error('Duplicate symbol: '+s);seen.add(s);validateBars(a.bars,s);}
@@ -111,7 +113,7 @@ export function runUniverseBacktest(input:UniverseBacktestInput){
     let friction=0;
     if(rebalanceNow){
       const traded=target.reduce((sum,w,j)=>sum+Math.abs(w-openWeights[j]),0);
-      turnover+=traded;friction=traded*(cost+slippage)/10000;totalCost+=friction*equity*(1+overnightGross);
+      turnover+=traded;friction=traded*fixedFrictionBps/10000;totalCost+=friction*equity*(1+overnightGross);
       openWeights=target.slice();
     }
     const intradayReturns=chosen.map((a,j)=>maps[j].get(bars[i].date)!.close/maps[j].get(bars[i].date)!.open-1);
