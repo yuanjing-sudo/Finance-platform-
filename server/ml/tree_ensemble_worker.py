@@ -823,9 +823,9 @@ def run(payload):
     (oof_predictions, oof_labels, fold_diagnostics, model_failures, folds) = fit_nested_oof_calibration(
         fit_rows, feature_names, categorical, seed + 30000
     )
-    # The chronological holdout is never used by this search. Its parameters are
-    # selected once on the complete purged fit partition, then reused for final
-    # inference so the holdout remains a valid evaluation of the selected pipeline.
+    # The chronological holdout is never used by this search. These fit-only
+    # parameters evaluate the holdout; after evaluation, final inference runs a
+    # separate search over all labels matured by trainingCutoff.
     tuned_parameters, holdout_tuning_diagnostics = tune_specialist_configs(
         fit_rows, feature_names, categorical, seed + 60000
     )
