@@ -13,7 +13,7 @@ import os
 import sys
 from collections import Counter
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path as FilePath
 
 MODEL_ROLES = {
     "random_forest": {"bestFor": "Bagged nonlinear baseline with robust interaction discovery.", "advantage": "Bootstrap aggregation reduces variance and exposes stable nonlinear structure.", "watchout": "Cannot extrapolate smoothly and can be insensitive to sparse effects."},
@@ -1014,7 +1014,7 @@ def run(payload):
     try:
         from .return_regression import evaluate_return_regressors, fit_return_regressors
     except ImportError:  # Support direct script execution used by the worker and CI.
-        ml_directory = str(Path(__file__).resolve().parent)
+        ml_directory = str(FilePath(__file__).resolve().parent)
         if ml_directory not in sys.path:
             sys.path.insert(0, ml_directory)
         from return_regression import evaluate_return_regressors, fit_return_regressors
