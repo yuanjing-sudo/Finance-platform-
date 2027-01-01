@@ -214,7 +214,7 @@ quantResearchRouter.post('/experiments/:id/runs', async (req: AuthRequest, res) 
       return res.status(404).json({ error: 'Research experiment not found.' });
     }
     const existing = await client.query(
-      `SELECT id,run_number,status,data_manifest_sha256,config_sha256,result_sha256,recorded_at
+      `SELECT id,run_number,status,code_revision,data_manifest_sha256,config_sha256,result_sha256,recorded_at
          FROM research_experiment_runs
         WHERE tenant_id=$1 AND experiment_id=$2 AND run_key=$3`,
       [req.auth!.tenantId, req.params.id, parsed.data.runKey],
