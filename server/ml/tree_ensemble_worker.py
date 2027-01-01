@@ -920,7 +920,11 @@ def run(payload):
         "modelVersion": "tree-ensembles-3.5.0",
         "modelConfiguration": {
             "specialistCount": len(active_models),
-            "nestedHyperparameterTuning": {\n                "method": "fully nested purged temporal selection for OOF calibration; separate purged fit-only selection for chronological holdout and final inference",\n                "oofCalibrationFolds": [fold["hyperparameterTuning"] for fold in fold_diagnostics],\n                "holdoutAndFinalInference": holdout_tuning_diagnostics,\n            },
+            "nestedHyperparameterTuning": {
+                "method": "fully nested purged temporal selection for OOF calibration; separate purged fit-only selection for chronological holdout and final inference",
+                "oofCalibrationFolds": [fold["hyperparameterTuning"] for fold in fold_diagnostics],
+                "holdoutAndFinalInference": holdout_tuning_diagnostics,
+            },
             "specialistOrder": list(active_models),
             "specialistFailures": {name: failures for name, failures in model_failures.items() if failures},
             "challengerCount": len(challenger.get("models", [])),
