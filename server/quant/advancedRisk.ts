@@ -1,3 +1,5 @@
+import { estimateExecutionCost, estimateOrderCapacity } from './executionCostModel.ts';
+
 export interface RegimeReturnObservation {
   time: string;
   value: number;
@@ -120,21 +122,36 @@ export function calculateLiquidityRisk(
   const items = positions.map(p => {
     const participation = p.maxParticipationPct / 100;
     const advShare = p.marketValue / p.averageDailyDollarVolume;
-    const liquidationDays = advShare / participation;
-    const halfSpreadBps = p.quotedSpreadBps / 2;
-    const squareRootImpactBps = impactCoefficient * (p.dailyVolatilityPct / 100) * Math.sqrt(participation) * 10000;
-    const estimatedOneWayCostBps = halfSpreadBps + squareRootImpactBps;
+    const capacity = estimateOrderCapacity({
+      orderNotional: p.marketValue,
+      averageDailyDollarVolume: p.averageDailyDollarVolume,
+      maxParticipationPct: p.maxParticipationPct,
+    });
+    const execution = estimateExecutionCost({
+      filledNotional: p.marketValue,
+      quotedSpreadBps: p.quotedSpreadBps,
+      dailyVolatilityDecimal: p.dailyVolatilityPct / 100,
+      participationRate: participation,
+      impactCoefficient,
+    });
+    const liquidationDays = capacity.estimatedLiquidationDays;
+    const halfSpreadBps = execution.spreadCostBps;
+    const squareRootImpactBps = execution.marketImpactCostBps;
+    const estimatedOneWayCostBps = execution.totalOneWayCostBps;
     return {
       symbol: p.symbol,
       currency: p.currency,
       marketValue: p.marketValue,
       advMultiple: advShare,
       maxParticipationPct: p.maxParticipationPct,
+      maximumDailyFillNotional: capacity.maximumDailyFillNotional,
+      estimatedOneDayFillRatioPct: capacity.oneDayFillRatioPct,
+      estimatedUnfilledNotionalAfterOneDay: capacity.estimatedUnfilledNotional,
       estimatedLiquidationDays: liquidationDays,
       halfSpreadCostBps: halfSpreadBps,
       squareRootImpactCostBps: squareRootImpactBps,
       estimatedOneWayCostBps,
-      estimatedOneWayCost: p.marketValue * estimatedOneWayCostBps / 10000,
+      estimatedOneWayCost: execution.estimatedOneWayCost,
       stressedGapLossPct: p.stressedGapPct,
       stressedGapLoss: p.marketValue * p.stressedGapPct / 100,
       flags: [
