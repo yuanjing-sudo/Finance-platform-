@@ -22,6 +22,8 @@ const liquidity = calculateLiquidityRisk([{
   dailyVolatilityPct: 3, quotedSpreadBps: 20, maxParticipationPct: 10, stressedGapPct: 12,
 }]);
 assert.equal(liquidity.positions[0].estimatedLiquidationDays, 5);
+assert.equal(liquidity.positions[0].estimatedOneDayFillRatioPct, 20);
+assert.equal(liquidity.positions[0].estimatedUnfilledNotionalAfterOneDay, 800_000);
 assert.ok(liquidity.portfolio.totalEstimatedOneWayCost > 0);
 assert.equal(liquidity.portfolio.totalStressedGapLoss, 120_000);
 assert.throws(() => calculateLiquidityRisk([{symbol:"X",currency:"USD",marketValue:1,averageDailyDollarVolume:0,dailyVolatilityPct:1,quotedSpreadBps:1,maxParticipationPct:10,stressedGapPct:1}]));
