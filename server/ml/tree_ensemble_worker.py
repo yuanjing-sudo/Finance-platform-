@@ -824,6 +824,108 @@ def tune_specialist_configs(training_rows, feature_names, categorical_names, see
         "specialists": diagnostics,
     }
 
+
+def fit_nested_oof_calibration(training_rows, feature_names, categorical_names, seed):
+    """Generate OOF probabilities with hyperparameters selected only inside each fold's fit window.
+
+    Every outer validation block is untouched by both parameter selection and
+    estimator fitting. All securities sharing a UTC session date remain in the
+    same outer block, and each outer fit is independently purged by label
+    availability before the inner search begins.
+    """
+    import numpy as np
+
+    folds = build_purged_temporal_folds(training_rows, n_splits=3)
+    predictions = {name: [] for name in MODEL_ORDER}
+    labels = []
+    diagnostics = []
+    failures = {name: [] for name in MODEL_ORDER}
+
+    for fold_index, fold in enumerate(folds):
+        fit_rows = fold["fit"]
+        valid_rows = fold["valid"]
+        validation_start = fold["validationStart"]
+
+        try:
+            tuned_parameters, tuning_diagnostics = tune_specialist_configs(
+                fit_rows, feature_names, categorical_names,
+                seed + 1000003 * (fold_index + 1),
+            )
+        except Exception as exc:
+            # Explicitly fall back to estimator defaults if this fold does not
+            # have enough matured history for a valid inner search. The outer
+            # validation remains untouched; the fallback is visible in output.
+            tuned_parameters = {name: {} for name in MODEL_ORDER}
+            tuning_diagnostics = {
+                "status": "BASELINE_FALLBACK",
+                "reason": "Insufficient purged temporal history or tuning runtime failure: "
+                          + type(exc).__name__ + ": " + str(exc)[:240],
+                "tuningRows": len(fit_rows),
+                "outerTestUsed": False,
+                "specialists": {
+                    name: {
+                        "status": "BASELINE_FALLBACK",
+                        "selectedParameters": {},
+                        "reason": "Fold-local inner tuning unavailable; estimator defaults used.",
+                    } for name in MODEL_ORDER
+                },
+            }
+
+        # Defensive boundary assertions: no outer-validation row or label may
+        # leak into the fold-local selection sample.
+        validation_ids = {id(row) for row in valid_rows}
+        if any(id(row) in validation_ids for row in fit_rows):
+            raise RuntimeError("Outer OOF validation rows overlap the fold training partition.")
+        if any(parse_time(row["labelAvailableAt"]) >= validation_start for row in fit_rows):
+            raise RuntimeError("Unmatured labels crossed the outer OOF training boundary.")
+
+        fold_predictions, fold_failures = fit_and_predict(
+            fit_rows, valid_rows, feature_names, categorical_names,
+            seed + 2000003 * (fold_index + 1),
+            parameter_overrides=tuned_parameters,
+        )
+        for model_name in MODEL_ORDER:
+            if model_name in fold_predictions:
+                values = np.asarray(fold_predictions[model_name], dtype=float)
+                if len(values) != len(valid_rows) or not np.isfinite(values).all():
+                    failures[model_name].append({
+                        "stage": "nested_oof_fold",
+                        "fold": fold_index,
+                        "message": "Invalid or misaligned outer-fold probability vector.",
+                    })
+                else:
+                    predictions[model_name].extend(values.tolist())
+            else:
+                failure = fold_failures.get(model_name, {
+                    "errorType": "MissingPrediction",
+                    "message": "Specialist did not produce outer-fold predictions.",
+                })
+                failures[model_name].append({
+                    "stage": "nested_oof_fold", "fold": fold_index, **failure,
+                })
+
+        labels.extend(int(row["target"]) for row in valid_rows)
+        diagnostics.append({
+            "fold": fold_index,
+            "fitRows": len(fit_rows),
+            "validationRows": len(valid_rows),
+            "validationStart": validation_start.isoformat(),
+            "hyperparameterSelectionScope": "fold_training_only",
+            "hyperparameterTuning": tuning_diagnostics,
+            "fitFailures": fold_failures,
+        })
+
+    # Keep only complete specialist OOF vectors. Partial vectors must never be
+    # silently aligned to the full label vector during calibration.
+    for model_name in MODEL_ORDER:
+        if len(predictions[model_name]) != len(labels):
+            if not failures[model_name]:
+                failures[model_name].append({
+                    "stage": "nested_oof_aggregation",
+                    "message": "Specialist did not produce predictions for every outer OOF row.",
+                })
+    return predictions, labels, diagnostics, failures, folds
+
 def run(payload):
     import numpy as np
     import sklearn
