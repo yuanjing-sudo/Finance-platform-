@@ -1367,9 +1367,11 @@ def run_walk_forward(payload):
         raise ValueError("targetDefinitionVersion must be a non-empty versioned target identifier of at most 100 characters.")
     minimum_dates = _require_integer(payload, "minimumTrainingDates", 120, 60, 2000)
     test_dates = _require_integer(payload, "testWindowDates", 20, 10, 126)
-    step_dates = _require_integer(payload, "stepDates", test_dates, test_dates, 252)
+    step_dates = _require_integer(payload, "stepDates", test_dates, 1, 252)
     max_folds = _require_integer(payload, "maximumFolds", 3, 3, 4)
     seed = _require_integer(payload, "seed", 20261226, 0, 2147483647)
+    if step_dates < test_dates:
+        raise ValueError("Walk-forward validation requires 3–4 non-overlapping folds and stepDates >= testWindowDates.")
 
     seen, feature_names, feature_types = set(), None, {}
     for row in rows:
@@ -1470,12 +1472,19 @@ def run_walk_forward(payload):
                                     if k not in ("target", "labelAvailableAt", "realizedExcessReturn")})
         fold_cutoff = (test_start - timedelta(microseconds=1)).isoformat()
         fold_seed = (seed + fold_index * 1009) % 2147483647
+        fold_baseline_positive_rate = float(np.mean([row["target"] for row in train]))
         fold_result = run({
             "training": train,
             "prediction": prediction_rows,
             "trainingCutoff": fold_cutoff,
             "seed": fold_seed,
         })
+        for prediction_record in fold_result.get("predictions", []):
+            observed_baseline = prediction_record.get("baselineProbability")
+            if observed_baseline is None or not math.isclose(
+                float(observed_baseline), fold_baseline_positive_rate, rel_tol=0.0, abs_tol=1e-8
+            ):
+                raise RuntimeError("Fold prevalence baseline does not match the purged training partition.")
         if model_configuration is None:
             model_configuration = fold_result.get("modelConfiguration")
             runtime_versions = fold_result.get("runtimeVersions")
@@ -1552,6 +1561,8 @@ def run_walk_forward(payload):
             "purgedRows": sum(1 for r in rows if parse_time(r["asOf"]) < test_start and parse_time(r["labelAvailableAt"]) >= test_start),
             "distinctTrainingDates": len({parse_time(r["asOf"]).date() for r in train}),
             "labelAvailabilityPurging": True,
+            "baselinePositiveRate": round(fold_baseline_positive_rate, 8),
+            "baselineEstimationScope": "purged_training_partition_only",
             "calibratorFitOnlyOnEarlierOOF": True,
             "successfulSpecialists": list(current_names),
             "failedSpecialists": fold_result.get("modelConfiguration", {}).get("specialistFailures", {}),
@@ -1588,15 +1599,15 @@ def run_walk_forward(payload):
     block_length = max(2, int(math.sqrt(len(unique_dates))))
     pairwise = []
     raw_p_values = []
+    iterations = 60 if os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1" else 300
+    yy = np.asarray(labels, dtype=int)
     for i in range(len(model_names)):
         for j in range(i + 1, len(model_names)):
             a, b = model_names[i], model_names[j]
             pa = np.asarray([r["calibratedProbability"] for r in all_rows[a]], dtype=float)
             pb = np.asarray([r["calibratedProbability"] for r in all_rows[b]], dtype=float)
-            yy = np.asarray(labels, dtype=int)
             observed = float(np.mean((pa - yy) ** 2) - np.mean((pb - yy) ** 2))
             samples = []
-            iterations = 60 if os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1" else 300
             for _ in range(iterations):
                 chosen = []
                 while len(chosen) < len(unique_dates):
@@ -1618,7 +1629,6 @@ def run_walk_forward(payload):
     # benchmark. Its probability is estimated only from that fold's purged
     # training data, so it is a genuine no-feature baseline.
     baseline = np.asarray(baseline_probabilities, dtype=float)
-    yy = np.asarray(labels, dtype=int)
     for name in model_names:
         model_probability = np.asarray([r["calibratedProbability"] for r in all_rows[name]], dtype=float)
         observed = float(np.mean((model_probability - yy) ** 2) - np.mean((baseline - yy) ** 2))
@@ -1746,6 +1756,10 @@ def run_walk_forward(payload):
             "method": "Each fold's positive-class prevalence estimated only from that fold's purged training partition.",
             "overallCalibratedMetrics": baseline_metrics,
             "confidenceIntervals": baseline_confidence,
+            "foldPositiveRates": [
+                {"fold": item["fold"], "positiveRate": item["baselinePositiveRate"]}
+                for item in fold_diagnostics
+            ],
             "interpretation": "A model must improve on this benchmark to demonstrate value beyond the historical class prior; a positive-class probability is not a return forecast.",
         },
         "returnRegression": return_regression_summary,
