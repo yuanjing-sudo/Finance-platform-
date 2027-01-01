@@ -378,50 +378,6 @@ export async function getLatestModelValidationRun(input: {
   return result.rows[0] ?? null;
 }
 
-       AND published_at <= $2::timestamptz
-       AND available_at <= $2::timestamptz
-     ORDER BY fiscal_period, available_at DESC, revision_number DESC`,
-    [permanentId, asOf],
-  );
-  const rows = (result.rows ?? []).filter((row: any) => new Date(row.available_at).getTime() <= cutoff.getTime())
-    .sort((a: any, b: any) => String(b.fiscal_period).localeCompare(String(a.fiscal_period)));
-  const latest = rows[0];
-  const year = latest ? Number(String(latest.fiscal_period).slice(2)) : NaN;
-  const prior = rows.find((row: any) => row.fiscal_period === 'FY' + (year - 1));
-  const revenue = latest ? Number(latest.revenue_m) : null;
-  const eps = latest ? Number(latest.eps_diluted) : null;
-  const fcf = latest ? Number(latest.free_cash_flow_m) : null;
-  const shares = latest ? Number(latest.shares_diluted_m) : null;
-  const marketCapM = Number.isFinite(price) && price > 0 && shares !== null && Number.isFinite(shares) ? price * shares : null;
-  const validRatio = (a: number | null, b: number | null) =>
-    a !== null && b !== null && Number.isFinite(a) && Number.isFinite(b) && Math.abs(b) > 1e-12 ? a / b : null;
-  const priorRevenue = prior ? Number(prior.revenue_m) : null;
-  const priorEps = prior ? Number(prior.eps_diluted) : null;
-  const priorShares = prior ? Number(prior.shares_diluted_m) : null;
-  const availableMs = latest ? new Date(latest.available_at).getTime() : NaN;
-  const ageDays = Number.isFinite(availableMs) ? Math.max(0, (cutoff.getTime() - availableMs) / 86_400_000) : null;
-  const features: Record<string, number | string | null> = {
-    secFundamentalsAvailable: latest ? 1 : 0,
-    secRevenueGrowthYoY: validRatio(revenue !== null && priorRevenue !== null ? revenue - priorRevenue : null, priorRevenue),
-    secEpsGrowthYoY: validRatio(eps !== null && priorEps !== null ? eps - priorEps : null, priorEps),
-    secGrossMarginPct: latest ? Number(latest.gross_margin_pct) : null,
-    secOperatingMarginPct: latest ? Number(latest.operating_margin_pct) : null,
-    secFreeCashFlowMarginPct: validRatio(fcf, revenue) === null ? null : validRatio(fcf, revenue)! * 100,
-    secFreeCashFlowYield: validRatio(fcf, marketCapM),
-    secPriceToSales: validRatio(marketCapM, revenue),
-    secPriceToEarnings: eps !== null && eps > 0 && Number.isFinite(price) && price > 0 ? price / eps : null,
-    secDilutedSharesGrowthYoY: validRatio(shares !== null && priorShares !== null ? shares - priorShares : null, priorShares),
-    secFundamentalAgeDays: ageDays,
-    secFiscalPeriod: latest ? String(latest.fiscal_period) : null,
-    secSourceVendor: latest ? String(latest.source_vendor) : null,
-  };
-  return {
-    features,
-    sourceRecordId: latest ? String(latest.source_record_id) : null,
-    availableAt: latest ? new Date(latest.available_at).toISOString() : null,
-  };
-}
-
 export async function persistLiveTechnicalFeatureSnapshots(input: {
   setups: LiveSetup[]; benchmarkClose: number; marketRegime: string; fetchedAt: string;
 }) {
