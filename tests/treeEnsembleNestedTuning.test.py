@@ -51,9 +51,13 @@ class NestedSpecialistTuningTests(unittest.TestCase):
         self.assertFalse(diagnostics["outerTestUsed"])
         self.assertEqual(diagnostics["tuningRows"], len(rows))
         self.assertGreaterEqual(diagnostics["innerFoldCount"], 3)
-        self.assertEqual(len(calls), 16 * 2 * diagnostics["innerFoldCount"])
+        self.assertEqual(len(calls), 16 * 4 * diagnostics["innerFoldCount"])
         self.assertTrue(all(item["status"] == "TUNED" for item in diagnostics["specialists"].values()))
-        self.assertTrue(all(item["candidateCount"] == 2 for item in diagnostics["specialists"].values()))
+        self.assertTrue(all(item["candidateCount"] == 4 for item in diagnostics["specialists"].values()))
+        self.assertTrue(all(item["completedCandidateCount"] == 4 for item in diagnostics["specialists"].values()))
+        self.assertTrue(all("selectedRobustScore" in item for item in diagnostics["specialists"].values()))
+        self.assertEqual(diagnostics["totalCandidateFits"], 16 * 4 * diagnostics["innerFoldCount"])
+        self.assertIn("std_brier", diagnostics["objective"])
 
     def test_oof_calibration_reselects_parameters_inside_each_fold_training_window(self):
         base = datetime(2024, 1, 1, tzinfo=timezone.utc)
@@ -149,46 +153,22 @@ class NestedSpecialistTuningTests(unittest.TestCase):
         ))
 
     def test_every_candidate_parameter_targets_a_supported_estimator_parameter(self):
-        # Guard against typo-prone parameter names before expensive model fits.
-        expected_prefixes = {
-            "catboost": "",
-        }
-        for model, candidates in worker.SPECIALIST_CANDIDATES.items():
-            for candidate in candidates:
-                self.assertEqual(len(candidate), 1)
-                key = next(iter(candidate))
-                if model == "catboost":
-                    self.assertIn(key, {"depth"})
-                else:
-                    self.assertTrue(key.startswith("model__"), (model, key))
-
-
-    def test_candidate_parameters_are_accepted_by_the_actual_registered_estimators(self):
         import numpy as np
-        from sklearn.base import clone
 
-        # Construct the same estimator objects used by the worker. This catches
-        # incorrect Pipeline prefixes and dependency-specific parameter names
-        # before the much more expensive nested fitting path is executed.
-        models, _, _, failures = worker._make_models(
-            ["signal"], [], np.asarray([0, 1] * 20, dtype=int), seed=731
-        )
-        self.assertEqual(set(models) | set(failures), set(worker.MODEL_ORDER))
-        for model_name, candidates in worker.SPECIALIST_CANDIDATES.items():
-            if model_name not in models:
-                self.fail(
-                    f"{model_name} could not be initialized in the pinned ML CI "
-                    f"environment: {failures.get(model_name)}"
-                )
-            for parameters in candidates:
-                estimator = clone(models[model_name])
-                try:
-                    estimator.set_params(**parameters)
-                except Exception as exc:
-                    self.fail(
-                        f"{model_name} rejected candidate parameters "
-                        f"{parameters!r}: {type(exc).__name__}: {exc}"
-                    )
+        y = np.asarray([0, 1] * 20, dtype=int)
+        for model in worker.MODEL_ORDER:
+            built, _, _, failures = worker._make_models(
+                ["signal", "sector"], ["sector"], y, 17, selected_models=[model]
+            )
+            self.assertIn(model, built, failures.get(model))
+            supported = built[model].get_params(deep=True)
+            for candidate in worker.SPECIALIST_CANDIDATES[model]:
+                self.assertGreaterEqual(len(candidate), 1)
+                for parameter, value in candidate.items():
+                    self.assertIn(parameter, supported, (model, parameter))
+                # Exercise estimator parameter validation, not a prefix heuristic.
+                built[model].set_params(**candidate)
+
 
 
 if __name__ == "__main__":
