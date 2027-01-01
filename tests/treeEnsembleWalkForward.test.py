@@ -88,13 +88,17 @@ class TreeEnsembleWalkForwardTests(unittest.TestCase):
         self.assertTrue(result["returnRegression"]["available"])
         self.assertGreater(result["returnRegression"]["ensemble"]["observations"], 0)
         self.assertGreaterEqual(result["returnRegression"]["ensemble"]["distinctDates"], 20)
+        self.assertIn("trainingMeanBaselineMae", result["returnRegression"]["ensemble"])
+        self.assertIn("maeSkillVsTrainingMean", result["returnRegression"]["ensemble"])
         self.assertEqual(result["returnRegression"]["ensemble"]["bootstrap"]["blockLengthSessions"], 20)
+        self.assertIn("maeSkillVsTrainingMean95", result["returnRegression"]["ensemble"]["bootstrap"])
         self.assertEqual(len(result["returnRegression"]["nestedTuningByOuterFold"]), 3)
         for model in result["models"]:
             observations = result["predictions"][model]
             self.assertGreater(len(observations), 0)
             self.assertTrue(all(math.isfinite(row["expectedReturn"]) for row in observations))
             self.assertTrue(all(math.isfinite(row["realizedReturn"]) for row in observations))
+            self.assertTrue(all(math.isfinite(row["independentReturnBaselineForecast"]) for row in observations))
             self.assertTrue(all("labelAvailableAt" in row for row in observations))
 
     def test_future_label_availability_is_rejected(self):
