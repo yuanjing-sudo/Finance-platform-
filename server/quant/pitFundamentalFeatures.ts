@@ -76,8 +76,12 @@ export function buildPITFundamentalFeatures(input: PITFundamentalSnapshot): PITF
   const estimates = sourceAvailable(input.estimates, observed, 'estimates') ? input.estimates.values : undefined;
   const guidance = sourceAvailable(input.guidance, observed, 'guidance') ? input.guidance.values : undefined;
   const catalyst = sourceAvailable(input.catalyst, observed, 'catalyst') ? input.catalyst.values : undefined;
-  const sources = [input.fundamentals, input.estimates, input.guidance, input.catalyst]
-    .filter((source): source is PITSourceVintage<unknown> => Boolean(source) && sourceAvailable(source, observed, 'source'));
+  type AvailableSource = PITSourceVintage<PITFundamentals | PITAnalystEstimates | PITGuidance | PITCatalyst>;
+  const sources: AvailableSource[] = [];
+  if (sourceAvailable(input.fundamentals, observed, 'fundamentals')) sources.push(input.fundamentals);
+  if (sourceAvailable(input.estimates, observed, 'estimates')) sources.push(input.estimates);
+  if (sourceAvailable(input.guidance, observed, 'guidance')) sources.push(input.guidance);
+  if (sourceAvailable(input.catalyst, observed, 'catalyst')) sources.push(input.catalyst);
   if (!sources.length) throw new Error('At least one source vintage must have been available by observedAt.');
   const f = fundamentals ?? {};
   const e = estimates ?? {};
@@ -129,7 +133,7 @@ export function buildPITFundamentalFeatures(input: PITFundamentalSnapshot): PITF
     revenueGuidanceRevision: growth(revenueGuidance, revenueGuidancePrior),
     epsGuidanceRevision: growth(epsGuidance, epsGuidancePrior),
     revenueGuidanceVsConsensus: ratio(revenueGuidance === null || revenueConsensus === null ? null : revenueGuidance - revenueConsensus, revenueConsensus),
-    epsGuidanceVsConsensus: ratio(epsGuidance === null || epsConsensus === null ? null : epsGuidance - epsConsensus, Math.abs(epsConsensus)),
+    epsGuidanceVsConsensus: ratio(epsGuidance === null || epsConsensus === null ? null : epsGuidance - epsConsensus, epsConsensus === null ? null : Math.abs(epsConsensus)),
     daysToNextEarnings: safeDays(c.nextEarningsDate, observed),
     daysToKnownCatalyst: safeDays(c.nextKnownCatalystDate, observed),
     catalystType: c.catalystType ?? null,
