@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { pool } from '../../src/db/index.ts';
 import { isUsRegularSessionOpen, type LiveSetup } from './liveSetupScanner.ts';
 import { resolveSecurityPermanentId } from '../data/liveMarketService.ts';
+import { loadLatestFmpPITFeatures } from '../data/fmpPITIngestion.ts';
 
 export interface PITFeatureInput {
   permanentId: string; ticker: string; featureAvailableAt: string;
@@ -432,17 +433,22 @@ export async function persistLiveTechnicalFeatureSnapshots(input: {
     const identity = await resolveSecurityPermanentId(setup.symbol);
     if (identity.identity !== 'SEC_CIK') continue;
     const fundamentals = await loadLatestSecFundamentalFeatures(identity.permanentId, setup.price, input.fetchedAt);
-    const featureAvailableAt = fundamentals.availableAt && Date.parse(fundamentals.availableAt) > Date.parse(technicalAvailableAt)
-      ? fundamentals.availableAt : technicalAvailableAt;
+    const external = await loadLatestFmpPITFeatures(identity.permanentId, setup.symbol, input.fetchedAt);
+    const observedAt = new Date().toISOString();
+    const sourceTimes = [technicalAvailableAt, fundamentals.availableAt, external.availableAt]
+      .filter((value): value is string => Boolean(value));
+    const featureAvailableAt = new Date(Math.max(...sourceTimes.map(value => Date.parse(value)))).toISOString();
     rows.push({
       permanentId: identity.permanentId, ticker: setup.symbol,
-      observedAt: input.fetchedAt,
+      observedAt,
       featureAvailableAt,
       sourceIngestedAt: featureAvailableAt,
-      sourceRecordId: setup.symbol + ':' + setup.asOf + ':live-tech-fundamental-v3:' + (fundamentals.sourceRecordId ?? 'no-sec-filing'),
+      sourceRecordId: setup.symbol + ':' + setup.asOf + ':live-tech-fundamental-v3:' +
+        (fundamentals.sourceRecordId ?? 'no-sec-filing') + ':' + (external.sourceRecordId ?? 'no-fmp-snapshot'),
       features: {
         ...buildLiveTechnicalModelFeatures(setup, input.marketRegime),
         ...fundamentals.features,
+        ...external.features,
         referenceClose: setup.price,
         referenceBenchmarkClose: input.benchmarkClose,
         referenceBarTime: setup.asOf,
