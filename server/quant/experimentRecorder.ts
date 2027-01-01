@@ -36,12 +36,33 @@ export function fingerprintCanonicalResearchValue(value: unknown): string {
 }
 
 export async function recordExperimentRun(input: RecordExperimentRunInput) {
-  const payloadBytes = Buffer.byteLength(JSON.stringify({
-    dataFingerprints: input.dataFingerprints, parameters: input.parameters, metrics: input.metrics,
-    artifacts: input.artifacts, warnings: input.warnings, tags: input.tags, summary: input.summary,
-  }), 'utf8');
+  if (!/^[A-Za-z0-9._:-]{8,120}$/.test(input.runKey) ||
+      !/^[0-9a-f]{7,64}$/.test(input.codeRevision) ||
+      !['COMPLETED','FAILED','CANCELLED'].includes(input.status)) {
+    throw new ExperimentRecorderError(400, 'Invalid run key, code revision or terminal run status.');
+  }
+  const startedMs = Date.parse(input.startedAt), finishedMs = Date.parse(input.finishedAt);
+  if (!Number.isFinite(startedMs) || !Number.isFinite(finishedMs) || startedMs > finishedMs) {
+    throw new ExperimentRecorderError(400, 'Run timestamps must be valid and finishedAt must not precede startedAt.');
+  }
+  if (!Array.isArray(input.dataFingerprints) || input.dataFingerprints.length < 1 || input.dataFingerprints.length > 100 ||
+      input.dataFingerprints.some(item => !item.datasetId || !item.source || !/^[0-9a-f]{64}$/.test(item.sha256) || !Number.isFinite(Date.parse(item.asOf)))) {
+    throw new ExperimentRecorderError(400, 'Data fingerprints must contain 1–100 valid source-vintage records.');
+  }
+  if (Object.values(input.metrics).some(value => !Number.isFinite(value))) {
+    throw new ExperimentRecorderError(400, 'Experiment metrics must be finite numbers.');
+  }
+  let serialized: string;
+  try {
+    serialized = JSON.stringify({
+      dataFingerprints: input.dataFingerprints, parameters: input.parameters, metrics: input.metrics,
+      artifacts: input.artifacts, warnings: input.warnings, tags: input.tags, summary: input.summary,
+    });
+  } catch {
+    throw new ExperimentRecorderError(400, 'Experiment run metadata must be JSON serializable.');
+  }
+  const payloadBytes = Buffer.byteLength(serialized, 'utf8');
   if (payloadBytes > 131072) throw new ExperimentRecorderError(413, 'Experiment run metadata exceeds the 128 KiB limit.');
-  if (Date.parse(input.startedAt) > Date.parse(input.finishedAt)) throw new ExperimentRecorderError(400, 'finishedAt must not precede startedAt.');
   const dataManifestSha256 = fingerprintCanonicalResearchValue(input.dataFingerprints);
   const configSha256 = fingerprintCanonicalResearchValue({ parameters: input.parameters, tags: input.tags });
   const resultSha256 = fingerprintCanonicalResearchValue({
