@@ -55,7 +55,7 @@ def fit_return_regressors(train_rows, prediction_rows, feature_names, categorica
             ("imputer", SimpleImputer(strategy="constant", fill_value="__MISSING__")),
             ("onehot", OneHotEncoder(handle_unknown="ignore", min_frequency=5, max_categories=100, sparse_output=False)),
         ]), categorical))
-    tree_pre = ColumnTransformer(tree_parts, remainder="drop", sparse_threshold=0.3)
+    tree_pre = ColumnTransformer(tree_parts, remainder="drop", sparse_threshold=0.0)
     scaled_pre = ColumnTransformer(scaled_parts, remainder="drop", sparse_threshold=0.0)
     n = 30 if fast_mode else 250
     factories = {
