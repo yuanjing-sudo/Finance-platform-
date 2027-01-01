@@ -135,6 +135,8 @@ async function deliverWebhook(job: any, payload: unknown): Promise<void> {
   const secret = process.env.AI_JOB_WEBHOOK_SECRET?.trim();
   if (!url || !secret) return;
   // The destination is deployment-controlled, never supplied by an end user.
+  const destination = new URL(url);
+  if (destination.protocol !== 'https:') throw new Error('AI_JOB_WEBHOOK_URL must use HTTPS.');
   const body = JSON.stringify({ event: 'ai.job.completed', jobId: job.id, tenantId: job.tenant_id, payload });
   const signature = createHmac('sha256', secret).update(body).digest('hex');
   const controller = new AbortController();
@@ -156,6 +158,10 @@ async function deliverWebhook(job: any, payload: unknown): Promise<void> {
 async function processOne(): Promise<boolean> {
   const job = await claimJob();
   if (!job) return false;
+  const heartbeat = setInterval(() => {
+    void pool.query("UPDATE ai_jobs SET locked_until=now()+interval '3 minutes',updated_at=now() WHERE id=$1 AND status='running'", [job.id])
+      .catch((err) => console.warn('AI job lease heartbeat failed:', safeError(err)));
+  }, 30_000);
   try {
     const result = await runCopilotQuery(job.prompt, job.tenant_id);
     await pool.query(
@@ -176,6 +182,8 @@ async function processOne(): Promise<boolean> {
        WHERE id=$1`,
       [job.id, terminal ? 'failed' : 'queued', message, delaySeconds],
     );
+  } finally {
+    clearInterval(heartbeat);
   }
   return true;
 }
