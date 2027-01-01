@@ -9,7 +9,7 @@ interface ModelMetric {
 }
 interface ModelSignal {
   status:'VALIDATED_CONSENSUS'|'LIMITED_VALIDATION'|'NO_MODEL_PASSES_VALIDATION'|'INSUFFICIENT_HISTORY'|'RUNTIME_UNAVAILABLE'|'MODEL_FITTING';
-  targetDefinitionVersion:string;probabilityOutperformSPY20dPct:number|null;expectedExcessReturn20dPct:number|null;researchRankScore:number|null;
+  targetDefinitionVersion:string;probabilityOutperformSPY20dPct:number|null;expectedExcessReturn20dPct:number|null;independentReturnForecast20dPct:number|null;researchRankScore:number|null;
   modelAgreement:'AGREE_OUTPERFORM'|'AGREE_UNDERPERFORM'|'MIXED'|'UNAVAILABLE';probabilityDispersionPp:number|null;validatedModels:number;
   models:Record<string,ModelMetric>;validationRunId?:string;
 }
@@ -26,7 +26,7 @@ interface ScanResponse {
   generatedAt:string;marketAsOf:string;source:string;marketRegime:'BULL'|'BEAR'|'SIDEWAYS'|'UNAVAILABLE';
   coverage:{universe:number;live:number;fresh:number;qualified:number;provisionalIdentity:number;fundamentalsVerified:number};
   archive:{available:boolean;priceRowsUpserted:number;signalRowsUpserted:number;reason?:string};
-  modelResearch:{status:ModelSignal['status'];featureSchemaVersion:string;targetDefinitionVersion:string;evaluatedAt:string;trainingObservations:number;distinctTrainingDates:number;positiveClassPct:number|null;validatedModels:number;validationRunId?:string;validationCutoff?:string;validationMatchesCurrentTraining?:boolean;warning?:string};
+  modelResearch:{status:ModelSignal['status'];featureSchemaVersion:string;targetDefinitionVersion:string;evaluatedAt:string;trainingObservations:number;distinctTrainingDates:number;positiveClassPct:number|null;validatedModels:number;validationRunId?:string;validationCutoff?:string;validationMatchesCurrentTraining?:boolean;returnRegression?:Record<string,unknown>|null;warning?:string};
   setups:LiveSetup[];warnings:string[];
 }
 const money=(n:number)=>'$'+n.toLocaleString('en-US',{maximumFractionDigits:2});
