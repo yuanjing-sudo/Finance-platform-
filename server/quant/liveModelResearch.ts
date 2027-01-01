@@ -112,7 +112,7 @@ export function isExactSnapshotValidationReport(
   return Number.isFinite(createdAt) && ageMs >= 0 && ageMs <= 14 * 24 * 60 * 60 * 1000 &&
     exactModelSet &&
     Array.isArray(result?.modelArena?.models) && result.modelArena.models.length === MODEL_NAMES.length &&
-    result?.modelVersion === 'tree-ensemble-walk-forward-3.2.0' &&
+    result?.modelVersion === 'tree-ensemble-walk-forward-3.3.0' &&
     Number(result?.evaluation?.foldCount) >= 4 &&
     Array.isArray(result?.foldDiagnostics) && result.foldDiagnostics.length >= 4 &&
     result?.dataLineage?.targetDefinitionVersion === LIVE_MODEL_TARGET &&
