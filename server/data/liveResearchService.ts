@@ -155,12 +155,13 @@ export async function getLiveSetupScan(force=false,refreshFeeds=true):Promise<Li
       warnings:[
         ...(!benchmarkLive?['Live SPY benchmark unavailable; all candidates are suppressed rather than compared with a synthetic index.']:[]),
         'This is a live technical research screen, not a personalized buy/sell recommendation or an order instruction.',
-        'SEC-reported fundamentals are displayed separately when available, but are not included in the technical score. Analyst revisions, valuation snapshots, guidance and catalysts still require verified point-in-time coverage.',
+        'SEC annual filing features and price-derived valuation factors enter the model feature contract when available. Prospective FMP analyst estimates and earnings events require FMP_API_KEY and eligible plan access; numeric management guidance is not yet sourced and remains null.',
         'Only securities with a live, session-aligned price history are scored. Reference/simulated bars are excluded.',
         'The live scanner covers a curated 119-security universe, not the entire US market or a complete survivorship-free historical universe.',
         ...(status.liveEquitiesCount<tickers.length?['Live market coverage is partial; unrefreshed tickers are omitted.']:[]),
         ...(!archive.available?['SQL archive persistence is unavailable: '+(archive.reason??'unknown reason')]:[]),
         ...(modelArchive.reason?['Point-in-time model feature archive: '+modelArchive.reason]:[]),
+        ...(modelArchive.externalSources?.reason?['External point-in-time data: '+modelArchive.externalSources.reason]:[]),
         'Model target: probability of positive 20-session excess return versus SPY, not probability of a positive absolute return or profit.',
       ],
     };
