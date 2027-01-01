@@ -76,8 +76,21 @@ export function buildPITFundamentalFeatures(input: PITFundamentalSnapshot): PITF
   const estimates = sourceAvailable(input.estimates, observed, 'estimates') ? input.estimates.values : undefined;
   const guidance = sourceAvailable(input.guidance, observed, 'guidance') ? input.guidance.values : undefined;
   const catalyst = sourceAvailable(input.catalyst, observed, 'catalyst') ? input.catalyst.values : undefined;
-  const sources = [input.fundamentals, input.estimates, input.guidance, input.catalyst]
-    .filter((source): source is PITSourceVintage<unknown> => Boolean(source) && sourceAvailable(source, observed, 'source'));
+  const sourceCandidates: Array<PITSourceVintage<unknown> | undefined> = [
+    input.fundamentals as PITSourceVintage<unknown> | undefined,
+    input.estimates as PITSourceVintage<unknown> | undefined,
+    input.guidance as PITSourceVintage<unknown> | undefined,
+    input.catalyst as PITSourceVintage<unknown> | undefined,
+  ];
+  const sources = sourceCandidates.filter((source): source is PITSourceVintage<unknown> => {
+    if (!source) return false;
+    const available = validTime(source.availableAt, 'source.availableAt');
+    const ingested = validTime(source.sourceIngestedAt, 'source.sourceIngestedAt');
+    if (!source.vendor.trim() || !source.datasetId.trim() || !source.sourceRecordId.trim()) {
+      throw new Error('Every source vintage requires vendor, datasetId and sourceRecordId.');
+    }
+    return available <= observed && ingested <= observed;
+  });
   if (!sources.length) throw new Error('At least one source vintage must have been available by observedAt.');
   const f = fundamentals ?? {};
   const e = estimates ?? {};
@@ -129,7 +142,7 @@ export function buildPITFundamentalFeatures(input: PITFundamentalSnapshot): PITF
     revenueGuidanceRevision: growth(revenueGuidance, revenueGuidancePrior),
     epsGuidanceRevision: growth(epsGuidance, epsGuidancePrior),
     revenueGuidanceVsConsensus: ratio(revenueGuidance === null || revenueConsensus === null ? null : revenueGuidance - revenueConsensus, revenueConsensus),
-    epsGuidanceVsConsensus: ratio(epsGuidance === null || epsConsensus === null ? null : epsGuidance - epsConsensus, Math.abs(epsConsensus)),
+    epsGuidanceVsConsensus: ratio(epsGuidance === null || epsConsensus === null ? null : epsGuidance - epsConsensus, epsConsensus === null ? null : Math.abs(epsConsensus)),
     daysToNextEarnings: safeDays(c.nextEarningsDate, observed),
     daysToKnownCatalyst: safeDays(c.nextKnownCatalystDate, observed),
     catalystType: c.catalystType ?? null,
