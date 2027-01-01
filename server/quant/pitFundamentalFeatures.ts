@@ -72,14 +72,23 @@ function sourceAvailable<T>(source: PITSourceVintage<T> | undefined, observedAt:
 /** Build an explicitly point-in-time, multi-domain factor row from source vintages. */
 export function buildPITFundamentalFeatures(input: PITFundamentalSnapshot): PITFeatureInput {
   const observed = validTime(input.observedAt, 'observedAt');
-  const fundamentals = sourceAvailable(input.fundamentals, observed, 'fundamentals') ? input.fundamentals.values : undefined;
-  const estimates = sourceAvailable(input.estimates, observed, 'estimates') ? input.estimates.values : undefined;
-  const guidance = sourceAvailable(input.guidance, observed, 'guidance') ? input.guidance.values : undefined;
-  const catalyst = sourceAvailable(input.catalyst, observed, 'catalyst') ? input.catalyst.values : undefined;
-  const sourceCandidates = [input.fundamentals, input.estimates, input.guidance, input.catalyst] as const;
+  const fundamentalsAvailable = sourceAvailable(input.fundamentals, observed, 'fundamentals');
+  const estimatesAvailable = sourceAvailable(input.estimates, observed, 'estimates');
+  const guidanceAvailable = sourceAvailable(input.guidance, observed, 'guidance');
+  const catalystAvailable = sourceAvailable(input.catalyst, observed, 'catalyst');
+  const fundamentals = fundamentalsAvailable ? input.fundamentals!.values : undefined;
+  const estimates = estimatesAvailable ? input.estimates!.values : undefined;
+  const guidance = guidanceAvailable ? input.guidance!.values : undefined;
+  const catalyst = catalystAvailable ? input.catalyst!.values : undefined;
+  const sourceCandidates = [
+    fundamentalsAvailable ? input.fundamentals : undefined,
+    estimatesAvailable ? input.estimates : undefined,
+    guidanceAvailable ? input.guidance : undefined,
+    catalystAvailable ? input.catalyst : undefined,
+  ] as const;
   type AvailableSource = NonNullable<(typeof sourceCandidates)[number]>;
   const sources: AvailableSource[] = sourceCandidates
-    .filter((source): source is AvailableSource => source !== undefined && sourceAvailable(source, observed, 'source'));
+    .filter((source): source is AvailableSource => source !== undefined);
   if (!sources.length) throw new Error('At least one source vintage must have been available by observedAt.');
   const f = fundamentals ?? {};
   const e = estimates ?? {};
