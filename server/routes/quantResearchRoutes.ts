@@ -81,7 +81,7 @@ const researchObservation = z.object({
 const pairObservation = z.object({ time: timestamp, x: z.number().positive().finite(), y: z.number().positive().finite() });
 
 const experimentIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const experimentFingerprint = z.string().regex(/^[0-9a-f]{64}$/i);
+const experimentFingerprint = z.string().regex(/^[0-9a-f]{64}$/);
 const experimentDataFingerprint = z.object({
   datasetId: z.string().min(1).max(160),
   source: z.string().min(1).max(160),
@@ -144,6 +144,11 @@ quantResearchRouter.get('/experiments/:id/runs', async (req: AuthRequest, res) =
   const rawLimit = Number(req.query.limit ?? 50);
   if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 100) return res.status(400).json({ error: 'limit must be between 1 and 100.' });
   try {
+    const experiment = await pool.query(
+      'SELECT id FROM research_experiments WHERE tenant_id=$1 AND id=$2',
+      [req.auth!.tenantId, req.params.id],
+    );
+    if (!experiment.rowCount) return res.status(404).json({ error: 'Research experiment not found.' });
     const result = await pool.query(
       `SELECT id,run_number,run_key,status,started_at,finished_at,recorded_at,
               code_revision,data_manifest_sha256,config_sha256,result_sha256,
@@ -168,7 +173,7 @@ quantResearchRouter.post('/experiments/:id/runs', async (req: AuthRequest, res) 
     status: z.enum(['COMPLETED','FAILED','CANCELLED']),
     startedAt: timestamp,
     finishedAt: timestamp,
-    codeRevision: z.string().regex(/^[0-9a-f]{7,64}$/i),
+    codeRevision: z.string().regex(/^[0-9a-f]{7,64}$/),
     dataFingerprints: z.array(experimentDataFingerprint).min(1).max(100),
     parameters: z.record(z.string().min(1).max(120), z.unknown()).default({}),
     metrics: z.record(z.string().min(1).max(120), z.number().finite()).default({}),
@@ -192,7 +197,12 @@ quantResearchRouter.post('/experiments/:id/runs', async (req: AuthRequest, res) 
     metrics: parsed.data.metrics, artifacts: parsed.data.artifacts,
     warnings: parsed.data.warnings, summary: parsed.data.summary,
   });
-  const client = await pool.connect();
+  let client: Awaited<ReturnType<typeof pool.connect>>;
+  try {
+    client = await pool.connect();
+  } catch {
+    return res.status(503).json({ error: 'Research run storage is unavailable.' });
+  }
   try {
     await client.query('BEGIN');
     const experiment = await client.query(
