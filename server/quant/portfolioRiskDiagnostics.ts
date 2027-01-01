@@ -130,8 +130,6 @@ function distributionDiagnostics(returns: number[], minimumDailyReturn: number, 
   const varLoss = quantile(losses, confidence);
   const tailLosses = losses.filter(value => value >= varLoss);
   const excess = returns.map(value => value - minimumDailyReturn);
-  const downside = excess.map(value => Math.min(0, value));
-  const downsideDeviation = Math.sqrt(mean(downside.map(value => value * value)));
   const gainsAboveThreshold = excess.filter(value => value > 0).reduce((sum, value) => sum + value, 0);
   const lossesBelowThreshold = -excess.filter(value => value < 0).reduce((sum, value) => sum + value, 0);
   const positive = returns.filter(value => value > minimumDailyReturn);
