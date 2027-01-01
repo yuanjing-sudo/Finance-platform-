@@ -63,6 +63,9 @@ class TreeEnsembleWalkForwardTests(unittest.TestCase):
         for comparison in result["pairwiseTests"]:
             self.assertIn("holmAdjustedPValue", comparison)
             self.assertEqual(len(comparison["bootstrapCI95"]), 2)
+        self.assertEqual(set(result["predictions"]), set(result["models"]))
+        self.assertFalse(result["predictionPayload"]["truncated"])
+        self.assertTrue(all(count > 0 for count in result["predictionPayload"]["totalRowsByModel"].values()))
         for model in result["models"]:
             observations = result["predictions"][model]
             self.assertGreater(len(observations), 0)
