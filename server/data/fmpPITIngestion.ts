@@ -5,7 +5,6 @@ import { resolveSecurityPermanentId } from './liveMarketService.ts';
 type JsonRecord = Record<string, any>;
 type Snapshot = { dataset_id: string; source_record_id: string; observed_at: Date | string; available_at: Date | string; payload: unknown };
 const API_ROOT = 'https://financialmodelingprep.com/stable';
-const syncCache = new Map<string, number>();
 let calendarCacheRows: JsonRecord[] = [];
 let calendarCacheAt = 0;
 let calendarCacheObservedAt: string | null = null;
@@ -167,57 +166,69 @@ export async function syncFmpPITSnapshots(tickers: string[], asOf = new Date().t
       while (next < tickers.length) {
         const ticker = tickers[next++].trim().toUpperCase();
         if (!ticker) continue;
-        if (Date.now() - (syncCache.get(ticker) ?? 0) < 20 * 60 * 60 * 1000) continue;
+        let permanentId: string;
         try {
           const identity = await resolveSecurityPermanentId(ticker);
           if (identity.identity !== 'SEC_CIK' || !identity.permanentId) continue;
+          permanentId = identity.permanentId;
+        } catch (error) {
+          errors.push({ ticker, message: error instanceof Error ? error.message : 'FMP identity resolution failed.' });
+          continue;
+        }
+        let recentByDataset = new Map<string, number>();
+        try {
           const prior = await pool.query(
             'SELECT dataset_id, MAX(observed_at) AS latest FROM pit_external_source_snapshots ' +
-            'WHERE permanent_id=$1 AND vendor=$2 AND dataset_id IN ($3,$4) GROUP BY dataset_id',
-            [identity.permanentId, 'FMP', 'analyst-estimates-annual', 'analyst-estimates-quarterly'],
+            'WHERE permanent_id=$1 AND vendor=$2 AND dataset_id IN ($3,$4,$5) GROUP BY dataset_id',
+            [permanentId, 'FMP', 'analyst-estimates-annual', 'analyst-estimates-quarterly', 'earnings-calendar'],
           );
-          const recentByDataset = new Map<string, number>();
-          for (const row of prior.rows ?? []) recentByDataset.set(row.dataset_id, row.latest ? new Date(row.latest).getTime() : 0);
-          const estimatesRecent = ['analyst-estimates-annual', 'analyst-estimates-quarterly']
-            .every(dataset => Date.now() - (recentByDataset.get(dataset) ?? 0) < 20 * 60 * 60 * 1000);
-          if (!estimatesRecent) {
+          for (const row of prior.rows ?? []) {
+            recentByDataset.set(row.dataset_id, row.latest ? new Date(row.latest).getTime() : 0);
+          }
+        } catch (error) {
+          errors.push({ ticker, message: error instanceof Error ? error.message : 'FMP snapshot ledger lookup failed.' });
+          continue;
+        }
+        const now = Date.now();
+        const estimatesRecent = ['analyst-estimates-annual', 'analyst-estimates-quarterly']
+          .every(dataset => now - (recentByDataset.get(dataset) ?? 0) < 20 * 60 * 60 * 1000);
+        const calendarRecent = !calendarObservedAt ||
+          (recentByDataset.get('earnings-calendar') ?? 0) >= Date.parse(calendarObservedAt) - 5_000;
+        if (!estimatesRecent) {
+          try {
             const [annual, quarterly] = await Promise.all([
               requestFmp('analyst-estimates', { symbol: ticker, period: 'annual', page: '0', limit: '10' }, apiKey),
               requestFmp('analyst-estimates', { symbol: ticker, period: 'quarter', page: '0', limit: '10' }, apiKey),
             ]);
-            if (!Array.isArray(annual) || !Array.isArray(quarterly)) throw new Error('FMP analyst-estimates response was not an array.');
+            if (!Array.isArray(annual) || !Array.isArray(quarterly)) {
+              throw new Error('FMP analyst-estimates response was not an array.');
+            }
             const estimateObservedAt = new Date().toISOString();
-            snapshotsInserted += await insertSnapshot({ permanentId: identity.permanentId, ticker, datasetId: 'analyst-estimates-annual', observedAt: estimateObservedAt, payload: annual });
+            snapshotsInserted += await insertSnapshot({
+              permanentId, ticker, datasetId: 'analyst-estimates-annual',
+              observedAt: estimateObservedAt, payload: annual,
+            });
             annualEstimateSnapshots++;
-            snapshotsInserted += await insertSnapshot({ permanentId: identity.permanentId, ticker, datasetId: 'analyst-estimates-quarterly', observedAt: estimateObservedAt, payload: quarterly });
+            snapshotsInserted += await insertSnapshot({
+              permanentId, ticker, datasetId: 'analyst-estimates-quarterly',
+              observedAt: estimateObservedAt, payload: quarterly,
+            });
             quarterlyEstimateSnapshots++;
+          } catch (error) {
+            errors.push({ ticker, message: error instanceof Error ? error.message : 'FMP analyst estimate ingestion failed.' });
           }
-          if (!calendarError && calendarObservedAt) {
+        }
+        if (!calendarError && calendarObservedAt && !calendarRecent) {
+          try {
             const events = calendarRows.filter(row => String(row.symbol ?? '').toUpperCase() === ticker);
-            snapshotsInserted += await insertSnapshot({ permanentId: identity.permanentId, ticker, datasetId: 'earnings-calendar', observedAt: calendarObservedAt, payload: events });
+            snapshotsInserted += await insertSnapshot({
+              permanentId, ticker, datasetId: 'earnings-calendar',
+              observedAt: calendarObservedAt, payload: events,
+            });
             earningsCalendarSnapshots++;
+          } catch (error) {
+            errors.push({ ticker, message: error instanceof Error ? error.message : 'FMP earnings calendar snapshot failed.' });
           }
-          syncCache.set(ticker, Date.now());
-            continue;
-          }
-          const [annual, quarterly] = await Promise.all([
-            requestFmp('analyst-estimates', { symbol: ticker, period: 'annual', page: '0', limit: '10' }, apiKey),
-            requestFmp('analyst-estimates', { symbol: ticker, period: 'quarter', page: '0', limit: '10' }, apiKey),
-          ]);
-          if (!Array.isArray(annual) || !Array.isArray(quarterly)) throw new Error('FMP analyst-estimates response was not an array.');
-          const estimateObservedAt = new Date().toISOString();
-          snapshotsInserted += await insertSnapshot({ permanentId: identity.permanentId, ticker, datasetId: 'analyst-estimates-annual', observedAt: estimateObservedAt, payload: annual });
-          annualEstimateSnapshots++;
-          snapshotsInserted += await insertSnapshot({ permanentId: identity.permanentId, ticker, datasetId: 'analyst-estimates-quarterly', observedAt: estimateObservedAt, payload: quarterly });
-          quarterlyEstimateSnapshots++;
-          if (!calendarError && calendarObservedAt) {
-            const events = calendarRows.filter(row => String(row.symbol ?? '').toUpperCase() === ticker);
-            snapshotsInserted += await insertSnapshot({ permanentId: identity.permanentId, ticker, datasetId: 'earnings-calendar', observedAt: calendarObservedAt, payload: events });
-            earningsCalendarSnapshots++;
-          }
-          syncCache.set(ticker, Date.now());
-        } catch (error) {
-          errors.push({ ticker, message: error instanceof Error ? error.message : 'FMP ingestion failed.' });
         }
       }
     });
