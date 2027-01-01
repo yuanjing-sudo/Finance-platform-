@@ -145,10 +145,12 @@ export async function syncFmpPITSnapshots(tickers: string[], asOf = new Date().t
     const today = dateOnly(asOf);
     const to = new Date(observed.getTime() + 89 * 86_400_000).toISOString().slice(0, 10);
     let calendarRows: JsonRecord[] = [];
+    let calendarObservedAt: string | null = null;
     let calendarError: string | null = null;
     try {
       const data = await requestFmp('earnings-calendar', { from: today, to, page: '0', includeReportTimes: 'false' }, apiKey);
       calendarRows = Array.isArray(data) ? data as JsonRecord[] : [];
+      calendarObservedAt = new Date().toISOString();
     } catch (error) {
       calendarError = error instanceof Error ? error.message : 'FMP earnings calendar failed.';
     }
@@ -166,13 +168,14 @@ export async function syncFmpPITSnapshots(tickers: string[], asOf = new Date().t
             requestFmp('analyst-estimates', { symbol: ticker, period: 'quarter', page: '0', limit: '10' }, apiKey),
           ]);
           if (!Array.isArray(annual) || !Array.isArray(quarterly)) throw new Error('FMP analyst-estimates response was not an array.');
-          snapshotsInserted += await insertSnapshot({ permanentId: identity.permanentId, ticker, datasetId: 'analyst-estimates-annual', observedAt: asOf, payload: annual });
+          const estimateObservedAt = new Date().toISOString();
+          snapshotsInserted += await insertSnapshot({ permanentId: identity.permanentId, ticker, datasetId: 'analyst-estimates-annual', observedAt: estimateObservedAt, payload: annual });
           annualEstimateSnapshots++;
-          snapshotsInserted += await insertSnapshot({ permanentId: identity.permanentId, ticker, datasetId: 'analyst-estimates-quarterly', observedAt: asOf, payload: quarterly });
+          snapshotsInserted += await insertSnapshot({ permanentId: identity.permanentId, ticker, datasetId: 'analyst-estimates-quarterly', observedAt: estimateObservedAt, payload: quarterly });
           quarterlyEstimateSnapshots++;
-          if (!calendarError) {
+          if (!calendarError && calendarObservedAt) {
             const events = calendarRows.filter(row => String(row.symbol ?? '').toUpperCase() === ticker);
-            snapshotsInserted += await insertSnapshot({ permanentId: identity.permanentId, ticker, datasetId: 'earnings-calendar', observedAt: asOf, payload: events });
+            snapshotsInserted += await insertSnapshot({ permanentId: identity.permanentId, ticker, datasetId: 'earnings-calendar', observedAt: calendarObservedAt, payload: events });
             earningsCalendarSnapshots++;
           }
           syncCache.set(ticker, Date.now());
@@ -200,7 +203,7 @@ export async function loadLatestFmpPITFeatures(
     'SELECT dataset_id, source_record_id, observed_at, available_at, payload ' +
     'FROM pit_external_source_snapshots WHERE permanent_id=$1 AND vendor=$2 ' +
     'AND dataset_id IN ($3,$4,$5) AND observed_at <= $6::timestamptz ' +
-    'ORDER BY dataset_id, observed_at DESC LIMIT 90',
+    'ORDER BY dataset_id, observed_at DESC, ingested_at DESC, source_record_id DESC LIMIT 90',
     [permanentId, 'FMP', 'analyst-estimates-annual', 'analyst-estimates-quarterly', 'earnings-calendar', asOf],
   );
   const grouped = new Map<string, Snapshot[]>();
