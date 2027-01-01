@@ -776,9 +776,14 @@ def run(payload):
     oof_labels = []
     fold_diagnostics = []
     model_failures = {name: [] for name in MODEL_ORDER}
+    calibration_tuning_reports = []
     for fold_index, fold in enumerate(folds):
+        fold_tuning_report = {}
         fold_predictions, fold_failures = fit_and_predict(
-            fold["fit"], fold["valid"], feature_names, categorical, seed + fold_index)
+            fold["fit"], fold["valid"], feature_names, categorical, seed + fold_index,
+            tuning_report=fold_tuning_report,
+        )
+        calibration_tuning_reports.append(fold_tuning_report)
         labels = [r["target"] for r in fold["valid"]]
         oof_labels.extend(labels)
         for name in MODEL_ORDER:
@@ -794,13 +799,18 @@ def run(payload):
             "trainingLabelAvailabilityPurged": True,
             "successfulSpecialists": list(fold_predictions),
             "failedSpecialists": fold_failures,
+            "nestedTuning": fold_tuning_report,
         })
     active_models = [name for name in MODEL_ORDER if len(oof_predictions[name]) == len(oof_labels)]
     if not active_models:
         raise RuntimeError("No specialist completed every purged calibration fold; no calibrated outputs can be published.")
     calibrators = fit_calibrators({name: oof_predictions[name] for name in active_models}, oof_labels)
 
-    holdout_raw, holdout_failures = fit_and_predict(fit_rows, holdout_rows, feature_names, categorical, seed + 100)
+    holdout_tuning_report = {}
+    holdout_raw, holdout_failures = fit_and_predict(
+        fit_rows, holdout_rows, feature_names, categorical, seed + 100,
+        tuning_report=holdout_tuning_report,
+    )
     for name, failure in holdout_failures.items():
         model_failures[name].append({"stage": "chronological_holdout", **failure})
     active_models = [name for name in active_models if name in holdout_raw]
@@ -852,7 +862,11 @@ def run(payload):
     final_counts = Counter(r["target"] for r in training)
     if min(final_counts.get(0, 0), final_counts.get(1, 0)) < 20:
         raise ValueError("Final training sample requires at least 20 examples of each class.")
-    final_raw, final_failures = fit_and_predict(training, prediction, feature_names, categorical, seed + 200)
+    final_tuning_report = {}
+    final_raw, final_failures = fit_and_predict(
+        training, prediction, feature_names, categorical, seed + 200,
+        tuning_report=final_tuning_report,
+    )
     final_return_means = _conditional_return_means(training) if has_realized_returns else None
     final_return_regression = fit_return_regressors(
         training, prediction, feature_names, categorical, seed + 900,
@@ -937,7 +951,13 @@ def run(payload):
             "calibration": "Each specialist is calibrated only on purged expanding-window out-of-fold predictions.",
             "randomSeed": seed,
             "testFastMode": fast_mode,
-            "complexityControls": "Regularized shallow tree ensembles, bounded categorical cardinality, fixed model budgets, deterministic seeds and worker thread limits.",
+            "complexityControls": "Regularized shallow tree ensembles, bounded categorical cardinality, deterministic seeds and worker thread limits.",
+            "nestedTemporalTuning": {
+                "method": "Model-specific two-candidate expanding-window tuning on two date-grouped inner folds with label-availability purging; hyperparameters selected without access to the current validation/test partition.",
+                "calibrationFoldReports": calibration_tuning_reports,
+                "chronologicalHoldoutSelection": holdout_tuning_report,
+                "finalInferenceSelection": final_tuning_report,
+            },
             "expectedReturnForecast": "Calibrated class probability combined with winsorized class-conditional realized excess-return means estimated only on the fit partition." if has_realized_returns else "Unavailable because continuous realized-return labels were not supplied.",
         },
         "models": all_models,
