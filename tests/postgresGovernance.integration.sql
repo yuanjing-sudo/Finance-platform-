@@ -133,9 +133,9 @@ BEGIN
     'qa-tenant-a',experiment_id_value,'integration-run-0001',1,'COMPLETED',
     NOW()-INTERVAL '2 hours',NOW()-INTERVAL '1 hour',
     'abcdef1',repeat('a',64),repeat('b',64),repeat('c',64),
-    '[{"datasetId":"bars-v1","source":"licensed-fixture","sha256":"' || repeat('d',64) || '","asOf":"2026-06-30T00:00:00Z","recordCount":120}]'::jsonb,
+    jsonb_build_array(jsonb_build_object('datasetId','bars-v1','source','licensed-fixture','sha256',repeat('d',64),'asOf','2026-06-30T00:00:00Z','recordCount',120)),
     '{"lookback":60,"topK":10}'::jsonb,'{"sharpe":0.8,"maxDrawdownPct":12.5}'::jsonb,
-    '[{"name":"metrics.json","mediaType":"application/json","bytes":120,"sha256":"' || repeat('e',64) || '"}]'::jsonb,
+    jsonb_build_array(jsonb_build_object('name','metrics.json','mediaType','application/json','bytes',120,'sha256',repeat('e',64))),
     '[]'::jsonb,'["integration"]'::jsonb,'Immutable recorder integration fixture.','qa-submitter'
   );
 
@@ -147,7 +147,7 @@ BEGIN
     'qa-tenant-a',experiment_id_value,'integration-run-0001',2,'COMPLETED',
     NOW()-INTERVAL '2 hours',NOW()-INTERVAL '1 hour',
     'abcdef1',repeat('a',64),repeat('b',64),repeat('c',64),
-    '[{"datasetId":"bars-v1","source":"licensed-fixture","sha256":"' || repeat('d',64) || '","asOf":"2026-06-30T00:00:00Z"}]'::jsonb,
+    jsonb_build_array(jsonb_build_object('datasetId','bars-v1','source','licensed-fixture','sha256',repeat('d',64),'asOf','2026-06-30T00:00:00Z')),
     '{"lookback":60,"topK":10}'::jsonb,'{"sharpe":0.8}'::jsonb,'qa-submitter'
   ) ON CONFLICT (tenant_id,experiment_id,run_key) DO NOTHING;
 
@@ -181,7 +181,7 @@ BEGIN
       'qa-tenant-b',experiment_id_value,'cross-tenant-run-0001',1,'COMPLETED',
       NOW()-INTERVAL '2 hours',NOW()-INTERVAL '1 hour',
       'abcdef1',repeat('a',64),repeat('b',64),repeat('c',64),
-      '[{"datasetId":"bars-v1","source":"licensed-fixture","sha256":"' || repeat('d',64) || '","asOf":"2026-06-30T00:00:00Z"}]'::jsonb,
+      jsonb_build_array(jsonb_build_object('datasetId','bars-v1','source','licensed-fixture','sha256',repeat('d',64),'asOf','2026-06-30T00:00:00Z')),
       '{}'::jsonb,'{}'::jsonb,'qa-other-tenant'
     );
   EXCEPTION WHEN foreign_key_violation THEN
