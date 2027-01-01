@@ -9,7 +9,7 @@ interface ModelMetric {
 }
 interface ModelSignal {
   status:'VALIDATED_CONSENSUS'|'LIMITED_VALIDATION'|'NO_MODEL_PASSES_VALIDATION'|'INSUFFICIENT_HISTORY'|'RUNTIME_UNAVAILABLE'|'MODEL_FITTING';
-  targetDefinitionVersion:string;probabilityOutperformSPY20dPct:number|null;expectedExcessReturn20dPct:number|null;researchRankScore:number|null;
+  targetDefinitionVersion:string;probabilityOutperformSPY20dPct:number|null;expectedExcessReturn20dPct:number|null;independentReturnForecast20dPct?:number|null;researchRankScore:number|null;
   modelAgreement:'AGREE_OUTPERFORM'|'AGREE_UNDERPERFORM'|'MIXED'|'UNAVAILABLE';probabilityDispersionPp:number|null;validatedModels:number;
   models:Record<string,ModelMetric>;validationRunId?:string;
 }
