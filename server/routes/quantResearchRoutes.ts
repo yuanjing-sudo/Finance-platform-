@@ -197,7 +197,7 @@ quantResearchRouter.post('/experiments/:id/runs', async (req: AuthRequest, res) 
     metrics: parsed.data.metrics, artifacts: parsed.data.artifacts,
     warnings: parsed.data.warnings, summary: parsed.data.summary,
   });
-  let client: Awaited<ReturnType<typeof pool.connect>>;
+  let client: import('pg').PoolClient;
   try {
     client = await pool.connect();
   } catch {
