@@ -111,3 +111,83 @@ BEGIN
   END;
   IF NOT blocked THEN RAISE EXCEPTION 'monitoring evaluation ledger mutation was not blocked'; END IF;
 END $$;
+
+
+-- Migration 0010: experiment definitions and completed run evidence are immutable and tenant-scoped.
+DO $$
+DECLARE
+  experiment_id_value TEXT;
+  run_count INTEGER;
+  blocked BOOLEAN := FALSE;
+BEGIN
+  INSERT INTO research_experiments (tenant_id,name,description,tags_json,created_by)
+  VALUES ('qa-tenant-a','Qlib recorder integration fixture','Append-only recorder test.','["integration","research"]','qa-submitter')
+  RETURNING id INTO experiment_id_value;
+
+  INSERT INTO research_experiment_runs (
+    tenant_id,experiment_id,run_key,run_number,status,started_at,finished_at,
+    code_revision,data_manifest_sha256,config_sha256,result_sha256,
+    data_fingerprints_json,parameters_json,metrics_json,artifacts_json,
+    warnings_json,tags_json,summary,created_by
+  ) VALUES (
+    'qa-tenant-a',experiment_id_value,'integration-run-0001',1,'COMPLETED',
+    NOW()-INTERVAL '2 hours',NOW()-INTERVAL '1 hour',
+    'abcdef1',repeat('a',64),repeat('b',64),repeat('c',64),
+    '[{"datasetId":"bars-v1","source":"licensed-fixture","sha256":"' || repeat('d',64) || '","asOf":"2026-06-30T00:00:00Z","recordCount":120}]'::jsonb,
+    '{"lookback":60,"topK":10}'::jsonb,'{"sharpe":0.8,"maxDrawdownPct":12.5}'::jsonb,
+    '[{"name":"metrics.json","mediaType":"application/json","bytes":120,"sha256":"' || repeat('e',64) || '"}]'::jsonb,
+    '[]'::jsonb,'["integration"]'::jsonb,'Immutable recorder integration fixture.','qa-submitter'
+  );
+
+  INSERT INTO research_experiment_runs (
+    tenant_id,experiment_id,run_key,run_number,status,started_at,finished_at,
+    code_revision,data_manifest_sha256,config_sha256,result_sha256,
+    data_fingerprints_json,parameters_json,metrics_json,created_by
+  ) VALUES (
+    'qa-tenant-a',experiment_id_value,'integration-run-0001',2,'COMPLETED',
+    NOW()-INTERVAL '2 hours',NOW()-INTERVAL '1 hour',
+    'abcdef1',repeat('a',64),repeat('b',64),repeat('c',64),
+    '[{"datasetId":"bars-v1","source":"licensed-fixture","sha256":"' || repeat('d',64) || '","asOf":"2026-06-30T00:00:00Z"}]'::jsonb,
+    '{"lookback":60,"topK":10}'::jsonb,'{"sharpe":0.8}'::jsonb,'qa-submitter'
+  ) ON CONFLICT (tenant_id,experiment_id,run_key) DO NOTHING;
+
+  SELECT COUNT(*) INTO run_count FROM research_experiment_runs
+   WHERE tenant_id='qa-tenant-a' AND experiment_id=experiment_id_value
+     AND run_key='integration-run-0001';
+  IF run_count <> 1 THEN RAISE EXCEPTION 'experiment run idempotency constraint failed'; END IF;
+
+  BEGIN
+    UPDATE research_experiments SET description='mutated' WHERE id=experiment_id_value;
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM='quantitative audit records are append-only' THEN blocked := TRUE; ELSE RAISE; END IF;
+  END;
+  IF NOT blocked THEN RAISE EXCEPTION 'research experiment mutation was not blocked'; END IF;
+
+  blocked := FALSE;
+  BEGIN
+    UPDATE research_experiment_runs SET summary='mutated' WHERE experiment_id=experiment_id_value;
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM='quantitative audit records are append-only' THEN blocked := TRUE; ELSE RAISE; END IF;
+  END;
+  IF NOT blocked THEN RAISE EXCEPTION 'research run mutation was not blocked'; END IF;
+
+  blocked := FALSE;
+  BEGIN
+    INSERT INTO research_experiment_runs (
+      tenant_id,experiment_id,run_key,run_number,status,started_at,finished_at,
+      code_revision,data_manifest_sha256,config_sha256,result_sha256,
+      data_fingerprints_json,parameters_json,metrics_json,created_by
+    ) VALUES (
+      'qa-tenant-b',experiment_id_value,'cross-tenant-run-0001',1,'COMPLETED',
+      NOW()-INTERVAL '2 hours',NOW()-INTERVAL '1 hour',
+      'abcdef1',repeat('a',64),repeat('b',64),repeat('c',64),
+      '[{"datasetId":"bars-v1","source":"licensed-fixture","sha256":"' || repeat('d',64) || '","asOf":"2026-06-30T00:00:00Z"}]'::jsonb,
+      '{}'::jsonb,'{}'::jsonb,'qa-other-tenant'
+    );
+  EXCEPTION WHEN foreign_key_violation THEN
+    blocked := TRUE;
+  END;
+  IF NOT blocked THEN RAISE EXCEPTION 'cross-tenant experiment run reference was not blocked'; END IF;
+END $$;
+
+SELECT 'PostgreSQL experiment recorder integration checks passed.' AS result;
