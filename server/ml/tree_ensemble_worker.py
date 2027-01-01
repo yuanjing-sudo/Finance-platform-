@@ -1554,6 +1554,12 @@ def run_walk_forward(payload):
     all_rows = {name: predictions[name] for name in model_names}
     labels = [row["target"] for row in predictions[model_names[0]]]
     dates_for_metrics = [row["date"] for row in predictions[model_names[0]]]
+    baseline_probabilities = [row["baselineProbability"] for row in predictions[model_names[0]]]
+    baseline_metrics = metrics(labels, baseline_probabilities)
+    baseline_confidence = block_bootstrap_intervals(
+        labels, baseline_probabilities, dates_for_metrics, seed + 4999,
+        iterations=60 if os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1" else 300,
+    )
     calibrated_metrics = {}
     confidence = {}
     raw_metrics = {}
@@ -1591,11 +1597,47 @@ def run_walk_forward(payload):
                 idx = [n for d in chosen[:len(unique_dates)] for n in date_indices[d]]
                 samples.append(float(np.mean((pa[idx] - yy[idx]) ** 2) - np.mean((pb[idx] - yy[idx]) ** 2)))
             lower, upper = float(np.quantile(samples, .025)), float(np.quantile(samples, .975))
-            pvalue = min(1.0, 2 * min(float(np.mean(np.asarray(samples) <= 0)), float(np.mean(np.asarray(samples) >= 0))))
+            pvalue = min(1.0, (1 + 2 * min(
+                int(np.sum(np.asarray(samples) <= 0)),
+                int(np.sum(np.asarray(samples) >= 0)),
+            )) / (len(samples) + 1))
             raw_p_values.append(pvalue)
             pairwise.append({"modelA": a, "modelB": b, "metric": "calibratedBrierDifference(A-B; negative favours A)",
                              "observedDifference": round(observed, 6), "bootstrapCI95": [round(lower, 6), round(upper, 6)],
                              "rawBootstrapPValue": round(pvalue, 6)})
+
+    # Compare every specialist with the fold-specific historical-prevalence
+    # benchmark. Its probability is estimated only from that fold's purged
+    # training data, so it is a genuine no-feature baseline.
+    baseline = np.asarray(baseline_probabilities, dtype=float)
+    yy = np.asarray(labels, dtype=int)
+    for name in model_names:
+        model_probability = np.asarray([r["calibratedProbability"] for r in all_rows[name]], dtype=float)
+        observed = float(np.mean((model_probability - yy) ** 2) - np.mean((baseline - yy) ** 2))
+        samples = []
+        for _ in range(iterations):
+            chosen = []
+            while len(chosen) < len(unique_dates):
+                start = int(rng.integers(0, len(unique_dates)))
+                chosen.extend(unique_dates[(start + k) % len(unique_dates)] for k in range(block_length))
+            idx = [n for d in chosen[:len(unique_dates)] for n in date_indices[d]]
+            samples.append(float(
+                np.mean((model_probability[idx] - yy[idx]) ** 2)
+                - np.mean((baseline[idx] - yy[idx]) ** 2)
+            ))
+        lower, upper = float(np.quantile(samples, .025)), float(np.quantile(samples, .975))
+        pvalue = min(1.0, (1 + 2 * min(
+            int(np.sum(np.asarray(samples) <= 0)),
+            int(np.sum(np.asarray(samples) >= 0)),
+        )) / (len(samples) + 1))
+        raw_p_values.append(pvalue)
+        pairwise.append({
+            "modelA": name, "modelB": "historical_prevalence_baseline",
+            "metric": "calibratedBrierDifference(model-baseline; negative favours model)",
+            "observedDifference": round(observed, 6),
+            "bootstrapCI95": [round(lower, 6), round(upper, 6)],
+            "rawBootstrapPValue": round(pvalue, 6),
+        })
     order = np.argsort(raw_p_values) if raw_p_values else []
     adjusted = [1.0] * len(raw_p_values)
     running = 0.0
@@ -1687,6 +1729,13 @@ def run_walk_forward(payload):
         # inspect every prediction against its matured label and provenance.
         "predictions": all_rows,
         "comparison": comparison,
+        "baselineBenchmark": {
+            "name": "historical_prevalence_baseline",
+            "method": "Each fold's positive-class prevalence estimated only from that fold's purged training partition.",
+            "overallCalibratedMetrics": baseline_metrics,
+            "confidenceIntervals": baseline_confidence,
+            "interpretation": "A model must improve on this benchmark to demonstrate value beyond the historical class prior; a positive-class probability is not a return forecast.",
+        },
         "returnRegression": return_regression_summary,
         "pairwiseTests": pairwise,
         "foldDiagnostics": fold_diagnostics,
@@ -1699,7 +1748,9 @@ def run_walk_forward(payload):
             "minimumTrainingDatesAfterPurge": minimum_dates,
             "testWindowDates": test_dates,
             "stepDates": step_dates,
-            "primaryComparisonMetric": "calibrated Brier score; lower is better, with paired date-block bootstrap and Holm adjustment",
+            "primaryComparisonMetric": "calibrated Brier score; lower is better, compared against a fold-specific historical-prevalence benchmark and across specialists with paired date-block bootstrap and Holm adjustment",
+            "pairwiseHypothesisCount": pairwise.length,
+            "multipleTestingCorrection": "Holm-Bonferroni across all specialist-vs-specialist and specialist-vs-prevalence-baseline Brier comparisons",
             "ranking": "Descriptive mean rank across six calibration/discrimination metrics; not a model-selection guarantee.",
         },
         "dataLineage": {
