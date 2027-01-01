@@ -81,10 +81,98 @@ def fit_return_regressors(train_rows, prediction_rows, feature_names, categorica
                 factories[model_id] = lambda cls=cls: Pipeline([("preprocess", tree_pre), ("model", cls(iterations=n, depth=5, learning_rate=0.025, loss_function="RMSE", l2_leaf_reg=8.0, verbose=False, allow_writing_files=False, thread_count=2, random_seed=seed))])
         except Exception:
             continue
+    # Nested temporal tuning: every candidate is evaluated only on later
+    # validation dates whose forward labels were available before that date.
+    def temporal_folds(rows):
+        dates = sorted({pd.Timestamp(row["asOf"]).date() for row in rows})
+        if len(dates) < 24 or len(rows) < 100:
+            return []
+        first = max(12, int(len(dates) * 0.55))
+        remaining = len(dates) - first
+        if remaining < 2:
+            return []
+        boundaries = [first, first + remaining // 2, len(dates)]
+        folds = []
+        for fold_index in range(2):
+            start_day, end_day = dates[boundaries[fold_index]], dates[boundaries[fold_index + 1]]
+            start = pd.Timestamp(start_day, tz="UTC")
+            end = pd.Timestamp(end_day, tz="UTC") if boundaries[fold_index + 1] < len(dates) else None
+            fit = [row for row in rows if pd.Timestamp(row["asOf"]).tz_convert("UTC") < start and
+                   pd.Timestamp(row["labelAvailableAt"]).tz_convert("UTC") < start]
+            valid = [row for row in rows if pd.Timestamp(row["asOf"]).tz_convert("UTC") >= start and
+                     (end is None or pd.Timestamp(row["asOf"]).tz_convert("UTC") < end)]
+            if len(fit) >= 40 and len(valid) >= 10:
+                folds.append((fit, valid))
+        return folds
+
+    tuning_grids = {
+        "elastic_net": [{"model__alpha": 0.003, "model__l1_ratio": 0.1}, {"model__alpha": 0.03, "model__l1_ratio": 0.5}],
+        "random_forest": [{"model__max_depth": 8, "model__min_samples_leaf": 5}, {"model__max_depth": 12, "model__min_samples_leaf": 10}],
+        "extra_trees": [{"model__max_depth": 8, "model__min_samples_leaf": 8}, {"model__max_depth": 12, "model__min_samples_leaf": 5}],
+        "hist_gradient_boosting": [{"model__max_leaf_nodes": 7, "model__l2_regularization": 5.0}, {"model__max_leaf_nodes": 15, "model__l2_regularization": 12.0}],
+        "gradient_boosting": [{"model__max_depth": 1, "model__min_samples_leaf": 8}, {"model__max_depth": 2, "model__min_samples_leaf": 15}],
+        "xgboost": [{"model__max_depth": 2, "model__reg_lambda": 10.0}, {"model__max_depth": 3, "model__reg_lambda": 15.0}],
+        "lightgbm": [{"model__num_leaves": 7, "model__min_child_samples": 25}, {"model__num_leaves": 15, "model__min_child_samples": 40}],
+        "catboost": [{"model__depth": 4, "model__l2_leaf_reg": 8.0}, {"model__depth": 5, "model__l2_leaf_reg": 12.0}],
+    }
+    inner_folds = temporal_folds(train_rows)
+    tuning = {
+        "method": "Two-fold expanding-window nested temporal tuning with forward-label availability purging; mean inner-fold MAE is minimized.",
+        "innerFoldCount": len(inner_folds), "models": {},
+    }
+    selected_params = {}
+    if not inner_folds:
+        tuning["status"] = "INSUFFICIENT_INNER_HISTORY"
+        tuning["reason"] = "At least 24 distinct dates and 100 observations are required; fixed regularized defaults are retained."
+    else:
+        for model_id, factory in factories.items():
+            candidates = tuning_grids.get(model_id, [])
+            results = []
+            for parameters in candidates:
+                scores, errors = [], []
+                for fold_index, (fold_train, fold_valid) in enumerate(inner_folds):
+                    fold_y = np.asarray([float(row["realizedExcessReturn"]) for row in fold_train], dtype=float)
+                    if not np.isfinite(fold_y).all():
+                        errors.append("Non-finite inner training target.")
+                        continue
+                    lo, hi = np.quantile(fold_y, [0.01, 0.99])
+                    fold_x = frame(fold_train)
+                    valid_x = frame(fold_valid)
+                    model = factory()
+                    try:
+                        model.set_params(**parameters)
+                        model.fit(fold_x, np.clip(fold_y, lo, hi))
+                        forecast = np.asarray(model.predict(valid_x), dtype=float)
+                        actual = np.asarray([float(row["realizedExcessReturn"]) for row in fold_valid], dtype=float)
+                        if not np.isfinite(forecast).all():
+                            raise ValueError("Non-finite inner forecast.")
+                        scores.append(float(mean_absolute_error(actual, forecast)))
+                    except Exception as exc:
+                        errors.append("fold " + str(fold_index + 1) + ": " + type(exc).__name__ + ": " + str(exc)[:200])
+                results.append({
+                    "parameters": parameters, "foldMae": [round(value, 8) for value in scores],
+                    "meanMae": float(np.mean(scores)) if len(scores) == len(inner_folds) else None,
+                    "successfulFolds": len(scores), "errors": errors,
+                })
+            viable = [item for item in results if item["meanMae"] is not None]
+            if viable:
+                best = min(viable, key=lambda item: item["meanMae"])
+                selected_params[model_id] = best["parameters"]
+                tuning["models"][model_id] = {
+                    "status": "TUNED", "selectedParameters": best["parameters"],
+                    "innerMeanMae": round(best["meanMae"], 8), "candidates": results,
+                }
+            elif candidates:
+                tuning["models"][model_id] = {"status": "DEFAULTS_RETAINED", "candidates": results}
+            else:
+                tuning["models"][model_id] = {"status": "NO_TUNING_GRID"}
+        tuning["status"] = "COMPLETED" if selected_params else "NO_MODELS_TUNED"
     predictions, failures, diagnostics = {}, {}, {}
     for model_id, factory in factories.items():
         try:
             model = factory()
+            if model_id in selected_params:
+                model.set_params(**selected_params[model_id])
             model.fit(x_train, y_fit)
             values = np.asarray(model.predict(x_pred), dtype=float)
             if not np.isfinite(values).all():
@@ -104,6 +192,7 @@ def fit_return_regressors(train_rows, prediction_rows, feature_names, categorica
         "trainingRows": len(train_rows),
         "trainingTargetWinsorization": {"lower1Pct": float(lower), "upper99Pct": float(upper)},
         "ensembleMethod": "equal-weight median across successful independent regressors",
+        "nestedTemporalTuning": tuning,
         "models": diagnostics,
         "failures": failures,
         "predictions": [float(v) for v in ensemble],
