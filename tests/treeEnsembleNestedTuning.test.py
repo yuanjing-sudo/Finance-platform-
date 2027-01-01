@@ -1,9 +1,12 @@
 import unittest
+import sys
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import server.ml.tree_ensemble_worker as worker
 
 
