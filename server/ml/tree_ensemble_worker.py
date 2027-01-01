@@ -11,6 +11,10 @@ import json
 import math
 import os
 import sys
+# Keep sibling worker modules importable when this file is loaded via importlib in tests.
+_WORKER_DIR = os.path.dirname(os.path.abspath(__file__))
+if _WORKER_DIR not in sys.path:
+    sys.path.insert(0, _WORKER_DIR)
 from collections import Counter
 from datetime import datetime, timezone
 
