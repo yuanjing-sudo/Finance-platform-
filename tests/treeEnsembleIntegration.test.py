@@ -205,6 +205,13 @@ class TreeEnsembleIntegrationTests(unittest.TestCase):
         self.assertIn("native categorical", result["modelRoles"]["catboost"]["advantage"].lower())
         self.assertEqual(set(result["modelRoles"]), set(result["models"]))
         self.assertEqual(len(result["predictions"]), 2)
+        classifier_tuning = result["modelConfiguration"]["nestedTemporalTuning"]["finalInferenceSelection"]
+        self.assertEqual(classifier_tuning["status"], "COMPLETED")
+        self.assertEqual(classifier_tuning["tunedModelCount"], 16)
+        self.assertTrue(all(len(item["candidates"]) == 3 for item in classifier_tuning["models"].values()
+                            if item.get("status") == "TUNED"))
+        self.assertIn("nestedTemporalTuning", result["returnRegression"])
+        self.assertTrue(result["returnRegression"]["holdoutMetricsByModel"])
         self.assertGreaterEqual(result["evaluation"]["calibrationObservations"], 30)
         for model in result["models"]:
             self.assertIn("raw", result["evaluation"]["metrics"][model])
