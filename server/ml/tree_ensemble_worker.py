@@ -611,53 +611,118 @@ def _optional_distribution_version(metadata_module, distribution_name):
 
 
 SPECIALIST_CANDIDATES = {
-    "random_forest": [{"model__min_samples_leaf": 3}, {"model__min_samples_leaf": 8}],
-    "extra_trees": [{"model__min_samples_leaf": 4}, {"model__min_samples_leaf": 10}],
-    "xgboost": [{"model__max_depth": 2}, {"model__max_depth": 4}],
-    "catboost": [{"depth": 4}, {"depth": 6}],
-    "lightgbm": [{"model__num_leaves": 7}, {"model__num_leaves": 23}],
-    "hist_gradient_boosting": [{"model__max_leaf_nodes": 7}, {"model__max_leaf_nodes": 23}],
-    "gradient_boosting": [{"model__max_depth": 1}, {"model__max_depth": 3}],
-    "adaboost": [{"model__learning_rate": 0.015}, {"model__learning_rate": 0.06}],
-    "logistic_ridge": [{"model__C": 0.05}, {"model__C": 0.5}],
-    "logistic_elasticnet": [{"model__C": 0.05}, {"model__C": 0.5}],
-    "svm_rbf": [{"model__C": 0.2}, {"model__C": 1.0}],
-    "svm_linear": [{"model__C": 0.05}, {"model__C": 0.5}],
-    "knn": [{"model__n_neighbors": 15}, {"model__n_neighbors": 35}],
-    "mlp": [{"model__alpha": 0.01}, {"model__alpha": 0.05}],
-    "gaussian_nb": [{"model__var_smoothing": 1e-9}, {"model__var_smoothing": 1e-7}],
-    "ebm": [{"model__max_bins": 32}, {"model__max_bins": 64}],
+    # Four deliberately diverse, multi-parameter configurations per specialist.
+    # Search spaces are bounded to control compute and avoid pathological models.
+    "random_forest": [
+        {"model__min_samples_leaf": 2, "model__max_depth": 10, "model__max_features": "sqrt"},
+        {"model__min_samples_leaf": 5, "model__max_depth": 14, "model__max_features": 0.7},
+        {"model__min_samples_leaf": 8, "model__max_depth": 8, "model__max_features": 0.9},
+        {"model__min_samples_leaf": 3, "model__max_depth": None, "model__max_features": 0.6},
+    ],
+    "extra_trees": [
+        {"model__min_samples_leaf": 2, "model__max_depth": 8, "model__max_features": 0.6},
+        {"model__min_samples_leaf": 5, "model__max_depth": 12, "model__max_features": 0.8},
+        {"model__min_samples_leaf": 10, "model__max_depth": None, "model__max_features": 0.7},
+        {"model__min_samples_leaf": 4, "model__max_depth": 10, "model__max_features": 1.0},
+    ],
+    "xgboost": [
+        {"model__max_depth": 2, "model__learning_rate": 0.015, "model__min_child_weight": 5, "model__reg_lambda": 5.0},
+        {"model__max_depth": 3, "model__learning_rate": 0.03, "model__min_child_weight": 10, "model__reg_lambda": 10.0},
+        {"model__max_depth": 4, "model__learning_rate": 0.02, "model__min_child_weight": 15, "model__reg_lambda": 15.0},
+        {"model__max_depth": 2, "model__learning_rate": 0.05, "model__min_child_weight": 10, "model__reg_lambda": 8.0},
+    ],
+    "catboost": [
+        {"depth": 4, "learning_rate": 0.015, "l2_leaf_reg": 5.0, "random_strength": 0.5},
+        {"depth": 5, "learning_rate": 0.025, "l2_leaf_reg": 8.0, "random_strength": 0.8},
+        {"depth": 6, "learning_rate": 0.02, "l2_leaf_reg": 12.0, "random_strength": 1.2},
+        {"depth": 4, "learning_rate": 0.04, "l2_leaf_reg": 10.0, "random_strength": 1.5},
+    ],
+    "lightgbm": [
+        {"model__num_leaves": 7, "model__max_depth": 3, "model__min_child_samples": 10, "model__reg_lambda": 4.0},
+        {"model__num_leaves": 15, "model__max_depth": 4, "model__min_child_samples": 20, "model__reg_lambda": 8.0},
+        {"model__num_leaves": 23, "model__max_depth": 5, "model__min_child_samples": 25, "model__reg_lambda": 12.0},
+        {"model__num_leaves": 31, "model__max_depth": 5, "model__min_child_samples": 15, "model__reg_lambda": 6.0},
+    ],
+    "hist_gradient_boosting": [
+        {"model__max_leaf_nodes": 7, "model__learning_rate": 0.025, "model__l2_regularization": 4.0, "model__min_samples_leaf": 10},
+        {"model__max_leaf_nodes": 15, "model__learning_rate": 0.04, "model__l2_regularization": 8.0, "model__min_samples_leaf": 15},
+        {"model__max_leaf_nodes": 23, "model__learning_rate": 0.025, "model__l2_regularization": 12.0, "model__min_samples_leaf": 20},
+        {"model__max_leaf_nodes": 7, "model__learning_rate": 0.06, "model__l2_regularization": 6.0, "model__min_samples_leaf": 8},
+    ],
+    "gradient_boosting": [
+        {"model__max_depth": 1, "model__learning_rate": 0.015, "model__min_samples_leaf": 5, "model__subsample": 0.7},
+        {"model__max_depth": 2, "model__learning_rate": 0.025, "model__min_samples_leaf": 8, "model__subsample": 0.8},
+        {"model__max_depth": 3, "model__learning_rate": 0.02, "model__min_samples_leaf": 12, "model__subsample": 0.7},
+        {"model__max_depth": 2, "model__learning_rate": 0.05, "model__min_samples_leaf": 5, "model__subsample": 0.9},
+    ],
+    "adaboost": [
+        {"model__n_estimators": 75, "model__learning_rate": 0.015},
+        {"model__n_estimators": 150, "model__learning_rate": 0.03},
+        {"model__n_estimators": 250, "model__learning_rate": 0.06},
+        {"model__n_estimators": 100, "model__learning_rate": 0.1},
+    ],
+    "logistic_ridge": [
+        {"model__C": 0.03, "model__tol": 1e-4},
+        {"model__C": 0.1, "model__tol": 1e-4},
+        {"model__C": 0.3, "model__tol": 1e-5},
+        {"model__C": 1.0, "model__tol": 1e-4},
+    ],
+    "logistic_elasticnet": [
+        {"model__C": 0.03, "model__l1_ratio": 0.05},
+        {"model__C": 0.1, "model__l1_ratio": 0.15},
+        {"model__C": 0.3, "model__l1_ratio": 0.35},
+        {"model__C": 0.5, "model__l1_ratio": 0.6},
+    ],
+    "svm_rbf": [
+        {"model__C": 0.1, "model__gamma": "scale"},
+        {"model__C": 0.3, "model__gamma": 0.01},
+        {"model__C": 0.7, "model__gamma": "scale"},
+        {"model__C": 1.0, "model__gamma": 0.03},
+    ],
+    "svm_linear": [
+        {"model__C": 0.03, "model__tol": 1e-3},
+        {"model__C": 0.1, "model__tol": 1e-4},
+        {"model__C": 0.3, "model__tol": 1e-3},
+        {"model__C": 0.7, "model__tol": 1e-4},
+    ],
+    "knn": [
+        {"model__n_neighbors": 11, "model__weights": "distance", "model__p": 1},
+        {"model__n_neighbors": 21, "model__weights": "distance", "model__p": 2},
+        {"model__n_neighbors": 31, "model__weights": "uniform", "model__p": 2},
+        {"model__n_neighbors": 41, "model__weights": "distance", "model__p": 2},
+    ],
+    "mlp": [
+        {"model__alpha": 0.005, "model__hidden_layer_sizes": (16, 8), "model__learning_rate_init": 0.0005},
+        {"model__alpha": 0.02, "model__hidden_layer_sizes": (32, 16), "model__learning_rate_init": 0.001},
+        {"model__alpha": 0.05, "model__hidden_layer_sizes": (32, 16), "model__learning_rate_init": 0.002},
+        {"model__alpha": 0.1, "model__hidden_layer_sizes": (48, 24), "model__learning_rate_init": 0.001},
+    ],
+    "gaussian_nb": [
+        {"model__var_smoothing": 1e-10},
+        {"model__var_smoothing": 1e-9},
+        {"model__var_smoothing": 1e-8},
+        {"model__var_smoothing": 1e-7},
+    ],
+    "ebm": [
+        {"model__max_bins": 32, "model__interactions": 0, "model__learning_rate": 0.01},
+        {"model__max_bins": 48, "model__interactions": 3, "model__learning_rate": 0.01},
+        {"model__max_bins": 64, "model__interactions": 5, "model__learning_rate": 0.015},
+        {"model__max_bins": 96, "model__interactions": 8, "model__learning_rate": 0.01},
+    ],
 }
 
 
 def tune_specialist_configs(training_rows, feature_names, categorical_names, seed):
-    """Tune each specialist only inside the caller's current training partition."""
+    """Select specialist hyperparameters using robust, purged inner-fold scoring."""
     import numpy as np
+    from sklearn.metrics import log_loss, roc_auc_score
+
+    folds = build_purged_temporal_folds(training_rows, n_splits=3)
     selected, diagnostics = {}, {}
-    try:
-        folds = build_purged_temporal_folds(training_rows, n_splits=3)
-    except ValueError as exc:
-        for model_name in MODEL_ORDER:
-            selected[model_name] = {}
-            diagnostics[model_name] = {
-                "status": "BASELINE_FALLBACK",
-                "selectedParameters": {},
-                "candidateCount": len(SPECIALIST_CANDIDATES[model_name]),
-                "reason": "Insufficient purged temporal history for nested tuning.",
-                "errorType": type(exc).__name__,
-                "detail": str(exc)[:300],
-            }
-        return selected, {
-            "method": "per-specialist expanding-window inner temporal search; date-grouped, label-purged; mean Brier minimized",
-            "outerTestUsed": False, "tuningRows": len(training_rows),
-            "innerFoldCount": 0, "status": "BASELINE_FALLBACK",
-            "specialists": diagnostics,
-        }
     for model_index, model_name in enumerate(MODEL_ORDER):
-        candidates = []
-        rejected_candidates = []
+        candidate_results = []
         for candidate_index, parameters in enumerate(SPECIALIST_CANDIDATES[model_name]):
-            scores = []
+            fold_scores = []
             failure = None
             for fold_index, fold in enumerate(folds):
                 try:
@@ -669,106 +734,95 @@ def tune_specialist_configs(training_rows, feature_names, categorical_names, see
                     )
                     if model_name not in predicted:
                         raise RuntimeError(failures.get(model_name, {}).get("message", "specialist unavailable"))
-                    y = np.asarray([row["target"] for row in fold["valid"]], dtype=float)
+                    y = np.asarray([row["target"] for row in fold["valid"]], dtype=int)
                     p = np.asarray(predicted[model_name], dtype=float)
                     if len(y) != len(p) or not np.isfinite(p).all():
                         raise ValueError("Invalid inner-fold prediction vector.")
-                    scores.append(float(np.mean((p - y) ** 2)))
+                    if np.any((p < 0.0) | (p > 1.0)):
+                        raise ValueError("Inner-fold probabilities must lie in [0, 1].")
+                    clipped = np.clip(p, 1e-7, 1.0 - 1e-7)
+                    fold_scores.append({
+                        "brier": float(np.mean((clipped - y) ** 2)),
+                        "logLoss": float(log_loss(y, clipped, labels=[0, 1])),
+                        "auc": float(roc_auc_score(y, clipped)),
+                    })
                 except Exception as exc:
                     failure = {"errorType": type(exc).__name__, "message": str(exc)[:300]}
                     break
-            if failure is None and len(scores) == len(folds):
-                candidates.append({"parameters": dict(parameters), "meanBrier": float(np.mean(scores)), "foldBrier": scores})
-            else:
-                rejected_candidates.append({
-                    "parameters": dict(parameters),
-                    **(failure or {"errorType": "IncompleteEvaluation", "message": "Candidate did not complete every inner fold."}),
+            if failure is None and len(fold_scores) == len(folds):
+                briers = [score["brier"] for score in fold_scores]
+                log_losses = [score["logLoss"] for score in fold_scores]
+                aucs = [score["auc"] for score in fold_scores]
+                mean_brier = float(np.mean(briers))
+                brier_dispersion = float(np.std(briers))
+                mean_log_loss = float(np.mean(log_losses))
+                mean_auc = float(np.mean(aucs))
+                # Penalize fold instability; log-loss penalizes overconfident errors.
+                robust_score = mean_brier + 0.15 * brier_dispersion + 0.02 * mean_log_loss
+                candidate_results.append({
+                    "parameters": dict(parameters), "status": "COMPLETED",
+                    "robustScore": robust_score, "meanBrier": mean_brier,
+                    "brierStd": brier_dispersion, "meanLogLoss": mean_log_loss,
+                    "meanAuc": mean_auc, "foldScores": fold_scores,
                 })
-        if not candidates:
+            else:
+                candidate_results.append({
+                    "parameters": dict(parameters), "status": "FAILED",
+                    "failure": failure or {"message": "Candidate did not complete every inner fold."},
+                })
+
+        completed = [item for item in candidate_results if item["status"] == "COMPLETED"]
+        if not completed:
             selected[model_name] = {}
             diagnostics[model_name] = {
                 "status": "BASELINE_FALLBACK", "selectedParameters": {},
                 "candidateCount": len(SPECIALIST_CANDIDATES[model_name]),
-                "reason": "No candidate completed every purged inner fold; registered estimator defaults were retained.",
-                "rejectedCandidates": rejected_candidates,
+                "completedCandidateCount": 0, "failedCandidates": candidate_results,
+                "reason": "No candidate completed every purged inner fold.",
             }
             continue
-        candidates.sort(key=lambda item: (
-            item["meanBrier"],
+        completed.sort(key=lambda item: (
+            item["robustScore"], -item["meanAuc"],
             json.dumps(item["parameters"], sort_keys=True, separators=(",", ":")),
         ))
-        winner = candidates[0]
+        winner = completed[0]
         selected[model_name] = winner["parameters"]
         diagnostics[model_name] = {
             "status": "TUNED", "selectedParameters": winner["parameters"],
+            "selectedRobustScore": round(winner["robustScore"], 8),
             "selectedMeanInnerBrier": round(winner["meanBrier"], 8),
+            "selectedBrierStd": round(winner["brierStd"], 8),
+            "selectedMeanLogLoss": round(winner["meanLogLoss"], 8),
+            "selectedMeanAuc": round(winner["meanAuc"], 8),
             "candidateResults": [
-                {"parameters": item["parameters"], "meanBrier": round(item["meanBrier"], 8),
-                 "foldBrier": [round(value, 8) for value in item["foldBrier"]]}
-                for item in candidates
+                {
+                    "parameters": item["parameters"], "status": item["status"],
+                    "robustScore": round(item["robustScore"], 8),
+                    "meanBrier": round(item["meanBrier"], 8),
+                    "brierStd": round(item["brierStd"], 8),
+                    "meanLogLoss": round(item["meanLogLoss"], 8),
+                    "meanAuc": round(item["meanAuc"], 8),
+                    "foldScores": [
+                        {key: round(value, 8) for key, value in score.items()}
+                        for score in item["foldScores"]
+                    ],
+                } for item in completed
+            ] + [
+                {"parameters": item["parameters"], "status": item["status"], "failure": item["failure"]}
+                for item in candidate_results if item["status"] == "FAILED"
             ],
-            "candidateCount": len(SPECIALIST_CANDIDATES[model_name]), "foldCount": len(folds),
-            "rejectedCandidates": rejected_candidates,
+            "candidateCount": len(SPECIALIST_CANDIDATES[model_name]),
+            "completedCandidateCount": len(completed), "foldCount": len(folds),
         }
     return selected, {
-        "method": "per-specialist expanding-window inner temporal search; date-grouped, label-purged; mean Brier minimized",
+        "method": "per-specialist multi-parameter search; purged expanding-window folds; robust Brier + fold-dispersion + log-loss objective; AUC tie-break",
+        "objective": "mean_brier + 0.15 * std_brier + 0.02 * mean_log_loss",
         "outerTestUsed": False, "tuningRows": len(training_rows),
-        "innerFoldCount": len(folds), "specialists": diagnostics,
+        "innerFoldCount": len(folds),
+        "candidateCountPerSpecialist": {name: len(values) for name, values in SPECIALIST_CANDIDATES.items()},
+        "totalCandidateFits": sum(len(values) for values in SPECIALIST_CANDIDATES.values()) * len(folds),
+        "specialists": diagnostics,
     }
-
-
-def fit_nested_oof_calibration(training_rows, feature_names, categorical_names, seed):
-    """Generate calibration OOF predictions with hyperparameter selection nested per fold.
-
-    Each calibration fold's validation labels are excluded from that fold's
-    hyperparameter search. The search itself uses only the fold's purged training
-    partition, preventing the same validation outcomes from selecting parameters
-    and fitting the probability calibrator.
-    """
-    folds = build_purged_temporal_folds(training_rows, n_splits=3)
-    oof_predictions = {name: [] for name in MODEL_ORDER}
-    oof_labels = []
-    fold_diagnostics = []
-    model_failures = {name: [] for name in MODEL_ORDER}
-
-    for fold_index, fold in enumerate(folds):
-        fold_seed = seed + fold_index * 1000003
-        tuned_parameters, tuning_diagnostics = tune_specialist_configs(
-            fold["fit"], feature_names, categorical_names, fold_seed + 30000
-        )
-        fold_predictions, fold_failures = fit_and_predict(
-            fold["fit"], fold["valid"], feature_names, categorical_names,
-            fold_seed, parameter_overrides=tuned_parameters,
-        )
-        labels = [row["target"] for row in fold["valid"]]
-        oof_labels.extend(labels)
-        for name in MODEL_ORDER:
-            if name in fold_predictions:
-                probabilities = fold_predictions[name]
-                if len(probabilities) != len(labels):
-                    raise ValueError("Nested OOF prediction count does not match validation labels for " + name + ".")
-                if not all(math.isfinite(float(value)) and 0 <= float(value) <= 1 for value in probabilities):
-                    raise ValueError("Nested OOF probabilities must be finite and within [0, 1] for " + name + ".")
-                oof_predictions[name].extend(float(value) for value in probabilities)
-            else:
-                model_failures[name].append({
-                    "stage": "nested_calibration_fold", "fold": fold_index + 1,
-                    **fold_failures.get(name, {}),
-                })
-        fold_diagnostics.append({
-            "fold": fold_index + 1,
-            "validationStart": fold["validationStart"].isoformat(),
-            "trainingObservations": len(fold["fit"]),
-            "validationObservations": len(fold["valid"]),
-            "trainingLabelAvailabilityPurged": True,
-            "hyperparameterSelectionScope": "fold_training_only",
-            "hyperparameterTuning": tuning_diagnostics,
-            "successfulSpecialists": list(fold_predictions),
-            "failedSpecialists": fold_failures,
-        })
-
-    return oof_predictions, oof_labels, fold_diagnostics, model_failures, folds
-
 
 def run(payload):
     import numpy as np
