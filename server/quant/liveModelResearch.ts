@@ -1,11 +1,11 @@
 import crypto from 'node:crypto';
 import { isUsRegularSessionOpen, type LiveSetup } from './liveSetupScanner.ts';
-import { buildLiveTechnicalModelFeatures, getLatestModelValidationRun, loadPITModelTrainingRows, saveModelValidationRun } from './pitFeatureStore.ts';
+import { buildLiveTechnicalModelFeatures, loadLatestSecFundamentalFeatures, getLatestModelValidationRun, loadPITModelTrainingRows, saveModelValidationRun } from './pitFeatureStore.ts';
 import { resolveSecurityPermanentId } from '../data/liveMarketService.ts';
 import { runTreeEnsembleModels, type TreeEnsembleObservation } from './treeEnsembleRunner.ts';
 import { buildModelArenaWeights, type ModelArenaResult } from './modelArena.ts';
 
-export const LIVE_MODEL_FEATURE_SCHEMA = 'live-tech-v2';
+export const LIVE_MODEL_FEATURE_SCHEMA = 'live-tech-fundamental-v3';
 export const LIVE_MODEL_TARGET = 'EXCESS_RETURN_POSITIVE_20D_V1';
 const MIN_TRAINING_OBSERVATIONS = 500;
 const MIN_TRAINING_DATES = 220;
@@ -147,12 +147,17 @@ async function buildPredictionRows(setups: LiveSetup[], marketRegime: string, as
     const identity = await resolveSecurityPermanentId(setup.symbol);
     if (identity.identity !== 'SEC_CIK' || !identity.permanentId) continue;
     permanentIdBySymbol.set(setup.symbol, identity.permanentId);
+    const fundamentals = await loadLatestSecFundamentalFeatures(identity.permanentId, setup.price, asOf);
     rows.push({
       permanentId: identity.permanentId,
       symbol: setup.symbol,
       asOf,
-      featureAvailableAt: asOf,
-      features: buildLiveTechnicalModelFeatures(setup, marketRegime),
+      featureAvailableAt: fundamentals.availableAt && Date.parse(fundamentals.availableAt) > Date.parse(asOf)
+        ? fundamentals.availableAt : asOf,
+      features: {
+        ...buildLiveTechnicalModelFeatures(setup, marketRegime),
+        ...fundamentals.features,
+      },
     });
   }
   return { rows, permanentIdBySymbol };
