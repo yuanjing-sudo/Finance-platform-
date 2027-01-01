@@ -59,7 +59,7 @@ export interface LiveModelResearchSummary {
   validationMatchesCurrentTraining?: boolean;
   warning?: string;
   modelArena?: ModelArenaResult;
-  returnRegression?: Record<string, unknown>;
+  returnRegression?: Record<string, unknown> | null;
 }
 interface CachedAssessment {
   key: string;
@@ -272,7 +272,8 @@ export function buildLiveModelSignals(
       status, targetDefinitionVersion: LIVE_MODEL_TARGET, validationRunId,
       probabilityOutperformSPY20dPct: consensus === null ? null : Number((consensus * 100).toFixed(2)),
       expectedExcessReturn20dPct: expectedExcessReturn === null ? null : Number((expectedExcessReturn * 100).toFixed(2)),
-      independentReturnForecast20dPct: Number.isFinite(Number(row?.independentReturnForecast)) ? Number((Number(row.independentReturnForecast) * 100).toFixed(2)) : null,
+      independentReturnForecast20dPct: typeof row?.independentReturnForecast === 'number' && Number.isFinite(row.independentReturnForecast)
+        ? Number((row.independentReturnForecast * 100).toFixed(2)) : null,
       researchRankScore: eligiblePredictions.length >= 2 && consensus !== null
         ? Number((technicalScore * 0.8 + consensus * 100 * 0.2).toFixed(2)) : null,
       modelAgreement: probabilities.length < 2 ? 'UNAVAILABLE' : allAbove ? 'AGREE_OUTPERFORM' : allBelow ? 'AGREE_UNDERPERFORM' : 'MIXED',
