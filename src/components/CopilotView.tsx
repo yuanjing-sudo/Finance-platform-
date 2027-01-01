@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { authFetch } from '../lib/firebase';
 import { Loader2, Send, Wrench } from 'lucide-react';
 
 interface ChatTurn {
@@ -6,6 +7,7 @@ interface ChatTurn {
   content: string;
   toolTrace?: Array<{ name: string; args: Record<string, unknown>; summary: string }>;
   error?: boolean;
+  jobId?: string;
 }
 
 const STARTER_PROMPTS = [
@@ -26,6 +28,7 @@ export default function CopilotView() {
   ]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [queueStatus, setQueueStatus] = useState<string | null>(null);
 
   async function sendMessage(text?: string) {
     const prompt = (text ?? input).trim();
@@ -34,17 +37,34 @@ export default function CopilotView() {
     setMessages((prev) => [...prev, { role: 'user', content: prompt }]);
     setLoading(true);
     try {
-      const res = await fetch('/api/ai/copilot', {
+      const res = await authFetch('/api/ai/jobs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ message: prompt }),
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Copilot request failed.');
-      setMessages((prev) => [
-        ...prev,
-        { role: 'assistant', content: json.answer, toolTrace: json.toolTrace || [] },
-      ]);
+      const submitted = await res.json();
+      if (!res.ok) throw new Error(submitted.error || 'Unable to enqueue Copilot request.');
+      const jobId = String(submitted.jobId);
+      setQueueStatus('Queued · ' + jobId.slice(0, 8));
+
+      const deadline = Date.now() + 180_000;
+      while (Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 1_200));
+        const statusRes = await authFetch('/api/ai/jobs/' + encodeURIComponent(jobId));
+        const status = await statusRes.json();
+        if (!statusRes.ok) throw new Error(status.error || 'Unable to retrieve AI job status.');
+        setQueueStatus(status.status === 'running' ? 'Researching · ' + jobId.slice(0, 8) : 'Queued · ' + jobId.slice(0, 8));
+        if (status.status === 'succeeded') {
+          setMessages((prev) => [
+            ...prev,
+            { role: 'assistant', content: status.result?.answer || 'No response generated.', toolTrace: status.result?.toolTrace || [], jobId },
+          ]);
+          setQueueStatus(null);
+          return;
+        }
+        if (status.status === 'failed') throw new Error(status.error || 'AI research job failed.');
+      }
+      throw new Error('This research job is taking longer than expected. Its status is retained; please retry the request later.');
     } catch (err) {
       setMessages((prev) => [
         ...prev,
@@ -55,6 +75,7 @@ export default function CopilotView() {
         },
       ]);
     } finally {
+      setQueueStatus(null);
       setLoading(false);
     }
   }
@@ -68,7 +89,7 @@ export default function CopilotView() {
             Tool-grounded research assistant connected to live quant engines, portfolio risk, catalysts, and semantic search
           </p>
         </div>
-        <div className="font-mono text-[11px] text-slate-500">Model: gemini-helium</div>
+        <div className="text-right font-mono text-[11px] text-slate-500">PostgreSQL job queue · Gemini Copilot</div>
       </div>
 
       <div className="flex-1 space-y-4 overflow-y-auto p-4">
@@ -102,7 +123,7 @@ export default function CopilotView() {
         {loading && (
           <div className="flex items-center gap-2 text-xs text-slate-400">
             <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" />
-            Running backend tools and synthesizing grounded answer...
+            {queueStatus || 'Running backend tools and synthesizing grounded answer...'}
           </div>
         )}
       </div>
