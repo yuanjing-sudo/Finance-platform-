@@ -16,6 +16,25 @@ let cachedAt=0;
 let lastFeedRefreshAt=0;
 let inFlight:Promise<LiveSetupScan>|null=null;
 const priorScores=new Map<string,number>();
+let fmpSyncInFlight: Promise<FmpPITSyncResult> | null = null;
+let latestFmpSync: FmpPITSyncResult | null = null;
+function startFmpSnapshotSync(tickers: string[]) {
+  if (!process.env.FMP_API_KEY?.trim() || fmpSyncInFlight) return;
+  fmpSyncInFlight = syncFmpPITSnapshots(tickers)
+    .then(result => { latestFmpSync = result; return result; })
+    .catch(error => {
+      const result: FmpPITSyncResult = {
+        available: false, symbolsVisited: 0, snapshotsInserted: 0,
+        annualEstimateSnapshots: 0, quarterlyEstimateSnapshots: 0,
+        earningsCalendarSnapshots: 0, errors: [],
+        reason: error instanceof Error ? error.message : 'FMP point-in-time sync failed.',
+      };
+      latestFmpSync = result;
+      return result;
+    })
+    .finally(() => { fmpSyncInFlight = null; });
+}
+
 
 export interface LiveSetupScan {
   generatedAt:string;marketAsOf:string;source:string;marketRegime:'BULL'|'BEAR'|'SIDEWAYS'|'UNAVAILABLE';
@@ -71,14 +90,12 @@ export async function getLiveSetupScan(force=false,refreshFeeds=true):Promise<Li
     }
     const fundamentalContexts=await querySecFundamentalContexts(candidates.map(setup=>setup.symbol),new Date());
     for(const setup of candidates)setup.fundamentals=fundamentalContexts[setup.symbol];
-    let externalSources: FmpPITSyncResult;
-    try {
-      externalSources = await syncFmpPITSnapshots(candidates.map(setup=>setup.symbol), new Date().toISOString());
-    } catch (error) {
-      externalSources = { available: false, symbolsVisited: 0, snapshotsInserted: 0, annualEstimateSnapshots: 0,
-        quarterlyEstimateSnapshots: 0, earningsCalendarSnapshots: 0, errors: [],
-        reason: error instanceof Error ? error.message : 'FMP point-in-time sync failed.' };
-    }
+    startFmpSnapshotSync(candidates.map(setup=>setup.symbol));
+    const externalSources: FmpPITSyncResult = latestFmpSync ?? {
+      available: false, symbolsVisited: 0, snapshotsInserted: 0, annualEstimateSnapshots: 0,
+      quarterlyEstimateSnapshots: 0, earningsCalendarSnapshots: 0, errors: [],
+      reason: process.env.FMP_API_KEY?.trim() ? 'FMP snapshot refresh is running in the background.' : 'FMP_API_KEY is not configured.',
+    };
     const archive=await persistLiveResearchArchive({barsBySymbol,setups:candidates,fetchedAt});
     let modelArchive:LiveSetupScan['modelArchive']={
       featureSchemaVersion:LIVE_MODEL_FEATURE_SCHEMA,
