@@ -22,6 +22,7 @@ export function validatePITFeatureInput(row: PITFeatureInput): void {
   if (row.sourceIngestedAt !== undefined && !isOffsetTime(row.sourceIngestedAt)) throw new Error('sourceIngestedAt must be an offset-aware ISO-8601 timestamp.');
   if (row.observedAt !== undefined && Date.parse(row.featureAvailableAt) > Date.parse(row.observedAt)) throw new Error('Feature availability cannot follow observedAt.');
   if (row.observedAt !== undefined && row.sourceIngestedAt !== undefined && Date.parse(row.sourceIngestedAt) > Date.parse(row.observedAt)) throw new Error('Source ingestion cannot follow observedAt.');
+  if (row.sourceIngestedAt !== undefined && Date.parse(row.sourceIngestedAt) < Date.parse(row.featureAvailableAt)) throw new Error('Source ingestion cannot precede feature availability.');
   if (row.observedAt !== undefined && Date.parse(row.observedAt) > Date.now()) throw new Error('observedAt cannot be in the future.');
   if (!row.sourceRecordId.trim() || row.sourceRecordId.length > 240) throw new Error('sourceRecordId must contain 1–240 characters.');
   const entries = Object.entries(row.features ?? {});
