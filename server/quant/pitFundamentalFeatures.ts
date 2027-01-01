@@ -67,6 +67,7 @@ function sourceAvailable<T>(source: PITSourceVintage<T> | undefined, observedAt:
   const available = validTime(source.availableAt, name + '.availableAt');
   const ingested = validTime(source.sourceIngestedAt, name + '.sourceIngestedAt');
   if (!source.vendor.trim() || !source.datasetId.trim() || !source.sourceRecordId.trim()) throw new Error(name + ' requires vendor, datasetId and sourceRecordId.');
+  if (ingested < available) throw new Error(name + '.sourceIngestedAt cannot precede vendor availability.');
   return available <= observedAt && ingested <= observedAt;
 }
 
