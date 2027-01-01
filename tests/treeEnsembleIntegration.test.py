@@ -208,7 +208,10 @@ class TreeEnsembleIntegrationTests(unittest.TestCase):
         classifier_tuning = result["modelConfiguration"]["nestedTemporalTuning"]["finalInferenceSelection"]
         self.assertEqual(classifier_tuning["status"], "COMPLETED")
         self.assertEqual(classifier_tuning["tunedModelCount"], 16)
-        self.assertTrue(all(len(item["candidates"]) == 3 for item in classifier_tuning["models"].values()
+        self.assertTrue(all(len(item["candidates"]) == 4 for item in classifier_tuning["models"].values()
+                            if item.get("status") == "TUNED"))
+        self.assertTrue(all(item.get("selectedRobustScore") is not None
+                            for item in classifier_tuning["models"].values()
                             if item.get("status") == "TUNED"))
         self.assertIn("nestedTemporalTuning", result["returnRegression"])
         self.assertTrue(result["returnRegression"]["holdoutMetricsByModel"])
