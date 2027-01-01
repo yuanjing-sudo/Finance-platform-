@@ -1683,6 +1683,9 @@ def run_walk_forward(payload):
         "runtimeVersions": runtime_versions,
         "models": list(model_names),
         "modelRoles": {name: model_roles.get(name, {}) for name in model_names},
+        # Retain aligned, per-specialist OOS rows so downstream audits can
+        # inspect every prediction against its matured label and provenance.
+        "predictions": all_rows,
         "comparison": comparison,
         "returnRegression": return_regression_summary,
         "pairwiseTests": pairwise,
