@@ -63,6 +63,11 @@ class TreeEnsembleWalkForwardTests(unittest.TestCase):
         for comparison in result["pairwiseTests"]:
             self.assertIn("holmAdjustedPValue", comparison)
             self.assertEqual(len(comparison["bootstrapCI95"]), 2)
+        self.assertTrue(result["returnRegression"]["available"])
+        self.assertGreater(result["returnRegression"]["ensemble"]["observations"], 0)
+        self.assertGreaterEqual(result["returnRegression"]["ensemble"]["distinctDates"], 20)
+        self.assertEqual(result["returnRegression"]["ensemble"]["bootstrap"]["blockLengthSessions"], 20)
+        self.assertEqual(len(result["returnRegression"]["nestedTuningByOuterFold"]), 3)
         for model in result["models"]:
             observations = result["predictions"][model]
             self.assertGreater(len(observations), 0)
