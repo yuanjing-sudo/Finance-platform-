@@ -465,7 +465,8 @@ def fit_and_predict(train_rows, test_rows, feature_names, categorical_names, see
                         for indices in class_indices
                     ])
                     rng.shuffle(sampled)
-                    fit_x, fit_y = x_train.iloc[sampled], y_train[sampled]
+                    # Preserve KNN's engineered temporal feature when class balancing resamples rows.
+                    fit_x, fit_y = fit_x.iloc[sampled], y_train[sampled]
                 model.fit(fit_x, fit_y, **fit_kwargs)
                 if name in ("svm_rbf", "svm_linear"):
                     margins = np.asarray(model.decision_function(predict_x), dtype=float)
