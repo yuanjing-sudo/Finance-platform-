@@ -66,7 +66,7 @@ export default function LiveResearchView({onSelectTicker}:{onSelectTicker:(ticke
   const visible=useMemo(()=>data?.setups.filter(s=>(filter==='ALL'||s.status===filter)&&((s.symbol+' '+s.company+' '+s.sector).toLowerCase().includes(query.toLowerCase())))??[],[data,filter,query]);
   const active=data?.setups.find(s=>s.symbol===selected)??visible[0]??null;
   const returnRegression=data?.modelResearch.returnRegression as ReturnRegressionSummary|undefined;
-  const regressionMetrics=returnRegression?.available?regressionMetrics:undefined;
+  const regressionMetrics: ReturnRegressionSummary['ensemble'] = returnRegression?.available ? returnRegression.ensemble : undefined;
   return <div className="space-y-5">
     <div className="flex flex-col gap-3 border-b border-slate-800/80 pb-4 sm:flex-row sm:items-end sm:justify-between">
       <div><div className="flex items-center gap-2"><Activity className="h-5 w-5 text-sky-400"/><h1 className="text-xl font-semibold text-white">Live Research Setups</h1></div>
