@@ -121,9 +121,9 @@ async function insertSnapshot(input: {
   const result = await pool.query(
     'INSERT INTO pit_external_source_snapshots ' +
     '(id,permanent_id,ticker,vendor,dataset_id,source_record_id,observed_at,available_at,payload) ' +
-    'VALUES ($1,$2,$3,$4,$5,$6,$7::timestamptz,$7::timestamptz,$8::jsonb) ' +
+    'VALUES ($1,$2,$3,$4,$5,$6,statement_timestamp(),statement_timestamp(),$7::jsonb) ' +
     'ON CONFLICT (vendor,dataset_id,permanent_id,source_record_id) DO NOTHING RETURNING id',
-    [id, input.permanentId, input.ticker, 'FMP', input.datasetId, sourceRecordId, input.observedAt, JSON.stringify(input.payload)],
+    [id, input.permanentId, input.ticker, 'FMP', input.datasetId, sourceRecordId, JSON.stringify(input.payload)],
   );
   return result.rowCount ?? 0;
 }
@@ -227,7 +227,7 @@ export async function loadLatestFmpPITFeatures(
     calendarCurrent: latestCalendar?.payload,
     asOf,
   });
-  const snapshots = [latestAnnual, latestQuarterly, latestCalendar].filter((row): row is Snapshot => Boolean(row));
+  const snapshots = [latestAnnual, priorAnnual, latestQuarterly, latestCalendar].filter((row): row is Snapshot => Boolean(row));
   const availableAt = snapshots.length
     ? new Date(Math.max(...snapshots.map(row => new Date(row.available_at).getTime()))).toISOString()
     : null;
