@@ -686,6 +686,126 @@ def metrics(y_true, probabilities):
     }
 
 
+def feature_distribution_drift(reference_rows, comparison_rows, feature_names, categorical_names, bins=10):
+    """Measure point-in-time feature distribution shift using reference-only binning."""
+    import numpy as np
+
+    categorical = set(categorical_names)
+    epsilon = 1e-6
+    output = {}
+    for name in feature_names:
+        reference = [row.get("features", {}).get(name) for row in reference_rows]
+        comparison = [row.get("features", {}).get(name) for row in comparison_rows]
+        reference_missing_rate = sum(value is None for value in reference) / max(1, len(reference))
+        comparison_missing_rate = sum(value is None for value in comparison) / max(1, len(comparison))
+
+        if name in categorical:
+            counts = Counter(str(value) for value in reference if value is not None)
+            vocabulary = [value for value, _ in counts.most_common(30)]
+            if not vocabulary:
+                output[name] = {"status": "NOT_AVAILABLE", "reason": "No reference categories."}
+                continue
+            def bucket(values):
+                return [str(value) if value is not None and str(value) in vocabulary else "__OTHER_OR_MISSING__"
+                        for value in values]
+            categories = vocabulary + ["__OTHER_OR_MISSING__"]
+            ref_values, cmp_values = bucket(reference), bucket(comparison)
+            ref_counts = np.asarray([ref_values.count(category) for category in categories], dtype=float)
+            cmp_counts = np.asarray([cmp_values.count(category) for category in categories], dtype=float)
+            method = "reference-vocabulary categorical PSI; unseen and missing values grouped"
+        else:
+            ref_values = np.asarray([
+                float(value) for value in reference
+                if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value))
+            ], dtype=float)
+            cmp_values = np.asarray([
+                float(value) for value in comparison
+                if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value))
+            ], dtype=float)
+            if ref_values.size < 2 or cmp_values.size < 2:
+                output[name] = {
+                    "status": "NOT_AVAILABLE", "reason": "Fewer than two finite observations in either window.",
+                    "referenceMissingRate": round(reference_missing_rate, 6),
+                    "comparisonMissingRate": round(comparison_missing_rate, 6),
+                }
+                continue
+            quantiles = np.quantile(ref_values, np.linspace(0.0, 1.0, max(3, int(bins) + 1)))
+            internal_edges = np.unique(quantiles[1:-1])
+            edges = np.concatenate(([-np.inf], internal_edges, [np.inf]))
+            ref_counts = np.concatenate((
+                np.histogram(ref_values, bins=edges)[0].astype(float),
+                [float(len(reference) - ref_values.size)],
+            ))
+            cmp_counts = np.concatenate((
+                np.histogram(cmp_values, bins=edges)[0].astype(float),
+                [float(len(comparison) - cmp_values.size)],
+            ))
+            method = "reference-window quantile-binned numeric PSI with explicit missing-value bin"
+
+        expected = (ref_counts + epsilon) / (ref_counts.sum() + epsilon * len(ref_counts))
+        actual = (cmp_counts + epsilon) / (cmp_counts.sum() + epsilon * len(cmp_counts))
+        psi = float(np.sum((actual - expected) * np.log(actual / expected)))
+        output[name] = {
+            "status": "MATERIAL_SHIFT" if psi >= 0.25 else "MODERATE_SHIFT" if psi >= 0.10 else "LOW_SHIFT",
+            "method": method,
+            "populationStabilityIndex": round(psi, 8),
+            "referenceObservations": len(reference),
+            "comparisonObservations": len(comparison),
+            "referenceMissingRate": round(reference_missing_rate, 6),
+            "comparisonMissingRate": round(comparison_missing_rate, 6),
+            "missingRateDelta": round(comparison_missing_rate - reference_missing_rate, 6),
+        }
+
+    available = [item["populationStabilityIndex"] for item in output.values()
+                 if item.get("populationStabilityIndex") is not None]
+    return {
+        "method": "population stability index with reference-only bins and explicit missing/unseen mass",
+        "referenceRows": len(reference_rows),
+        "comparisonRows": len(comparison_rows),
+        "features": output,
+        "availableFeatureCount": len(available),
+        "materialShiftFeatureCount": sum(item.get("status") == "MATERIAL_SHIFT" for item in output.values()),
+        "maximumFeaturePsi": round(max(available), 8) if available else None,
+    }
+
+
+
+
+def temporal_slice_metrics(y_true, probabilities, dates, slices=3, minimum_observations=10):
+    """Report chronological holdout metrics in contiguous date slices."""
+    import numpy as np
+
+    y = np.asarray(y_true, dtype=int)
+    p = np.asarray(probabilities, dtype=float)
+    if len(y) != len(p) or len(y) != len(dates):
+        raise ValueError("Temporal stability inputs must have identical lengths.")
+    unique_dates = sorted(set(dates))
+    if len(unique_dates) < slices:
+        return {"status": "INSUFFICIENT_DATES", "slices": []}
+    date_groups = np.array_split(np.asarray(unique_dates, dtype=object), slices)
+    results = []
+    for index, group in enumerate(date_groups):
+        selected_dates = set(group.tolist())
+        indices = [i for i, date in enumerate(dates) if date in selected_dates]
+        if len(indices) < minimum_observations:
+            results.append({"slice": index + 1, "status": "INSUFFICIENT_OBSERVATIONS", "observations": len(indices)})
+            continue
+        results.append({
+            "slice": index + 1, "status": "EVALUATED",
+            "startDate": min(selected_dates), "endDate": max(selected_dates),
+            "observations": len(indices), "metrics": metrics(y[indices], p[indices]),
+        })
+    evaluated = [item for item in results if item["status"] == "EVALUATED"]
+    return {
+        "status": "EVALUATED" if evaluated else "INSUFFICIENT_OBSERVATIONS",
+        "method": "contiguous chronological date slices; no random shuffling",
+        "sliceCount": len(results),
+        "evaluatedSliceCount": len(evaluated),
+        "slices": results,
+    }
+
+
+
 def block_bootstrap_intervals(y_true, probabilities, dates, seed, iterations=300):
     """Circular moving-block bootstrap over dates, preserving short-range dependence."""
     import numpy as np
@@ -835,6 +955,7 @@ def run(payload):
         raise RuntimeError("No specialist completed both OOF calibration and chronological holdout evaluation.")
     holdout_labels = [r["target"] for r in holdout_rows]
     holdout_dates = [parse_time(r["asOf"]).date().isoformat() for r in holdout_rows]
+    feature_drift = feature_distribution_drift(fit_rows, holdout_rows, feature_names, categorical)
     has_realized_returns = all("realizedExcessReturn" in row for row in training)
     fit_return_means = _conditional_return_means(fit_rows) if has_realized_returns else None
     holdout_realized_returns = [float(row["realizedExcessReturn"]) for row in holdout_rows] if has_realized_returns else None
@@ -859,6 +980,9 @@ def run(payload):
                 "intercept": round(float(calibrators[name].intercept_[0]), 6),
                 "slope": round(float(calibrators[name].coef_[0][0]), 6),
             },
+            "temporalStability": temporal_slice_metrics(
+                holdout_labels, calibrated, holdout_dates, slices=3, minimum_observations=10
+            ),
         }
         if has_realized_returns:
             expected = _expected_returns(calibrated, fit_return_means)
@@ -991,6 +1115,7 @@ def run(payload):
             "temporalCalibrationFolds": fold_diagnostics,
             "outOfFoldCalibrationMetrics": oof_evaluation,
             "metrics": evaluation,
+            "featureDistributionDrift": feature_drift,
             "challengerTier": {"enabled": challenger.get("enabled", False), "status": challenger.get("status"), "metrics": challenger.get("evaluation", {}), "outOfFoldMetrics": challenger.get("outOfFoldMetrics", {})},
         },
         "predictions": results,
@@ -1211,6 +1336,13 @@ def run_walk_forward(payload):
                 predictions[name].append(prediction_record)
         for name in model_names:
             fold_metrics[name].append(metrics(labels, per_model[name]))
+        fold_feature_drift = feature_distribution_drift(train, test, feature_names, categorical_names)
+        fold_temporal_stability = {
+            name: temporal_slice_metrics(
+                labels, per_model[name], fold_dates, slices=3, minimum_observations=10
+            )
+            for name in model_names
+        }
         fold_diagnostics.append({
             "fold": fold_index + 1,
             "seed": fold_seed,
@@ -1223,6 +1355,8 @@ def run_walk_forward(payload):
             "distinctTrainingDates": len({parse_time(r["asOf"]).date() for r in train}),
             "labelAvailabilityPurging": True,
             "calibratorFitOnlyOnEarlierOOF": True,
+            "featureDistributionDrift": fold_feature_drift,
+            "temporalStabilityByModel": fold_temporal_stability,
             "successfulSpecialists": list(current_names),
             "failedSpecialists": fold_result.get("modelConfiguration", {}).get("specialistFailures", {}),
             "nestedTuning": fold_result.get("modelConfiguration", {}).get("nestedTemporalTuning", {}),
