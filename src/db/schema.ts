@@ -258,6 +258,34 @@ export const rateLimits = pgTable(
   }),
 );
 
+// ---------- Asynchronous AI Gateway Jobs ----------
+export const aiJobs = pgTable(
+  'ai_jobs',
+  {
+    id: text('id').primaryKey(),
+    tenantId: text('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+    userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    prompt: text('prompt').notNull(),
+    status: text('status').notNull().default('queued'),
+    result: jsonb('result').$type<Record<string, unknown>>(),
+    errorMessage: text('error_message'),
+    attempts: integer('attempts').notNull().default(0),
+    maxAttempts: integer('max_attempts').notNull().default(3),
+    nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }).defaultNow().notNull(),
+    lockedUntil: timestamp('locked_until', { withTimezone: true }),
+    idempotencyKey: text('idempotency_key'),
+    webhookDeliveredAt: timestamp('webhook_delivered_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+  },
+  (table) => ({
+    tenantIdempotencyUq: uniqueIndex('ai_jobs_idempotency_uq').on(table.tenantId, table.idempotencyKey),
+    claimIdx: index('ai_jobs_claim_idx').on(table.status, table.nextAttemptAt, table.createdAt),
+    tenantCreatedIdx: index('ai_jobs_tenant_created_idx').on(table.tenantId, table.createdAt),
+  }),
+);
+
 // ---------- Point-in-Time Fundamentals, Corporate Actions & Delisted Securities ----------
 
 export const pitFundamentals = pgTable(
