@@ -172,12 +172,32 @@ export async function syncFmpPITSnapshots(tickers: string[], asOf = new Date().t
           const identity = await resolveSecurityPermanentId(ticker);
           if (identity.identity !== 'SEC_CIK' || !identity.permanentId) continue;
           const prior = await pool.query(
-            'SELECT MAX(observed_at) AS latest FROM pit_external_source_snapshots WHERE permanent_id=$1 AND vendor=$2 AND dataset_id=$3',
-            [identity.permanentId, 'FMP', 'analyst-estimates-annual'],
+            'SELECT dataset_id, MAX(observed_at) AS latest FROM pit_external_source_snapshots ' +
+            'WHERE permanent_id=$1 AND vendor=$2 AND dataset_id IN ($3,$4) GROUP BY dataset_id',
+            [identity.permanentId, 'FMP', 'analyst-estimates-annual', 'analyst-estimates-quarterly'],
           );
-          const lastObserved = prior.rows?.[0]?.latest ? new Date(prior.rows[0].latest).getTime() : 0;
-          if (Date.now() - lastObserved < 20 * 60 * 60 * 1000) {
-            syncCache.set(ticker, Date.now());
+          const recentByDataset = new Map<string, number>();
+          for (const row of prior.rows ?? []) recentByDataset.set(row.dataset_id, row.latest ? new Date(row.latest).getTime() : 0);
+          const estimatesRecent = ['analyst-estimates-annual', 'analyst-estimates-quarterly']
+            .every(dataset => Date.now() - (recentByDataset.get(dataset) ?? 0) < 20 * 60 * 60 * 1000);
+          if (!estimatesRecent) {
+            const [annual, quarterly] = await Promise.all([
+              requestFmp('analyst-estimates', { symbol: ticker, period: 'annual', page: '0', limit: '10' }, apiKey),
+              requestFmp('analyst-estimates', { symbol: ticker, period: 'quarter', page: '0', limit: '10' }, apiKey),
+            ]);
+            if (!Array.isArray(annual) || !Array.isArray(quarterly)) throw new Error('FMP analyst-estimates response was not an array.');
+            const estimateObservedAt = new Date().toISOString();
+            snapshotsInserted += await insertSnapshot({ permanentId: identity.permanentId, ticker, datasetId: 'analyst-estimates-annual', observedAt: estimateObservedAt, payload: annual });
+            annualEstimateSnapshots++;
+            snapshotsInserted += await insertSnapshot({ permanentId: identity.permanentId, ticker, datasetId: 'analyst-estimates-quarterly', observedAt: estimateObservedAt, payload: quarterly });
+            quarterlyEstimateSnapshots++;
+          }
+          if (!calendarError && calendarObservedAt) {
+            const events = calendarRows.filter(row => String(row.symbol ?? '').toUpperCase() === ticker);
+            snapshotsInserted += await insertSnapshot({ permanentId: identity.permanentId, ticker, datasetId: 'earnings-calendar', observedAt: calendarObservedAt, payload: events });
+            earningsCalendarSnapshots++;
+          }
+          syncCache.set(ticker, Date.now());
             continue;
           }
           const [annual, quarterly] = await Promise.all([
