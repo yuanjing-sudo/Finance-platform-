@@ -1,10 +1,20 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { requireAuth, type AuthRequest } from '../../src/middleware/auth.ts';
+import { createDistributedRateLimit } from '../../src/db/rateLimiter.ts';
 import { enqueueAiJob, getAiJob } from '../engines/aiJobQueue.ts';
 import { aiProviders } from '../engines/aiProviderRegistry.ts';
 
 export const aiGatewayRouter = Router();
+
+const submitRateLimit = createDistributedRateLimit({
+  namespace: 'ai-job-submit', limit: 8, windowSeconds: 60,
+  message: 'AI job submission limit reached. Please wait before submitting another request.',
+});
+const pollRateLimit = createDistributedRateLimit({
+  namespace: 'ai-job-poll', limit: 90, windowSeconds: 60,
+  message: 'AI job status polling limit reached. Please retry shortly.',
+});
 
 aiGatewayRouter.get('/providers', requireAuth, (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
@@ -16,7 +26,7 @@ const submitSchema = z.object({
   idempotencyKey: z.string().min(8).max(120).optional(),
 }).strict();
 
-aiGatewayRouter.post('/jobs', requireAuth, async (req: AuthRequest, res) => {
+aiGatewayRouter.post('/jobs', requireAuth, submitRateLimit, async (req: AuthRequest, res) => {
   const parsed = submitSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Message must be 2–6000 characters.', details: parsed.error.flatten() });
@@ -42,7 +52,7 @@ aiGatewayRouter.post('/jobs', requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
-aiGatewayRouter.get('/jobs/:id', requireAuth, async (req: AuthRequest, res) => {
+aiGatewayRouter.get('/jobs/:id', requireAuth, pollRateLimit, async (req: AuthRequest, res) => {
   if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) {
     res.status(400).json({ error: 'Invalid job identifier.' });
     return;
