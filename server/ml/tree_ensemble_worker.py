@@ -391,7 +391,7 @@ def _make_models(feature_names, categorical_names, y_train, seed):
         "mlp": lambda: pipe(scaled_preprocessor, MLPClassifier(
             hidden_layer_sizes=(32, 16), activation="relu", solver="adam",
             alpha=0.02, batch_size="auto", learning_rate_init=0.001,
-            max_iter=200 if fast_mode else 500, tol=1e-3, early_stopping=False,
+            max_iter=300 if fast_mode else 800, tol=1e-3, early_stopping=False,
             shuffle=True, random_state=seed)),
         "gaussian_nb": lambda: pipe(dense_preprocessor, GaussianNB(var_smoothing=1e-8)),
         "ebm": lambda: pipe(ebm_preprocessor, ExplainableBoostingClassifier(
@@ -713,7 +713,7 @@ def metrics(y_true, probabilities):
         "averagePrecision": round(float(average_precision_score(y, p)), 6) if len(set(y)) == 2 else None,
         "brierScore": round(float(brier_score_loss(y, p)), 6),
         "logLoss": round(float(log_loss(y, p, labels=[0, 1])), 6),
-        "balancedAccuracyAt50Pct": round(float(balanced_accuracy_score(y, predicted)), 6),
+        "balancedAccuracyAt50Pct": round(float(balanced_accuracy_score(y, predicted)), 6) if len(set(y)) == 2 else None,
         "expectedCalibrationError10Bins": round(float(ece), 6),
     }
 
