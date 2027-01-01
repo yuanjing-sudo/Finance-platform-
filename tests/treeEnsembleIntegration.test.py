@@ -120,7 +120,7 @@ class TreeEnsembleIntegrationTests(unittest.TestCase):
         for estimator in estimators.values():
             self.assertIsNotNone(estimator.received_weights_)
             self.assertEqual(len(estimator.received_weights_), len(train))
-            self.assertAlmostEqual(float(np.mean(estimator.received_weights)), 1.0, places=6)
+            self.assertAlmostEqual(float(np.mean(estimator.received_weights_)), 1.0, places=6)
 
     def test_independent_return_regression_is_separate_and_finite(self):
         import importlib.util
