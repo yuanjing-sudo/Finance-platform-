@@ -867,9 +867,17 @@ def run(payload):
     final_counts = Counter(r["target"] for r in training)
     if min(final_counts.get(0, 0), final_counts.get(1, 0)) < 20:
         raise ValueError("Final training sample requires at least 20 examples of each class.")
+
+    # The holdout evaluation above must retain parameters selected without its
+    # labels. Once that evaluation is complete, final production-style inference
+    # may select parameters using every label matured by trainingCutoff. Do not
+    # reuse the smaller fit-only search result for a model trained on all rows.
+    final_tuned_parameters, final_tuning_diagnostics = tune_specialist_configs(
+        training, feature_names, categorical, seed + 80000
+    )
     final_raw, final_failures = fit_and_predict(
         training, prediction, feature_names, categorical, seed + 200,
-        parameter_overrides=tuned_parameters)
+        parameter_overrides=final_tuned_parameters)
     final_return_means = _conditional_return_means(training) if has_realized_returns else None
     final_return_regression = fit_return_regressors(
         training, prediction, feature_names, categorical, seed + 900,
@@ -947,9 +955,10 @@ def run(payload):
         "modelConfiguration": {
             "specialistCount": len(active_models),
             "nestedHyperparameterTuning": {
-                "method": "fully nested purged temporal selection for OOF calibration; separate purged fit-only selection for chronological holdout and final inference",
+                "method": "fold-nested purged temporal selection for OOF calibration; fit-only selection for untouched chronological holdout; full matured-history selection for final inference after holdout evaluation",
                 "oofCalibrationFolds": [fold["hyperparameterTuning"] for fold in fold_diagnostics],
-                "holdoutAndFinalInference": holdout_tuning_diagnostics,
+                "holdoutEvaluation": holdout_tuning_diagnostics,
+                "finalInference": final_tuning_diagnostics,
             },
             "specialistOrder": list(active_models),
             "specialistFailures": {name: failures for name, failures in model_failures.items() if failures},
