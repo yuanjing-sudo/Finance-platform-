@@ -34,6 +34,14 @@ The model configuration reports:
 
 The model version is advanced to `tree-ensembles-3.5.0`.
 
+## Out-of-sample benchmark and multiple testing
+
+The walk-forward comparison now includes a fold-specific historical-prevalence benchmark. In each outer fold, its positive-class probability is estimated from that fold's purged training partition only. The benchmark is evaluated on the same untouched OOS observations as every specialist, with Brier score, date-block bootstrap uncertainty, and a per-specialist Brier skill score.
+
+The paired date-block bootstrap now covers both specialist-versus-specialist comparisons and specialist-versus-prevalence-baseline comparisons. Holm-Bonferroni adjustment is applied once across the complete family of hypotheses, rather than separately to convenient subsets. Bootstrap p-values use a finite-sample correction and cannot report an artificial exact zero.
+
+A positive Brier skill score means the specialist's calibrated Brier score is lower than the historical-prevalence baseline. It is not proof of economic value, and the benchmark is deliberately simple: additional benchmarks such as constant-zero/constant-positive classifiers, sector or market-conditioned priors, and executable portfolio baselines remain separate research questions.
+
 ## Interpretation and remaining limitations
 
 Nested temporal selection reduces one important source of selection leakage; it does not establish predictive skill or remove all research-selection bias. The finite candidate registry is intentionally small and predeclared. Repeated researcher iteration over feature definitions, universes, target definitions, or candidate registries can still overfit the research process. Production use requires licensed point-in-time data, exchange-calendar-aware session handling, survivorship/corporate-action controls, independent validation and operational monitoring.
