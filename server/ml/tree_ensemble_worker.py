@@ -717,8 +717,34 @@ def tune_specialist_configs(training_rows, feature_names, categorical_names, see
     import numpy as np
     from sklearn.metrics import log_loss, roc_auc_score
 
-    folds = build_purged_temporal_folds(training_rows, n_splits=3)
     selected, diagnostics = {}, {}
+    try:
+        folds = build_purged_temporal_folds(training_rows, n_splits=3)
+    except ValueError as exc:
+        reason = "Insufficient purged temporal history: " + str(exc)
+        for model_name in MODEL_ORDER:
+            selected[model_name] = {}
+            diagnostics[model_name] = {
+                "status": "BASELINE_FALLBACK",
+                "selectedParameters": {},
+                "candidateCount": len(SPECIALIST_CANDIDATES[model_name]),
+                "completedCandidateCount": 0,
+                "failedCandidates": [],
+                "reason": reason,
+            }
+        return selected, {
+            "status": "BASELINE_FALLBACK",
+            "method": "registered estimator defaults; insufficient purged inner-fold history",
+            "objective": "not_evaluated",
+            "outerTestUsed": False,
+            "tuningRows": len(training_rows),
+            "innerFoldCount": 0,
+            "candidateCountPerSpecialist": {
+                name: len(values) for name, values in SPECIALIST_CANDIDATES.items()
+            },
+            "totalCandidateFits": 0,
+            "specialists": diagnostics,
+        }
     for model_index, model_name in enumerate(MODEL_ORDER):
         candidate_results = []
         for candidate_index, parameters in enumerate(SPECIALIST_CANDIDATES[model_name]):
