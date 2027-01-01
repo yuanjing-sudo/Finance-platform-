@@ -17,8 +17,6 @@ export interface PortfolioRiskDiagnosticsInput {
   seed?: number;
 }
 
-type Interval = [number, number];
-
 const finite = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
 const mean = (x: number[]) => x.reduce((sum, value) => sum + value, 0) / x.length;
 const sampleStd = (x: number[]) => {
@@ -130,6 +128,8 @@ function distributionDiagnostics(returns: number[], minimumDailyReturn: number, 
   const varLoss = quantile(losses, confidence);
   const tailLosses = losses.filter(value => value >= varLoss);
   const excess = returns.map(value => value - minimumDailyReturn);
+  const downside = excess.map(value => Math.min(0, value));
+  const downsideDeviation = Math.sqrt(mean(downside.map(value => value * value)));
   const gainsAboveThreshold = excess.filter(value => value > 0).reduce((sum, value) => sum + value, 0);
   const lossesBelowThreshold = -excess.filter(value => value < 0).reduce((sum, value) => sum + value, 0);
   const positive = returns.filter(value => value > minimumDailyReturn);
@@ -137,8 +137,8 @@ function distributionDiagnostics(returns: number[], minimumDailyReturn: number, 
   return {
     meanPeriodicReturnPct: m * 100,
     medianPeriodicReturnPct: quantile(returns, 0.5) * 100,
-    bestPeriodPct: Math.max(...returns) * 100,
-    worstPeriodPct: Math.min(...returns) * 100,
+    bestPeriodPct: returns.reduce((best, value) => Math.max(best, value), -Infinity) * 100,
+    worstPeriodPct: returns.reduce((worst, value) => Math.min(worst, value), Infinity) * 100,
     skewness,
     excessKurtosis,
     historicalVaRLossPct: Math.max(0, varLoss) * 100,
