@@ -167,8 +167,9 @@ export function buildMarketIntelligenceGraph(
     }
   }
   for (const relation of relations) {
+    const relationType = typeof relation?.type === 'string' ? relation.type.trim().toLowerCase() : '';
     if (!relation || typeof relation.from !== 'string' || typeof relation.to !== 'string' ||
-        typeof relation.type !== 'string' || !/^[a-z][a-z0-9-]{1,49}$/.test(relation.type) ||
+        !/^[a-z][a-z0-9_-]{0,49}$/.test(relationType) ||
         typeof relation.source !== 'string' || !relation.source.trim() || relation.source.length > 500) {
       throw new Error('Every factual graph relation requires valid endpoints, a relation type and a source.');
     }
@@ -177,7 +178,7 @@ export function buildMarketIntelligenceGraph(
     if (!isValidCalendarDateOnly(relation.observedAt) || relation.observedAt > ds.asOf) {
       throw new Error('Every factual graph relation requires a source and a valid observedAt date no later than the dataset as-of date.');
     }
-    edges.push({ from, to, type: relation.type, weight: 1, evidence: 'user-supplied', source: relation.source.trim(), observedAt: relation.observedAt });
+    edges.push({ from, to, type: relationType, weight: 1, evidence: 'user-supplied', source: relation.source.trim(), observedAt: relation.observedAt });
   }
   const correlationEdges: Edge[] = [];
   for (let i = 0; i < ds.assets.length; i++) for (let j = i + 1; j < ds.assets.length; j++) {
