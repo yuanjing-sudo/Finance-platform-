@@ -23,4 +23,6 @@ assert.equal(validateMonitoringThresholds({}), false);
 assert.equal(validateMonitoringThresholds({ maxAucDrop: 0 }), false);
 assert.equal(validateMonitoringThresholds({ maxFeatureDriftPsi: 11 }), false);
 assert.equal(validateMonitoringThresholds({ maxAucDrop: Number.NaN }), false);
+assert.equal(validateMonitoringThresholds({ maxAucDrop: 0.05, maxAucDropPcnt: 0.1 }), false,
+  "rejects unknown or misspelled threshold controls");
 console.log("Model monitoring threshold tests passed.");
