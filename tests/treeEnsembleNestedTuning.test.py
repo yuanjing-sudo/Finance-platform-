@@ -1,7 +1,14 @@
+import importlib.util
 import unittest
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
-import server.ml.tree_ensemble_worker as worker
+WORKER = Path(__file__).resolve().parents[1] / "server" / "ml" / "tree_ensemble_worker.py"
+SPEC = importlib.util.spec_from_file_location("tree_ensemble_worker", WORKER)
+if SPEC is None or SPEC.loader is None:
+    raise RuntimeError("Unable to load the tree ensemble worker for nested-tuning tests.")
+worker = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(worker)
 
 
 class NestedSpecialistTuningTests(unittest.TestCase):
