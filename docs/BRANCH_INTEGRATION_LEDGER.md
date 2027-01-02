@@ -124,3 +124,18 @@ The three PRs are not safe to merge as independent whole-file changes:
 - Status remains audit pending; no branch merge or test certification is claimed.
 
 **Updated progress:** 3 additional feature branches have concrete comparison and source-audit notes. One targeted concurrency defect has been fixed on its source branch, but its new commit is not yet CI-validated. All 37 feature branches remain retained; 0 are certified integrated into `main`.
+
+
+### Evidence fusion / daily stock analysis — follow-up source audit
+
+- Inspected `server/engines/evidenceFusionEngine.ts` and `tests/evidenceFusionEngine.test.ts` on `feat/daily-stock-analysis-evidence-integration`.
+- **Defect found:** article groups were keyed by `clusterId` alone. Since upstream cluster identifiers are not guaranteed to be globally unique across securities, unrelated issuers could be collapsed into one evidence record. This could undercount independent evidence and contaminate ticker-level sentiment/conflict summaries.
+- **Fix committed:** `72d18b937ff3139eb564194616fcb5239d43312f`. Cluster keys now include a normalized ticker/security scope. Duplicate counts now use valid timestamped members, rather than counting invalid-timestamp records as valid duplicate syndications.
+- **Regression test committed:** `0a6fd5323c895cefb7f439da5055e0e2204dfb11`. It reuses one upstream cluster ID across two tickers and asserts that both issuer records survive as distinct evidence clusters.
+- **Validation status:** these commits were made to the source branch, but no CI result has yet been observed for the new head. The tests are added, not yet reported as passing.
+
+### Model monitoring — first-pass logic review
+
+- Reviewed `server/quant/modelMonitoring.ts` and its unit tests. The current implementation is intentionally threshold-driven and does not establish model quality by itself. The monitor skips absent/non-finite observed metrics rather than converting missing telemetry into a breach; before operational promotion, the caller must distinguish "no breach" from "not evaluable" and alert on missing monitoring coverage.
+- Threshold validation currently validates known supplied values but does not reject unknown object keys. This should be tightened at the route/schema boundary so misspelled thresholds cannot be silently ignored.
+- Status remains audit pending; no merge or CI certification is claimed.
