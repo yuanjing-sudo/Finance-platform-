@@ -69,6 +69,9 @@ class TreeEnsembleWalkForwardTests(unittest.TestCase):
             self.assertTrue(all(math.isfinite(row["expectedReturn"]) for row in observations))
             self.assertTrue(all(math.isfinite(row["realizedReturn"]) for row in observations))
             self.assertTrue(all("labelAvailableAt" in row for row in observations))
+        self.assertEqual(result["predictionCounts"], result["predictionPayload"]["totalRowsByModel"])
+        self.assertEqual(result["predictionsTruncated"], result["predictionPayload"]["truncated"])
+        self.assertTrue(all(len(result["predictions"][model]) <= 100 for model in result["models"]))
 
     def test_future_label_availability_is_rejected(self):
         payload = dict(self.payload)
