@@ -74,3 +74,12 @@ assert.throws(() => calculatePortfolioRiskDiagnostics({
 }));
 
 console.log("Portfolio risk diagnostics tests passed.");
+
+
+const largePath = Array.from({ length: 20_000 }, (_, i) => 0.001 * Math.sin(i * 0.07) - 0.0002);
+const largeBootstrap = calculatePortfolioRiskDiagnostics({
+  returns: largePath, periodsPerYear: 252, bootstrapIterations: 5_000, seed: 19,
+});
+assert.equal(largeBootstrap.inference.movingBlockBootstrap95Pct.iterations, 5_000);
+assert.ok(Number.isFinite(largeBootstrap.inference.movingBlockBootstrap95Pct.lowerAnnualizedPct));
+assert.ok(Number.isFinite(largeBootstrap.inference.movingBlockBootstrap95Pct.upperAnnualizedPct));
