@@ -11,7 +11,7 @@ export function toNormalizedYahooBars(input: YahooBarPersistenceInput, ingestedA
   const symbol = input.symbol.trim().toUpperCase();
   const observedAt = input.observedAt ?? ingestedAt;
   return input.bars.map((bar) => {
-    const time = /^\\d{4}-\\d{2}-\\d{2}$/.test(bar.time)
+    const time = /^\d{4}-\d{2}-\d{2}$/.test(bar.time)
       ? new Date(`${bar.time}T00:00:00.000Z`).toISOString()
       : new Date(bar.time).toISOString();
     return {
