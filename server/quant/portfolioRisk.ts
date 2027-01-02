@@ -55,6 +55,27 @@ export function calculatePortfolioRisk(assets: RiskAssetInput[], config: Portfol
   if (!Number.isFinite(lambda) || lambda <= 0 || lambda >= 1) throw new Error("ewmaLambda must be between 0 and 1.");
   if (!Number.isFinite(confidence) || confidence <= 0.5 || confidence >= 1) throw new Error("varConfidence must be between 0.5 and 1.");
 
+  const scenarios = config.stressScenarios ?? [];
+  if (!Array.isArray(scenarios) || scenarios.length > 100) throw new Error("Supply no more than 100 stress scenarios.");
+  const scenarioNames = new Set<string>();
+  for (const scenario of scenarios) {
+    if (!scenario || typeof scenario.name !== "string" || !scenario.name.trim() || scenario.name.length > 80 ||
+        scenarioNames.has(scenario.name.trim().toLowerCase()) || !scenario.assetShocks ||
+        typeof scenario.assetShocks !== "object" || Array.isArray(scenario.assetShocks)) {
+      throw new Error("Stress scenarios require unique names and an asset-shock object.");
+    }
+    scenarioNames.add(scenario.name.trim().toLowerCase());
+    const shockSymbols = new Set<string>();
+    for (const [rawSymbol, shock] of Object.entries(scenario.assetShocks)) {
+      const symbol = rawSymbol.trim().toUpperCase();
+      if (!symbol || !symbols.includes(symbol) || shockSymbols.has(symbol) ||
+          !Number.isFinite(shock) || shock < -1 || shock > 5) {
+        throw new Error("Stress scenario contains an unknown asset or invalid shock.");
+      }
+      shockSymbols.add(symbol);
+    }
+  }
+
   const means = assets.map(a => avg(a.returns));
   const raw = assets.map((a, i) => assets.map((b, j) => {
     const cov = a.returns.reduce((s, x, t) => s + (x - means[i]) * (b.returns[t] - means[j]), 0) / (n - 1);
@@ -75,8 +96,12 @@ export function calculatePortfolioRisk(assets: RiskAssetInput[], config: Portfol
   const historicalVaR = -quantile(portfolioReturns, 1 - confidence);
   const historicalCVaR = avg(losses.slice(0, tailCount));
 
-  let ewmaVariance = dailyVariance;
-  for (let t = 0; t < n; t++) {
+  // Warm-start on the first 20 observations, then update only with new data.
+  // The previous implementation seeded with full-sample variance and replayed
+  // every observation, effectively double-counting the entire history.
+  const ewmaWarmup = Math.min(20, n);
+  let ewmaVariance = avg(portfolioReturns.slice(0, ewmaWarmup).map(r => r * r));
+  for (let t = ewmaWarmup; t < n; t++) {
     const pr = portfolioReturns[t];
     ewmaVariance = lambda * ewmaVariance + (1 - lambda) * pr * pr;
   }
@@ -92,9 +117,10 @@ export function calculatePortfolioRisk(assets: RiskAssetInput[], config: Portfol
     const denominator = Math.sqrt(raw[i][i] * raw[j][j]);
     return denominator > 0 ? v / denominator : 0;
   }));
-  const stressResults = (config.stressScenarios ?? []).map(sc => {
-    const shock = assets.reduce((s, a) => s + a.weight * (sc.assetShocks[a.symbol] ?? sc.assetShocks[a.symbol.toUpperCase()] ?? 0), 0);
-    return { name: sc.name, portfolioReturnPct: shock * 100 };
+  const stressResults = scenarios.map(sc => {
+    const normalizedShocks = new Map(Object.entries(sc.assetShocks).map(([symbol, shock]) => [symbol.trim().toUpperCase(), shock]));
+    const shock = assets.reduce((s, a, i) => s + a.weight * (normalizedShocks.get(symbols[i]) ?? 0), 0);
+    return { name: sc.name.trim(), portfolioReturnPct: shock * 100 };
   });
   const warnings = [
     "Covariance shrinkage is a configurable diagonal-target estimator, not a fitted Ledoit-Wolf estimator.",
