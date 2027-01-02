@@ -93,7 +93,7 @@ export function buildResearchRobustness(folds:RobustnessFold[],candidates:Robust
   }
   const candidateIds=new Set<string>();
   for(const candidate of candidates){
-    if(!candidate||typeof candidate.id!=="string"||!candidate.id.trim()||candidate.id.length>120||candidateIds.has(candidate.id)||
+    if(!candidate||typeof candidate.id!=="string"||!candidate.id.trim()||candidate.id!==candidate.id.trim()||candidate.id.length>120||candidateIds.has(candidate.id)||
        !Number.isInteger(candidate.momentumLookback)||candidate.momentumLookback<2||candidate.momentumLookback>1000||
        !Number.isInteger(candidate.volatilityLookback)||candidate.volatilityLookback<2||candidate.volatilityLookback>1000||
        !Number.isInteger(candidate.topK)||candidate.topK<1||candidate.topK>100||
