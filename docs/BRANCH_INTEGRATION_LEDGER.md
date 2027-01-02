@@ -450,9 +450,9 @@ A fresh GitHub `is:merged` query returned 10 merged PRs. This corrects the earli
 
 ### Research-memory privacy and integrity
 
-- Found an append-only trigger conflict: the old audit trigger rejected every DELETE, including FK cascades. This prevented privacy/tenant lifecycle cleanup for `agent_research_runs`. Migration `0009_audit_cascade_privacy.sql` now permits nested FK cascade deletes while continuing to reject direct DELETE and all UPDATE operations.
+- Found an append-only trigger conflict: the old audit trigger rejected every DELETE, including FK cascades. This prevented privacy/tenant lifecycle cleanup for `agent_research_runs`. Migration `0013_audit_cascade_privacy.sql` now permits only nested FK cascade deletes while continuing to reject direct DELETE and every UPDATE, including nested UPDATEs.
 - Added a composite `(tenant_id,user_id)` foreign key to `users(tenant_id,id)`; independent user and tenant FKs alone did not guarantee that a memory row's user actually belonged to the recorded tenant. The migration checks existing rows before adding the constraint.
 - Added versioned canonical SHA-256 integrity hashes. New records use hash version 2, canonical JSON key ordering, and a timing-safe verification helper. Prior research is supplied to Gemini only when the stored hash verifies. Legacy version-1 history is labelled `LEGACY_UNVERIFIED`; corrupt version-2 history is returned without its report body.
 - Research history ticker parsing now trims/normalizes and accepts only valid security identifiers.
 - Added migration and unit tests for canonical hash stability, tamper detection, object-only report payloads, tenant-scoped FK constraints, and cascade/privacy migration semantics.
-- Implementation commits include `33f76a24`, `85e09d42`, `391d5942`, `2324360b`, `7eb6b0b8`, `98d18038`, `f8f0ee34`, and `c46810ed`. Latest backend-integrity CI was pending after the final updates at the last poll.
+- Implementation commits include `33f76a24`, `85e09d42`, `391d5942`, `2324360b`, `7eb6b0b8`, `98d18038`, `f8f0ee34`, `c46810ed`, and `00353249`. The backend-integrity workflow previously exposed a stale specialist-validation test; that test was corrected to match strict confidence bounds and distinct registered-agent identity. A fresh CI run for the latest commit is still pending verification.
