@@ -70,7 +70,8 @@ export function estimateSquareRootImpactBps(
   dailyVolatilityDecimal: number, participationRate: number, impactCoefficient = 0.75,
 ): number {
   bounded(dailyVolatilityDecimal, 0, 1, 'dailyVolatilityDecimal');
-  bounded(participationRate, 0, 50, 'participationRate');
+  // Participation is a fraction (0.10 = 10%), not a percentage.
+  bounded(participationRate, 0, 0.5, 'participationRate');
   bounded(impactCoefficient, 0, 3, 'impactCoefficient');
   const impactBps = impactCoefficient * dailyVolatilityDecimal * Math.sqrt(participationRate) * 10000;
   if (!finite(impactBps)) throw new Error('Market impact estimate overflowed.');
@@ -100,6 +101,71 @@ export function estimateExecutionCost(input: ExecutionCostInput): ExecutionCostE
       spreadConvention: 'Half of the quoted bid-ask spread per one-way fill.',
       impactConvention: 'Coefficient × daily volatility (decimal) × sqrt(order participation as a fraction) × 10,000 bps.',
     },
+  };
+}
+
+
+export interface MultiDayLiquidationInput {
+  orderNotional: number;
+  averageDailyDollarVolume: number;
+  maxParticipationPct: number;
+  dailyVolatilityDecimal: number;
+  commissionBpsPerSide: number;
+  fixedSlippageBpsPerSide: number;
+  impactCoefficient?: number;
+}
+export interface MultiDayLiquidationEstimate {
+  requestedNotional: number;
+  estimatedLiquidationDays: number;
+  estimatedLiquidationSessions: number;
+  maximumDailyFillNotional: number;
+  estimatedOneWayCost: number;
+  estimatedOneWayCostBps: number;
+  pricePathAssumption: string;
+}
+
+/** Capacity-constrained terminal liquidation with static price/volatility across the estimated sessions. */
+export function estimateMultiDayLiquidationCost(input: MultiDayLiquidationInput): MultiDayLiquidationEstimate {
+  const capacity = estimateOrderCapacity({
+    orderNotional: input.orderNotional,
+    averageDailyDollarVolume: input.averageDailyDollarVolume,
+    maxParticipationPct: input.maxParticipationPct,
+  });
+  bounded(input.dailyVolatilityDecimal, 0, 1, 'dailyVolatilityDecimal');
+  const impactCoefficient = input.impactCoefficient ?? 0.75;
+  bounded(impactCoefficient, 0, 3, 'impactCoefficient');
+  const baseCostBps = estimateFixedFrictionBps(input.commissionBpsPerSide, input.fixedSlippageBpsPerSide);
+  if (!finite(capacity.estimatedLiquidationDays) || capacity.estimatedLiquidationDays > 10_000) {
+    throw new Error('Terminal liquidation exceeds the 10,000-session capacity limit.');
+  }
+  const dailyCapacity = capacity.maximumDailyFillNotional;
+  const ratio = input.orderNotional / dailyCapacity;
+  let fullSessions = Math.floor(ratio + 1e-12);
+  let remainder = input.orderNotional - fullSessions * dailyCapacity;
+  const tolerance = Math.max(1e-8, input.orderNotional * 1e-12);
+  if (remainder <= tolerance) remainder = 0;
+  else if (dailyCapacity - remainder <= tolerance) {
+    fullSessions += 1;
+    remainder = 0;
+  }
+  const fullDayParticipation = input.maxParticipationPct / 100;
+  const fullDayImpactBps = estimateSquareRootImpactBps(input.dailyVolatilityDecimal, fullDayParticipation, impactCoefficient);
+  let cost = fullSessions * dailyCapacity * (baseCostBps + fullDayImpactBps) / 10_000;
+  if (remainder > 0) {
+    const partialParticipation = remainder / input.averageDailyDollarVolume;
+    const partialImpactBps = estimateSquareRootImpactBps(input.dailyVolatilityDecimal, partialParticipation, impactCoefficient);
+    cost += remainder * (baseCostBps + partialImpactBps) / 10_000;
+  }
+  if (!finite(cost) || cost < 0) throw new Error('Terminal liquidation cost overflowed.');
+  const sessions = Math.max(1, Math.ceil(capacity.estimatedLiquidationDays - 1e-12));
+  return {
+    requestedNotional: input.orderNotional,
+    estimatedLiquidationDays: capacity.estimatedLiquidationDays,
+    estimatedLiquidationSessions: sessions,
+    maximumDailyFillNotional: dailyCapacity,
+    estimatedOneWayCost: cost,
+    estimatedOneWayCostBps: cost / input.orderNotional * 10_000,
+    pricePathAssumption: 'Static price and volatility during capacity-constrained liquidation; all estimated costs are charged at the fold boundary.',
   };
 }
 
