@@ -1,4 +1,4 @@
-export type WorkbenchModuleId = "returns" | "robustness" | "portfolio" | "risk" | "registry" | "multiasset" | "data" | "alpha" | "frontier" | "forecast";
+export type WorkbenchModuleId = "returns" | "robustness" | "portfolio" | "risk" | "registry" | "multiasset" | "data" | "alpha" | "frontier" | "orchestrator" | "forecast";
 export type WorkbenchOperation = {
   id: string;
   label: string;
@@ -254,57 +254,49 @@ export const QUANT_RESEARCH_MODULES: WorkbenchModule[] = [
     ],
   },
   {
+    id: "orchestrator",
+    title: "Unified institutional pipeline",
+    subtitle: "Point-in-time evidence, alpha, portfolio, regimes and governance",
+    description: "Runs the integrated eight-workstream research pipeline over a single immutable dataset fingerprint. It is a diagnostic orchestrator, not an investment recommendation or execution system.",
+    operations: [{
+      id: "institutional-orchestrator",
+      label: "Run institutional pipeline",
+      method: "POST",
+      endpoint: "/api/research/institutional/run",
+      description: "Runs point-in-time data checks, chronological validation, alpha diagnostics, capped portfolio construction, regime inference, multi-asset dependence and model-governance gates.",
+      requirements: "Analyst/admin only. Supply at least 100 point-in-time cross-sectional observations and 2 asset return series with 60+ observations. Use canonical dataset fingerprints and matured labels.",
+      template: json({
+        datasetId: "replace-with-immutable-dataset-id",
+        sourceFingerprint: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        asOf: "2026-12-20T00:00:00.000Z",
+        observations: [],
+        assets: [
+          { symbol: "ASSET_A", assetClass: "equity", currency: "USD", observations: [] },
+          { symbol: "ASSET_B", assetClass: "fixed_income", currency: "USD", observations: [] }
+        ],
+        scoreThreshold: 70,
+        trainFraction: 0.7,
+        transactionCostBps: 5,
+        slippageBps: 3,
+        periodsPerYear: 252,
+        riskFreeRateAnnual: 0.03,
+        maxAssetWeight: 0.7,
+        stressShocks: { ASSET_A: -0.2, ASSET_B: -0.08 }
+      })
+    }]
+  },
+  {
     id: "forecast",
     title: "Forecast intelligence",
     subtitle: "Calibration, regime transfer and sequential drift",
     description: "Evaluates probabilistic forecasts only after labels mature. Results are diagnostics, not forward-return guarantees.",
     operations: [
-      {
-        id: "forecast-calibration",
-        label: "Forecast calibration",
-        method: "POST",
-        endpoint: "/api/research/quality/forecast-calibration",
-        description: "Measures reliability, Brier score and calibration by probability bin using prediction-availability and label-availability timestamps.",
-        requirements: "At least 100 observations. Include probability, binary outcome, predictionAvailableAt, labelAvailableAt and regime.",
-        template: json({
-          evaluatedAt: "2027-01-02T00:00:00.000Z",
-          bins: 10,
-          observations: []
-        })
-      },
-      {
-        id: "regime-transfer",
-        label: "Regime transfer",
-        method: "POST",
-        endpoint: "/api/research/quality/regime-transfer",
-        description: "Measures whether forecast calibration and loss characteristics transfer across market regimes.",
-        requirements: "At least 100 matured observations and at least 20 observations in each regime being evaluated.",
-        template: json({
-          evaluatedAt: "2027-01-02T00:00:00.000Z",
-          minimumRegimeObservations: 30,
-          observations: []
-        })
-      },
-      {
-        id: "sequential-forecast-drift",
-        label: "Sequential forecast drift",
-        method: "POST",
-        endpoint: "/api/research/quality/sequential-forecast-drift",
-        description: "Applies sequential CUSUM and EWMA monitoring to matured forecast loss against a declared baseline.",
-        requirements: "At least 100 matured observations. Baseline loss standard deviation must be positive; thresholds must be specified.",
-        template: json({
-          evaluatedAt: "2027-01-02T00:00:00.000Z",
-          baselineBrier: 0.2,
-          baselineLossStdDev: 0.05,
-          cusumAllowance: 0.01,
-          cusumThreshold: 5,
-          ewmaLambda: 0.2,
-          ewmaThreshold: 3,
-          observations: []
-        })
-      }
+      { id: "forecast-calibration", label: "Forecast calibration", method: "POST", endpoint: "/api/research/quality/forecast-calibration", description: "Measures reliability, Brier score and calibration by probability bin using prediction-availability and label-availability timestamps.", requirements: "At least 100 observations with matured labels.", template: json({ evaluatedAt: "2027-01-02T00:00:00.000Z", bins: 10, observations: [] }) },
+      { id: "regime-transfer", label: "Regime transfer", method: "POST", endpoint: "/api/research/quality/regime-transfer", description: "Measures whether forecast calibration and loss characteristics transfer across market regimes.", requirements: "At least 100 matured observations and 20 observations per evaluated regime.", template: json({ evaluatedAt: "2027-01-02T00:00:00.000Z", minimumRegimeObservations: 30, observations: [] }) },
+      { id: "sequential-forecast-drift", label: "Sequential forecast drift", method: "POST", endpoint: "/api/research/quality/sequential-forecast-drift", description: "Applies sequential CUSUM and EWMA monitoring to matured forecast loss against a declared baseline.", requirements: "At least 100 matured observations and positive baseline loss standard deviation.", template: json({ evaluatedAt: "2027-01-02T00:00:00.000Z", baselineBrier: 0.2, baselineLossStdDev: 0.05, cusumAllowance: 0.01, cusumThreshold: 5, ewmaLambda: 0.2, ewmaThreshold: 3, observations: [] }) }
     ]
   },
+
 ]; 
 
 export function parseWorkbenchPayload(source: string): { ok: true; value: unknown } | { ok: false; message: string } {
