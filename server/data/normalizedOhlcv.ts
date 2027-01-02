@@ -16,7 +16,7 @@ const positive = z.number().finite().positive();
 
 export const marketBarSchema = z.object({
   symbol: z.string().trim().toUpperCase().regex(/^[A-Z0-9.-]{1,15}$/),
-  provider: z.string().trim().min(1).max(80),
+  provider: z.string().trim().toLowerCase().min(1).max(80),
   interval: z.enum(['1m', '5m', '15m', '1h', '1d', '1w']),
   time: timestampSchema,
   currency: z.string().trim().toUpperCase().regex(/^[A-Z]{3,8}$/),
