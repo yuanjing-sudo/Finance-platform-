@@ -1,15 +1,12 @@
-import importlib.util
 import math
 import os
+import sys
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-WORKER = Path(__file__).parents[1] / "server" / "ml" / "tree_ensemble_worker.py"
-SPEC = importlib.util.spec_from_file_location("tree_ensemble_worker", WORKER)
-worker = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(worker)
-
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from server.ml import tree_ensemble_worker as worker
 
 class TreeEnsembleWalkForwardTests(unittest.TestCase):
     def setUp(self):
