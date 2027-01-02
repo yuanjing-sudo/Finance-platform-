@@ -18,6 +18,7 @@ import {
   syncLiveEquitiesAndIndices,
 } from './server/data/liveMarketService.ts';
 import { runEventDrivenBacktest } from './server/engines/backtestEngine.ts';
+import { buildTechnicalIndicatorReport } from './server/engines/technicalIndicatorEngine.ts';
 import { startAiJobWorker } from './server/engines/aiJobQueue.ts';
 import { aiGatewayRouter } from './server/routes/aiGatewayRoutes.ts';
 import { modelDiagnostics, runResearchOrchestrator } from './server/engines/researchPlatformEngine.ts';
@@ -44,6 +45,10 @@ import { analyticsRouter } from './server/routes/analyticsRoutes.ts';
 import { advancedResearchRouter } from './server/routes/advancedResearchRoutes.ts';
 import { experimentRecorderRouter } from './server/routes/experimentRecorderRoutes.ts';
 import { enterpriseRouter } from './server/routes/enterpriseRoutes.ts';
+import { emailRouter } from './server/routes/emailRoutes.ts';
+import { quantResearchRouter } from './server/routes/quantResearchRoutes.ts';
+import { institutionalResearchRouter } from './server/routes/institutionalResearchRoutes.ts';
+import { getLiveSetupScan } from './server/data/liveResearchService.ts';
 import { liveRouter } from './server/routes/liveRoutes.ts';
 import { portfolioRiskDiagnosticsRouter } from './server/routes/portfolioRiskDiagnosticsRoutes.ts';
 import { assessProviderFeedHealth, getFeedHealth } from './server/data/feedHealth.ts';
@@ -101,6 +106,9 @@ function getErrStatusAndMessage(err: unknown): { status: number; message: string
 
 app.use('/api', analyticsRouter);
 app.use('/api', advancedResearchRouter);
+app.use('/api', emailRouter);
+app.use('/api/research/institutional', institutionalResearchRouter);
+app.use('/api/research', quantResearchRouter);
 app.use('/api/quant-research', experimentRecorderRouter);
 app.use('/api', enterpriseRouter);
 app.use('/api', liveRouter);
@@ -352,6 +360,14 @@ app.get('/api/securities/:ticker', (req, res) => {
   const sec = getSecurityByTicker(req.params.ticker);
   if (!sec) return res.status(404).json({ error: 'Security not found' });
   res.json(sec);
+});
+
+app.get('/api/securities/:ticker/technical-indicators', (req, res) => {
+  const sec = getSecurityByTicker(req.params.ticker);
+  if (!sec) return res.status(404).json({ error: 'Security not found' });
+  const report = buildTechnicalIndicatorReport(sec.ticker, sec.bars);
+  res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
+  res.json(report);
 });
 
 app.get('/api/securities/:ticker/chart', (req, res) => {
@@ -828,6 +844,9 @@ async function startServer() {
     ])
       .then(([eq]) => {
         console.log(`Live feed sync complete: ${eq.equitiesSynced}/${tickers.length} equities, ${eq.indicesSynced} indices.`);
+        void getLiveSetupScan(false, false)
+          .then((scan) => console.log(`Initial live research snapshot: ${scan.setups.length} securities scored, ${scan.coverage.qualified} qualified.`))
+          .catch((error) => console.warn('Initial live research snapshot skipped:', error instanceof Error ? error.message : error));
       })
       .catch((err) => {
         console.warn('Initial live sync warning (fallback active):', err instanceof Error ? err.message : err);
