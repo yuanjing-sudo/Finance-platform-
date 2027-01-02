@@ -4,6 +4,7 @@ import {
   estimateFixedFrictionBps,
   estimateOrderCapacity,
   estimateSquareRootImpactBps,
+  estimateMultiDayLiquidationCost,
 } from "../server/quant/executionCostModel.ts";
 
 const capacity = estimateOrderCapacity({
@@ -55,3 +56,13 @@ assert.throws(() => estimateExecutionCost({ filledNotional: 1000, quotedSpreadBp
 assert.throws(() => estimateFixedFrictionBps(1, -1));
 
 console.log("Shared execution model tests passed.");
+
+const multiDayExit = estimateMultiDayLiquidationCost({
+  orderNotional: 1_100_000, averageDailyDollarVolume: 2_000_000, maxParticipationPct: 10,
+  dailyVolatilityDecimal: .02, commissionBpsPerSide: 1.5, fixedSlippageBpsPerSide: 3, impactCoefficient: .75,
+});
+assert.equal(multiDayExit.estimatedLiquidationDays, 5.5);
+assert.equal(multiDayExit.estimatedLiquidationSessions, 6);
+assert.ok(multiDayExit.estimatedOneWayCost > 0);
+assert.throws(() => estimateSquareRootImpactBps(.02, .51), /supported finite range/);
+assert.throws(() => estimateSquareRootImpactBps(.02, 1), /supported finite range/);
