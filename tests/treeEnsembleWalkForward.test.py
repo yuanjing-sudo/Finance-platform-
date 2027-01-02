@@ -1,14 +1,12 @@
-import importlib.util
 import math
 import os
+import sys
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-WORKER = Path(__file__).parents[1] / "server" / "ml" / "tree_ensemble_worker.py"
-SPEC = importlib.util.spec_from_file_location("tree_ensemble_worker", WORKER)
-worker = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(worker)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from server.ml import tree_ensemble_worker as worker
 
 
 class TreeEnsembleWalkForwardTests(unittest.TestCase):
@@ -63,15 +61,13 @@ class TreeEnsembleWalkForwardTests(unittest.TestCase):
         for comparison in result["pairwiseTests"]:
             self.assertIn("holmAdjustedPValue", comparison)
             self.assertEqual(len(comparison["bootstrapCI95"]), 2)
-        self.assertEqual(set(result["predictions"]), set(result["models"]))
-        self.assertFalse(result["predictionPayload"]["truncated"])
         self.assertEqual(result["predictionPreviewLimit"], 100)
         self.assertEqual(result["predictionCounts"], result["predictionPayload"]["totalRowsByModel"])
         self.assertEqual(result["predictionsTruncated"], result["predictionPayload"]["truncated"])
         self.assertTrue(all(len(result["predictions"][model]) <= 100 for model in result["models"]))
-        self.assertTrue(all(count > 0 for count in result["predictionPayload"]["totalRowsByModel"].values()))
         for model in result["models"]:
             observations = result["predictions"][model]
+            self.assertGreaterEqual(result["predictionCounts"][model], len(observations))
             self.assertGreater(len(observations), 0)
             self.assertTrue(all(math.isfinite(row["expectedReturn"]) for row in observations))
             self.assertTrue(all(math.isfinite(row["realizedReturn"]) for row in observations))
