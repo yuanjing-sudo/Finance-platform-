@@ -191,3 +191,46 @@ BEGIN
 END $$;
 
 SELECT 'PostgreSQL experiment recorder integration checks passed.' AS result;
+
+
+-- Migration 0010: experiment definitions/runs are append-only, but creator
+-- deletion anonymizes the creator rather than blocking account privacy cleanup.
+INSERT INTO users (id,tenant_id,email,display_name)
+VALUES ('qa-experiment-user','qa-tenant-a','qa-experiment@example.invalid','QA Experiment User')
+ON CONFLICT DO NOTHING;
+INSERT INTO research_experiments (id,tenant_id,name,created_by)
+VALUES ('qa-experiment','qa-tenant-a','QA Experiment','qa-experiment-user')
+ON CONFLICT DO NOTHING;
+INSERT INTO research_experiment_runs (
+  id,tenant_id,experiment_id,run_key,run_number,status,started_at,finished_at,
+  code_revision,data_manifest_sha256,config_sha256,result_sha256,
+  data_fingerprints_json,parameters_json,metrics_json,created_by
+) VALUES (
+  'qa-experiment-run','qa-tenant-a','qa-experiment','qa-run-0001',1,'COMPLETED',
+  NOW()-INTERVAL '2 minutes',NOW()-INTERVAL '1 minute','abcdef1234567',
+  repeat('a',64),repeat('b',64),repeat('c',64),'[{"dataset":"fixture"}]'::jsonb,
+  '{"seed":7}'::jsonb,'{"sharpe":0.4}'::jsonb,'qa-experiment-user'
+) ON CONFLICT DO NOTHING;
+
+DO $$
+DECLARE blocked BOOLEAN := FALSE;
+BEGIN
+  BEGIN
+    UPDATE research_experiments SET description='tampered' WHERE id='qa-experiment';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM='quantitative audit records are append-only' THEN blocked := TRUE; ELSE RAISE; END IF;
+  END;
+  IF NOT blocked THEN RAISE EXCEPTION 'research experiment direct update was not blocked'; END IF;
+END $$;
+
+DELETE FROM users WHERE id='qa-experiment-user';
+DO $$
+DECLARE experiment_creator TEXT; run_creator TEXT; run_count INTEGER;
+BEGIN
+  SELECT created_by INTO experiment_creator FROM research_experiments WHERE id='qa-experiment';
+  SELECT created_by INTO run_creator FROM research_experiment_runs WHERE id='qa-experiment-run';
+  SELECT COUNT(*) INTO run_count FROM research_experiment_runs WHERE id='qa-experiment-run';
+  IF experiment_creator IS NOT NULL OR run_creator IS NOT NULL OR run_count <> 1 THEN
+    RAISE EXCEPTION 'creator anonymization or experiment-run retention failed';
+  END IF;
+END $$;
