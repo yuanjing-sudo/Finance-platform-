@@ -21,7 +21,7 @@ function cleanBars(bars:OHLCVBar[],cutoffDate:string,label:string):OHLCVBar[]{
   if(!Array.isArray(bars))throw new Error(label+' bars must be an array.');
   const seen=new Map<string,OHLCVBar>();
   for(const b of bars){
-    if(!b||typeof b.time!=='string'||!/^\\d{4}-\\d{2}-\\d{2}$/.test(b.time)||
+    if(!b||typeof b.time!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(b.time)||
       !Number.isFinite(Date.parse(b.time+'T00:00:00.000Z'))||
       new Date(Date.parse(b.time+'T00:00:00.000Z')).toISOString().slice(0,10)!==b.time)
       throw new Error(label+' contains an invalid daily bar date.');
