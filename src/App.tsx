@@ -55,6 +55,7 @@ import AuditView from './components/AuditView';
 import PitDataView from './components/PitDataView';
 import GlobalSearchModal from './components/GlobalSearchModal';
 import QuantResearchPlatformView from './components/QuantResearchPlatformView';
+import QuantResearchView from './components/QuantResearchView';
 import EmailUpdatesView from './components/EmailUpdatesView';
 import LiveResearchView from './components/LiveResearchView';
 import { authFetch, logOut, signInWithGoogle, subscribeAuth } from './lib/firebase';
@@ -84,12 +85,14 @@ type ViewKey =
   | 'apidocs'
   | 'security'
   | 'quant'
+  | 'quant-terminal'
   | 'research'
   | 'email';
 
 const NAV_ITEMS: Array<{ id: ViewKey; label: string; icon: typeof LayoutDashboard }> = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'quant', label: 'Quant Research Lab', icon: FlaskConical },
+  { id: 'quant-terminal', label: 'Quant Analytics', icon: BarChart3 },
   { id: 'research', label: 'Live Research', icon: Activity },
   { id: 'email', label: 'Email Updates', icon: Mail },
   { id: 'discover', label: 'Discover', icon: Compass },
@@ -450,6 +453,7 @@ export default function App() {
           ) : (
             <>
               {view === 'quant' && <QuantResearchPlatformView />}
+              {view === 'quant-terminal' && <QuantResearchView />}
               {view === 'research' && <LiveResearchView onSelectTicker={openSecurity} />}
               {view === 'email' && (authProfile ? (
                 <EmailUpdatesView />
