@@ -329,3 +329,55 @@ In `feat/quantitative-reference-validation-final`, I reviewed `calculateExtremeT
 - The Hill test uses deterministic synthetic Pareto(alpha=2) data and checks the 99% tail estimate against the known quantile.
 - The nested walk-forward engine now accepts explicit per-observation turnover, validates it, and applies transaction costs to the training selection metric as well as out-of-sample returns. Missing turnover is explicitly documented as a conservative 100% one-way turnover assumption.
 - Alpha Arena strict OHLCV validation exposed an invalid benchmark fixture in its test data (the synthetic close could exceed the declared high or fall below the declared low). The fixture was corrected in `3080516edb14c581a54fc307e02fef675e36681a`; latest workflow pending.
+
+
+## Research data-plane reliability audit (PR #39 track)
+
+### Provider resilience and circuit-breaker semantics
+
+- Validated provider ID, timeout, retry count, retry delay, failure threshold and cooldown bounds before acquiring a circuit. Invalid values can no longer leave a half-open probe stuck.
+- Caller cancellation no longer increments provider failure counts or trips the circuit; a cancelled half-open probe is released for a later caller.
+- Commits: `ad6572f4`, `42bf5959`; tests: `bcea4216`, `673ace16`.
+
+### Cross-venue quote integrity
+
+- Prevented overflow in bid/ask midpoint calculations by half-summing each side.
+- Repeated/case-variant records from the same venue are collapsed to one provider-level median, so duplicate prints cannot masquerade as independent corroborating venues.
+- Added validation for the consensus outlier threshold and input size.
+- Commit: `b360f977`; test: `9bce3082`.
+
+### Normalized OHLCV ingestion
+
+- Enforced ISO-8601 timestamps with explicit timezones and real calendar dates; rejected bars materially timestamped after they were observed.
+- Canonicalized timestamp instants and added currency to the natural key, preventing different currency series from overwriting one another.
+- Made revision selection input-order independent. The latest ingestion wins; conflicting latest revisions with the same ingestion timestamp are rejected rather than silently selecting whichever arrived first.
+- Clarified that detected gaps are wall-clock intervals only; the service does not have exchange-session/holiday calendars and must not claim every wall-clock gap is a missing trading session.
+- Commits: `c7459619`, `a87ff027`, `9e0fc262`; tests: `4972c038`, `1c8c3ba9`.
+
+### Point-in-time fundamentals
+
+- Enforced explicit-timezone ISO-8601 timestamps and real calendar dates for period end, publication, ingestion and decision cutoffs.
+- Added rejected-record counts and bounded rejection examples instead of silently dropping malformed source observations without a quality signal.
+- Commits: `00c70148`, `f54b81f1`; test: `7f5eeb73`.
+
+### Data-plane CI result
+
+- The first verification run on commit `9e0fc262` exposed a test-harness error: asynchronous option validation was asserted with synchronous `assert.throws`. The test was corrected to use `await assert.rejects` in commit `a73ad317`.
+- Backend integrity checks passed on `a73ad317`, covering the combined provider, quote, OHLCV and PIT changes.
+- The data-plane branch remains 112 commits ahead / 9 behind `main` with 40 changed paths and is still unmerged. CI passing on the feature branch does not certify cross-track integration.
+
+## Advanced research intelligence hardening (PR #40 track)
+
+- The workbench now clears stale advanced-research, synthesis, governance, training and registry results when a new request starts, preventing failed requests from leaving old results available for subsequent actions.
+- Added accessible labels to JSON editors and model ID/rollback inputs; action buttons explicitly use `type="button"`.
+- LLM synthesis input is capped at 500 KB and output at 30 KB. Required text/list lengths are bounded, evidence references must belong to the supplied allowlist, duplicate references are removed, and unrecognized model output fields are not passed through.
+- Graph relations now require valid calendar dates, graph entity identifiers are unique after normalization, and graph symbol IDs are normalized consistently.
+- PBO partitions now include the full observation range (including remainder observations) and use average ranks for ties; the documented Reality Check resample count now matches the 1,000 actually used.
+- The first Quant Research CI run caught missing SDK/type imports after the synthesis helper extraction. Those imports and the packet type were restored in `d5e3a9cf`; latest CI was queued at the last poll.
+- Implementation commits include `80d83180`, `82510991`, `09299b0e`, `efec2ea4`, `db1343dd`, `b4e6db77`, `8addf8bb`, `31f05260`, and `d5e3a9cf`. The advanced research head still requires a passing complete workflow before acceptance.
+
+## Additional CI-driven corrections
+
+- Nested temporal walk-forward CI found that fold prevalence probabilities were rounded to six decimals before a strict 1e-8 comparison against the full-precision purged-training prevalence. The worker now retains full precision in per-prediction baseline probabilities (`b76c629c`). New full CI was in progress at last poll.
+- Alpha Arena CI found that the daily-bar date regex had been double-escaped and rejected every valid date. Corrected the regex in `f64893e8`; new Backend integrity checks were in progress at last poll.
+- The earlier Alpha Arena CI failure was therefore a real implementation defect, not a fixture-only issue. Both the invalid fixture bounds and the regex defect are recorded; neither is described as passing until the new run completes.
