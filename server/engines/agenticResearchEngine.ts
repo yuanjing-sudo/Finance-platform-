@@ -114,7 +114,13 @@ export function sanitizeEvidenceIds(ids: unknown, allowedIds: ReadonlySet<string
 }
 export function summarizeSpecialistDisagreement(assessments: readonly SpecialistAssessment[]) {
   const counts = { bullish: 0, bearish: 0, mixed: 0, neutral: 0 };
+  const registered = new Set(RESEARCH_SPECIALISTS.map(agent => agent.name));
+  const seen = new Set<string>();
   for (const item of assessments) {
+    if (!item || !registered.has(item.agent) || seen.has(item.agent)) {
+      throw new Error('Specialist disagreement requires one assessment per registered agent.');
+    }
+    seen.add(item.agent);
     if (item.stance === 'BULLISH') counts.bullish++;
     else if (item.stance === 'BEARISH') counts.bearish++;
     else if (item.stance === 'MIXED') counts.mixed++;
@@ -136,10 +142,12 @@ export function normalizeSpecialistAssessment(raw: unknown, agent: SpecialistDef
   if (stance !== 'BULLISH' && stance !== 'BEARISH' && stance !== 'MIXED' && stance !== 'NEUTRAL') return null;
   const conclusion = typeof raw.conclusion === 'string' ? raw.conclusion.trim().slice(0, 2400) : '';
   if (!conclusion) return null;
-  const confidence = typeof raw.confidence === 'number' && Number.isFinite(raw.confidence)
-    ? Math.max(0, Math.min(1, raw.confidence)) : 0;
+  if (typeof raw.confidence !== 'number' || !Number.isFinite(raw.confidence) ||
+      raw.confidence < 0 || raw.confidence > 1) return null;
+  const confidence = raw.confidence;
   const strings = (value: unknown) => Array.isArray(value)
-    ? value.filter((item): item is string => typeof item === 'string').map(item => item.slice(0, 500)).slice(0, 8)
+    ? value.filter((item): item is string => typeof item === 'string')
+      .map(item => item.trim().slice(0, 500)).filter(Boolean).slice(0, 8)
     : [];
   return { agent: agent.name, stance, conclusion, evidenceIds: sanitizeEvidenceIds(raw.evidenceIds, allowedIds),
     risks: strings(raw.risks), confidence, limitations: strings(raw.limitations) };
@@ -161,10 +169,11 @@ export function normalizeResearchDebateReview(raw: unknown, allowedIds: Readonly
   const bullRebuttal = strings(raw.bullRebuttal);
   const bearRebuttal = strings(raw.bearRebuttal);
   const judgeFindings = strings(raw.judgeFindings);
-  if (!bullRebuttal.length || !bearRebuttal.length || !judgeFindings.length) return null;
+  const evidenceIds = sanitizeEvidenceIds(raw.evidenceIds, allowedIds);
+  if (!bullRebuttal.length || !bearRebuttal.length || !judgeFindings.length || !evidenceIds.length) return null;
   return {
     bullRebuttal, bearRebuttal, judgeFindings,
     unresolvedDisputes: strings(raw.unresolvedDisputes),
-    evidenceIds: sanitizeEvidenceIds(raw.evidenceIds, allowedIds),
+    evidenceIds,
   };
 }
