@@ -1542,6 +1542,12 @@ def run_walk_forward(payload):
         "predictionCounts": {name: len(predictions[name]) for name in model_names},
         "predictionPreviewLimit": 100,
         "predictionsTruncated": any(len(predictions[name]) > 100 for name in model_names),
+        "predictionPayload": {
+            "maxRowsPerModel": 100,
+            "totalRowsByModel": {name: len(predictions[name]) for name in model_names},
+            "truncated": any(len(predictions[name]) > 100 for name in model_names),
+            "ordering": "Chronological outer-fold order; at most the first 100 OOS observations per specialist are returned.",
+        },
         "modelRoles": {name: model_roles.get(name, {}) for name in model_names},
         "comparison": comparison,
         "returnRegression": return_regression_summary,
