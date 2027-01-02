@@ -45,3 +45,5 @@ assert.throws(()=>evaluateSequentialForecastDrift({observations:rows,evaluatedAt
 console.log("✓ Forecast intelligence tests passed.");
 
 assert.throws(()=>evaluateSequentialForecastDrift({observations:rows,evaluatedAt,baselineBrier:.08,baselineLossStdDev:0,cusumAllowance:.1,cusumThreshold:4,ewmaLambda:.2,ewmaThreshold:.5}));
+
+assert.throws(()=>evaluateForecastCalibration({observations:rows.map((r,i)=>i===0?{...r,time:"2026-02-31T00:00:00.000Z"}:r),evaluatedAt}));
