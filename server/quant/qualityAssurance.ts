@@ -226,10 +226,12 @@ export function calculateExtremeTailRisk(returns: number[], confidence = .99, mi
   const hill = exceedances.length >= minimumExceedances
     ? average(exceedances.map(x => Math.log(x / threshold))) : null;
   const tailIndex = hill !== null && hill > 0 ? 1 / hill : null;
-  const beta = hill !== null ? average(exceedances.map(x => x - threshold)) : null;
   const ratio = exceedances.length / (losses.length * (1 - confidence));
-  const evtCandidate = hill !== null && beta !== null && hill > 0 && ratio > 1
-    ? threshold + beta / hill * (Math.pow(ratio, hill) - 1) : null;
+  // Hill's estimator uses alpha = 1 / mean(log(X / u)); therefore the
+  // Pareto tail quantile is u * (N_u / (N * (1 - p)))^(1 / alpha).
+  // Since hill is mean(log(X / u)), the exponent is hill directly.
+  const evtCandidate = hill !== null && Number.isFinite(hill) && hill > 0 && ratio > 1
+    ? threshold * Math.pow(ratio, hill) : null;
   const evtVaR = evtCandidate !== null && Number.isFinite(evtCandidate) ? evtCandidate : null;
   return {
     observations: returns.length, lossObservations: losses.length, confidence,
