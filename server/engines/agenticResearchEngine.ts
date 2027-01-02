@@ -48,9 +48,11 @@ const compact = (value: unknown, max = 700): string => {
 /** Curated stable evidence IDs. Specialist outputs may cite only these IDs. */
 export function buildResearchEvidenceLedger(packet: Record<string, unknown>): ResearchEvidenceRecord[] {
   const records: ResearchEvidenceRecord[] = [];
+  let omittedCount = 0;
   const add = (domain: ResearchEvidenceRecord['domain'], label: string, value: unknown,
     provenance: ResearchEvidenceRecord['provenance'], caveat: string) => {
     if (value === undefined || value === null) return;
+    if (records.length >= 99) { omittedCount++; return; }
     records.push({ id: 'E' + String(records.length + 1).padStart(3, '0'),
       domain, label, summary: compact(value), provenance, caveat });
   };
@@ -76,21 +78,34 @@ export function buildResearchEvidenceLedger(packet: Record<string, unknown>): Re
     'Positioning data can be delayed, sampled or provider-dependent.');
   add('MACRO', 'Market regime', packet.marketRegime, 'PLATFORM_FACT_PACKET',
     'Regime label is a platform classification, not a causal explanation.');
-  (Array.isArray(packet.catalysts) ? packet.catalysts : []).forEach((item, index) =>
+  const catalysts = Array.isArray(packet.catalysts) ? packet.catalysts : [];
+  omittedCount += Math.max(0, catalysts.length - 50);
+  catalysts.slice(0, 50).forEach((item, index) =>
     add('MACRO', 'Catalyst ' + (index + 1), item, 'CATALYST_FEED',
       'Confirm event date, source and whether the event is already priced in.'));
-  (Array.isArray(packet.news) ? packet.news : []).forEach((item, index) =>
+  const news = Array.isArray(packet.news) ? packet.news : [];
+  omittedCount += Math.max(0, news.length - 50);
+  news.slice(0, 50).forEach((item, index) =>
     add('SHARED', 'News item ' + (index + 1), item, 'NEWS_FEED',
       'Headline-level evidence only; article body and factual claims have not been independently verified.'));
   add('RISK', 'News provenance and freshness diagnostics', packet.newsEvidence, 'NEWS_FEED',
     'Publisher tier and freshness are heuristic diagnostics, not measured publisher accuracy.');
-  (Array.isArray(packet.analoguesSummary) ? packet.analoguesSummary : []).forEach((item, index) =>
+  const analogues = Array.isArray(packet.analoguesSummary) ? packet.analoguesSummary : [];
+  omittedCount += Math.max(0, analogues.length - 50);
+  analogues.slice(0, 50).forEach((item, index) =>
     add('QUANT', 'Historical analogue ' + (index + 1), item, 'ANALOGUE_FEED',
       'Small or selected analogue sets are descriptive; inspect sample construction and survivorship/selection bias.'));
   add('SHARED', 'Deterministic specialist research tools', packet.researchTools, 'DETERMINISTIC_RESEARCH_TOOL',
     'Read-only registered tools structure platform data; tool output does not independently verify upstream facts or establish predictive validity.');
   add('SHARED', 'Prior tenant research memory', packet.priorResearch, 'RESEARCH_MEMORY',
     'Historical model-generated opinions, not verified facts. Preserve original timestamps and re-evaluate every claim against current evidence; do not treat prior conclusions as independent corroboration.');
+  if (omittedCount > 0) records.push({
+    id: 'E' + String(records.length + 1).padStart(3, '0'),
+    domain: 'SHARED', label: 'Evidence omitted by bounded context limit',
+    summary: String(omittedCount) + ' additional evidence items were not expanded into this specialist packet.',
+    provenance: 'PLATFORM_FACT_PACKET',
+    caveat: 'The specialist must not infer conclusions about omitted evidence; retrieve a narrower, paginated evidence set if needed.',
+  });
   return records;
 }
 export function sanitizeEvidenceIds(ids: unknown, allowedIds: ReadonlySet<string>): string[] {
