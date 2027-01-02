@@ -812,7 +812,7 @@ export interface ApiEndpointDoc {
   responseSummary: string;
 }
 
-export type ProviderState = 'Live' | 'Degraded' | 'Key Required' | 'Commercial License' | 'Unreachable' | 'Syncing';
+export type ProviderState = 'Live' | 'Degraded' | 'Key Required' | 'Commercial License' | 'Unreachable' | 'Syncing' | 'Not Integrated';
 
 export interface LiveProviderStatus {
   id: string;
@@ -867,6 +867,11 @@ export interface CrossVenueCryptoQuote {
   binanceChange24hPct: number | null;
   coinMarketCapPrice: number | null;
   maxSpreadBps: number | null;
+  consensusPrice?: number | null;
+  acceptedSources?: string[];
+  outlierSources?: string[];
+  maxDeviationBps?: number | null;
+  qualityStatus?: 'VERIFIED' | 'WARNING' | 'LIMITED' | 'UNAVAILABLE';
   updatedAt: string;
 }
 
