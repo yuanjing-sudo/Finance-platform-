@@ -20,6 +20,11 @@ const mean = (xs: number[]) => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.le
 const variance = (xs: number[]) => xs.length > 1 ? xs.reduce((s, x) => s + (x - mean(xs)) ** 2, 0) / (xs.length - 1) : 0;
 const stdev = (xs: number[]) => Math.sqrt(Math.max(0, variance(xs)));
 const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x));
+const isValidDateOnly = (value: string) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const timestamp = Date.parse(value + 'T00:00:00.000Z');
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === value;
+};
 const pearson = (a: number[], b: number[]) => {
   const n = Math.min(a.length, b.length);
   if (n < 3) return null;
@@ -100,19 +105,39 @@ function empiricalPValue(observed: number, samples: number[]) {
   return (1 + samples.filter((x) => x >= observed).length) / (samples.length + 1);
 }
 
+function isValidCalendarDateOnly(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const timestamp = Date.parse(value + 'T00:00:00.000Z');
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === value;
+}
+
 export function buildMarketIntelligenceGraph(
   ds: ResearchDataset,
   entities: GraphEntityInput[] = [],
   relations: GraphRelationInput[] = [],
 ) {
+  if (!isValidCalendarDateOnly(ds.asOf)) throw new Error('Research dataset as-of must be a valid calendar date.');
+  if (!Array.isArray(entities) || entities.length > 1_000 || !Array.isArray(relations) || relations.length > 500) {
+    throw new Error('Market intelligence graph input exceeds entity/relation limits.');
+  }
   const { returns } = alignedReturns(ds);
   const correlations = correlationMatrixFor(returns);
-  const entityBySymbol = new Map(entities.map((e) => [e.symbol.toUpperCase(), e]));
+  const entitySymbols = new Set<string>();
+  for (const entity of entities) {
+    if (!entity || typeof entity.symbol !== 'string' || !entity.symbol.trim() || entity.symbol.length > 32) {
+      throw new Error('Graph entity symbols must be non-empty strings of at most 32 characters.');
+    }
+    const symbol = entity.symbol.trim().toUpperCase();
+    if (!symbol || entitySymbols.has(symbol)) throw new Error('Graph entity symbols must be non-empty and unique after normalization.');
+    entitySymbols.add(symbol);
+  }
+  const entityBySymbol = new Map(entities.map((e) => [e.symbol.trim().toUpperCase(), e]));
   const nodes = new Map<string, { id: string; label: string; kind: string; metadata: Record<string, unknown> }>();
   const edges: Edge[] = [];
   for (const asset of ds.assets) {
-    const meta: GraphEntityInput = entityBySymbol.get(asset.symbol) ?? { symbol: asset.symbol };
-    nodes.set(asset.symbol, { id: asset.symbol, label: meta.name || asset.symbol, kind: 'security', metadata: { assetClass: asset.assetClass, currency: asset.currency, sector: meta.sector ?? null, industry: meta.industry ?? null, themes: meta.themes ?? [] } });
+    const assetSymbol = asset.symbol.trim().toUpperCase();
+    const meta: GraphEntityInput = entityBySymbol.get(assetSymbol) ?? { symbol: assetSymbol };
+    nodes.set(assetSymbol, { id: assetSymbol, label: meta.name || assetSymbol, kind: 'security', metadata: { assetClass: asset.assetClass, currency: asset.currency, sector: meta.sector ?? null, industry: meta.industry ?? null, themes: meta.themes ?? [] } });
     for (const [kind, value] of [['sector', meta.sector], ['industry', meta.industry]] as const) {
       if (!value) continue;
       const id = `${kind}:${value.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
@@ -127,7 +152,7 @@ export function buildMarketIntelligenceGraph(
   }
   // Counterparties without a price series remain first-class graph nodes.
   for (const entity of entities) {
-    const id = entity.symbol.toUpperCase();
+    const id = entity.symbol.trim().toUpperCase();
     if (!nodes.has(id)) nodes.set(id, { id, label: entity.name || id, kind: entity.kind ?? 'company', metadata: { sector: entity.sector ?? null, industry: entity.industry ?? null, themes: entity.themes ?? [], priceSeriesAvailable: false } });
     for (const [kind, value] of [['sector', entity.sector], ['industry', entity.industry]] as const) {
       if (!value) continue;
@@ -142,15 +167,23 @@ export function buildMarketIntelligenceGraph(
     }
   }
   for (const relation of relations) {
-    const from = relation.from.toUpperCase(), to = relation.to.toUpperCase();
+    const relationType = typeof relation?.type === 'string' ? relation.type.trim().toLowerCase() : '';
+    if (!relation || typeof relation.from !== 'string' || typeof relation.to !== 'string' ||
+        !/^[a-z][a-z0-9_-]{0,49}$/.test(relationType) ||
+        typeof relation.source !== 'string' || !relation.source.trim() || relation.source.length > 500) {
+      throw new Error('Every factual graph relation requires valid endpoints, a relation type and a source.');
+    }
+    const from = relation.from.trim().toUpperCase(), to = relation.to.trim().toUpperCase();
     if (!nodes.has(from) || !nodes.has(to) || from === to) throw new Error(`Graph relation references unknown or identical entities: ${from} -> ${to}`);
-    if (!relation.source.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(relation.observedAt) || relation.observedAt > ds.asOf) throw new Error('Every factual graph relation requires a source and an observedAt date no later than the dataset as-of date.');
-    edges.push({ from, to, type: relation.type, weight: 1, evidence: 'user-supplied', source: relation.source, observedAt: relation.observedAt });
+    if (!isValidCalendarDateOnly(relation.observedAt) || relation.observedAt > ds.asOf) {
+      throw new Error('Every factual graph relation requires a source and a valid observedAt date no later than the dataset as-of date.');
+    }
+    edges.push({ from, to, type: relationType, weight: 1, evidence: 'user-supplied', source: relation.source.trim(), observedAt: relation.observedAt });
   }
   const correlationEdges: Edge[] = [];
   for (let i = 0; i < ds.assets.length; i++) for (let j = i + 1; j < ds.assets.length; j++) {
     const c = correlations[i][j];
-    if (c !== null && Math.abs(c) >= 0.65) correlationEdges.push({ from: ds.assets[i].symbol, to: ds.assets[j].symbol, type: 'return-correlation', weight: Number(Math.abs(c).toFixed(4)), evidence: 'return-derived' });
+    if (c !== null && Math.abs(c) >= 0.65) correlationEdges.push({ from: ds.assets[i].symbol.trim().toUpperCase(), to: ds.assets[j].symbol.trim().toUpperCase(), type: 'return-correlation', weight: Number(Math.abs(c).toFixed(4)), evidence: 'return-derived' });
   }
   edges.push(...correlationEdges);
   const degree = new Map<string, number>();
@@ -225,7 +258,7 @@ function blockRealityCheck(candidateReturns: number[][], replicates = 1000, bloc
 function estimatePbo(matrix: number[][], blocks = 8): number | null {
   const n = matrix[0]?.length ?? 0;
   if (matrix.length < 2 || n < blocks * 8) return null;
-  const blockSize = Math.floor(n / blocks), half = Math.floor(blocks / 2);
+  const half = Math.floor(blocks / 2);
   const combinations: number[][] = [];
   const choose = (start: number, picked: number[]) => {
     if (picked.length === half) { combinations.push([...picked]); return; }
@@ -236,7 +269,10 @@ function estimatePbo(matrix: number[][], blocks = 8): number | null {
   let overfit = 0, valid = 0;
   for (const inBlocks of selected) {
     const inSet = new Set(inBlocks), inIdx: number[] = [], outIdx: number[] = [];
-    for (let b = 0; b < blocks; b++) for (let k = b * blockSize; k < Math.min(n, (b + 1) * blockSize); k++) (inSet.has(b) ? inIdx : outIdx).push(k);
+    for (let b = 0; b < blocks; b++) {
+      const start = Math.floor(b * n / blocks), end = Math.floor((b + 1) * n / blocks);
+      for (let k = start; k < end; k++) (inSet.has(b) ? inIdx : outIdx).push(k);
+    }
     if (outIdx.length < 8) continue;
     const score = (series: number[], idx: number[]) => {
       const values = idx.map((i) => series[i]);
@@ -244,8 +280,8 @@ function estimatePbo(matrix: number[][], blocks = 8): number | null {
     };
     let best = 0;
     for (let i = 1; i < matrix.length; i++) if (score(matrix[i], inIdx) > score(matrix[best], inIdx)) best = i;
-    const outRank = matrix.map((series) => score(series, outIdx)).sort((a, b) => a - b).indexOf(score(matrix[best], outIdx));
-    const percentile = (outRank + 0.5) / matrix.length;
+    const outRanks = rank(matrix.map((series) => score(series, outIdx)));
+    const percentile = (outRanks[best] - 0.5) / matrix.length;
     if (percentile < 0.5) overfit++;
     valid++;
   }
@@ -306,7 +342,7 @@ export function runAlphaDiscoveryLab(ds: ResearchDataset, oneWayCostBps = 10) {
     datasetId: ds.datasetId, observations: dates.length,
     executionAssumptions: { oneWayCostBps, costModel: 'Net factor returns deduct estimated one-way cost times 50% of gross-weight turnover at each rebalance; no spread, market-impact or capacity model.' },
     candidates: candidates.map(({ returns: _returns, ...candidate }) => ({ ...candidate, averageOneWayTurnoverPct: Number((mean(turnoverSeries[definitions.findIndex((d) => d.name === candidate.name)]) * 100).toFixed(2)) })).sort((a, b) => b.sharpe - a.sharpe),
-    controls: { falseDiscoveryRate: 'Benjamini-Hochberg q-values across this declared factor family, using Newey-West/Bartlett long-run variance t-statistics.', deflatedSharpe: 'Approximation using sample skew/kurtosis and an expected-maximum Sharpe adjustment; not a substitute for a full probabilistic Sharpe implementation.', realityCheck: 'Circular moving-block bootstrap of the maximum studentized mean; 300 deterministic resamples, exploratory resolution only.', pbo: 'Combinatorially symmetric cross-validation proxy using up to 70 train/test block partitions; small candidate families produce coarse estimates.', serialDependence: 'Newey-West mean t-statistic with data-dependent lag capped at 10; block bootstrap separately accounts for short-range dependence.', overlappingWindows: 'Signals are evaluated one step ahead; serial dependence and multiple research iterations remain material risks.' },
+    controls: { falseDiscoveryRate: 'Benjamini-Hochberg q-values across this declared factor family, using Newey-West/Bartlett long-run variance t-statistics.', deflatedSharpe: 'Approximation using sample skew/kurtosis and an expected-maximum Sharpe adjustment; not a substitute for a full probabilistic Sharpe implementation.', realityCheck: 'Circular moving-block bootstrap of the maximum studentized mean; 1,000 deterministic resamples, exploratory resolution only.', pbo: 'Combinatorially symmetric cross-validation proxy using up to 70 train/test block partitions; small candidate families produce coarse estimates.', serialDependence: 'Newey-West mean t-statistic with data-dependent lag capped at 10; block bootstrap separately accounts for short-range dependence.', overlappingWindows: 'Signals are evaluated one step ahead; serial dependence and multiple research iterations remain material risks.' },
     researchGate: candidates.some((candidate) => candidate.dsrProbability > 0.95 && candidate.fdrQValue < 0.05 && candidate.realityCheckPValue < 0.05 && (candidate.pbo ?? 1) < 0.5) ? 'CANDIDATE_FOR_INDEPENDENT_HOLDOUT' : 'NO_ALPHA_PROMOTION',
     currencyCaveat: 'Returns are calculated in each asset’s supplied local currency. No FX conversion or hedge is applied; mixed-currency portfolios must be normalized before investment interpretation.',
     warning: 'These diagnostics are screening evidence only. They do not prove persistent alpha, capacity, execution feasibility or live profitability.',
