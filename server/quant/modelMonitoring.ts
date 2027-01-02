@@ -77,3 +77,34 @@ export function validateMonitoringThresholds(value: unknown): value is ModelMoni
     return x <= 10;
   });
 }
+
+
+export interface MonitoringCoverage {
+  status: "EVALUABLE" | "NOT_EVALUABLE";
+  configuredMetrics: string[];
+  missingMetrics: string[];
+}
+
+/** Missing telemetry is a coverage failure, never an implicit healthy snapshot. */
+export function assessMonitoringCoverage(
+  baseline: ModelMonitoringMetrics,
+  observed: ModelMonitoringMetrics,
+  thresholds: unknown,
+): MonitoringCoverage {
+  if (!validateMonitoringThresholds(thresholds)) {
+    return { status: "NOT_EVALUABLE", configuredMetrics: [], missingMetrics: ["monitoringThresholds"] };
+  }
+  const configuredMetrics = Object.keys(thresholds);
+  const missingMetrics: string[] = [];
+  const requireFinite = (name: string, baselineValue: number | null | undefined, observedValue: number | null | undefined) => {
+    if (baselineValue !== undefined && baselineValue !== null && !Number.isFinite(baselineValue)) missingMetrics.push(name + ":baseline_invalid");
+    else if (baselineValue === undefined || baselineValue === null) missingMetrics.push(name + ":baseline_missing");
+    if (observedValue === undefined || observedValue === null) missingMetrics.push(name + ":observed_missing");
+    else if (!Number.isFinite(observedValue)) missingMetrics.push(name + ":observed_invalid");
+  };
+  if ("maxAucDrop" in thresholds) requireFinite("auc", baseline.auc, observed.auc);
+  if ("maxBrierIncrease" in thresholds) requireFinite("brier", baseline.brier, observed.brier);
+  if ("maxCalibrationError" in thresholds) requireFinite("calibrationError", null, observed.calibrationError);
+  if ("maxFeatureDriftPsi" in thresholds) requireFinite("featureDriftPsi", null, observed.featureDriftScore);
+  return { status: missingMetrics.length ? "NOT_EVALUABLE" : "EVALUABLE", configuredMetrics, missingMetrics };
+}
