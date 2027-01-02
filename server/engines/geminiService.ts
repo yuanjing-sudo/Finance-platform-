@@ -84,7 +84,7 @@ async function ensureEmbeddingsIndex(ai: GoogleGenAI) {
       throw error;
     });
   }
-  return securityEmbeddingsPromise;
+  return securityEmbeddingsPromise!;
 }
 
 export async function semanticSearchSecurities(query: string, limit = 8): Promise<SemanticSearchResult[]> {
