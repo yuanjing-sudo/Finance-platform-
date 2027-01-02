@@ -1,24 +1,78 @@
-import { GoogleGenAI } from '@google/genai';
+const SYNTHESIS_EVIDENCE_IDS = [
+  'graph.centrality', 'graph.communities', 'graph.correlationEdges',
+  'alpha.candidates', 'alpha.researchGate', 'alpha.multipleTesting',
+  'risk.portfolioTailRisk', 'risk.assetContributions', 'risk.contagionNetwork',
+  'risk.scenarios', 'governance.evaluations', 'governance.ensemble',
+  'models.trainingHoldout', 'models.baseModels', 'models.stacking', 'models.ebmExplanations',
+] as const;
 
-export type AdvancedResearchPacket = {
-  datasetId: string;
-  asOf: string;
-  graph: unknown;
-  alphaDiscovery: unknown;
-  systemicRisk: unknown;
-  modelGovernance: unknown;
-};
+export function validateAdvancedResearchSynthesisOutput(
+  raw: string,
+  packet: Pick<AdvancedResearchPacket, 'datasetId' | 'asOf'>,
+  modelUsed: string,
+) {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > 30_000) {
+    throw new Error('Gemini synthesis output is empty or exceeds the 30 KB response limit.');
+  }
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); }
+  catch { throw new Error('Gemini returned invalid JSON for the research synthesis.'); }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Gemini returned an invalid research synthesis object.');
+  }
+  const candidate = parsed as Record<string, unknown>;
+  const requiredText = [
+    'executiveSynthesis', 'graphInterpretation', 'alphaAssessment',
+    'systemicRiskAssessment', 'modelGovernanceAssessment',
+  ] as const;
+  const validatedText = Object.fromEntries(requiredText.map((key) => {
+    const value = candidate[key];
+    if (typeof value !== 'string' || value.trim().length === 0 || value.length > 4_000) {
+      throw new Error('Gemini synthesis field ' + key + ' must be a non-empty string of at most 4,000 characters.');
+    }
+    return [key, value.trim()];
+  })) as Record<(typeof requiredText)[number], string>;
+  const validateList = (key: 'crossModuleTensions' | 'criticalUnknowns') => {
+    const value = candidate[key];
+    if (!Array.isArray(value) || value.length > 20 ||
+        value.some((item) => typeof item !== 'string' || item.trim().length === 0 || item.length > 1_000)) {
+      throw new Error('Gemini synthesis field ' + key + ' must contain at most 20 non-empty strings of at most 1,000 characters.');
+    }
+    return value.map((item) => (item as string).trim());
+  };
+  const tensions = validateList('crossModuleTensions');
+  const unknowns = validateList('criticalUnknowns');
+  if (!['low', 'moderate', 'high'].includes(String(candidate.confidence))) {
+    throw new Error('Gemini returned an invalid confidence label.');
+  }
+  if (!Array.isArray(candidate.evidenceRefs) || candidate.evidenceRefs.length < 1 ||
+      candidate.evidenceRefs.length > 20 ||
+      candidate.evidenceRefs.some((id) => typeof id !== 'string' || !SYNTHESIS_EVIDENCE_IDS.includes(id as typeof SYNTHESIS_EVIDENCE_IDS[number]))) {
+    throw new Error('Gemini evidence references must use 1–20 IDs from the supplied allowlist.');
+  }
+  return {
+    ...validatedText,
+    crossModuleTensions: tensions,
+    criticalUnknowns: unknowns,
+    evidenceRefs: [...new Set(candidate.evidenceRefs as string[])],
+    confidence: candidate.confidence as 'low' | 'moderate' | 'high',
+    datasetId: packet.datasetId,
+    asOf: packet.asOf,
+    generatedAt: new Date().toISOString(),
+    modelUsed,
+    status: 'LLM_INTERPRETATION_NOT_A_SOURCE_OF_MARKET_FACTS',
+  };
+}
 
 export async function synthesizeAdvancedResearch(packet: AdvancedResearchPacket) {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) throw new Error('GEMINI_API_KEY is not configured in the server environment.');
   const ai = new GoogleGenAI({ apiKey });
-  const evidenceIds = [
-    'graph.centrality', 'graph.communities', 'graph.correlationEdges',
-    'alpha.candidates', 'alpha.researchGate', 'alpha.multipleTesting',
-    'risk.portfolioTailRisk', 'risk.assetContributions', 'risk.contagionNetwork',
-    'risk.scenarios', 'governance.evaluations', 'governance.ensemble', 'models.trainingHoldout', 'models.baseModels', 'models.stacking', 'models.ebmExplanations',
-  ];
+  const evidenceIds = [...SYNTHESIS_EVIDENCE_IDS];
+  const serializedPacket = JSON.stringify(packet);
+  if (Buffer.byteLength(serializedPacket, 'utf8') > 500_000) {
+    throw new Error('Advanced research synthesis packet exceeds the 500 KB input limit.');
+  }
   const response = await ai.interactions.create({
     model: process.env.GEMINI_RESEARCH_MODEL?.trim() || 'gemini-helium',
     store: false,
@@ -54,27 +108,8 @@ export async function synthesizeAdvancedResearch(packet: AdvancedResearchPacket)
       },
     },
   });
-  const raw = response.output_text?.trim();
-  if (!raw) throw new Error('Gemini returned an empty research synthesis.');
-  const parsed: unknown = JSON.parse(raw);
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Gemini returned an invalid research synthesis.');
-  const candidate = parsed as Record<string, unknown>;
-  const requiredText = ['executiveSynthesis', 'graphInterpretation', 'alphaAssessment', 'systemicRiskAssessment', 'modelGovernanceAssessment'];
-  if (requiredText.some((key) => typeof candidate[key] !== 'string') ||
-      !Array.isArray(candidate.crossModuleTensions) || !candidate.crossModuleTensions.every((item) => typeof item === 'string') ||
-      !Array.isArray(candidate.criticalUnknowns) || !candidate.criticalUnknowns.every((item) => typeof item === 'string') ||
-      !['low', 'moderate', 'high'].includes(String(candidate.confidence)) ||
-      !Array.isArray(candidate.evidenceRefs)) {
-    throw new Error('Gemini returned a synthesis that does not match the validated response contract.');
-  }
-  const allowed = new Set(evidenceIds);
-  return {
-    ...candidate,
-    evidenceRefs: candidate.evidenceRefs.filter((id: unknown) => typeof id === 'string' && allowed.has(id)),
-    datasetId: packet.datasetId,
-    asOf: packet.asOf,
-    generatedAt: new Date().toISOString(),
-    modelUsed: process.env.GEMINI_RESEARCH_MODEL?.trim() || 'gemini-helium',
-    status: 'LLM_INTERPRETATION_NOT_A_SOURCE_OF_MARKET_FACTS',
-  };
+  const raw = response.output_text?.trim() ?? '';
+  return validateAdvancedResearchSynthesisOutput(
+    raw, packet, process.env.GEMINI_RESEARCH_MODEL?.trim() || 'gemini-helium',
+  );
 }
