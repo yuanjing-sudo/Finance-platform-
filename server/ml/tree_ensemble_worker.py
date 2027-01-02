@@ -1411,6 +1411,7 @@ def run_walk_forward(payload):
         "modelConfiguration": model_configuration,
         "runtimeVersions": runtime_versions,
         "models": list(model_names),
+        "predictions": all_rows,
         "modelRoles": {name: model_roles.get(name, {}) for name in model_names},
         "comparison": comparison,
         "returnRegression": return_regression_summary,
