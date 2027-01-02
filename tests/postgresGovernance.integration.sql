@@ -223,6 +223,17 @@ BEGIN
   IF NOT blocked THEN RAISE EXCEPTION 'research experiment direct update was not blocked'; END IF;
 END $$;
 
+DO $
+DECLARE blocked BOOLEAN := FALSE;
+BEGIN
+  BEGIN
+    DELETE FROM research_experiment_runs WHERE id='qa-experiment-run';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM='quantitative audit records are append-only' THEN blocked := TRUE; ELSE RAISE; END IF;
+  END;
+  IF NOT blocked THEN RAISE EXCEPTION 'research experiment run direct delete was not blocked'; END IF;
+END $;
+
 DELETE FROM users WHERE id='qa-experiment-user';
 DO $$
 DECLARE experiment_creator TEXT; run_creator TEXT; run_count INTEGER;
