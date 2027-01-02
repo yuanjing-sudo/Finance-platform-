@@ -151,7 +151,8 @@ def _autogluon_predict(train_rows, predict_rows, feature_names, categorical_name
         "timeLimitSeconds": time_limit,
         "numCpus": cpus,
         "numGpus": gpus,
-        "weightedEnsembleEnabled": True,
+        "weightedEnsembleEnabled": False,
+        "fitTuningLabelOverlap": False,
         "baggingDisabledForChronologicalControl": True,
     }
     try:
@@ -170,6 +171,7 @@ def _autogluon_predict(train_rows, predict_rows, feature_names, categorical_name
             "autogluon_tabicl_v2": "TABICL",
         }
         requested = set(selected_models)
+        diagnostics["weightedEnsembleEnabled"] = "autogluon_weighted_ensemble" in requested
         if "autogluon_weighted_ensemble" in requested:
             requested.update(("autogluon_realmlp", "autogluon_tabm", "autogluon_tabicl_v2"))
         hyperparameters = {family_map[name]: {} for name in family_map if name in requested}
