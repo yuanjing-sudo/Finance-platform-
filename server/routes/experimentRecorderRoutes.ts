@@ -52,7 +52,7 @@ experimentRecorderRouter.post('/experiments', requireAuth, requireRole(['admin',
   const actor = req.auth!;
   try {
     const result = await pool.query(
-      `INSERT INTO research_experiments (tenant_id, name, description, tags_json, created_by)
+      `INSERT INTO quant_research_experiments (tenant_id, name, description, tags_json, created_by)
        VALUES ($1, $2, $3, $4::jsonb, $5)
        RETURNING id, name, description, tags_json, created_at`,
       [actor.tenantId, parsed.data.name, parsed.data.description ?? '', JSON.stringify(parsed.data.tags ?? []), actor.userId],
@@ -71,7 +71,7 @@ experimentRecorderRouter.get('/experiments', requireAuth, requireRole(['admin', 
   try {
     const result = await pool.query(
       `SELECT id, name, description, tags_json, created_at
-         FROM research_experiments
+         FROM quant_research_experiments
         WHERE tenant_id = $1
         ORDER BY created_at DESC
         LIMIT $2`,
@@ -107,7 +107,7 @@ experimentRecorderRouter.get('/experiments/:experimentId/runs', requireAuth, req
   const limit = Number.isInteger(requestedLimit) ? Math.max(1, Math.min(100, requestedLimit)) : 50;
   try {
     const experiment = await pool.query(
-      'SELECT id FROM research_experiments WHERE tenant_id = $1 AND id = $2',
+      'SELECT id FROM quant_research_experiments WHERE tenant_id = $1 AND id = $2',
       [actor.tenantId, req.params.experimentId],
     );
     if (!experiment.rowCount) return res.status(404).json({ error: 'Research experiment not found.' });
@@ -116,7 +116,7 @@ experimentRecorderRouter.get('/experiments/:experimentId/runs', requireAuth, req
               code_revision, data_manifest_sha256, config_sha256, result_sha256, hash_version,
               data_fingerprints_json, parameters_json, metrics_json, artifacts_json,
               warnings_json, tags_json, summary, created_by
-         FROM research_experiment_runs
+         FROM quant_research_experiment_runs
         WHERE tenant_id = $1 AND experiment_id = $2
         ORDER BY run_number DESC
         LIMIT $3`,
