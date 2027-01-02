@@ -116,6 +116,8 @@ async function claimJob(): Promise<any | null> {
       [row.id],
     );
     await client.query('COMMIT');
+    // The monotonically increasing attempt number is also a fencing token.
+    // A worker whose lease expired cannot mutate a later worker's attempt.
     return { ...row, attempts: Number(row.attempts) + 1 };
   } catch (err) {
     await client.query('ROLLBACK').catch(() => undefined);
@@ -127,7 +129,7 @@ async function claimJob(): Promise<any | null> {
 
 function safeError(err: unknown): string {
   const message = err instanceof Error ? err.message : 'AI provider request failed.';
-  return message.replace(/(key|token|authorization|secret)[=: ]+[^\s,;]+/gi, '$1=[redacted]').slice(0, 500);
+  return message.replace(/(key|token|authorization|secret)[=: ]+[^\\s,;]+/gi, '$1=[redacted]').slice(0, 500);
 }
 
 async function deliverWebhook(job: any, payload: unknown): Promise<void> {
@@ -149,7 +151,7 @@ async function deliverWebhook(job: any, payload: unknown): Promise<void> {
       signal: controller.signal,
     });
     if (!response.ok) throw new Error(`Webhook returned HTTP ${response.status}`);
-    await pool.query('UPDATE ai_jobs SET webhook_delivered_at=now() WHERE id=$1', [job.id]);
+    await pool.query('UPDATE ai_jobs SET webhook_delivered_at=now() WHERE id=$1 AND status=\'succeeded\'', [job.id]);
   } finally {
     clearTimeout(timer);
   }
@@ -159,18 +161,25 @@ async function processOne(): Promise<boolean> {
   const job = await claimJob();
   if (!job) return false;
   const heartbeat = setInterval(() => {
-    void pool.query("UPDATE ai_jobs SET locked_until=now()+interval '3 minutes',updated_at=now() WHERE id=$1 AND status='running'", [job.id])
-      .catch((err) => console.warn('AI job lease heartbeat failed:', safeError(err)));
+    void pool.query(
+      "UPDATE ai_jobs SET locked_until=now()+interval '3 minutes',updated_at=now() WHERE id=$1 AND status='running' AND attempts=$2",
+      [job.id, job.attempts],
+    ).catch((err) => console.warn('AI job lease heartbeat failed:', safeError(err)));
   }, 30_000);
   try {
     const result = await runAiCopilot(job.prompt, job.tenant_id);
-    await pool.query(
+    const completed = await pool.query(
       `UPDATE ai_jobs SET status='succeeded',result=$2::jsonb,error_message=NULL,
-       locked_until=NULL,completed_at=now(),updated_at=now() WHERE id=$1`,
-      [job.id, JSON.stringify(result)],
+       locked_until=NULL,completed_at=now(),updated_at=now()
+       WHERE id=$1 AND status='running' AND attempts=$3`,
+      [job.id, JSON.stringify(result), job.attempts],
     );
-    try { await deliverWebhook(job, result); }
-    catch (err) { console.warn('AI job webhook delivery failed:', safeError(err)); }
+    // A newer worker may have reclaimed this job after our lease expired.
+    // Do not overwrite its state or emit a stale completion webhook.
+    if (completed.rowCount) {
+      try { await deliverWebhook(job, result); }
+      catch (err) { console.warn('AI job webhook delivery failed:', safeError(err)); }
+    }
   } catch (err) {
     const message = safeError(err);
     const terminal = job.attempts >= Number(job.max_attempts);
@@ -179,8 +188,8 @@ async function processOne(): Promise<boolean> {
       `UPDATE ai_jobs SET status=$2,error_message=$3,locked_until=NULL,
        next_attempt_at=now()+($4::text || ' seconds')::interval,
        completed_at=CASE WHEN $2='failed' THEN now() ELSE NULL END,updated_at=now()
-       WHERE id=$1`,
-      [job.id, terminal ? 'failed' : 'queued', message, delaySeconds],
+       WHERE id=$1 AND status='running' AND attempts=$5`,
+      [job.id, terminal ? 'failed' : 'queued', message, delaySeconds, job.attempts],
     );
   } finally {
     clearInterval(heartbeat);
