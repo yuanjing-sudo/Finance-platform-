@@ -66,3 +66,13 @@ assert.match(m11, /result_sha256/);
 assert.match(m11, /research_experiments_append_only/);
 assert.match(m11, /research_experiment_runs_append_only/);
 assert.match(m11, /FOREIGN KEY \(tenant_id, experiment_id\)/);
+assert.match(m11, /ON DELETE SET NULL \(created_by\)/);
+assert.match(m11, /CREATE OR REPLACE FUNCTION reject_quantitative_audit_mutation/);
+assert.match(m11, /pg_trigger_depth\(\) > 1/);
+
+assert.match(m11, /hash_version SMALLINT NOT NULL DEFAULT 1/);
+assert.match(m11, /hash_version IN \(1, 2\)/);
+
+assert.match(m11, /to_jsonb\(NEW\) - 'created_by'/);
+assert.match(m11, /to_jsonb\(OLD\) - 'created_by'/);
+assert.match(m11, /to_jsonb\(NEW\) -> 'created_by'/);
