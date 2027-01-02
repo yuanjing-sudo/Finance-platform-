@@ -55,7 +55,11 @@ const m13 = readFileSync("sql/migrations/0013_audit_cascade_privacy.sql", "utf8"
 assert.match(m13, /CREATE OR REPLACE FUNCTION reject_quantitative_audit_mutation/);
 assert.match(m13, /pg_trigger_depth\(\) > 1/);
 assert.match(m13, /TG_OP = 'DELETE' AND pg_trigger_depth\(\) > 1/);
-assert.doesNotMatch(m13, /TG_OP = 'UPDATE' THEN RETURN NEW/);
+assert.match(m13, /to_jsonb\(NEW\) - 'created_by'/);
+assert.match(m13, /to_jsonb\(OLD\) - 'created_by'/);
+assert.match(m13, /to_jsonb\(NEW\) -> 'created_by'/);
+assert.match(m13, /IS DISTINCT FROM 'null'::jsonb/);
+assert.doesNotMatch(m13, /IF TG_OP = 'UPDATE' THEN RETURN NEW/);
 assert.match(m13, /quantitative audit records are append-only/);
 assert.match(m13, /RETURN OLD/);
 assert.match(m13, /RAISE EXCEPTION/);
