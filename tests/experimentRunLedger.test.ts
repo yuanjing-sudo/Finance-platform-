@@ -6,6 +6,8 @@ import {
 
 assert.equal(isValidExperimentTimestamp('2027-02-28T23:59:59Z'), true);
 assert.equal(isValidExperimentTimestamp('2027-02-28T23:59:59+08:00'), true);
+assert.equal(isValidExperimentTimestamp('2027-02-28T23:59:59'), false);
+assert.equal(isValidExperimentTimestamp('2027-02-28T23:59:59+14:30'), false);
 assert.equal(isValidExperimentTimestamp('2027-02-31T23:59:59Z'), false);
 assert.equal(isValidExperimentTimestamp('2027-13-01T00:00:00Z'), false);
 
