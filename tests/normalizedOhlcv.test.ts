@@ -11,7 +11,7 @@ const bar = (overrides: Record<string, unknown> = {}) => ({
 const result = reconcileOhlcvBatch([
   bar(),
   bar({ ingestedAt: '2026-01-01T00:02:00.000Z', close: 11.5, high: 12.5 }),
-  bar({ time: '2026-01-04T00:00:00.000Z' }),
+  bar({ time: '2026-01-04T00:00:00.000Z', observedAt: '2026-01-04T00:00:00.000Z', ingestedAt: '2026-01-04T00:01:00.000Z' }),
   bar({ high: 8 }),
   { ...bar(), symbol: 'bad symbol' },
 ]);
