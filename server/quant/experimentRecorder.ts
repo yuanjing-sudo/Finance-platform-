@@ -1,5 +1,5 @@
-import { createHash } from 'node:crypto';
 import { pool } from '../../src/db/index.ts';
+import { canonicalizeExperimentValue, computeExperimentRunHashes, EXPERIMENT_RUN_METADATA_MAX_BYTES, fingerprintExperimentValue, isValidExperimentTimestamp, serializeExperimentValue, verifyExperimentRunIntegrity } from './experimentRunLedger.ts';
 
 export interface ExperimentDataFingerprint {
   datasetId: string; source: string; sha256: string; asOf: string; recordCount?: number;
@@ -44,20 +44,10 @@ function assertCanonicalJsonValue(value: unknown, stack = new Set<object>()): vo
   stack.delete(value);
 }
 export function canonicalizeResearchValue(value: unknown): unknown {
-  assertCanonicalJsonValue(value);
-  if (Array.isArray(value)) return value.map(canonicalizeResearchValue);
-  if (isPlainRecord(value)) {
-    return Object.fromEntries(Object.entries(value)
-      .filter(([, item]) => item !== undefined)
-      .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
-      .map(([key, item]) => [key, canonicalizeResearchValue(item)]));
-  }
-  return value;
+  return canonicalizeExperimentValue(value);
 }
 export function fingerprintCanonicalResearchValue(value: unknown): string {
-  const canonical = JSON.stringify(canonicalizeResearchValue(value));
-  if (canonical === undefined) throw new Error('Research fingerprint input is not JSON serializable.');
-  return createHash('sha256').update(canonical).digest('hex');
+  return fingerprintExperimentValue(value);
 }
 
 export async function recordExperimentRun(input: RecordExperimentRunInput) {
@@ -67,7 +57,8 @@ export async function recordExperimentRun(input: RecordExperimentRunInput) {
     throw new ExperimentRecorderError(400, 'Invalid run key, code revision or terminal run status.');
   }
   const startedMs = Date.parse(input.startedAt), finishedMs = Date.parse(input.finishedAt);
-  if (!Number.isFinite(startedMs) || !Number.isFinite(finishedMs) || startedMs > finishedMs) {
+  if (!isValidExperimentTimestamp(input.startedAt) || !isValidExperimentTimestamp(input.finishedAt) ||
+      !Number.isFinite(startedMs) || !Number.isFinite(finishedMs) || startedMs > finishedMs) {
     throw new ExperimentRecorderError(400, 'Run timestamps must be valid and finishedAt must not precede startedAt.');
   }
   if (![input.tenantId, input.experimentId, input.userId].every(value => typeof value === 'string' && value.trim().length > 0 && value.length <= 160)) {
@@ -76,7 +67,7 @@ export async function recordExperimentRun(input: RecordExperimentRunInput) {
   if (!Array.isArray(input.dataFingerprints) || input.dataFingerprints.length < 1 || input.dataFingerprints.length > 100 ||
       input.dataFingerprints.some(item => !item || typeof item.datasetId !== 'string' || !item.datasetId.trim() || item.datasetId.length > 160 ||
         typeof item.source !== 'string' || !item.source.trim() || item.source.length > 160 ||
-        !/^[0-9a-f]{64}$/.test(item.sha256) || typeof item.asOf !== 'string' || !Number.isFinite(Date.parse(item.asOf)) ||
+        !/^[0-9a-f]{64}$/.test(item.sha256) || typeof item.asOf !== 'string' || !isValidExperimentTimestamp(item.asOf) ||
         (item.recordCount !== undefined && (!Number.isInteger(item.recordCount) || item.recordCount < 0)))) {
     throw new ExperimentRecorderError(400, 'Data fingerprints must contain 1–100 valid source-vintage records.');
   }
@@ -106,28 +97,21 @@ export async function recordExperimentRun(input: RecordExperimentRunInput) {
     throw new ExperimentRecorderError(400, 'Experiment metadata must contain only finite, acyclic JSON values.');
   }
   let serialized: string;
+  let hashes: ReturnType<typeof computeExperimentRunHashes>;
   try {
-    const serializedValue = JSON.stringify({
-      dataFingerprints: input.dataFingerprints, parameters: input.parameters, metrics: input.metrics,
-      artifacts: input.artifacts, warnings: input.warnings, tags: input.tags, summary: input.summary,
+    serialized = serializeExperimentValue(input);
+    hashes = computeExperimentRunHashes({
+      dataFingerprints: input.dataFingerprints, parameters: input.parameters, tags: input.tags,
+      status: input.status, startedAt: input.startedAt, finishedAt: input.finishedAt,
+      codeRevision: input.codeRevision, metrics: input.metrics, artifacts: input.artifacts,
+      warnings: input.warnings, summary: input.summary,
     });
-    if (typeof serializedValue !== 'string') throw new Error('JSON serialization returned no content.');
-    serialized = serializedValue;
-  } catch {
-    throw new ExperimentRecorderError(400, 'Experiment run metadata must be JSON serializable.');
+  } catch (error) {
+    throw new ExperimentRecorderError(400, error instanceof Error ? error.message : 'Experiment metadata is not bounded canonical JSON.');
   }
   const payloadBytes = Buffer.byteLength(serialized, 'utf8');
-  if (payloadBytes > 131072) throw new ExperimentRecorderError(413, 'Experiment run metadata exceeds the 128 KiB limit.');
-  const dataManifestSha256 = fingerprintCanonicalResearchValue(input.dataFingerprints);
-  const configSha256 = fingerprintCanonicalResearchValue({
-    parameters: input.parameters, tags: input.tags,
-    startedAt: new Date(startedMs).toISOString(), finishedAt: new Date(finishedMs).toISOString(),
-    userId: input.userId,
-  });
-  const resultSha256 = fingerprintCanonicalResearchValue({
-    status: input.status, metrics: input.metrics, artifacts: input.artifacts,
-    warnings: input.warnings, summary: input.summary,
-  });
+  if (payloadBytes > EXPERIMENT_RUN_METADATA_MAX_BYTES) throw new ExperimentRecorderError(413, 'Experiment run metadata exceeds the 128 KiB limit.');
+  const { dataManifestSha256, configSha256, resultSha256 } = hashes;
   let client: import('pg').PoolClient;
   try { client = await pool.connect(); }
   catch { throw new ExperimentRecorderError(503, 'Research run storage is unavailable.'); }
@@ -139,13 +123,18 @@ export async function recordExperimentRun(input: RecordExperimentRunInput) {
     );
     if (!experiment.rowCount) throw new ExperimentRecorderError(404, 'Research experiment not found.');
     const existing = await client.query(
-      `SELECT id,run_number,status,started_at,finished_at,created_by,code_revision,data_manifest_sha256,config_sha256,result_sha256,recorded_at
+      `SELECT id,run_number,status,started_at,finished_at,created_by,code_revision,data_manifest_sha256,config_sha256,result_sha256,hash_version,
+              data_fingerprints_json,parameters_json,metrics_json,artifacts_json,warnings_json,tags_json,summary,recorded_at
          FROM research_experiment_runs
         WHERE tenant_id=$1 AND experiment_id=$2 AND run_key=$3`,
       [input.tenantId, input.experimentId, input.runKey],
     );
     if (existing.rowCount) {
       const prior = existing.rows[0];
+      if (Number(prior.hash_version) === 2 && !verifyExperimentRunIntegrity(prior)) {
+        await client.query('COMMIT');
+        throw new ExperimentRecorderError(409, 'Stored run failed its immutable payload integrity check.');
+      }
       const samePayload = prior.data_manifest_sha256 === dataManifestSha256 &&
         prior.config_sha256 === configSha256 && prior.result_sha256 === resultSha256 &&
         prior.code_revision === input.codeRevision && prior.status === input.status &&
@@ -153,7 +142,7 @@ export async function recordExperimentRun(input: RecordExperimentRunInput) {
         new Date(prior.finished_at).getTime() === finishedMs && prior.created_by === input.userId;
       await client.query('COMMIT');
       if (!samePayload) throw new ExperimentRecorderError(409, 'runKey was already used for a different immutable run payload.');
-      return { run: prior, idempotentReplay: true };
+      return { run: prior, integrityStatus: Number(prior.hash_version) === 1 ? 'LEGACY_UNVERIFIED' : 'VERIFIED', idempotentReplay: true };
     }
     const sequence = await client.query(
       'SELECT COALESCE(MAX(run_number),0)::INTEGER + 1 AS next_run_number FROM research_experiment_runs WHERE tenant_id=$1 AND experiment_id=$2',
@@ -165,12 +154,12 @@ export async function recordExperimentRun(input: RecordExperimentRunInput) {
         tenant_id,experiment_id,run_key,run_number,status,started_at,finished_at,
         code_revision,data_manifest_sha256,config_sha256,result_sha256,
         data_fingerprints_json,parameters_json,metrics_json,artifacts_json,
-        warnings_json,tags_json,summary,created_by
+        warnings_json,tags_json,summary,created_by,hash_version
       ) VALUES (
         $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13::jsonb,$14::jsonb,
-        $15::jsonb,$16::jsonb,$17::jsonb,$18,$19
+        $15::jsonb,$16::jsonb,$17::jsonb,$18,$19,2
       ) RETURNING id,run_number,run_key,status,started_at,finished_at,recorded_at,
-        code_revision,data_manifest_sha256,config_sha256,result_sha256,
+        code_revision,data_manifest_sha256,config_sha256,result_sha256,hash_version,
         data_fingerprints_json,parameters_json,metrics_json,artifacts_json,
         warnings_json,tags_json,summary,created_by`,
       [
@@ -182,7 +171,7 @@ export async function recordExperimentRun(input: RecordExperimentRunInput) {
       ],
     );
     await client.query('COMMIT');
-    return { run: inserted.rows[0], idempotentReplay: false };
+    return { run: inserted.rows[0], integrityStatus: verifyExperimentRunIntegrity(inserted.rows[0]) ? 'VERIFIED' : 'CORRUPT', idempotentReplay: false };
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);
     if (error instanceof ExperimentRecorderError) throw error;
