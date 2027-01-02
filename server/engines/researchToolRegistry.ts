@@ -65,10 +65,12 @@ function boundedToolOutput(value: unknown, budget = { remaining: 12_000 }, depth
   }
   if (typeof value === 'object') {
     const entries = Object.entries(value as Record<string, unknown>);
-    const result: Record<string, unknown> = {};
+    const result: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
     for (const [key, item] of entries.slice(0, 40)) {
+      const safeKey = key.slice(0, 80);
+      budget.remaining -= safeKey.length;
       if (budget.remaining <= 0) break;
-      result[key.slice(0, 80)] = boundedToolOutput(item, budget, depth + 1);
+      result[safeKey] = boundedToolOutput(item, budget, depth + 1);
     }
     if (entries.length > 40) result._omittedKeys = entries.length - 40;
     return result;
