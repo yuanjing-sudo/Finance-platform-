@@ -51,3 +51,11 @@ assert.throws(()=>buildArenaPanel({securities,benchmarkBars,horizonDays:20,maxCo
 const duplicateSecurity=[...securities,{...securities[0],bars:[...securities[0].bars]}];
 assert.throws(()=>buildArenaPanel({securities:duplicateSecurity,benchmarkBars,horizonDays:20,now:new Date('2026-12-26T00:00:00.000Z')}),/Security symbols must be non-empty and unique/);
 console.log('Alpha Arena invalid-input and duplicate-bar rejection tests passed.');
+
+
+const invalidCalendarInput=structuredClone({securities,benchmarkBars});
+invalidCalendarInput.securities[0].bars[0].time='2024-02-31';
+assert.throws(()=>buildArenaPanel({securities:invalidCalendarInput.securities,benchmarkBars,horizonDays:20,now:new Date('2026-12-26T00:00:00.000Z')}),/invalid daily bar date/);
+const inconsistentOhlcInput=structuredClone({securities,benchmarkBars});
+inconsistentOhlcInput.securities[0].bars[0].high=inconsistentOhlcInput.securities[0].bars[0].low*.5;
+assert.throws(()=>buildArenaPanel({securities:inconsistentOhlcInput.securities,benchmarkBars,horizonDays:20,now:new Date('2026-12-26T00:00:00.000Z')}),/invalid OHLCV bar/);
