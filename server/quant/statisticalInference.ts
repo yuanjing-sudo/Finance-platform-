@@ -49,12 +49,17 @@ function combinations(n:number,k:number):number[][] {
   visit(0,[]);return out;
 }
 function pboCscv(matrix:number[][],periods:number,rf:number) {
-  const n=matrix[0].length,blocks=8,blockSize=Math.floor(n/blocks),usable=blockSize*blocks;
-  if(blockSize<5)return {probabilityOfBacktestOverfitting:null,logitOosRanks:[],partitions:0,blocks,observationsPerBlock:blockSize,reason:"At least 40 aligned observations are required for eight CSCV blocks."};
+  const n=matrix[0].length,blocks=8;
+  const blockLengths=Array.from({length:blocks},(_,b)=>Math.floor((b+1)*n/blocks)-Math.floor(b*n/blocks));
+  const minimumBlockSize=Math.min(...blockLengths);
+  if(minimumBlockSize<5)return {probabilityOfBacktestOverfitting:null,logitOosRanks:[],partitions:0,blocks,observationsPerBlock:minimumBlockSize,reason:"At least 40 aligned observations are required for eight CSCV blocks."};
   const halves=combinations(blocks,blocks/2),logits:number[]=[];
   for(const inBlocks of halves){
     const inSet=new Set(inBlocks),inIdx:number[]=[],outIdx:number[]=[];
-    for(let b=0;b<blocks;b++)for(let j=b*blockSize;j<(b+1)*blockSize;j++)(inSet.has(b)?inIdx:outIdx).push(j);
+    for(let b=0;b<blocks;b++){
+      const start=Math.floor(b*n/blocks),end=Math.floor((b+1)*n/blocks);
+      for(let j=start;j<end;j++)(inSet.has(b)?inIdx:outIdx).push(j);
+    }
     const inSharpe=matrix.map(row=>sharpe(inIdx.map(i=>row[i]),periods,rf));
     let winner=0;for(let c=1;c<inSharpe.length;c++)if(inSharpe[c]>inSharpe[winner])winner=c;
     const outSharpe=matrix.map(row=>sharpe(outIdx.map(i=>row[i]),periods,rf));
@@ -64,7 +69,7 @@ function pboCscv(matrix:number[][],periods:number,rf:number) {
     const omega=(below+.5*tied)/outSharpe.length;
     logits.push(Math.log(Math.max(EPS,omega)/Math.max(EPS,1-omega)));
   }
-  return {probabilityOfBacktestOverfitting:logits.filter(x=>x<0).length/logits.length,logitOosRanks:logits,partitions:logits.length,blocks,observationsPerBlock:blockSize,discardedTailObservations:n-usable};
+  return {probabilityOfBacktestOverfitting:logits.filter(x=>x<0).length/logits.length,logitOosRanks:logits,partitions:logits.length,blocks,observationsPerBlock:minimumBlockSize,blockLengths,discardedTailObservations:0};
 }
 function dsr(entries:[string,number[]][],periods:number,rf:number) {
   const matrix=entries.map(([,returns])=>returns);
@@ -109,19 +114,27 @@ function whiteRealityCheck(matrix:number[][],benchmark:number[],periods:number,r
     bootstrapMethod:"Circular moving-block bootstrap of jointly centered candidate-minus-benchmark daily returns."};
 }
 export function calculateSelectionInference(input:InferenceInput) {
+  if (!input || typeof input !== "object" || !input.candidateReturns ||
+      typeof input.candidateReturns !== "object" || Array.isArray(input.candidateReturns) ||
+      !Array.isArray(input.benchmarkReturns)) {
+    throw new Error("Statistical inference requires candidate streams and a benchmark return array.");
+  }
   const entries=Object.entries(input.candidateReturns).sort(([a],[b])=>a.localeCompare(b));
-  if(entries.length<2)throw new Error("Statistical inference requires at least two candidate return streams.");
+  if(entries.length<2||entries.length>100||entries.some(([id])=>!id.trim()||id.length>120))
+    throw new Error("Statistical inference requires 2–100 named candidate return streams.");
   const n=input.benchmarkReturns.length;
-  if(!Number.isInteger(n)||n<30||entries.some(([,r])=>r.length!==n)||
+  if(!Number.isInteger(n)||n<30||n>100000||entries.some(([,r])=>!Array.isArray(r)||r.length!==n)||
     entries.some(([,r])=>r.some(x=>!Number.isFinite(x)||x<=-1))||
     input.benchmarkReturns.some(x=>!Number.isFinite(x)||x<=-1))
-    throw new Error("Candidate and benchmark returns must be finite, aligned, and contain at least 30 observations.");
-  if(!Number.isFinite(input.annualRiskFreeRate)||input.annualRiskFreeRate<=-1||
-    !Number.isInteger(input.periodsPerYear)||input.periodsPerYear<1)
+    throw new Error("Candidate and benchmark returns must be finite, aligned, and contain 30–100,000 observations.");
+  if(!Number.isFinite(input.annualRiskFreeRate)||input.annualRiskFreeRate<=-.99||input.annualRiskFreeRate>1||
+    !Number.isInteger(input.periodsPerYear)||input.periodsPerYear<1||input.periodsPerYear>366)
     throw new Error("Invalid risk-free rate or periodsPerYear for statistical inference.");
   const matrix=entries.map(([,r])=>r),reps=input.bootstrapReplicates??500;
   if(!Number.isInteger(reps)||reps<99||reps>5000)throw new Error("bootstrapReplicates must be an integer from 99 to 5000.");
+  if(entries.length*n*reps>100_000_000)throw new Error("Statistical inference exceeds the 100-million bootstrap operation budget.");
   const seed=input.seed??0x51f15e;
+  if(!Number.isInteger(seed)||seed<0||seed>0xffffffff)throw new Error("Bootstrap seed must be an unsigned 32-bit integer.");
   const pbo=pboCscv(matrix,input.periodsPerYear,input.annualRiskFreeRate);
   const deflated=dsr(entries,input.periodsPerYear,input.annualRiskFreeRate);
   return {methodology:"CSCV probability of backtest overfitting, Deflated Sharpe Ratio and White Reality Check; all use aligned net-of-cost inner-validation returns.",
