@@ -149,8 +149,11 @@ const tailCount = Math.max(1, Math.ceil(portfolioSeries.length * 0.05));
 const portfolioSorted = [...portfolioSeries].sort((x, y) => x - y);
 closeEnough(risk.historicalVaRPct, -quantile(portfolioSorted, 0.05) * 100);
 closeEnough(risk.historicalCVaRPct, mean(portfolioLosses.slice(0, tailCount)) * 100);
-let ewmaVariance = portfolioVariance;
-for (const value of portfolioSeries) ewmaVariance = 0.94 * ewmaVariance + 0.06 * value * value;
+const ewmaWarmup = Math.min(20, portfolioSeries.length);
+let ewmaVariance = portfolioSeries.slice(0, ewmaWarmup).reduce((sum, value) => sum + value * value, 0) / ewmaWarmup;
+for (let i = ewmaWarmup; i < portfolioSeries.length; i++) {
+  ewmaVariance = 0.94 * ewmaVariance + 0.06 * portfolioSeries[i] * portfolioSeries[i];
+}
 closeEnough(risk.ewmaAnnualizedVolatilityPct, Math.sqrt(ewmaVariance * 252) * 100);
 closeEnough(risk.correlationMatrix.values[0][1], cov(a, b) / Math.sqrt(cov(a, a) * cov(b, b)));
 
