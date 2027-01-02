@@ -34,6 +34,48 @@ class WorkerValidationTests(unittest.TestCase):
                 "prediction": prediction if prediction is not None else self.prediction(),
                 "trainingCutoff": cutoff.isoformat()}
 
+
+    def test_default_selection_preserves_all_sixteen_core_specialists(self):
+        selected = worker.resolve_model_selection(None)
+        self.assertEqual(selected["baseModels"], list(worker.MODEL_ORDER))
+        self.assertEqual(selected["challengerModels"], [])
+        self.assertEqual(selected["selectionMode"], "backward_compatible_default")
+
+    def test_gbdt_tier_selects_only_boosted_tree_families(self):
+        selected = worker.resolve_model_selection({"tiers": ["gbdt"]})
+        self.assertEqual(set(selected["baseModels"]), {
+            "xgboost", "catboost", "lightgbm", "hist_gradient_boosting",
+            "gradient_boosting", "adaboost",
+        })
+        self.assertEqual(selected["challengerModels"], [])
+
+    def test_neural_and_foundation_tiers_select_their_challengers(self):
+        neural = worker.resolve_model_selection({"tiers": ["neural"]})
+        self.assertEqual(neural["baseModels"], ["mlp"])
+        self.assertEqual(set(neural["challengerModels"]), {"autogluon_realmlp", "autogluon_tabm"})
+        foundation = worker.resolve_model_selection({"tiers": ["foundation"]})
+        self.assertEqual(foundation["baseModels"], ["logistic_ridge"])
+        self.assertEqual(foundation["autoIncludedBaselines"], ["logistic_ridge"])
+        self.assertEqual(set(foundation["challengerModels"]), {"autogluon_tabicl_v2", "tabpfn_35"})
+
+    def test_ensemble_tier_includes_diverse_gbdt_and_neural_candidate_pool(self):
+        selected = worker.resolve_model_selection({"tiers": ["ensemble"]})
+        self.assertTrue({"xgboost", "catboost", "lightgbm"}.issubset(set(selected["baseModels"])))
+        self.assertEqual(set(selected["challengerModels"]), {
+            "autogluon_weighted_ensemble", "autogluon_realmlp", "autogluon_tabm", "autogluon_tabicl_v2",
+        })
+
+    def test_all_tier_includes_every_core_and_challenger(self):
+        selected = worker.resolve_model_selection({"tiers": ["all"]})
+        self.assertEqual(selected["baseModels"], list(worker.MODEL_ORDER))
+        self.assertEqual(set(selected["challengerModels"]), set(worker.CHALLENGER_MODEL_IDS))
+
+    def test_model_selection_rejects_unknown_tiers_and_models(self):
+        with self.assertRaisesRegex(ValueError, "Unknown model tier"):
+            worker.resolve_model_selection({"tiers": ["mystery"]})
+        with self.assertRaisesRegex(ValueError, "unknown model ID"):
+            worker.resolve_model_selection({"tiers": ["core"], "modelIds": ["not-a-model"]})
+
     def test_rejects_feature_lookahead(self):
         rows = self.sample()
         rows[0]["featureAvailableAt"] = (datetime.fromisoformat(rows[0]["asOf"]) + timedelta(hours=1)).isoformat()

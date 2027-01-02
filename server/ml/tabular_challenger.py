@@ -49,8 +49,11 @@ def enabled() -> bool:
     return os.getenv("TABULAR_CHALLENGER_ENABLE", "").strip() == "1"
 
 
-def _utc_day(row):
-    value = row["asOf"].replace("Z", "+00:00")
+def _utc_day(row, field="asOf"):
+    value = row.get(field)
+    if not isinstance(value, str):
+        raise ValueError("Challenger " + field + " timestamps must be timezone-aware ISO strings.")
+    value = value.replace("Z", "+00:00")
     parsed = datetime.fromisoformat(value)
     if parsed.tzinfo is None:
         raise ValueError("Challenger timestamps must include timezone offsets.")
@@ -58,20 +61,36 @@ def _utc_day(row):
 
 
 def split_historical_tuning(rows, minimum_rows=20):
-    """Split by whole UTC dates; the later segment is tuning-only, never fit data."""
-    days = sorted({_utc_day(row) for row in rows})
-    if len(days) < 6:
+    """Split by as-of date and purge fit labels not yet available at tuning start."""
+    if not isinstance(rows, list) or len(rows) > 100_000:
+        raise ValueError("AutoGluon inner split requires a list of at most 100,000 rows.")
+    asof_days = sorted({_utc_day(row) for row in rows})
+    if len(asof_days) < 6:
         raise ValueError("At least six distinct dates are required for the AutoGluon inner split.")
-    boundary = max(1, min(len(days) - 1, int(len(days) * 0.8)))
-    tuning_start = days[boundary]
-    fit_rows = [row for row in rows if _utc_day(row) < tuning_start]
+    for row in rows:
+        asof_day = _utc_day(row)
+        label_day = _utc_day(row, "labelAvailableAt")
+        if label_day <= asof_day:
+            raise ValueError("Every challenger labelAvailableAt must be later than its feature asOf date.")
+        if row.get("target") not in (0, 1):
+            raise ValueError("Challenger targets must be binary labels.")
+    boundary = max(1, min(len(asof_days) - 1, int(len(asof_days) * 0.8)))
+    tuning_start = asof_days[boundary]
+    # A row whose feature snapshot predates tuning but whose forward label
+    # arrives on/after tuning start is purged from the fit partition.
+    fit_rows = [
+        row for row in rows
+        if _utc_day(row) < tuning_start and _utc_day(row, "labelAvailableAt") < tuning_start
+    ]
     tuning_rows = [row for row in rows if _utc_day(row) >= tuning_start]
     if len(fit_rows) < minimum_rows or len(tuning_rows) < minimum_rows:
-        raise ValueError("The chronological AutoGluon fit/tuning partitions are too small.")
+        raise ValueError("The purged chronological AutoGluon fit/tuning partitions are too small.")
     if len({row["target"] for row in fit_rows}) < 2 or len({row["target"] for row in tuning_rows}) < 2:
         raise ValueError("Both classes must appear in the AutoGluon fit and tuning partitions.")
     if max(_utc_day(row) for row in fit_rows) >= min(_utc_day(row) for row in tuning_rows):
-        raise RuntimeError("AutoGluon fit and tuning dates overlap.")
+        raise RuntimeError("AutoGluon fit and tuning feature dates overlap.")
+    if max(_utc_day(row, "labelAvailableAt") for row in fit_rows) >= min(_utc_day(row) for row in tuning_rows):
+        raise RuntimeError("AutoGluon fit labels overlap the tuning feature period.")
     return fit_rows, tuning_rows, tuning_start.isoformat()
 
 
@@ -108,7 +127,7 @@ def _positive_probability(predictor, model_name, frame):
     return [float(value) for value in values]
 
 
-def _autogluon_predict(train_rows, predict_rows, feature_names, categorical_names):
+def _autogluon_predict(train_rows, predict_rows, feature_names, categorical_names, selected_models):
     from autogluon.tabular import TabularPredictor
 
     fit_rows, tuning_rows, tuning_start = split_historical_tuning(train_rows)
@@ -125,12 +144,15 @@ def _autogluon_predict(train_rows, predict_rows, feature_names, categorical_name
         "status": "started",
         "fitRows": len(fit_rows),
         "tuningRows": len(tuning_rows),
+        "purgedRows": len(train_rows) - len(fit_rows) - len(tuning_rows),
+        "purgeRule": "fit labels must be available strictly before the first tuning feature date",
         "tuningStart": tuning_start,
         "fitTuningDateOverlap": False,
         "timeLimitSeconds": time_limit,
         "numCpus": cpus,
         "numGpus": gpus,
-        "weightedEnsembleEnabled": True,
+        "weightedEnsembleEnabled": False,
+        "fitTuningLabelOverlap": False,
         "baggingDisabledForChronologicalControl": True,
     }
     try:
@@ -143,21 +165,28 @@ def _autogluon_predict(train_rows, predict_rows, feature_names, categorical_name
         )
         # AutoGluon is used as the portfolio orchestrator. The individual
         # GBDT trio is already independently evaluated by the core suite.
+        family_map = {
+            "autogluon_realmlp": "REALMLP",
+            "autogluon_tabm": "TABM",
+            "autogluon_tabicl_v2": "TABICL",
+        }
+        requested = set(selected_models)
+        diagnostics["weightedEnsembleEnabled"] = "autogluon_weighted_ensemble" in requested
+        if "autogluon_weighted_ensemble" in requested:
+            requested.update(("autogluon_realmlp", "autogluon_tabm", "autogluon_tabicl_v2"))
+        hyperparameters = {family_map[name]: {} for name in family_map if name in requested}
+        if "autogluon_weighted_ensemble" in requested:
+            hyperparameters.update({"GBM": {}, "CAT": {}, "XGB": {}})
+        if not hyperparameters:
+            return {}, {"status": "no_autogluon_family_selected"}
         predictor.fit(
             train_data=train_frame,
             tuning_data=tuning_frame,
             time_limit=time_limit,
-            hyperparameters={
-                "REALMLP": {},
-                "TABM": {},
-                "TABICL": {},
-                "GBM": {},
-                "CAT": {},
-                "XGB": {},
-            },
+            hyperparameters=hyperparameters,
             num_bag_folds=0,
             num_stack_levels=0,
-            fit_weighted_ensemble=True,
+            fit_weighted_ensemble=("autogluon_weighted_ensemble" in requested),
             fit_full_last_level_weighted_ensemble=False,
             dynamic_stacking=False,
             num_cpus=cpus,
@@ -172,6 +201,8 @@ def _autogluon_predict(train_rows, predict_rows, feature_names, categorical_name
             "autogluon_tabicl_v2": ("TABICL",),
         }
         for output_id, patterns in family_patterns.items():
+            if output_id not in requested:
+                continue
             matches = [name for name in names if any(pattern in name.upper() for pattern in patterns)]
             if matches:
                 outputs[output_id] = _positive_probability(predictor, matches[0], predict_frame)
@@ -179,7 +210,7 @@ def _autogluon_predict(train_rows, predict_rows, feature_names, categorical_name
             else:
                 diagnostics[output_id] = {"status": "not_trained_or_not_installed"}
         ensembles = [name for name in names if "WEIGHTEDENSEMBLE" in name.upper()]
-        if ensembles:
+        if "autogluon_weighted_ensemble" in requested and ensembles:
             outputs["autogluon_weighted_ensemble"] = _positive_probability(predictor, ensembles[0], predict_frame)
             diagnostics["autogluon_weighted_ensemble"] = {"status": "available", "selectedModel": ensembles[0]}
         else:
@@ -212,17 +243,25 @@ def _tabpfn35_predict(train_rows, predict_rows, feature_names, categorical_names
     return [float(value) for value in probabilities]
 
 
-def _fit_predict(train_rows, predict_rows, feature_names, categorical_names):
+def _fit_predict(train_rows, predict_rows, feature_names, categorical_names, selected_models):
     outputs = {}
     diagnostics = {"autogluon": {"status": "not_requested"}, "tabpfn35": {"status": "not_requested"}}
     versions = {}
-    try:
-        import autogluon
-        versions["autogluon"] = importlib.metadata.version("autogluon.tabular")
-        outputs, diagnostics["autogluon"] = _autogluon_predict(train_rows, predict_rows, feature_names, categorical_names)
-    except Exception as exc:
-        diagnostics["autogluon"] = {"status": "unavailable_or_failed", "reason": str(exc)[:400]}
-    if os.getenv("TABPFN_35_ENABLE", "").strip() != "1":
+    autogluon_ids = {"autogluon_realmlp", "autogluon_tabm", "autogluon_tabicl_v2", "autogluon_weighted_ensemble"}
+    if set(selected_models) & autogluon_ids:
+        try:
+            import autogluon
+            versions["autogluon"] = importlib.metadata.version("autogluon.tabular")
+            outputs, diagnostics["autogluon"] = _autogluon_predict(
+                train_rows, predict_rows, feature_names, categorical_names, selected_models
+            )
+        except Exception as exc:
+            diagnostics["autogluon"] = {"status": "unavailable_or_failed", "reason": str(exc)[:400]}
+    else:
+        diagnostics["autogluon"] = {"status": "not_selected"}
+    if "tabpfn_35" not in selected_models:
+        diagnostics["tabpfn35"] = {"status": "not_selected"}
+    elif os.getenv("TABPFN_35_ENABLE", "").strip() != "1":
         diagnostics["tabpfn35"] = {"status": "disabled_by_default"}
     elif os.getenv("TABPFN_35_NONCOMMERCIAL_ACK", "").strip() != "1":
         diagnostics["tabpfn35"] = {
@@ -251,9 +290,14 @@ def _logit(values):
 
 def run_challenger_suite(
     training, prediction, fit_rows, holdout_rows, folds, feature_names, feature_types,
-    seed, metrics_fn, bootstrap_fn, fast_mode=False,
+    seed, metrics_fn, bootstrap_fn, fast_mode=False, selected_models=None,
 ):
     """Train, OOF-calibrate and holdout-evaluate optional challenger families."""
+    selected_models = list(selected_models or [])
+    if not selected_models:
+        return {"enabled": False, "status": "not_selected", "models": [], "modelRoles": {},
+                "predictions": [], "evaluation": {}, "availability": {},
+                "warnings": ["No neural/foundation/AutoGluon challenger tier was selected."]}
     if not enabled():
         return {
             "enabled": False,
@@ -274,7 +318,7 @@ def run_challenger_suite(
     diagnostics = []
     versions = {}
     for index, fold in enumerate(folds):
-        output, detail, runtime = _fit_predict(fold["fit"], fold["valid"], feature_names, categorical)
+        output, detail, runtime = _fit_predict(fold["fit"], fold["valid"], feature_names, categorical, selected_models)
         fold_outputs.append((output, [int(row["target"]) for row in fold["valid"]]))
         diagnostics.append({"fold": index + 1, **detail})
         versions.update(runtime)
@@ -299,7 +343,7 @@ def run_challenger_suite(
         calibrator.fit(_logit(oof_predictions[name]), oof_labels)
         calibrators[name] = calibrator
 
-    holdout_raw, holdout_detail, holdout_versions = _fit_predict(fit_rows, holdout_rows, feature_names, categorical)
+    holdout_raw, holdout_detail, holdout_versions = _fit_predict(fit_rows, holdout_rows, feature_names, categorical, selected_models)
     versions.update(holdout_versions)
     common = [name for name in common if name in holdout_raw]
     calibrators = {name: calibrators[name] for name in common}
@@ -322,7 +366,7 @@ def run_challenger_suite(
             },
         }
 
-    final_raw, final_detail, final_versions = _fit_predict(training, prediction, feature_names, categorical)
+    final_raw, final_detail, final_versions = _fit_predict(training, prediction, feature_names, categorical, selected_models)
     versions.update(final_versions)
     common = [name for name in common if name in final_raw]
     prediction_results = []

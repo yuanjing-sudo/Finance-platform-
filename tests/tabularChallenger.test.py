@@ -19,6 +19,7 @@ class ChallengerTierTests(unittest.TestCase):
             asof = start + timedelta(days=index)
             rows.append({
                 "asOf": asof.isoformat(),
+                "labelAvailableAt": (asof + timedelta(days=20)).isoformat(),
                 "target": index % 2,
                 "features": {"momentum": float(index % 7), "sector": "tech" if index % 3 else "health"},
             })
@@ -33,7 +34,10 @@ class ChallengerTierTests(unittest.TestCase):
         self.assertFalse(fit_days & tuning_days)
         self.assertLess(max(fit_days), min(tuning_days))
         self.assertEqual(start, min(tuning_days).isoformat())
-        self.assertEqual(len(fit) + len(tuning), 100)
+        self.assertEqual(len(fit) + len(tuning), 80)
+        fit_label_days = {challenger._utc_day(row, "labelAvailableAt") for row in fit}
+        self.assertLess(max(fit_label_days), min(tuning_days))
+        self.assertEqual(100 - len(fit) - len(tuning), 20, "overlapping forward labels must be purged")
 
     def test_inner_split_rejects_small_history(self):
         with self.assertRaisesRegex(ValueError, "six distinct dates"):
@@ -45,6 +49,7 @@ class ChallengerTierTests(unittest.TestCase):
                 training=[], prediction=[], fit_rows=[], holdout_rows=[], folds=[],
                 feature_names=[], feature_types={}, seed=1,
                 metrics_fn=lambda *_: {}, bootstrap_fn=lambda *_args, **_kwargs: {},
+                selected_models=["autogluon_realmlp"],
             )
         self.assertFalse(result["enabled"])
         self.assertEqual(result["models"], [])
@@ -56,3 +61,11 @@ class ChallengerTierTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_inner_split_requires_label_availability_and_rejects_leakage(self):
+        rows = self.sample(100)
+        for row in rows:
+            row.pop("labelAvailableAt")
+        with self.assertRaisesRegex(ValueError, "labelAvailableAt"):
+            challenger.split_historical_tuning(rows)

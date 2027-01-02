@@ -28,6 +28,7 @@ import { LIVE_RESEARCH_UNIVERSE } from '../data/liveResearchUniverse.ts';
 import { evaluateMonitoringSnapshot, type ModelMonitoringThresholds } from '../quant/modelMonitoring.ts';
 import { calculateLiquidityRisk, calculateRegimeConditionalTailRisk } from '../quant/advancedRisk.ts';
 import { runEndToEndNestedResearch } from '../quant/nestedResearchEngine.ts';
+import { runModelArenaGeminiReview } from '../engines/geminiService.ts';
 
 export const quantResearchRouter = Router();
 const researchLimit = createDistributedRateLimit({ namespace: 'quant-research', limit: 30, windowSeconds: 60 });
@@ -62,6 +63,32 @@ const researchObservation = z.object({
   score: z.number().finite().min(0).max(100), forwardReturnPct: z.number().finite().gt(-100),
 });
 const pairObservation = z.object({ time: timestamp, x: z.number().positive().finite(), y: z.number().positive().finite() });
+
+
+quantResearchRouter.post('/model-arena/gemini-review', requireRole(['admin','analyst']), async (req:AuthRequest,res) => {
+  const schema = z.object({
+    report: z.unknown(),
+    question: z.string().max(1200).optional(),
+    useGoogleSearch: z.boolean().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid Model Arena review request.', details: parsed.error.flatten() });
+  let serialized: string;
+  try { serialized = JSON.stringify(parsed.data.report); }
+  catch { return res.status(400).json({ error: 'Model Arena report must be JSON serializable.' }); }
+  if (!serialized || serialized.length > 90000) return res.status(413).json({ error: 'Model Arena report exceeds the 90,000-character review limit.' });
+  try {
+    const result = await runModelArenaGeminiReview(parsed.data.report, {
+      question: parsed.data.question,
+      useGoogleSearch: parsed.data.useGoogleSearch === true,
+    });
+    return res.json({ result, privacy: 'Gemini interactions use stateless store:false. Optional Google Search grounding receives only a generic public-methodology query, not the submitted model report.' });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Gemini Model Arena review failed.';
+    const unavailable = message.includes('GEMINI_API_KEY is not configured') || message.includes('429') || message.includes('quota');
+    return res.status(unavailable ? 503 : 422).json({ error: message });
+  }
+});
 
 quantResearchRouter.post('/performance', (req, res) => {
   const schema = z.object({
@@ -529,6 +556,10 @@ quantResearchRouter.post('/model-feature-archive/labels', requireRole(['admin','
   }
 });
 
+const modelSelectionSchema = z.object({
+  tiers: z.array(z.enum(['core','gbdt','neural','foundation','interpretable','ensemble','all'])).min(1).max(7),
+  modelIds: z.array(z.string().min(1).max(80)).max(32).optional(),
+}).optional();
 const modelWalkForwardConfig = {
   evaluationCutoff: timestamp,
   minimumTrainingDates: z.number().int().min(60).max(2000).optional(),
@@ -546,7 +577,7 @@ quantResearchRouter.post('/tree-ensembles/walk-forward', requireRole(['admin','a
       .refine(value => Object.keys(value).length > 0 && Object.keys(value).length <= 100),
   });
   const parsed = z.object({
-    observations: z.array(row).min(300).max(10000), targetDefinitionVersion: z.string().min(1).max(100), ...modelWalkForwardConfig,
+    observations: z.array(row).min(300).max(10000), targetDefinitionVersion: z.string().min(1).max(100), modelSelection: modelSelectionSchema, ...modelWalkForwardConfig,
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid multi-period model validation request.', details: parsed.error.flatten() });
   try {
@@ -565,6 +596,7 @@ quantResearchRouter.post('/tree-ensembles/archive-walk-forward', requireRole(['a
   const parsed = z.object({
     featureSchemaVersion: z.string().min(1).max(80),
     targetDefinitionVersion: z.string().min(1).max(100),
+    modelSelection: modelSelectionSchema,
     ...modelWalkForwardConfig,
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid archived model validation request.', details: parsed.error.flatten() });
@@ -584,6 +616,7 @@ quantResearchRouter.post('/tree-ensembles/archive-walk-forward', requireRole(['a
       targetDefinitionVersion: parsed.data.targetDefinitionVersion,
       minimumTrainingDates: parsed.data.minimumTrainingDates, testWindowDates: parsed.data.testWindowDates,
       stepDates: parsed.data.stepDates, maximumFolds: parsed.data.maximumFolds, seed: parsed.data.seed,
+      modelSelection: parsed.data.modelSelection,
     });
     const runId = await saveModelValidationRun({
       tenantId: (req as AuthRequest).auth!.tenantId,

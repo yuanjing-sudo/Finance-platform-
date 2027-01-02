@@ -10,8 +10,14 @@ export interface TreeEnsembleObservation {
   target?: 0 | 1;
   features: Record<string, number | string | null>;
 }
+export type ModelTier = 'core' | 'gbdt' | 'neural' | 'foundation' | 'interpretable' | 'ensemble' | 'all';
+export interface TreeEnsembleModelSelection {
+  tiers: ModelTier[];
+  modelIds?: string[];
+}
 export interface TreeEnsembleRequest {
   mode?: 'live_inference';
+  modelSelection?: TreeEnsembleModelSelection;
   training: TreeEnsembleObservation[];
   prediction: TreeEnsembleObservation[];
   trainingCutoff: string;
@@ -24,6 +30,7 @@ const MAX_INPUT_BYTES = 7_500_000;
 
 export interface TreeEnsembleWalkForwardRequest {
   mode: 'walk_forward';
+  modelSelection?: TreeEnsembleModelSelection;
   observations: Array<TreeEnsembleObservation & { permanentId: string; target: 0 | 1; labelAvailableAt: string }>;
   evaluationCutoff: string;
   targetDefinitionVersion: string;
