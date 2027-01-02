@@ -1,6 +1,15 @@
 import { z } from 'zod';
 
-const timestamp = z.string().refine((value) => Number.isFinite(Date.parse(value)), 'Invalid timestamp');
+const timestampPattern = /^\\d{4}-\\d{2}-\\d{2}T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d{1,9})?(?:Z|[+-](?:0\\d|1[0-4]):[0-5]\\d)$/;
+const validTimestamp = (value: string) => {
+  if (!timestampPattern.test(value) || !Number.isFinite(Date.parse(value))) return false;
+  const datePart = value.slice(0, 10);
+  const dateTimestamp = Date.parse(datePart + 'T00:00:00.000Z');
+  const offset = value.match(/[+-](\\d{2}):(\\d{2})$/);
+  return Number.isFinite(dateTimestamp) && new Date(dateTimestamp).toISOString().slice(0, 10) === datePart &&
+    (!offset || Number(offset[1]) < 14 || Number(offset[2]) === 0);
+};
+const timestamp = z.string().refine(validTimestamp, 'Must be a valid ISO-8601 timestamp with an explicit timezone');
 
 export const fundamentalObservationSchema = z.object({
   ticker: z.string().trim().toUpperCase().regex(/^[A-Z0-9.-]{1,15}$/),
@@ -21,6 +30,8 @@ export interface PointInTimeFundamentalsResult {
   observations: FundamentalObservation[];
   excludedFutureInformation: number;
   supersededVersions: number;
+  rejectedRecords: number;
+  rejectionExamples: string[];
 }
 
 /**
@@ -34,15 +45,23 @@ export function selectPointInTimeFundamentals(
   asOf: string,
   ticker?: string,
 ): PointInTimeFundamentalsResult {
+  if (!Array.isArray(input) || input.length > 100_000) throw new Error('Fundamental input must be an array of at most 100,000 observations.');
+  const asOfResult = timestamp.safeParse(asOf);
+  if (!asOfResult.success) throw new Error('asOf must be a valid ISO-8601 timestamp with an explicit timezone');
   const asOfMs = Date.parse(asOf);
-  if (!Number.isFinite(asOfMs)) throw new Error('asOf must be a valid timestamp');
+  const normalizedTicker = ticker?.trim().toUpperCase();
 
   const parsed: FundamentalObservation[] = [];
+  let rejectedRecords = 0;
+  const rejectionExamples: string[] = [];
   for (const candidate of input) {
     const result = fundamentalObservationSchema.safeParse(candidate);
-    if (result.success && (!ticker || result.data.ticker === ticker.trim().toUpperCase())) {
-      parsed.push(result.data);
+    if (!result.success) {
+      rejectedRecords++;
+      if (rejectionExamples.length < 10) rejectionExamples.push(result.error.issues.map(issue => issue.message).join('; '));
+      continue;
     }
+    if (!normalizedTicker || result.data.ticker === normalizedTicker) parsed.push(result.data);
   }
 
   const available = parsed.filter((item) =>
@@ -68,5 +87,7 @@ export function selectPointInTimeFundamentals(
     observations,
     excludedFutureInformation,
     supersededVersions: available.length - observations.length,
+    rejectedRecords,
+    rejectionExamples,
   };
 }
