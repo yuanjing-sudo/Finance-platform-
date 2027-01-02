@@ -125,7 +125,8 @@ class NestedSpecialistTuningTests(unittest.TestCase):
             ))
         self.assertEqual(len(labels), sum(len(fold["valid"]) for fold in folds))
         self.assertTrue(all(len(predictions[name]) == len(labels) for name in worker.MODEL_ORDER))
-        self.assertFalse(failures)
+        self.assertEqual(set(failures), set(worker.MODEL_ORDER))
+        self.assertFalse(any(failures.values()))
 
     def test_short_history_uses_explicit_baseline_fallback_instead_of_failing(self):
         base = datetime(2024, 1, 1, tzinfo=timezone.utc)
