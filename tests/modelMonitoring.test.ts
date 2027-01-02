@@ -42,3 +42,12 @@ const invalidManifest = assessMonitoringCoverage(baseline, { auc: 0.8 }, { maxAu
 assert.equal(invalidManifest.status, "NOT_EVALUABLE");
 assert.deepEqual(invalidManifest.missingMetrics, ["monitoringThresholds"]);
 console.log("Model monitoring telemetry coverage tests passed.");
+
+
+// Absolute calibration and feature-drift thresholds do not require a
+// baseline metric; only the observed telemetry is required.
+const absoluteOnly = assessMonitoringCoverage({}, {
+  calibrationError: 0.04, featureDriftScore: 0.10,
+}, { maxCalibrationError: 0.08, maxFeatureDriftPsi: 0.25 });
+assert.equal(absoluteOnly.status, "EVALUABLE");
+assert.deepEqual(absoluteOnly.missingMetrics, []);
