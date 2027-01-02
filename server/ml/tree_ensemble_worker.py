@@ -1545,6 +1545,9 @@ def run_walk_forward(payload):
         "modelRoles": {name: model_roles.get(name, {}) for name in model_names},
         "comparison": comparison,
         "predictions": {name: all_rows[name][:500] for name in model_names},
+        "predictionCounts": {name: len(all_rows[name]) for name in model_names},
+        "predictionPreviewLimit": 500,
+        "predictionsTruncated": any(len(all_rows[name]) > 500 for name in model_names),
         "predictionPayload": {
             "maxRowsPerModel": 500,
             "totalRowsByModel": {name: len(all_rows[name]) for name in model_names},
