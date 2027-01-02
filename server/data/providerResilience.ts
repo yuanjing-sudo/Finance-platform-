@@ -88,6 +88,10 @@ function acquire(providerId: string, now: number): { record: CircuitRecord; half
   return { record, halfOpenProbe: false };
 }
 
+function releaseHalfOpenProbe(record: CircuitRecord): void {
+  if (record.state === 'HALF_OPEN') record.probeInFlight = false;
+}
+
 function markSuccess(record: CircuitRecord, now: number): void {
   record.state = 'CLOSED';
   record.consecutiveFailures = 0;
@@ -133,13 +137,32 @@ export async function fetchWithResilience(
   options: ResilientFetchOptions,
   fetchImpl: typeof fetch = fetch,
 ): Promise<Response> {
+  if (!options || typeof options.providerId !== 'string' || !options.providerId.trim() || options.providerId.trim().length > 80) {
+    throw new Error('providerId must be a non-empty identifier of at most 80 characters.');
+  }
+  const providerId = options.providerId.trim();
   const timeoutMs = options.timeoutMs ?? DEFAULTS.timeoutMs;
-  const maxAttempts = Math.max(1, Math.min(3, options.maxAttempts ?? DEFAULTS.maxAttempts));
+  const maxAttempts = options.maxAttempts ?? DEFAULTS.maxAttempts;
   const baseMs = options.retryBaseMs ?? DEFAULTS.retryBaseMs;
   const threshold = options.failureThreshold ?? DEFAULTS.failureThreshold;
   const resetAfterMs = options.resetAfterMs ?? DEFAULTS.resetAfterMs;
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 60_000) {
+    throw new Error('timeoutMs must be an integer between 100 and 60,000.');
+  }
+  if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 3) {
+    throw new Error('maxAttempts must be an integer between 1 and 3.');
+  }
+  if (!Number.isInteger(baseMs) || baseMs < 0 || baseMs > 10_000) {
+    throw new Error('retryBaseMs must be an integer between 0 and 10,000.');
+  }
+  if (!Number.isInteger(threshold) || threshold < 1 || threshold > 20) {
+    throw new Error('failureThreshold must be an integer between 1 and 20.');
+  }
+  if (!Number.isInteger(resetAfterMs) || resetAfterMs < 1_000 || resetAfterMs > 300_000) {
+    throw new Error('resetAfterMs must be an integer between 1,000 and 300,000.');
+  }
   const now = Date.now();
-  const { record } = acquire(options.providerId, now);
+  const { record } = acquire(providerId, now);
   record.totalRequests += 1;
 
   let lastResponse: Response | null = null;
@@ -167,7 +190,9 @@ export async function fetchWithResilience(
     } catch (error) {
       lastError = error;
       if (externalSignal?.aborted) {
-        markFailure(record, Date.now(), threshold, resetAfterMs);
+        // Caller cancellation is not evidence of provider failure. Release a
+        // half-open probe so another caller can test the provider later.
+        releaseHalfOpenProbe(record);
         throw error;
       }
       if (attempt === maxAttempts - 1) {

@@ -64,3 +64,55 @@ The static market snapshot and generated historical bars are simulated reference
 
 ## Provider runtime resilience
 The provider runtime uses bounded request timeouts, a small retry budget for transient HTTP/network failures, capped Retry-After handling and per-provider circuit breakers. Repeated upstream failures open a circuit; after cooldown, one half-open probe is admitted. HTTP 4xx responses other than retryable rate-limit/timeout classes do not trip the breaker. Provider health and resilience are separate dimensions: a reachable provider can still have stale or zero accepted data.
+
+
+## Research data plane — implementation status
+
+The research-data-plane branch adds independently testable foundations:
+- `server/data/normalizedOhlcv.ts` validates normalized OHLCV bars, canonicalizes symbols/currencies, rejects invalid OHLC relationships, deduplicates provider/symbol/interval/time keys, prefers the latest-ingested revision and reports time-series gaps.
+- `server/data/pointInTimeFundamentals.ts` filters observations by both public publication time and system ingestion time, then resolves restatements without leaking later revisions into earlier historical decisions.
+- `server/quant/walkForwardEvaluation.ts` provides a chronological holdout with a purged training boundary, transaction-cost/slippage deductions and descriptive train/test metrics.
+- `server/db/migrations/001_research_data_plane.sql` defines PostgreSQL tables and indexes for bar history, fundamental observations, reproducible research runs and run-input manifests.
+
+### Persistence rollout boundary
+
+The branch now includes the PostgreSQL `pg` driver, a serialized one-shot migration runner (`bun run db:migrate`), transactional market-bar and point-in-time-fundamental repositories with immutable revision rows, and a transactional research-run registry. `POST /api/research/runs` stores model/strategy versions, config, dataset manifest, code commit, random seed and immutable input hashes; `GET /api/research/runs/:runId` retrieves it. The API fails closed with 503 when DATABASE_URL is absent. The repositories are implemented but provider ingestion has not yet been switched over to call them. This does not yet replace the JSON portfolio/order store. Provision a managed database, run migrations explicitly, configure least-privilege roles, backups and restore drills before production use.
+
+### Backtest interpretation
+
+The new walk-forward evaluator is a leakage-aware evaluation primitive, not a complete portfolio simulator. It requires upstream scores to be point-in-time feature-safe and does not model overlapping positions, capital allocation, borrow, corporate actions, delistings or intraday execution. It intentionally does not calculate Sharpe from irregular trade-level returns; use the periodic portfolio-return analytics endpoint for risk-adjusted ratios.
+
+
+## Quantitative research and API hardening — current branch
+
+The research API now exposes two separate statistical contracts:
+- `POST /api/research/performance` accepts a dated periodic portfolio return series and calculates geometric total/annualized return, annualized volatility, sample-gated Sharpe, Newey–West autocorrelation-adjusted Sharpe and Sortino, drawdown, Calmar, historical VaR/CVaR, distribution shape and explicit sample warnings.
+- `POST /api/research/walk-forward` runs expanding-window, non-overlapping test folds and purges training labels not available before each test window. It deliberately does not report Sharpe from irregular trade-level observations.
+
+The event-driven backtest now marks open holdings to market daily, tracks a cash ledger, accounts for entry and exit friction on both sides, and liquidates training positions at the in-sample/out-of-sample boundary. Daily NAV returns therefore include unrealized P&L rather than only realized exits.
+
+### Operational controls
+
+The Express API adds request IDs, structured latency/status logs without request-body logging, baseline security headers, bounded in-process rate limits, centralized sanitized error handling, liveness and readiness endpoints. The readiness endpoint remains degraded until durable persistence is actually integrated; setting a database environment variable alone is not considered proof of readiness.
+
+### Important production gaps
+
+The rate limiter is process-local and must be replaced by a shared gateway/Redis control for multi-instance deployments. Authentication, tenant authorization, durable transactional storage, database connection verification, secrets rotation, external observability, audit-event persistence, corporate-action adjusted/delisted universes, licensed point-in-time datasets, and independent model validation remain prerequisites for institutional production use. The supplied demo snapshot remains simulated.
+
+
+## Quantitative attribution, validation and reproducibility — current branch
+
+- `POST /api/research/factor-model` performs multivariate OLS attribution, reports factor betas, bootstrap percentile intervals, R-squared, annualized residual volatility, tracking error, information ratio and rolling factor exposures. It validates sample size and singular designs. IID bootstrap intervals are explicitly caveated; block bootstrap is needed where serial dependence matters.
+- `POST /api/research/validation` reports bootstrap confidence intervals for mean returns, regime-sliced performance stability, Holm family-wise error adjustments and Benjamini–Hochberg q-values for the submitted test family.
+- `POST /api/research/monte-carlo` runs a deterministic circular moving-block bootstrap over portfolio returns, preserving short-run serial dependence and reporting terminal-value quantiles and drawdown probabilities. It is an alternative to the simplified GBM scenario in the legacy stress panel, not a calibrated multi-asset model.
+- `server/db/migrations/002_research_governance.sql` adds model-validation events and artifact-hash records. The research-run API writes its run and input lineage atomically.
+- Monte Carlo stress testing remains a separate existing module. It uses a simplified seeded GBM reference model, not calibrated multivariate fat-tail dynamics; its results must not be presented as forecasts.
+
+### Remaining institutional controls
+
+The PostgreSQL adapters now persist market-data revisions and research-run manifests, but provider ingestion is not yet wired into those repositories and the portfolio/order store remains JSON-backed. Append-only audit trails, authentication and tenant isolation, a shared distributed rate limiter, database readiness probes, block-bootstrap factor-coefficient intervals (the current coefficient intervals use IID resampling), robust/HAC factor standard errors, a multivariate correlated-asset Monte Carlo engine, explicit model-comparison registries and independent validation are still outstanding. No real market-data license or point-in-time delisted-security universe is bundled. CI must pass before treating this branch as merge-ready.
+
+
+## Portfolio risk research engine
+
+The `POST /api/research/portfolio-risk` endpoint accepts aligned per-asset periodic simple-return histories and portfolio weights. It computes a configurable diagonal-target covariance shrinkage estimate, annualized covariance/correlation matrices, portfolio volatility, EWMA portfolio volatility, historical VaR/CVaR, diversification ratio, marginal and component volatility contributions, and deterministic user-supplied stress scenarios. Input bounds limit assets, observations, gross exposure and scenario counts. The estimator explicitly labels its limitations: the shrinkage intensity is user-configured (not estimated Ledoit-Wolf), EWMA is a portfolio-level recursion rather than a full multivariate EWMA covariance model, and historical tail estimates are sample-dependent. It is a research calculation endpoint, not an execution or allocation recommendation.

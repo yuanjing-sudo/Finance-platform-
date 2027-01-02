@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import express, { type Request, type Response, type NextFunction } from 'express';
+import express, { type Response } from 'express';
 import path from 'path';
 import fs from 'fs';
 import { z } from 'zod';
@@ -41,43 +41,254 @@ import { liveRouter } from './server/routes/liveRoutes.ts';
 import { assessProviderFeedHealth, getFeedHealth } from './server/data/feedHealth.ts';
 import { getProviderResilienceSnapshot } from './server/data/providerResilience.ts';
 import { loadState, placePaperOrder, saveState } from './server/store.ts';
+import { requestContext, createRateLimiter, apiErrorHandler } from './server/middleware/httpHardening.ts';
+import { calculatePerformanceAnalytics } from './server/quant/performanceAnalytics.ts';
+import { runRollingWalkForward } from './server/quant/rollingWalkForward.ts';
+import { runFactorModel } from './server/quant/factorResearch.ts';
+import { adjustMultipleTests, bootstrapMeanCI, evaluateRegimeStability } from './server/quant/researchValidation.ts';
+import { createResearchRun, getResearchRun } from './server/db/researchRunRepository.ts';
+import { randomUUID } from 'node:crypto';
+import { runBlockBootstrapMonteCarlo } from './server/quant/monteCarlo.ts';
+import { calculatePortfolioRisk } from './server/quant/portfolioRisk.ts';
+
+
 
 const PORT = Number(process.env.PORT) || 3000;
 const app = express();
 app.disable('x-powered-by');
-app.use(express.json({ limit: '1mb' }));
+app.use(requestContext);
+app.use(express.json({ limit: '1mb', strict: true }));
 
-// Simple per-IP lightweight rate limiter for AI endpoints
-const aiRateMap = new Map<string, { count: number; resetAt: number }>();
-function aiRateLimit(req: Request, res: Response, next: NextFunction) {
-  const key = req.ip || 'global';
-  const now = Date.now();
-  const bucket = aiRateMap.get(key);
-  if (!bucket || now > bucket.resetAt) {
-    aiRateMap.set(key, { count: 1, resetAt: now + 60_000 });
-    return next();
+// Bounded in-process limiter for single-instance deployments. Put a shared
+// gateway/Redis limiter in front of horizontally scaled production instances.
+const aiRateLimit = createRateLimiter({ keyPrefix: 'ai', windowMs: 60_000, maxRequests: 25 });
+const quantRateLimit = createRateLimiter({ keyPrefix: 'quant', windowMs: 60_000, maxRequests: 12 });
+
+app.post('/api/research/monte-carlo', quantRateLimit, (req, res) => {
+  const schema = z.object({
+    returns: z.array(z.number().finite().gt(-1)).min(30).max(5000),
+    horizonObservations: z.number().int().min(1).max(1000),
+    paths: z.number().int().min(100).max(20000),
+    blockLength: z.number().int().min(1).max(60),
+    seed: z.number().int().min(0).max(2147483647),
+    drawdownThresholdPct: z.number().gt(0).lt(100).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid Monte Carlo request.', details: parsed.error.flatten() });
+  try { return res.json({ result: runBlockBootstrapMonteCarlo(parsed.data.returns, parsed.data), requestId: res.getHeader('x-request-id') }); }
+  catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Monte Carlo simulation failed.' }); }
+});
+
+const factorObservationSchema = z.object({
+  time: z.string().datetime({ offset: true }),
+  portfolioReturn: z.number().finite().gt(-1),
+  benchmarkReturn: z.number().finite().gt(-1).optional(),
+  factors: z.record(z.string(), z.number().finite()),
+});
+app.post('/api/research/portfolio-risk', quantRateLimit, (req, res) => {
+  const schema = z.object({
+    assets: z.array(z.object({
+      symbol: z.string().min(1).max(20),
+      weight: z.number().finite().min(-5).max(5),
+      returns: z.array(z.number().finite().gt(-1)).min(30).max(5000),
+    })).min(1).max(50),
+    periodsPerYear: z.number().int().min(1).max(366),
+    covarianceShrinkage: z.number().min(0).max(1).optional(),
+    ewmaLambda: z.number().gt(0).lt(1).optional(),
+    varConfidence: z.number().gt(0.5).lt(1).optional(),
+    stressScenarios: z.array(z.object({
+      name: z.string().min(1).max(80),
+      assetShocks: z.record(z.string(), z.number().finite().gt(-1).lt(10)),
+    })).max(20).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid portfolio-risk request.', details: parsed.error.flatten() });
+  try {
+    return res.json({ result: calculatePortfolioRisk(parsed.data.assets, parsed.data), requestId: res.getHeader('x-request-id') });
+  } catch (error) {
+    return res.status(400).json({ error: error instanceof Error ? error.message : 'Portfolio risk analysis failed.' });
   }
-  if (bucket.count >= 25) {
-    return res.status(429).json({ error: 'Rate limit exceeded for AI research endpoints. Please retry shortly.' });
+});
+
+app.post('/api/research/factor-model', quantRateLimit, (req, res) => {
+  const schema = z.object({
+    observations: z.array(factorObservationSchema).min(30).max(5000),
+    factors: z.array(z.string().min(1).max(60)).min(1).max(12),
+    periodsPerYear: z.number().int().min(1).max(366),
+    rollingWindow: z.number().int().min(30).max(5000).optional(),
+    bootstrapSamples: z.number().int().min(100).max(5000).optional(),
+    seed: z.number().int().min(0).max(2147483647).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid factor-model request.', details: parsed.error.flatten() });
+  try { return res.json({ result: runFactorModel(parsed.data.observations, parsed.data), requestId: res.getHeader('x-request-id') }); }
+  catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Factor model failed.' }); }
+});
+
+app.post('/api/research/validation', quantRateLimit, (req, res) => {
+  const schema = z.object({
+    returns: z.array(z.number().finite()).min(10).max(10000),
+    observations: z.array(z.object({
+      time: z.string().datetime({ offset: true }),
+      strategyReturn: z.number().finite().gt(-1),
+      regime: z.string().min(1).max(80),
+    })).min(1).max(10000),
+    tests: z.array(z.object({ id: z.string().min(1).max(120), pValue: z.number().min(0).max(1) })).max(1000),
+    bootstrapSamples: z.number().int().min(500).max(10000).optional(),
+    seed: z.number().int().min(0).max(2147483647).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid research-validation request.', details: parsed.error.flatten() });
+  try {
+    return res.json({
+      bootstrapMean: bootstrapMeanCI(parsed.data.returns, parsed.data.bootstrapSamples, parsed.data.seed),
+      regimeStability: evaluateRegimeStability(parsed.data.observations),
+      multipleTesting: adjustMultipleTests(parsed.data.tests),
+      caveats: ['IID bootstrap intervals may understate uncertainty with serial dependence.', 'Regime splits are descriptive and depend on the supplied regime labels.', 'Adjusted p-values do not correct data snooping outside the submitted test family.'],
+      requestId: res.getHeader('x-request-id'),
+    });
+  } catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Validation analysis failed.' }); }
+});
+
+const researchRunSchema = z.object({
+  strategyVersion: z.string().min(1).max(120),
+  modelVersion: z.string().min(1).max(120),
+  config: z.record(z.string(), z.unknown()),
+  datasetManifest: z.record(z.string(), z.unknown()),
+  codeCommit: z.string().max(80).optional(),
+  randomSeed: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+  inputs: z.array(z.object({
+    inputType: z.string().min(1).max(80),
+    inputKey: z.string().min(1).max(240),
+    snapshotHash: z.string().regex(/^[a-f0-9]{64}$/i),
+    asOf: z.string().datetime({ offset: true }),
+  })).max(500),
+});
+app.post('/api/research/runs', quantRateLimit, async (req, res) => {
+  const parsed = researchRunSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid research-run manifest.', details: parsed.error.flatten() });
+  try {
+    const runId = randomUUID();
+    await createResearchRun({ runId, ...parsed.data });
+    return res.status(201).json({ runId, status: 'queued', requestId: res.getHeader('x-request-id') });
+  } catch (error) {
+    const missingDb = !process.env.DATABASE_URL;
+    return res.status(missingDb ? 503 : 500).json({ error: missingDb ? 'Research registry is unavailable: DATABASE_URL is not configured.' : 'Research run could not be persisted.' });
   }
-  bucket.count += 1;
-  next();
-}
+});
+app.get('/api/research/runs/:runId', quantRateLimit, async (req, res) => {
+  if (!z.string().uuid().safeParse(req.params.runId).success) return res.status(400).json({ error: 'Invalid research run ID.' });
+  try {
+    const run = await getResearchRun(req.params.runId);
+    return run ? res.json({ run }) : res.status(404).json({ error: 'Research run not found.' });
+  } catch {
+    return res.status(!process.env.DATABASE_URL ? 503 : 500).json({ error: !process.env.DATABASE_URL ? 'Research registry is unavailable.' : 'Research run lookup failed.' });
+  }
+});
+
+
 
 function getErrStatusAndMessage(err: unknown): { status: number; message: string } {
   const msg = err instanceof Error ? err.message : 'Unexpected server error';
-  if (msg.includes('GEMINI_API_KEY')) return { status: 503, message: msg };
+  if (msg.includes('GEMINI_API_KEY')) return { status: 503, message: 'AI research provider is not configured on the server.' };
   if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) {
     return { status: 429, message: 'AI quota reached. Check Settings > Secrets for your API key billing tier.' };
   }
   if (msg.includes('403') || msg.includes('PERMISSION_DENIED') || msg.includes('API_KEY_INVALID')) {
     return { status: 403, message: 'API key rejected. Please verify your key in Settings > Secrets.' };
   }
-  return { status: 500, message: msg };
+  return { status: 500, message: 'Internal server error. Use the request ID to locate the server log.' };
 }
 
 app.use('/api', analyticsRouter);
 app.use('/api', liveRouter);
+// ---------- Operational health and quantitative research APIs ----------
+app.get('/api/system/health', (_req, res) => {
+  res.json({ status: 'ok', service: 'meridian-api', timestamp: new Date().toISOString() });
+});
+
+app.get('/api/system/readiness', (_req, res) => {
+  const redisConfigured = Boolean(process.env.REDIS_URL);
+  const checks = {
+    api: 'ready',
+    persistence: 'portfolio_orders_still_use_prototype_json_store',
+    researchRegistry: process.env.DATABASE_URL ? 'configured_connection_not_verified' : 'not_configured',
+    distributedRateLimit: redisConfigured ? 'configured_not_verified' : 'single_process_only',
+  };
+  // DATABASE_URL alone is not evidence of a working, migrated, backed-up database.
+  const ready = false;
+  res.status(ready ? 200 : 503).json({
+    status: ready ? 'ready' : 'degraded',
+    checks,
+    note: 'Configuration presence is not a successful connection check. Database migrations, connectivity, backups and restore tests must be verified separately.',
+    timestamp: new Date().toISOString(),
+  });
+});
+
+const periodicReturnSchema = z.object({
+  time: z.string().datetime({ offset: true }),
+  return: z.number().finite().gt(-1).lt(10),
+});
+app.post('/api/research/performance', quantRateLimit, (req, res) => {
+  const schema = z.object({
+    returns: z.array(periodicReturnSchema).min(1).max(5000),
+    periodsPerYear: z.number().int().min(1).max(366),
+    annualRiskFreeRate: z.number().gt(-1).optional(),
+    varConfidence: z.number().gt(0.5).lt(1).optional(),
+    minimumObservations: z.number().int().min(2).max(5000).optional(),
+    hacLag: z.number().int().min(0).max(50).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid periodic return series.', details: parsed.error.flatten() });
+  try {
+    const analytics = calculatePerformanceAnalytics(parsed.data.returns, {
+      periodsPerYear: parsed.data.periodsPerYear,
+      annualRiskFreeRate: parsed.data.annualRiskFreeRate,
+      varConfidence: parsed.data.varConfidence,
+      minimumObservations: parsed.data.minimumObservations,
+      hacLag: parsed.data.hacLag,
+    });
+    res.json({ analytics, methodology: 'Portfolio-level periodic return analytics; Sharpe/Sortino are suppressed below the configured minimum sample.', requestId: res.getHeader('x-request-id') });
+  } catch {
+    res.status(400).json({ error: 'Unable to calculate performance analytics from the supplied series.' });
+  }
+});
+
+app.post('/api/research/walk-forward', quantRateLimit, (req, res) => {
+  const observation = z.object({
+    id: z.string().min(1).max(120),
+    symbol: z.string().min(1).max(20),
+    featureAvailableAt: z.string().datetime({ offset: true }),
+    labelAvailableAt: z.string().datetime({ offset: true }),
+    score: z.number().min(0).max(100),
+    forwardReturnPct: z.number().finite().gt(-100),
+  });
+  const schema = z.object({
+    observations: z.array(observation).min(20).max(10000),
+    minimumTrainingObservations: z.number().int().min(10).max(8000),
+    testWindowObservations: z.number().int().min(2).max(2000),
+    stepObservations: z.number().int().min(1).max(2000).optional(),
+    scoreThreshold: z.number().min(0).max(100),
+    transactionCostBps: z.number().min(0).max(500),
+    slippageBps: z.number().min(0).max(500),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid walk-forward evaluation request.', details: parsed.error.flatten() });
+  try {
+    const result = runRollingWalkForward(parsed.data.observations, {
+      minimumTrainingObservations: parsed.data.minimumTrainingObservations,
+      testWindowObservations: parsed.data.testWindowObservations,
+      stepObservations: parsed.data.stepObservations,
+      scoreThreshold: parsed.data.scoreThreshold,
+      transactionCostBps: parsed.data.transactionCostBps,
+      slippageBps: parsed.data.slippageBps,
+    });
+    res.json({ result, requestId: res.getHeader('x-request-id') });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Walk-forward evaluation failed.' });
+  }
+});
+
 // ---------- Feed integrity / provider health ----------
 app.get('/api/system/provider-resilience', (_req, res) => {
   const providers = getProviderResilienceSnapshot();
@@ -578,6 +789,9 @@ app.post('/api/ai/daily-brief', aiRateLimit, async (_req, res) => {
 app.use('/api/*', (_req, res) => {
   res.status(404).json({ error: 'API endpoint not found' });
 });
+
+// Central final error boundary. Detailed exception messages are not returned to clients.
+app.use(apiErrorHandler);
 
 async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';

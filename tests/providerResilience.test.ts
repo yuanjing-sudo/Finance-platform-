@@ -58,3 +58,33 @@ assert.equal(clientError.status, 404);
 assert.equal(getProviderResilienceSnapshot()[0].state, 'CLOSED');
 
 console.log('✓ Provider resilience tests passed (retry, breaker and non-retryable responses).');
+
+
+resetProviderResilienceForTests();
+await assert.rejects(() => fetchWithResilience('https://provider.example/quote', {}, {
+  providerId: 'invalid-options', maxAttempts: Number.NaN,
+}, async () => ok()), /maxAttempts must be an integer/);
+await assert.rejects(() => fetchWithResilience('https://provider.example/quote', {}, {
+  providerId: 'invalid-timeout', timeoutMs: -1,
+}, async () => ok()), /timeoutMs must be an integer/);
+await assert.rejects(() => fetchWithResilience('https://provider.example/quote', {}, {
+  providerId: '   ',
+}, async () => ok()), /providerId must be a non-empty identifier/);
+assert.equal(getProviderResilienceSnapshot().length, 0, 'invalid options must be rejected before acquiring or mutating a circuit');
+
+
+resetProviderResilienceForTests();
+const cancelled = new AbortController();
+cancelled.abort(new Error('caller cancelled request'));
+await assert.rejects(
+  () => fetchWithResilience('https://provider.example/quote', { signal: cancelled.signal }, {
+    providerId: 'caller-cancelled', maxAttempts: 1,
+  }, async (_input, init) => {
+    if (init?.signal?.aborted) throw init.signal.reason;
+    return ok();
+  }),
+  /caller cancelled request/,
+);
+const cancelledSnapshot = getProviderResilienceSnapshot()[0];
+assert.equal(cancelledSnapshot.state, 'CLOSED');
+assert.equal(cancelledSnapshot.totalFailures, 0, 'caller cancellations must not count as provider failures');

@@ -44,3 +44,19 @@ const twoVenueDisagreement = assessCrossVenueConsensus([
 assert.equal(twoVenueDisagreement.qualityStatus, 'WARNING');
 assert.equal(twoVenueDisagreement.acceptedSources.length, 2);
 assert.equal(twoVenueDisagreement.outlierSources.length, 0);
+
+
+const hugePriceQuote = normalizeQuoteCandidate({
+  symbol: 'BTC', source: 'Large-number venue', price: Number.MAX_VALUE,
+  bid: Number.MAX_VALUE * .99, ask: Number.MAX_VALUE,
+});
+assert.ok(hugePriceQuote);
+assert.ok(Number.isFinite(hugePriceQuote.spreadBps!));
+const repeatedProvider = assessCrossVenueConsensus([
+  { source: 'SameVenue', price: 100 },
+  { source: 'samevenue', price: 100.1 },
+  { source: 'OtherVenue', price: 100.05 },
+]);
+assert.equal(repeatedProvider.acceptedSources.length, 2, 'repeated observations from one provider must not count as independent venues');
+assert.equal(repeatedProvider.acceptedSources.filter(source => source.toLowerCase() === 'samevenue').length, 1);
+assert.throws(() => assessCrossVenueConsensus([], Number.NaN), /minimumOutlierThresholdBps/);
