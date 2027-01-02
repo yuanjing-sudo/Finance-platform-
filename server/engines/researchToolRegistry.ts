@@ -33,19 +33,20 @@ const median = (values: number[]): number | null => {
 
 const isValidCatalystDate = (value: unknown): value is string => {
   if (typeof value !== 'string') return false;
-  const dateOnly = /^\\d{4}-\\d{2}-\\d{2}$/;
-  const timestamp = /^\\d{4}-\\d{2}-\\d{2}T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d{1,9})?(?:Z|[+-](?:0\\d|1[0-4]):[0-5]\\d)$/;
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/;
+  const timestamp = /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-](?:0\d|1[0-4]):[0-5]\d)$/;
   if (!dateOnly.test(value) && !timestamp.test(value)) return false;
   const datePart = value.slice(0, 10);
   const dayMs = Date.parse(datePart + 'T00:00:00.000Z');
   const instant = Date.parse(value);
-  const offset = value.match(/[+-](\\d{2}):(\\d{2})$/);
+  const offset = value.match(/[+-](\d{2}):(\d{2})$/);
   return Number.isFinite(dayMs) && Number.isFinite(instant) &&
     new Date(dayMs).toISOString().slice(0, 10) === datePart &&
     (!offset || Number(offset[1]) < 14 || Number(offset[2]) === 0);
 };
 function boundedToolOutput(value: unknown, budget = { remaining: 12_000 }, depth = 0): unknown {
   if (budget.remaining <= 0) return '[TRUNCATED: tool output character budget reached]';
+  budget.remaining -= 8;
   if (value === null || typeof value === 'boolean' || typeof value === 'number') return value;
   if (typeof value === 'string') {
     const text = value.slice(0, Math.min(2_000, budget.remaining));
