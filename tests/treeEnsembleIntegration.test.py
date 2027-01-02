@@ -260,3 +260,46 @@ class TreeEnsembleIntegrationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_knn_temporal_feature_survives_class_balanced_resampling(self):
+        import numpy as np
+        from sklearn.compose import ColumnTransformer
+        from sklearn.impute import SimpleImputer
+        from sklearn.neighbors import KNeighborsClassifier
+        from sklearn.pipeline import Pipeline
+        from sklearn.preprocessing import StandardScaler
+        from unittest.mock import patch
+
+        base = datetime(2024, 1, 1, tzinfo=timezone.utc)
+        train = [{
+            "symbol": f"S{i}", "asOf": (base + timedelta(days=i)).isoformat(),
+            "featureAvailableAt": (base + timedelta(days=i) - timedelta(hours=1)).isoformat(),
+            "labelAvailableAt": (base + timedelta(days=i) + timedelta(days=1)).isoformat(),
+            "target": 1 if i < 3 else 0, "features": {"momentum": float(i)},
+        } for i in range(12)]
+        test_time = base + timedelta(days=20)
+        test = [{
+            "symbol": "NEXT", "asOf": test_time.isoformat(),
+            "featureAvailableAt": (test_time - timedelta(hours=1)).isoformat(),
+            "features": {"momentum": 6.5},
+        }]
+        preprocessor = ColumnTransformer([
+            ("numeric", Pipeline([
+                ("imputer", SimpleImputer(strategy="median")),
+                ("scale", StandardScaler()),
+            ]), ["momentum", "__time_index"]),
+        ])
+        knn = Pipeline([
+            ("preprocess", preprocessor),
+            ("model", KNeighborsClassifier(n_neighbors=1)),
+        ])
+        with patch.object(worker, "_make_models", return_value=({"knn": knn}, ["momentum"], [])):
+            predictions, failures = worker.fit_and_predict(train, test, ["momentum"], [], 29)
+
+        self.assertEqual(set(predictions), {"knn"})
+        self.assertEqual(failures, {})
+        self.assertEqual(len(predictions["knn"]), 1)
+        self.assertTrue(np.isfinite(predictions["knn"][0]))
+        self.assertGreaterEqual(predictions["knn"][0], 0.0)
+        self.assertLessEqual(predictions["knn"][0], 1.0)
