@@ -14,6 +14,7 @@ const iconByModule = {
   data: Database,
   alpha: Activity,
   frontier: Gauge,
+  orchestrator: Sparkles,
 };
 
 function getResultSummary(value: unknown): Array<{ label: string; value: string }> {
@@ -46,6 +47,7 @@ export default function QuantResearchView() {
     data: "pit-data-audit",
     alpha: "alpha-discovery",
     frontier: "frontier-suite",
+    orchestrator: "institutional-orchestrator",
   });
   const [payloads, setPayloads] = useState<Record<string, string>>(() => Object.fromEntries(
     QUANT_RESEARCH_MODULES.flatMap(module => module.operations.filter(operation => operation.template).map(operation => [operation.id, operation.template!])),
@@ -203,7 +205,7 @@ export default function QuantResearchView() {
         <div>
           <div className="flex items-center gap-2 text-[10px] uppercase tracking-[0.2em] text-sky-400"><Sparkles className="h-3.5 w-3.5" /> Quantitative research infrastructure</div>
           <h1 className="mt-1 text-xl font-semibold text-white">Quantitative Research Workbench</h1>
-          <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-400">Nine connected research groups, routed to the platform's authenticated quantitative APIs. Supply reproducible datasets, inspect server-calculated outputs and retain methodology caveats alongside every result.</p>
+          <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-400">Ten connected research groups, routed to the platform's authenticated quantitative APIs. Supply reproducible datasets, inspect server-calculated outputs and retain methodology caveats alongside every result.</p>
         </div>
         <div className="flex items-center gap-2 border border-slate-800 bg-[#0D1320] px-3 py-2 text-[10px] text-slate-400"><Database className="h-3.5 w-3.5 text-sky-400" /> Authenticated · tenant-scoped APIs</div>
       </header>

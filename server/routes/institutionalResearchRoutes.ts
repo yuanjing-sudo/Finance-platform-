@@ -10,6 +10,7 @@ import {
 import { runFrontierModelSuite, fitGaussianHiddenMarkovModelMultiStart, fitGarch11, fitPeaksOverThresholdEVT } from "../quant/frontierModels.ts";
 import { runEndToEndNestedResearch, type EndToEndNestedInput } from "../quant/nestedResearchEngine.ts";
 import { normalizeMultiAssetReturnsToBaseCurrency } from "../quant/multiAssetResearch.ts";
+import { runInstitutionalResearch, type AssetClass } from "../quant/researchOrchestrator.ts";
 
 export const institutionalResearchRouter = Router();
 const expensiveResearchLimit = createDistributedRateLimit({
@@ -197,5 +198,43 @@ institutionalResearchRouter.post("/multiasset/fx-normalize", (req, res) => {
     return res.json({ result, researchOnly: true, persistence: "NOT_PERSISTED_BY_THIS_ENDPOINT" });
   } catch (error) {
     return res.status(422).json({ error: error instanceof Error ? error.message : "Multi-asset FX normalization failed." });
+  }
+});
+
+const orchestratorAssetClass = z.enum(["equity","fixed_income","fx","commodity","digital_asset","option","index","other"]);
+const orchestratorSchema = z.object({
+  datasetId: z.string().min(1).max(160),
+  sourceFingerprint: z.string().regex(/^sha256:[a-f0-9]{64}$/i),
+  asOf: timestamp,
+  observations: z.array(z.object({
+    id: z.string().min(1).max(160), symbol: z.string().min(1).max(20), assetClass: orchestratorAssetClass,
+    time: timestamp, featureAvailableAt: timestamp, labelAvailableAt: timestamp,
+    score: z.number().finite().min(0).max(100), forwardReturnPct: z.number().finite().gt(-100),
+    volumeUsd: z.number().finite().nonnegative().optional(), marketCapUsd: z.number().finite().positive().optional(),
+    factors: z.record(z.string(), z.number().finite()).optional(),
+  }).strict()).min(100).max(100000),
+  assets: z.array(z.object({
+    symbol: z.string().min(1).max(20), assetClass: orchestratorAssetClass, currency: z.string().min(3).max(8),
+    observations: z.array(z.object({ time: timestamp, return: z.number().finite().gt(-1) }).strict()).min(60).max(20000),
+  }).strict()).min(2).max(50),
+  scoreThreshold: z.number().min(0).max(100), trainFraction: z.number().min(0.5).max(0.85),
+  transactionCostBps: z.number().min(0).max(500), slippageBps: z.number().min(0).max(500),
+  periodsPerYear: z.number().int().min(1).max(366), riskFreeRateAnnual: z.number().gt(-1).lt(2).optional(),
+  maxAssetWeight: z.number().gt(0).lte(1).optional(),
+  stressShocks: z.record(z.string(), z.number().finite().gt(-1).lt(10)).optional(),
+}).strict();
+
+institutionalResearchRouter.post("/run", (req: AuthRequest, res) => {
+  const parsed = orchestratorSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid institutional research request.", details: parsed.error.flatten() });
+  try {
+    const input = {
+      ...parsed.data,
+      observations: parsed.data.observations.map(row => ({ ...row, assetClass: row.assetClass as AssetClass })),
+      assets: parsed.data.assets.map(asset => ({ ...asset, assetClass: asset.assetClass as AssetClass })),
+    };
+    return res.json({ result: runInstitutionalResearch(input) });
+  } catch (error) {
+    return res.status(422).json({ error: error instanceof Error ? error.message : "Institutional research orchestration failed." });
   }
 });
