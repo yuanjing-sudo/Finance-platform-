@@ -30,7 +30,7 @@ import { LIVE_RESEARCH_UNIVERSE } from '../data/liveResearchUniverse.ts';
 import { evaluateMonitoringSnapshot, type ModelMonitoringThresholds } from '../quant/modelMonitoring.ts';
 import { calculateLiquidityRisk, calculateRegimeConditionalTailRisk } from '../quant/advancedRisk.ts';
 import { runEndToEndNestedResearch } from '../quant/nestedResearchEngine.ts';
-import { computeExperimentRunHashes, EXPERIMENT_RUN_METADATA_MAX_BYTES, fingerprintExperimentValue, isValidExperimentTimestamp, serializeExperimentValue, verifyExperimentRunIntegrity } from '../quant/experimentRunLedger.ts';
+import { computeExperimentRunHashes, EXPERIMENT_RUN_METADATA_MAX_BYTES, isValidExperimentTimestamp, serializeExperimentValue, verifyExperimentRunIntegrity } from '../quant/experimentRunLedger.ts';
 
 export const quantResearchRouter = Router();
 const researchLimit = createDistributedRateLimit({ namespace: 'quant-research', limit: 30, windowSeconds: 60 });
