@@ -33,7 +33,10 @@ const input = {
 };
 const hashes = computeExperimentRunHashes(input);
 const row = {
-  ...hashes, hash_version: 2, data_fingerprints_json: input.dataFingerprints,
+  data_manifest_sha256: hashes.dataManifestSha256,
+  config_sha256: hashes.configSha256,
+  result_sha256: hashes.resultSha256,
+  hash_version: 2, data_fingerprints_json: input.dataFingerprints,
   parameters_json: input.parameters, tags_json: input.tags, status: input.status,
   started_at: new Date(input.startedAt), finished_at: new Date(input.finishedAt),
   code_revision: input.codeRevision, metrics_json: input.metrics, artifacts_json: input.artifacts,
