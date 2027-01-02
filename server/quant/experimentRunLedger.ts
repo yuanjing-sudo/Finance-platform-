@@ -12,6 +12,7 @@ export function isValidExperimentTimestamp(value: unknown): value is string {
 
 export function canonicalizeExperimentValue(value: unknown): unknown {
   const state = { nodes: 0 };
+  const stack = new Set<object>();
   const visit = (item: unknown, depth: number, inArray = false): unknown => {
     if (++state.nodes > 20_000 || depth > 32) throw new Error('Experiment metadata exceeds canonical JSON depth/node limits.');
     if (item === null || typeof item === 'string' || typeof item === 'boolean') return item;
@@ -19,14 +20,23 @@ export function canonicalizeExperimentValue(value: unknown): unknown {
       if (!Number.isFinite(item)) throw new Error('Experiment metadata numbers must be finite.');
       return item;
     }
-    if (typeof item === 'undefined') return inArray ? null : undefined;
+    if (typeof item === 'undefined') {
+      if (inArray) throw new Error('Experiment metadata arrays must not contain undefined or non-JSON values.');
+      return undefined;
+    }
     if (Array.isArray(item)) {
       if (item.length > 10_000) throw new Error('Experiment metadata arrays exceed the 10,000-item limit.');
-      return item.map(value => visit(value, depth + 1, true));
+      if (stack.has(item)) throw new Error('Experiment metadata must not contain circular references.');
+      stack.add(item);
+      const result = item.map(value => visit(value, depth + 1, true));
+      stack.delete(item);
+      return result;
     }
     if (typeof item === 'object') {
       const prototype = Object.getPrototypeOf(item);
       if (prototype !== Object.prototype && prototype !== null) throw new Error('Experiment metadata must contain plain JSON objects only.');
+      if (stack.has(item)) throw new Error('Experiment metadata must not contain circular references.');
+      stack.add(item);
       const entries = Object.entries(item as Record<string, unknown>);
       if (entries.length > 5_000) throw new Error('Experiment metadata objects exceed the 5,000-key limit.');
       entries.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
@@ -35,6 +45,7 @@ export function canonicalizeExperimentValue(value: unknown): unknown {
         const normalized = visit(child, depth + 1, false);
         if (normalized !== undefined) result[key] = normalized;
       }
+      stack.delete(item);
       return result;
     }
     throw new Error('Experiment metadata must be JSON-compatible.');
