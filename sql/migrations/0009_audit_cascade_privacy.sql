@@ -45,3 +45,20 @@ END $$;
 
 CREATE INDEX IF NOT EXISTS agent_research_runs_tenant_user_idx
   ON agent_research_runs (tenant_id, user_id, created_at DESC);
+
+
+ALTER TABLE agent_research_runs
+  ADD COLUMN IF NOT EXISTS content_hash_version SMALLINT NOT NULL DEFAULT 1;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'agent_research_runs_content_hash_version_ck'
+      AND conrelid = 'agent_research_runs'::regclass
+  ) THEN
+    ALTER TABLE agent_research_runs
+      ADD CONSTRAINT agent_research_runs_content_hash_version_ck
+      CHECK (content_hash_version IN (1, 2));
+  END IF;
+END $$;
