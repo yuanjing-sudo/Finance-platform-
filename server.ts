@@ -44,6 +44,7 @@ import { analyticsRouter } from './server/routes/analyticsRoutes.ts';
 import { advancedResearchRouter } from './server/routes/advancedResearchRoutes.ts';
 import { enterpriseRouter } from './server/routes/enterpriseRoutes.ts';
 import { liveRouter } from './server/routes/liveRoutes.ts';
+import { portfolioRiskDiagnosticsRouter } from './server/routes/portfolioRiskDiagnosticsRoutes.ts';
 import { assessProviderFeedHealth, getFeedHealth } from './server/data/feedHealth.ts';
 import { getProviderResilienceSnapshot } from './server/data/providerResilience.ts';
 import { getPublicReferencePortfolio } from './server/store.ts';
@@ -101,6 +102,7 @@ app.use('/api', analyticsRouter);
 app.use('/api', advancedResearchRouter);
 app.use('/api', enterpriseRouter);
 app.use('/api', liveRouter);
+app.use('/api/quant-research', portfolioRiskDiagnosticsRouter);
 app.use('/api/ai', aiGatewayRouter);
 
 // ---------- Feed integrity / provider health ----------
