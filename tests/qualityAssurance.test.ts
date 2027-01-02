@@ -85,3 +85,21 @@ assert.equal(paretoTail.evtAvailable,true);
 assert.ok(paretoTail.peaksOverThresholdVaRPct!==null);
 assert.ok(Math.abs(paretoTail.peaksOverThresholdVaRPct!-paretoTail.empiricalVaRPct)/paretoTail.empiricalVaRPct<0.08,
   'Hill-Pareto extrapolation should remain close to the known synthetic Pareto quantile');
+
+
+// Cost-aware selection must rank candidates on net training returns, not gross
+// returns. Explicit turnover overrides the conservative 100% default.
+const costAwareCandidates=[
+  {id:"gross-winner-high-turnover",returns:allDates.map((time,i)=>({time,value:.002+Math.sin(i*.31)*.0001,turnover:2}))},
+  {id:"net-winner-low-turnover",returns:allDates.map((time,i)=>({time,value:.0015+Math.sin(i*.31)*.0001,turnover:0}))},
+];
+const costAware=runNestedWalkForward(costAwareCandidates,{trainWindow:100,testWindow:30,step:30,purge:5,periodsPerYear:252,costBps:10,slippageBps:5});
+assert.ok(costAware.folds.every(f=>f.selectedCandidate==="net-winner-low-turnover"));
+const turnoverHalf=runNestedWalkForward([
+  {id:"candidate-a",returns:allDates.map((time,i)=>({time,value:.001+Math.sin(i*.31)*.0001,turnover:.5}))},
+  {id:"candidate-b",returns:allDates.map((time,i)=>({time,value:.0005+Math.sin(i*.31)*.0001,turnover:.5}))},
+],{trainWindow:100,testWindow:30,step:30,purge:5,periodsPerYear:252,costBps:10,slippageBps:5});
+assert.ok(turnoverHalf.folds.every(f=>f.selectedCandidate==="candidate-a"));
+const invalidTurnover=structuredClone(costAwareCandidates);
+invalidTurnover[0].returns[0].turnover=11;
+assert.throws(()=>runNestedWalkForward(invalidTurnover,{trainWindow:100,testWindow:30,step:30,purge:5,periodsPerYear:252,costBps:10,slippageBps:5}),/invalid returns, turnover/);
