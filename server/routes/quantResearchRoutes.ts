@@ -121,7 +121,7 @@ quantResearchRouter.get('/experiments', async (req: AuthRequest, res) => {
     );
     return res.json({ experiments: result.rows });
   } catch {
-    return res.status(503).json({ error: 'Research experiment history is unavailable; apply migration 0010.' });
+    return res.status(503).json({ error: 'Research experiment history is unavailable; apply migration 0011.' });
   }
 });
 
@@ -148,7 +148,7 @@ quantResearchRouter.get('/experiments/:id/runs', async (req: AuthRequest, res) =
     );
     return res.json({ runs: result.rows });
   } catch {
-    return res.status(503).json({ error: 'Research run history is unavailable; apply migration 0010.' });
+    return res.status(503).json({ error: 'Research run history is unavailable; apply migration 0011.' });
   }
 });
 
