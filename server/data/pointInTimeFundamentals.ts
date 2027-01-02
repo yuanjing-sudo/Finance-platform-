@@ -21,6 +21,13 @@ export const fundamentalObservationSchema = z.object({
   value: z.number().finite(),
   unit: z.string().trim().min(1).max(24),
   accessionNumber: z.string().trim().max(40).optional(),
+}).superRefine((item, ctx) => {
+  if (Date.parse(item.periodEnd) > Date.parse(item.publishedAt)) {
+    ctx.addIssue({ code: 'custom', path: ['periodEnd'], message: 'Fiscal period end cannot be after the public publication timestamp.' });
+  }
+  if (Date.parse(item.publishedAt) > Date.parse(item.ingestedAt)) {
+    ctx.addIssue({ code: 'custom', path: ['publishedAt'], message: 'Publication cannot be after the system ingestion timestamp.' });
+  }
 });
 
 export type FundamentalObservation = z.infer<typeof fundamentalObservationSchema>;
