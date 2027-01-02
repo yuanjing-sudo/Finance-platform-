@@ -132,7 +132,7 @@ export function calculateSelectionInference(input:InferenceInput) {
     throw new Error("Invalid risk-free rate or periodsPerYear for statistical inference.");
   const matrix=entries.map(([,r])=>r),reps=input.bootstrapReplicates??500;
   if(!Number.isInteger(reps)||reps<99||reps>5000)throw new Error("bootstrapReplicates must be an integer from 99 to 5000.");
-  if(entries.length*n*reps>100_000_000)throw new Error("Statistical inference exceeds the 100-million bootstrap operation budget.");
+  if(entries.length*n*(reps+70)>100_000_000)throw new Error("Statistical inference exceeds the 100-million bootstrap and CSCV operation budget.");
   const seed=input.seed??0x51f15e;
   if(!Number.isInteger(seed)||seed<0||seed>0xffffffff)throw new Error("Bootstrap seed must be an unsigned 32-bit integer.");
   const pbo=pboCscv(matrix,input.periodsPerYear,input.annualRiskFreeRate);
