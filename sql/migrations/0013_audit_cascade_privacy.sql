@@ -1,14 +1,14 @@
 -- Keep audit rows immutable while permitting nested FK cascade DELETE actions
 -- needed for tenant/user privacy cleanup. UPDATE remains blocked even when nested:
 -- no append-only audit table in this migration requires ON DELETE SET NULL.
-CREATE OR REPLACE FUNCTION reject_quantitative_audit_mutation() RETURNS trigger AS $
+CREATE OR REPLACE FUNCTION reject_quantitative_audit_mutation() RETURNS trigger AS $$
 BEGIN
   IF TG_OP = 'DELETE' AND pg_trigger_depth() > 1 THEN
     RETURN OLD;
   END IF;
   RAISE EXCEPTION 'quantitative audit records are append-only';
 END;
-$ LANGUAGE plpgsql;
+$$ LANGUAGE plpgsql;
 
 COMMENT ON FUNCTION reject_quantitative_audit_mutation() IS
   'Rejects every UPDATE and direct DELETE of audit rows while allowing nested foreign-key cascade DELETE actions for privacy and tenant lifecycle cleanup.';
