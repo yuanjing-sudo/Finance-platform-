@@ -62,3 +62,6 @@ assert.match(m9, /users_tenant_id_id_uq/);
 assert.match(m9, /agent_research_runs_tenant_user_fk/);
 assert.match(m9, /FOREIGN KEY \(tenant_id, user_id\) REFERENCES users \(tenant_id, id\) ON DELETE CASCADE/);
 assert.match(m9, /user\/tenant ownership mismatch/);
+
+assert.match(m9, /content_hash_version SMALLINT NOT NULL DEFAULT 1/);
+assert.match(m9, /content_hash_version IN \(1, 2\)/);
