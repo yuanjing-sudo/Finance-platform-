@@ -60,6 +60,7 @@ async function main() {
       'research_experiments',
       'quant_research_experiments',
       'quant_research_experiment_runs',
+      'quantitative_research_experiments',
       'research_models',
       'saved_screens',
       'tenants',
@@ -147,6 +148,28 @@ async function main() {
     );
     assert.equal(crossTenant.rowCount, 0, 'Experiment definitions must remain tenant-isolated.');
     console.log('✓ Immutable experiment recorder passed (verified hashes, idempotent replay, tamper rejection and tenant isolation).');
+
+    const archiveInsert = await pool.query(
+      `INSERT INTO quantitative_research_experiments
+        (tenant_id,created_by,experiment_type,engine_version,input_sha256,candidate_family_sha256,source_dataset_ids,input_json,result_json,compute_budget_json)
+       VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9::jsonb,$10::jsonb) RETURNING id`,
+      [tenantA,userA,'nested_portfolio_research','integration-v1','c'.repeat(64),'d'.repeat(64),
+       JSON.stringify(['dataset-fixture']),JSON.stringify({datasetId:'dataset-fixture'}),
+       JSON.stringify({status:'COMPLETED'}),JSON.stringify({fits:3})],
+    );
+    assert.equal(archiveInsert.rowCount, 1, 'Nested research archive must persist a fingerprinted result.');
+    const archiveId = String(archiveInsert.rows[0].id);
+    await assert.rejects(
+      () => pool.query('UPDATE quantitative_research_experiments SET result_json = $1::jsonb WHERE id = $2', [JSON.stringify({tampered:true}),archiveId]),
+      /append-only/,
+      'Immutable nested research archives must reject mutation.',
+    );
+    const archiveCrossTenant = await pool.query(
+      'SELECT id FROM quantitative_research_experiments WHERE tenant_id = $1 AND id = $2',
+      [tenantB,archiveId],
+    );
+    assert.equal(archiveCrossTenant.rowCount, 0, 'Nested research archives must remain tenant-isolated.');
+    console.log('✓ Nested research archive passed (fingerprint persistence, append-only protection and tenant isolation).');
 
     // 2a. Verify stale AI workers cannot mutate a job reclaimed by a later attempt.
     const fencedJob = await enqueueAiJob({

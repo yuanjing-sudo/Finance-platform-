@@ -28,6 +28,7 @@ import { LIVE_RESEARCH_UNIVERSE } from '../data/liveResearchUniverse.ts';
 import { evaluateMonitoringSnapshot, type ModelMonitoringThresholds } from '../quant/modelMonitoring.ts';
 import { calculateLiquidityRisk, calculateRegimeConditionalTailRisk } from '../quant/advancedRisk.ts';
 import { runEndToEndNestedResearch } from '../quant/nestedResearchEngine.ts';
+import { evaluateForecastCalibration, evaluateRegimeTransfer, evaluateSequentialForecastDrift } from '../quant/forecastIntelligence.ts';
 
 export const quantResearchRouter = Router();
 const researchLimit = createDistributedRateLimit({ namespace: 'quant-research', limit: 30, windowSeconds: 60 });
@@ -767,7 +768,7 @@ quantResearchRouter.post('/quality/nested-walk-forward', requireRole(['admin','a
 });
 
 
-quantResearchRouter.post('/quality/nested-research', requireRole(['admin','analyst']), (req,res)=>{
+quantResearchRouter.post('/quality/nested-research', requireRole(['admin','analyst']), async (req:AuthRequest,res)=>{
   const bar=z.object({
     sessionTime:timestamp,open:z.number().positive().finite(),high:z.number().positive().finite(),
     low:z.number().positive().finite(),close:z.number().positive().finite(),volume:z.number().min(0).finite(),
@@ -814,14 +815,40 @@ quantResearchRouter.post('/quality/nested-research', requireRole(['admin','analy
   });
   const p=schema.safeParse(req.body);
   if(!p.success)return res.status(400).json({error:'Invalid end-to-end nested research request.',details:p.error.flatten()});
+  let result:ReturnType<typeof runEndToEndNestedResearch>;
+  try{result=runEndToEndNestedResearch(p.data);}
+  catch(e){return res.status(422).json({error:e instanceof Error?e.message:'End-to-end nested research failed.'});}
   try{
-    const result=runEndToEndNestedResearch(p.data);
-    return res.json({result});
+    const saved=await pool.query(
+      'INSERT INTO quantitative_research_experiments (tenant_id,created_by,experiment_type,engine_version,input_sha256,candidate_family_sha256,source_dataset_ids,input_json,result_json,compute_budget_json) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9::jsonb,$10::jsonb) RETURNING id,experiment_type,engine_version,input_sha256,candidate_family_sha256,source_dataset_ids,compute_budget_json,created_at',
+      [req.auth!.tenantId,req.auth!.userId,'nested_portfolio_research',result.reproducibility.engineVersion,result.reproducibility.inputSha256,result.reproducibility.candidateFamilySha256,JSON.stringify(result.dataLineage.sourceDatasetIds),JSON.stringify(p.data),JSON.stringify(result),JSON.stringify(result.computeBudget)]
+    );
+    return res.status(201).json({result,experiment:saved.rows[0]});
   }catch(e){
-    return res.status(422).json({error:e instanceof Error?e.message:'End-to-end nested research failed.'});
+    return res.status(503).json({error:'Research completed but immutable experiment archival failed; no durable reproducibility record was created.'});
   }
 });
 
+quantResearchRouter.get('/quality/experiments', requireRole(['admin','analyst']), async (req:AuthRequest,res)=>{
+  const raw=Number(req.query.limit??25),limit=Number.isInteger(raw)?Math.min(100,Math.max(1,raw)):25;
+  try{
+    const rows=await pool.query(
+      'SELECT id,experiment_type,engine_version,input_sha256,candidate_family_sha256,source_dataset_ids,compute_budget_json,created_at FROM quantitative_research_experiments WHERE tenant_id=$1 ORDER BY created_at DESC,id DESC LIMIT $2',
+      [req.auth!.tenantId,limit]
+    );
+    return res.json({experiments:rows.rows});
+  }catch{return res.status(503).json({error:'Research experiment archive is unavailable.'});}
+});
+quantResearchRouter.get('/quality/experiments/:id', requireRole(['admin','analyst']), async (req:AuthRequest,res)=>{
+  try{
+    const row=await pool.query(
+      'SELECT id,experiment_type,engine_version,input_sha256,candidate_family_sha256,source_dataset_ids,input_json,result_json,compute_budget_json,created_at FROM quantitative_research_experiments WHERE tenant_id=$1 AND id=$2 LIMIT 1',
+      [req.auth!.tenantId,req.params.id]
+    );
+    if(!row.rowCount)return res.status(404).json({error:'Research experiment not found.'});
+    return res.json({experiment:row.rows[0]});
+  }catch{return res.status(503).json({error:'Research experiment archive is unavailable.'});}
+});
 quantResearchRouter.post('/quality/matrix-check', requireRole(['admin','analyst']), (req,res)=>{
   const schema=z.object({matrix:z.array(z.array(z.number().finite()).min(1).max(50)).min(1).max(50),tolerance:z.number().positive().max(.001).optional()});
   const p=schema.safeParse(req.body);
