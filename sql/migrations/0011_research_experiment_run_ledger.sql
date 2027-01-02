@@ -81,6 +81,22 @@ CREATE INDEX IF NOT EXISTS research_runs_tenant_experiment_time_idx
 CREATE INDEX IF NOT EXISTS research_runs_tenant_status_time_idx
   ON research_experiment_runs (tenant_id, status, recorded_at DESC);
 
+-- Reassert creator-anonymization FK actions for databases where these tables
+-- may already exist from an earlier version of this migration.
+ALTER TABLE research_experiments
+  DROP CONSTRAINT IF EXISTS research_experiments_tenant_id_created_by_fkey;
+ALTER TABLE research_experiments
+  ADD CONSTRAINT research_experiments_tenant_id_created_by_fkey
+  FOREIGN KEY (tenant_id, created_by) REFERENCES users (tenant_id, id)
+  ON DELETE SET NULL (created_by);
+
+ALTER TABLE research_experiment_runs
+  DROP CONSTRAINT IF EXISTS research_experiment_runs_tenant_id_created_by_fkey;
+ALTER TABLE research_experiment_runs
+  ADD CONSTRAINT research_experiment_runs_tenant_id_created_by_fkey
+  FOREIGN KEY (tenant_id, created_by) REFERENCES users (tenant_id, id)
+  ON DELETE SET NULL (created_by);
+
 DROP TRIGGER IF EXISTS research_experiments_append_only ON research_experiments;
 CREATE TRIGGER research_experiments_append_only
   BEFORE UPDATE OR DELETE ON research_experiments
