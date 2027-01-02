@@ -8,7 +8,9 @@ const migrations = [
   "0004_model_intelligence_feature_store.sql",
   "0005_quantitative_platform_governance.sql",
   "0006_quality_governance_and_audit.sql",
-  "0007_model_monitoring_evaluations.sql"
+  "0007_model_monitoring_evaluations.sql",
+  "0008_agent_research_memory.sql",
+  "0009_audit_cascade_privacy.sql"
 ];
 for (const file of migrations) {
   const path = `sql/migrations/${file}`;
@@ -42,3 +44,16 @@ assert.match(m7, /UNIQUE \(tenant_id, model_id, model_version, observation_id\)/
 assert.match(m7, /model_monitoring_evaluations_append_only/);
 assert.match(m7, /FOREIGN KEY \(tenant_id, model_id, model_version\)/);
 assert.match(m7, /FOREIGN KEY \(tenant_id, observation_id\)/);
+
+
+const m8 = readFileSync("sql/migrations/0008_agent_research_memory.sql", "utf8");
+assert.match(m8, /agent_research_runs/);
+assert.match(m8, /tenant_id TEXT NOT NULL REFERENCES tenants\(id\) ON DELETE CASCADE/);
+assert.match(m8, /user_id TEXT NOT NULL REFERENCES users\(id\) ON DELETE CASCADE/);
+assert.match(m8, /agent_research_runs_append_only/);
+const m9 = readFileSync("sql/migrations/0009_audit_cascade_privacy.sql", "utf8");
+assert.match(m9, /CREATE OR REPLACE FUNCTION reject_quantitative_audit_mutation/);
+assert.match(m9, /TG_OP = 'DELETE' AND pg_trigger_depth\(\) > 1/);
+assert.match(m9, /RETURN OLD/);
+assert.match(m9, /RAISE EXCEPTION/);
+console.log("✓ Research memory privacy-cascade migration checks passed.");
