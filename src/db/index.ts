@@ -26,7 +26,8 @@ function createPool(): Pool {
 // Single shared connection pool created lazily with zero eager startup probes.
 export const pool = createPool();
 
-pool.on('error', (err) => {
+const poolEventSource = pool as unknown as { on(event: 'error', listener: (err: Error) => void): void };
+poolEventSource.on('error', (err: Error) => {
   console.error('Unexpected PostgreSQL pool error:', err instanceof Error ? err.message : 'Unknown error');
 });
 
