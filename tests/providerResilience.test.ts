@@ -61,13 +61,13 @@ console.log('✓ Provider resilience tests passed (retry, breaker and non-retrya
 
 
 resetProviderResilienceForTests();
-assert.throws(() => fetchWithResilience('https://provider.example/quote', {}, {
+await assert.rejects(() => fetchWithResilience('https://provider.example/quote', {}, {
   providerId: 'invalid-options', maxAttempts: Number.NaN,
 }, async () => ok()), /maxAttempts must be an integer/);
-assert.throws(() => fetchWithResilience('https://provider.example/quote', {}, {
+await assert.rejects(() => fetchWithResilience('https://provider.example/quote', {}, {
   providerId: 'invalid-timeout', timeoutMs: -1,
 }, async () => ok()), /timeoutMs must be an integer/);
-assert.throws(() => fetchWithResilience('https://provider.example/quote', {}, {
+await assert.rejects(() => fetchWithResilience('https://provider.example/quote', {}, {
   providerId: '   ',
 }, async () => ok()), /providerId must be a non-empty identifier/);
 assert.equal(getProviderResilienceSnapshot().length, 0, 'invalid options must be rejected before acquiring or mutating a circuit');
