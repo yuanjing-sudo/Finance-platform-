@@ -81,6 +81,9 @@ assert.equal(result.outOfSample.dailyReturns.length,result.outOfSample.observati
 assert.ok(result.robustness.walkForwardStability.folds.length>=3);
 assert.ok(result.robustness.parameterSensitivity.momentumVolatilitySurface.length>0);
 assert.ok(result.robustness.activeReturnBootstrap.available);
+assert.equal(result.robustness.activeReturnBootstrap.foldBlockLengths.length,result.foldCount);
+assert.match(result.robustness.activeReturnBootstrap.foldBoundaryTreatment,/no block crosses a fold boundary/);
+assert.ok(result.robustness.regimeConditionedPerformance.every(x=>Number.isFinite(x.strategyMeanReturnPct)&&!('strategyTotalReturnPct' in x)));
 const bootstrapCI=result.robustness.activeReturnBootstrap.confidenceInterval95Bps;
 assert.ok(bootstrapCI!==null);
 assert.ok(bootstrapCI![0]<=bootstrapCI![1]);
@@ -209,3 +212,7 @@ assert.throws(()=>analyzeIndependentMarketExperiments([
   marketExperiment("MKT_A","dataset-a",0),
   {...marketExperiment("MKT_B","dataset-b",.7),candidateFamilySha256:"f".repeat(64)}
 ]),/identical candidate-family/);
+
+const invalidRobustnessInput=structuredClone(input);
+invalidRobustnessInput.candidates[0].maximumWeight=1.5;
+assert.throws(()=>runEndToEndNestedResearch(invalidRobustnessInput),/invalid strategy parameters/);
