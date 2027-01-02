@@ -75,10 +75,11 @@ const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
     label: 'Catalyst calendar and event exposure',
     focusKeys: ['catalysts', 'marketRegime'],
     run: (p) => ({
-      catalysts: array(p.catalysts).map((item) => {
+      catalysts: array(p.catalysts).slice(0, 50).map((item) => {
         const c = record(item);
         return { eventType: c.eventType ?? null, title: c.title ?? null, date: c.date ?? null, daysAway: finite(c.daysAway), upside: c.upside ?? null, downside: c.downside ?? null };
       }),
+      omittedCatalystCount: Math.max(0, array(p.catalysts).length - 50),
       datedCatalystCount: array(p.catalysts).filter((item) => {
         const date = record(item).date;
         return typeof date === 'string' && Number.isFinite(Date.parse(date));
@@ -121,10 +122,13 @@ const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
     label: 'Historical analogue sample diagnostics',
     focusKeys: ['analoguesSummary', 'analogues'],
     run: (p) => {
-      const rows = array(p.analoguesSummary).map(record);
+      const allRows = array(p.analoguesSummary);
+      const rows = allRows.slice(0, 50).map(record);
       const returns = rows.map((row) => finite(row.fwd60d)).filter((value): value is number => value !== null);
       return {
         sampleCount: rows.length,
+        sourceSampleCount: allRows.length,
+        omittedCount: Math.max(0, allRows.length - rows.length),
         validForwardReturnCount: returns.length,
         meanForwardReturnPct: mean(returns),
         medianForwardReturnPct: median(returns),
