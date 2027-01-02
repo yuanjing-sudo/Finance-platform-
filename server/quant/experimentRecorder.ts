@@ -138,11 +138,15 @@ export async function recordExperimentRun(input: RecordExperimentRunInput) {
         await client.query('COMMIT');
         throw new ExperimentRecorderError(409, 'Stored run failed its immutable payload integrity check.');
       }
+      const priorStartedMs = prior.started_at instanceof Date
+        ? prior.started_at.getTime() : Date.parse(String(prior.started_at));
+      const priorFinishedMs = prior.finished_at instanceof Date
+        ? prior.finished_at.getTime() : Date.parse(String(prior.finished_at));
       const samePayload = prior.data_manifest_sha256 === dataManifestSha256 &&
         prior.config_sha256 === configSha256 && prior.result_sha256 === resultSha256 &&
         prior.code_revision === input.codeRevision && prior.status === input.status &&
-        new Date(prior.started_at).getTime() === startedMs &&
-        new Date(prior.finished_at).getTime() === finishedMs && prior.created_by === input.userId;
+        priorStartedMs === startedMs && priorFinishedMs === finishedMs &&
+        prior.created_by === input.userId;
       await client.query('COMMIT');
       if (!samePayload) throw new ExperimentRecorderError(409, 'runKey was already used for a different immutable run payload.');
       return { run: prior, integrityStatus: Number(prior.hash_version) === 1 ? 'LEGACY_UNVERIFIED' : 'VERIFIED', idempotentReplay: true };
