@@ -127,6 +127,51 @@ async function claimJob(): Promise<any | null> {
   }
 }
 
+
+/**
+ * Attempt-number fencing is shared by every worker mutation. The attempt is
+ * incremented atomically when a lease is claimed; stale workers must affect
+ * zero rows after a later worker has reclaimed the job.
+ */
+export async function heartbeatAiJobAttempt(jobId: string, attempt: number): Promise<boolean> {
+  const result = await pool.query(
+    "UPDATE ai_jobs SET locked_until=now()+interval '3 minutes',updated_at=now() WHERE id=$1 AND status='running' AND attempts=$2",
+    [jobId, attempt],
+  );
+  return (result.rowCount ?? 0) > 0;
+}
+
+export async function completeAiJobAttempt(
+  jobId: string,
+  attempt: number,
+  value: Awaited<ReturnType<typeof runAiCopilot>>,
+): Promise<boolean> {
+  const result = await pool.query(
+    `UPDATE ai_jobs SET status='succeeded',result=$3::jsonb,error_message=NULL,
+     locked_until=NULL,completed_at=now(),updated_at=now()
+     WHERE id=$1 AND status='running' AND attempts=$2`,
+    [jobId, attempt, JSON.stringify(value)],
+  );
+  return (result.rowCount ?? 0) > 0;
+}
+
+export async function failAiJobAttempt(
+  jobId: string,
+  attempt: number,
+  message: string,
+  terminal: boolean,
+  delaySeconds: number,
+): Promise<boolean> {
+  const result = await pool.query(
+    `UPDATE ai_jobs SET status=$3,error_message=$4,locked_until=NULL,
+     next_attempt_at=now()+($5::text || ' seconds')::interval,
+     completed_at=CASE WHEN $3='failed' THEN now() ELSE NULL END,updated_at=now()
+     WHERE id=$1 AND status='running' AND attempts=$2`,
+    [jobId, attempt, terminal ? 'failed' : 'queued', message, delaySeconds],
+  );
+  return (result.rowCount ?? 0) > 0;
+}
+
 function safeError(err: unknown): string {
   const message = err instanceof Error ? err.message : 'AI provider request failed.';
   return message.replace(/(key|token|authorization|secret)[=: ]+[^\\s,;]+/gi, '$1=[redacted]').slice(0, 500);
@@ -161,22 +206,15 @@ async function processOne(): Promise<boolean> {
   const job = await claimJob();
   if (!job) return false;
   const heartbeat = setInterval(() => {
-    void pool.query(
-      "UPDATE ai_jobs SET locked_until=now()+interval '3 minutes',updated_at=now() WHERE id=$1 AND status='running' AND attempts=$2",
-      [job.id, job.attempts],
-    ).catch((err) => console.warn('AI job lease heartbeat failed:', safeError(err)));
+    void heartbeatAiJobAttempt(job.id, job.attempts)
+      .catch((err) => console.warn('AI job lease heartbeat failed:', safeError(err)));
   }, 30_000);
   try {
     const result = await runAiCopilot(job.prompt, job.tenant_id);
-    const completed = await pool.query(
-      `UPDATE ai_jobs SET status='succeeded',result=$2::jsonb,error_message=NULL,
-       locked_until=NULL,completed_at=now(),updated_at=now()
-       WHERE id=$1 AND status='running' AND attempts=$3`,
-      [job.id, JSON.stringify(result), job.attempts],
-    );
+    const completed = await completeAiJobAttempt(job.id, job.attempts, result);
     // A newer worker may have reclaimed this job after our lease expired.
     // Do not overwrite its state or emit a stale completion webhook.
-    if (completed.rowCount) {
+    if (completed) {
       try { await deliverWebhook(job, result); }
       catch (err) { console.warn('AI job webhook delivery failed:', safeError(err)); }
     }
@@ -184,13 +222,7 @@ async function processOne(): Promise<boolean> {
     const message = safeError(err);
     const terminal = job.attempts >= Number(job.max_attempts);
     const delaySeconds = Math.min(300, 5 * (2 ** Math.max(0, job.attempts - 1)));
-    await pool.query(
-      `UPDATE ai_jobs SET status=$2,error_message=$3,locked_until=NULL,
-       next_attempt_at=now()+($4::text || ' seconds')::interval,
-       completed_at=CASE WHEN $2='failed' THEN now() ELSE NULL END,updated_at=now()
-       WHERE id=$1 AND status='running' AND attempts=$5`,
-      [job.id, terminal ? 'failed' : 'queued', message, delaySeconds, job.attempts],
-    );
+    await failAiJobAttempt(job.id, job.attempts, message, terminal, delaySeconds);
   } finally {
     clearInterval(heartbeat);
   }
