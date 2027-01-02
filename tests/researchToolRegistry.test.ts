@@ -51,3 +51,16 @@ assert.equal(analogueTool.result.medianForwardReturnPct, 6);
 assert.equal(listResearchToolIds().length, 7);
 assert.equal(runResearchTools(packet, ['unknown-focus']).length, 0);
 console.log('Research tool registry tests passed.');
+
+
+const oversizedTools = runResearchTools({
+  catalysts: Array.from({ length: 100 }, (_, i) => ({ title: 'Event ' + i, date: '2027-01-01' })),
+  analoguesSummary: Array.from({ length: 100 }, (_, i) => ({ fwd60d: i - 50 })),
+}, ['catalysts', 'analoguesSummary']);
+const catalystSummary = oversizedTools.find(item => item.toolId === 'catalyst_calendar')!;
+const analogueSummary = oversizedTools.find(item => item.toolId === 'historical_analogue_review')!;
+assert.equal((catalystSummary.result.catalysts as unknown[]).length, 50);
+assert.equal(catalystSummary.result.omittedCatalystCount, 50);
+assert.equal(analogueSummary.result.sampleCount, 50);
+assert.equal(analogueSummary.result.sourceSampleCount, 100);
+assert.equal(analogueSummary.result.omittedCount, 50);
