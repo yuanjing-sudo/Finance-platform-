@@ -32,8 +32,10 @@ export function normalizeQuoteCandidate(input: QuoteCandidate): NormalizedQuote 
   const ask = hasAsk ? positiveFiniteNumber(input.ask) : null;
   if ((hasBid && bid === null) || (hasAsk && ask === null)) return null;
   if (bid !== null && ask !== null && ask < bid) return null;
-  const spreadBps = bid !== null && ask !== null
-    ? Number((((ask - bid) / ((ask + bid) / 2)) * 10000).toFixed(2))
+  // Half-summing avoids overflow when both sides are large finite prices.
+  const midpoint = bid !== null && ask !== null ? bid / 2 + ask / 2 : null;
+  const spreadBps = bid !== null && ask !== null && midpoint !== null
+    ? Number((((ask - bid) / midpoint) * 10000).toFixed(2))
     : null;
   return { symbol, source, price, bid, ask, spreadBps };
 }
@@ -61,20 +63,36 @@ export function assessCrossVenueConsensus(
   candidates: VenuePriceCandidate[],
   minimumOutlierThresholdBps = 100,
 ): CrossVenueConsensus {
-  const valid = candidates.filter((item) =>
-    typeof item.source === 'string' &&
-    item.source.trim().length > 0 &&
-    typeof item.price === 'number' &&
-    Number.isFinite(item.price) &&
-    item.price > 0
-  );
+  if (!Array.isArray(candidates) || candidates.length > 1_000) {
+    throw new Error('Cross-venue consensus accepts an array of at most 1,000 candidates.');
+  }
+  if (!Number.isFinite(minimumOutlierThresholdBps) || minimumOutlierThresholdBps < 0 || minimumOutlierThresholdBps > 10_000) {
+    throw new Error('minimumOutlierThresholdBps must be between 0 and 10,000.');
+  }
+  const bySource = new Map<string, { display: string; prices: number[] }>();
+  for (const item of candidates) {
+    if (!item || typeof item.source !== 'string' || !item.source.trim() ||
+        typeof item.price !== 'number' || !Number.isFinite(item.price) || item.price <= 0) continue;
+    const display = item.source.trim();
+    const key = display.toLowerCase();
+    const group = bySource.get(key) ?? { display, prices: [] };
+    group.prices.push(item.price);
+    bySource.set(key, group);
+  }
+  const medianOf = (values: number[]) => {
+    const sorted = [...values].sort((a, b) => a - b);
+    const mid = Math.floor(sorted.length / 2);
+    return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  };
+  // Repeated observations from one provider are collapsed to one provider-level median.
+  const valid = [...bySource.values()].map((group) => ({ source: group.display, price: medianOf(group.prices) }));
   if (valid.length === 0) {
     return { consensusPrice: null, acceptedSources: [], outlierSources: [], maxDeviationBps: null, qualityStatus: 'UNAVAILABLE' };
   }
   if (valid.length < 3) {
-    const prices = valid.map((item) => item.price as number).sort((a, b) => a - b);
-    const consensusPrice = prices.length === 1 ? prices[0] : (prices[0] + prices[1]) / 2;
-    const maxDeviationBps = prices.length === 1 ? 0 : Number(
+    const prices = valid.map((item) => item.price).sort((a, b) => a - b);
+    const consensusPrice = medianOf(prices);
+    const maxDeviationBps = Number(
       (Math.max(...prices.map((price) => Math.abs(price - consensusPrice))) / consensusPrice * 10_000).toFixed(1)
     );
     return {
@@ -82,14 +100,10 @@ export function assessCrossVenueConsensus(
       acceptedSources: valid.map((item) => item.source),
       outlierSources: [],
       maxDeviationBps,
-      qualityStatus: valid.length === 1 ? 'LIMITED' : maxDeviationBps > 150 ? 'WARNING' : 'VERIFIED',
+      qualityStatus: valid.length === 1 ? 'LIMITED' : maxDeviationBps > minimumOutlierThresholdBps ? 'WARNING' : 'VERIFIED',
     };
   }
-  const sorted = valid.map((item) => item.price as number).sort((a, b) => a - b);
-  const medianOf = (values: number[]) => {
-    const mid = Math.floor(values.length / 2);
-    return values.length % 2 ? values[mid] : (values[mid - 1] + values[mid]) / 2;
-  };
+  const sorted = valid.map((item) => item.price).sort((a, b) => a - b);
   const initialMedian = medianOf(sorted);
   const deviations = sorted.map((price) => Math.abs(price - initialMedian));
   const mad = medianOf(deviations);
@@ -98,10 +112,10 @@ export function assessCrossVenueConsensus(
     initialMedian > 0 ? (3.5 * 1.4826 * mad / initialMedian) * 10_000 : minimumOutlierThresholdBps,
   );
   const accepted = valid.filter((item) =>
-    (Math.abs((item.price as number) - initialMedian) / initialMedian) * 10_000 <= robustThresholdBps
+    (Math.abs(item.price - initialMedian) / initialMedian) * 10_000 <= robustThresholdBps
   );
   const outliers = valid.filter((item) => !accepted.includes(item));
-  const acceptedPrices = accepted.map((item) => item.price as number).sort((a, b) => a - b);
+  const acceptedPrices = accepted.map((item) => item.price).sort((a, b) => a - b);
   const consensusPrice = acceptedPrices.length ? medianOf(acceptedPrices) : null;
   const maxDeviationBps = consensusPrice === null ? null : Number(
     (Math.max(...acceptedPrices.map((price) => Math.abs(price - consensusPrice))) / consensusPrice * 10_000).toFixed(1)
@@ -110,7 +124,7 @@ export function assessCrossVenueConsensus(
     ? 'UNAVAILABLE'
     : accepted.length === 1
     ? 'LIMITED'
-    : (maxDeviationBps ?? 0) > 150
+    : (maxDeviationBps ?? 0) > minimumOutlierThresholdBps
     ? 'WARNING'
     : 'VERIFIED';
   return {
