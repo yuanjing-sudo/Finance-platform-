@@ -139,3 +139,19 @@ The three PRs are not safe to merge as independent whole-file changes:
 - Reviewed `server/quant/modelMonitoring.ts` and its unit tests. The current implementation is intentionally threshold-driven and does not establish model quality by itself. The monitor skips absent/non-finite observed metrics rather than converting missing telemetry into a breach; before operational promotion, the caller must distinguish "no breach" from "not evaluable" and alert on missing monitoring coverage.
 - Threshold validation currently validates known supplied values but does not reject unknown object keys. This should be tightened at the route/schema boundary so misspelled thresholds cannot be silently ignored.
 - Status remains audit pending; no merge or CI certification is claimed.
+
+
+### Follow-up model-monitoring fix
+
+- Added strict rejection of unknown/misspelled threshold keys in `validateMonitoringThresholds`.
+- Implementation commit: `18f188813b5bcd275e41d2f5e2da780ec99c6f77`.
+- Regression test commit: `7511ca7814f790a2c3a37d37081aa61ac30c5f52`.
+- The workflow API had not yet returned a run for the latest test commit at the time of this check. Missing telemetry still needs an explicit not-evaluable/coverage state; this fix does not address that operational gap.
+
+### Latest CI observations for targeted fixes
+
+- AI gateway fencing fix `33605636a7a10e99b55e61f38ca557346df42d61`: the `verify` job passed, including type-check, backend tests, Python syntax validation, PostgreSQL test and build. The ML worker smoke job was still running at the latest poll. Lease-reclamation concurrency coverage is still outstanding.
+- Evidence fusion test head `0a6fd5323c895cefb7f439da5055e0e2204dfb11`: new `Backend integrity checks` runs were in progress (type-check/backend tests, migration validation and build not yet complete). The engine-only commit's run was cancelled because the regression-test commit followed immediately; the latest head is the one to judge.
+- Model-monitoring test head `7511ca7814f790a2c3a37d37081aa61ac30c5f52`: no workflow run had appeared in the Actions API at the time of the check.
+
+These are source-branch fixes and partial/in-progress CI results, not merged or certified integration.
