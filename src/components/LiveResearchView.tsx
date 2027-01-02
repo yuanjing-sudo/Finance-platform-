@@ -34,7 +34,7 @@ interface ScanResponse {
   generatedAt:string;marketAsOf:string;source:string;marketRegime:'BULL'|'BEAR'|'SIDEWAYS'|'UNAVAILABLE';
   coverage:{universe:number;live:number;fresh:number;qualified:number;provisionalIdentity:number;fundamentalsVerified:number};
   archive:{available:boolean;priceRowsUpserted:number;signalRowsUpserted:number;reason?:string};
-  modelResearch:{status:ModelSignal['status'];featureSchemaVersion:string;targetDefinitionVersion:string;evaluatedAt:string;trainingObservations:number;distinctTrainingDates:number;positiveClassPct:number|null;validatedModels:number;validationRunId?:string;validationCutoff?:string;validationMatchesCurrentTraining?:boolean;returnRegression?:Record<string,unknown>|null;warning?:string};
+  modelResearch:{status:ModelSignal['status'];featureSchemaVersion:string;targetDefinitionVersion:string;evaluatedAt:string;trainingObservations:number;distinctTrainingDates:number;positiveClassPct:number|null;validatedModels:number;validationRunId?:string;validationCutoff?:string;validationMatchesCurrentTraining?:boolean;returnRegression?:Record<string,unknown>|null;featureDrift?:{status:'LOW'|'MODERATE'|'MATERIAL'|'UNAVAILABLE';folds:number;materialShiftFeatureCount:number;moderateShiftFeatureCount:number;features:Record<string,{meanPsi:number;maximumPsi:number;materialShiftFolds:number;meanMissingRateDelta:number;status:'LOW'|'MODERATE'|'MATERIAL'}>};warning?:string};
   setups:LiveSetup[];warnings:string[];
 }
 const money=(n:number)=>'$'+n.toLocaleString('en-US',{maximumFractionDigits:2});
@@ -98,6 +98,23 @@ export default function LiveResearchView({onSelectTicker}:{onSelectTicker:(ticke
           <div><div className="text-[9px] text-slate-500">OOS dates / rows</div><div className="text-sm font-semibold text-slate-100">{regressionMetrics.distinctDates??0} / {regressionMetrics.observations??0}</div></div>
         </div>
         <div className="mt-2 text-[9px] text-slate-500">Research diagnostic only. Date-block bootstrap uses {regressionMetrics.bootstrap?.blockLengthSessions??'—'}-session blocks; this is not a guaranteed return forecast.</div>
+      </div>}
+      {data.modelResearch.featureDrift&&data.modelResearch.featureDrift.status!=='UNAVAILABLE'&&<div className="border border-slate-800 bg-[#0F1522] p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div><div className="text-[10px] font-semibold uppercase tracking-wide text-slate-300">Point-in-time feature drift</div>
+            <p className="mt-1 text-[9px] text-slate-500">Reference-binned PSI measured on independent walk-forward test windows; bins are fitted only on earlier training data.</p></div>
+          <span className={'border px-2 py-1 text-[9px] '+(data.modelResearch.featureDrift.status==='MATERIAL'?'border-rose-500/40 bg-rose-500/10 text-rose-300':data.modelResearch.featureDrift.status==='MODERATE'?'border-amber-500/40 bg-amber-500/10 text-amber-300':'border-emerald-500/40 bg-emerald-500/10 text-emerald-300')}>{data.modelResearch.featureDrift.status} · {data.modelResearch.featureDrift.folds} folds</span>
+        </div>
+        <div className="mt-2 flex flex-wrap gap-3 text-[9px] text-slate-400">
+          <span>{data.modelResearch.featureDrift.materialShiftFeatureCount} material shifts</span>
+          <span>{data.modelResearch.featureDrift.moderateShiftFeatureCount} moderate shifts</span>
+        </div>
+        <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          {Object.entries(data.modelResearch.featureDrift.features).sort((a,b)=>b[1].maximumPsi-a[1].maximumPsi).slice(0,6).map(([name,drift])=><div key={name} className="bg-[#090D16] p-2">
+            <div className="flex items-center justify-between gap-2"><span className="truncate text-[10px] text-slate-200">{name}</span><span className="font-mono text-[10px] text-slate-300">PSI {drift.maximumPsi.toFixed(3)}</span></div>
+            <div className="mt-1 text-[9px] text-slate-500">Mean {drift.meanPsi.toFixed(3)} · material in {drift.materialShiftFolds} folds · missing Δ {(drift.meanMissingRateDelta*100).toFixed(1)}pp</div>
+          </div>)}
+        </div>
       </div>}
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
         <span className="inline-flex items-center gap-1.5"><Clock3 className="h-3 w-3"/>Scan {new Date(data.generatedAt).toLocaleString()} · bars through {data.marketAsOf}</span>
