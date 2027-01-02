@@ -70,11 +70,13 @@ import {
   toggleWatchlistTickerPg,
 } from './src/db/repository.ts';
 import { optionalAuth, requireAuth, requireRole, type AuthRequest } from './src/middleware/auth.ts';
+import { requestContext, apiErrorHandler } from './server/middleware/httpHardening.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
+app.use(requestContext);
 app.use(express.json({ limit: '24mb' }));
 
 // PostgreSQL-backed distributed rate limiters (shared across horizontally scaled instances)
@@ -814,6 +816,8 @@ app.post('/api/ai/daily-brief', optionalAuth, aiRateLimit, async (req: AuthReque
 app.use('/api/*', (_req, res) => {
   res.status(404).json({ error: 'API endpoint not found' });
 });
+
+app.use(apiErrorHandler);
 
 async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
