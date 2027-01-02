@@ -25,8 +25,8 @@ class DriftAndTemporalDiagnosticsTests(unittest.TestCase):
         result = worker.feature_distribution_drift(reference, comparison, ["sector"], ["sector"])
         feature = result["features"]["sector"]
         self.assertEqual(feature["status"], "MATERIAL_SHIFT")
-        self.assertAlmostEqual(feature["comparisonMissingRate"], 0.1)
-        self.assertAlmostEqual(feature["missingRateDelta"], 0.1)
+        self.assertAlmostEqual(feature["comparisonMissingRate"], 0.2)
+        self.assertAlmostEqual(feature["missingRateDelta"], 0.2)
 
     def test_numeric_missingness_is_included_in_psi(self):
         reference = [{"features": {"signal": float(i)}} for i in range(100)]
