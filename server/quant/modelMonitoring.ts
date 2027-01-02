@@ -66,6 +66,8 @@ export function validateMonitoringThresholds(value: unknown): value is ModelMoni
   const keys: Array<keyof ModelMonitoringThresholds> = [
     "maxAucDrop", "maxBrierIncrease", "maxCalibrationError", "maxFeatureDriftPsi",
   ];
+  // Reject misspelled/unsupported controls instead of silently ignoring them.
+  if (Object.keys(v).some((key) => !keys.includes(key as keyof ModelMonitoringThresholds))) return false;
   const present = keys.filter((key) => v[key] !== undefined);
   if (present.length === 0) return false;
   return present.every((key) => {
