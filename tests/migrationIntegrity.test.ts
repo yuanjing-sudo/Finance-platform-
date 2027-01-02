@@ -11,7 +11,7 @@ const migrations = [
   "0007_model_monitoring_evaluations.sql",
   "0008_continuous_excess_return_labels.sql",
   "0009_pit_source_ingestion_vintage.sql",
-  "0010_research_experiment_run_ledger.sql"
+  "0011_research_experiment_run_ledger.sql"
 ];
 for (const file of migrations) {
   const path = `sql/migrations/${file}`;
@@ -56,13 +56,13 @@ const m9 = readFileSync("sql/migrations/0009_pit_source_ingestion_vintage.sql", 
 assert.match(m9, /source_ingested_at/);
 assert.match(m9, /SET source_ingested_at = ingested_at/);
 
-const m10 = readFileSync("sql/migrations/0010_research_experiment_run_ledger.sql", "utf8");
-assert.match(m10, /research_experiments/);
-assert.match(m10, /research_experiment_runs/);
-assert.match(m10, /UNIQUE \(tenant_id, experiment_id, run_key\)/);
-assert.match(m10, /data_manifest_sha256/);
-assert.match(m10, /config_sha256/);
-assert.match(m10, /result_sha256/);
-assert.match(m10, /research_experiments_append_only/);
-assert.match(m10, /research_experiment_runs_append_only/);
-assert.match(m10, /FOREIGN KEY \(tenant_id, experiment_id\)/);
+const m11 = readFileSync("sql/migrations/0011_research_experiment_run_ledger.sql", "utf8");
+assert.match(m11, /research_experiments/);
+assert.match(m11, /research_experiment_runs/);
+assert.match(m11, /UNIQUE \(tenant_id, experiment_id, run_key\)/);
+assert.match(m11, /data_manifest_sha256/);
+assert.match(m11, /config_sha256/);
+assert.match(m11, /result_sha256/);
+assert.match(m11, /research_experiments_append_only/);
+assert.match(m11, /research_experiment_runs_append_only/);
+assert.match(m11, /FOREIGN KEY \(tenant_id, experiment_id\)/);
