@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-const timestampPattern = /^\\d{4}-\\d{2}-\\d{2}T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d{1,9})?(?:Z|[+-](?:0\\d|1[0-4]):[0-5]\\d)$/;
+const timestampPattern = /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-](?:0\d|1[0-4]):[0-5]\d)$/;
 const validTimestamp = (value: string) => {
   if (!timestampPattern.test(value)) return false;
   const timestamp = Date.parse(value);
@@ -8,7 +8,7 @@ const validTimestamp = (value: string) => {
   const datePart = value.slice(0, 10);
   const dateTimestamp = Date.parse(datePart + 'T00:00:00.000Z');
   if (!Number.isFinite(dateTimestamp) || new Date(dateTimestamp).toISOString().slice(0, 10) !== datePart) return false;
-  const offset = value.match(/[+-](\\d{2}):(\\d{2})$/);
+  const offset = value.match(/[+-](\d{2}):(\d{2})$/);
   return !offset || Number(offset[1]) < 14 || Number(offset[2]) === 0;
 };
 const timestampSchema = z.string().refine(validTimestamp, 'Must be a valid ISO-8601 timestamp with an explicit timezone');
