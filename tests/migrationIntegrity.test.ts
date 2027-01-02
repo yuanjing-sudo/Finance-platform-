@@ -69,3 +69,6 @@ assert.match(m11, /FOREIGN KEY \(tenant_id, experiment_id\)/);
 assert.match(m11, /ON DELETE SET NULL \(created_by\)/);
 assert.match(m11, /CREATE OR REPLACE FUNCTION reject_quantitative_audit_mutation/);
 assert.match(m11, /pg_trigger_depth\(\) > 1/);
+
+assert.match(m11, /hash_version SMALLINT NOT NULL DEFAULT 1/);
+assert.match(m11, /hash_version IN \(1, 2\)/);
