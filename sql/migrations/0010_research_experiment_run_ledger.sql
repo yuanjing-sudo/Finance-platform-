@@ -1,3 +1,15 @@
+-- Audit rows remain immutable to direct application mutations. Nested FK
+-- cascades and SET NULL anonymization actions are permitted for privacy cleanup.
+CREATE OR REPLACE FUNCTION reject_quantitative_audit_mutation() RETURNS trigger AS $$
+BEGIN
+  IF pg_trigger_depth() > 1 THEN
+    IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+    IF TG_OP = 'UPDATE' THEN RETURN NEW; END IF;
+  END IF;
+  RAISE EXCEPTION 'quantitative audit records are append-only';
+END;
+$$ LANGUAGE plpgsql;
+
 -- Qlib-inspired, tenant-scoped experiment/run recorder.
 -- Runs and experiment definitions are immutable evidence, not promotion decisions.
 CREATE UNIQUE INDEX IF NOT EXISTS users_tenant_id_id_uq ON users (tenant_id, id);
@@ -8,10 +20,10 @@ CREATE TABLE IF NOT EXISTS research_experiments (
   name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 160),
   description TEXT NOT NULL DEFAULT '' CHECK (length(description) <= 4000),
   tags_json JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(tags_json) = 'array'),
-  created_by TEXT NOT NULL,
+  created_by TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (tenant_id, id),
-  FOREIGN KEY (tenant_id, created_by) REFERENCES users (tenant_id, id) ON DELETE RESTRICT
+  FOREIGN KEY (tenant_id, created_by) REFERENCES users (tenant_id, id) ON DELETE SET NULL (created_by)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS research_experiments_tenant_name_uq
   ON research_experiments (tenant_id, lower(name));
@@ -42,14 +54,14 @@ CREATE TABLE IF NOT EXISTS research_experiment_runs (
   warnings_json JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(warnings_json) = 'array'),
   tags_json JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(tags_json) = 'array'),
   summary TEXT NOT NULL DEFAULT '' CHECK (length(summary) <= 4000),
-  created_by TEXT NOT NULL,
+  created_by TEXT,
   CHECK (started_at <= finished_at),
   UNIQUE (tenant_id, experiment_id, run_key),
   UNIQUE (tenant_id, experiment_id, run_number),
   FOREIGN KEY (tenant_id, experiment_id)
     REFERENCES research_experiments (tenant_id, id) ON DELETE CASCADE,
   FOREIGN KEY (tenant_id, created_by)
-    REFERENCES users (tenant_id, id) ON DELETE RESTRICT
+    REFERENCES users (tenant_id, id) ON DELETE SET NULL (created_by)
 );
 CREATE INDEX IF NOT EXISTS research_runs_tenant_experiment_time_idx
   ON research_experiment_runs (tenant_id, experiment_id, recorded_at DESC);
