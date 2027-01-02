@@ -96,15 +96,20 @@ export function assessMonitoringCoverage(
   }
   const configuredMetrics = Object.keys(thresholds);
   const missingMetrics: string[] = [];
-  const requireFinite = (name: string, baselineValue: number | null | undefined, observedValue: number | null | undefined) => {
-    if (baselineValue !== undefined && baselineValue !== null && !Number.isFinite(baselineValue)) missingMetrics.push(name + ":baseline_invalid");
-    else if (baselineValue === undefined || baselineValue === null) missingMetrics.push(name + ":baseline_missing");
+  const requireFinite = (
+    name: string, baselineValue: number | null | undefined,
+    observedValue: number | null | undefined, baselineRequired = true,
+  ) => {
+    if (baselineRequired) {
+      if (baselineValue !== undefined && baselineValue !== null && !Number.isFinite(baselineValue)) missingMetrics.push(name + ":baseline_invalid");
+      else if (baselineValue === undefined || baselineValue === null) missingMetrics.push(name + ":baseline_missing");
+    }
     if (observedValue === undefined || observedValue === null) missingMetrics.push(name + ":observed_missing");
     else if (!Number.isFinite(observedValue)) missingMetrics.push(name + ":observed_invalid");
   };
   if ("maxAucDrop" in thresholds) requireFinite("auc", baseline.auc, observed.auc);
   if ("maxBrierIncrease" in thresholds) requireFinite("brier", baseline.brier, observed.brier);
-  if ("maxCalibrationError" in thresholds) requireFinite("calibrationError", null, observed.calibrationError);
-  if ("maxFeatureDriftPsi" in thresholds) requireFinite("featureDriftPsi", null, observed.featureDriftScore);
+  if ("maxCalibrationError" in thresholds) requireFinite("calibrationError", undefined, observed.calibrationError, false);
+  if ("maxFeatureDriftPsi" in thresholds) requireFinite("featureDriftPsi", undefined, observed.featureDriftScore, false);
   return { status: missingMetrics.length ? "NOT_EVALUABLE" : "EVALUABLE", configuredMetrics, missingMetrics };
 }
