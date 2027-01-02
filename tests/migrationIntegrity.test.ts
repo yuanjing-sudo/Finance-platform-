@@ -8,7 +8,9 @@ const migrations = [
   "0004_model_intelligence_feature_store.sql",
   "0005_quantitative_platform_governance.sql",
   "0006_quality_governance_and_audit.sql",
-  "0007_model_monitoring_evaluations.sql"
+  "0007_model_monitoring_evaluations.sql",
+  "0012_agent_research_memory.sql",
+  "0013_audit_cascade_privacy.sql"
 ];
 for (const file of migrations) {
   const path = `sql/migrations/${file}`;
@@ -42,3 +44,31 @@ assert.match(m7, /UNIQUE \(tenant_id, model_id, model_version, observation_id\)/
 assert.match(m7, /model_monitoring_evaluations_append_only/);
 assert.match(m7, /FOREIGN KEY \(tenant_id, model_id, model_version\)/);
 assert.match(m7, /FOREIGN KEY \(tenant_id, observation_id\)/);
+
+
+const m12 = readFileSync("sql/migrations/0012_agent_research_memory.sql", "utf8");
+assert.match(m12, /agent_research_runs/);
+assert.match(m12, /tenant_id TEXT NOT NULL REFERENCES tenants\(id\) ON DELETE CASCADE/);
+assert.match(m12, /user_id TEXT NOT NULL REFERENCES users\(id\) ON DELETE CASCADE/);
+assert.match(m12, /agent_research_runs_append_only/);
+const m13 = readFileSync("sql/migrations/0013_audit_cascade_privacy.sql", "utf8");
+assert.match(m13, /CREATE OR REPLACE FUNCTION reject_quantitative_audit_mutation/);
+assert.match(m13, /pg_trigger_depth\(\) > 1/);
+assert.match(m13, /TG_OP = 'DELETE' AND pg_trigger_depth\(\) > 1/);
+assert.match(m13, /to_jsonb\(NEW\) - 'created_by'/);
+assert.match(m13, /to_jsonb\(OLD\) - 'created_by'/);
+assert.match(m13, /to_jsonb\(NEW\) -> 'created_by'/);
+assert.match(m13, /IS DISTINCT FROM 'null'::jsonb/);
+assert.doesNotMatch(m13, /IF TG_OP = 'UPDATE' THEN RETURN NEW/);
+assert.match(m13, /quantitative audit records are append-only/);
+assert.match(m13, /RETURN OLD/);
+assert.match(m13, /RAISE EXCEPTION/);
+console.log("✓ Research memory privacy-cascade migration checks passed.");
+
+assert.match(m13, /users_tenant_id_id_uq/);
+assert.match(m13, /agent_research_runs_tenant_user_fk/);
+assert.match(m13, /FOREIGN KEY \(tenant_id, user_id\) REFERENCES users \(tenant_id, id\) ON DELETE CASCADE/);
+assert.match(m13, /user\/tenant ownership mismatch/);
+
+assert.match(m13, /content_hash_version SMALLINT NOT NULL DEFAULT 1/);
+assert.match(m13, /content_hash_version IN \(1, 2\)/);

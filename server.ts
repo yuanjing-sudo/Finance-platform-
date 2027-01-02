@@ -17,6 +17,7 @@ import {
   syncLiveEquitiesAndIndices,
 } from './server/data/liveMarketService.ts';
 import { runEventDrivenBacktest } from './server/engines/backtestEngine.ts';
+import { canonicalResearchJson, researchMemorySha256, verifyResearchMemoryHash } from './server/engines/agenticResearchEngine.ts';
 import { buildTechnicalIndicatorReport } from './server/engines/technicalIndicatorEngine.ts';
 import {
   generateDailyMarketBrief,
@@ -44,6 +45,7 @@ import { liveRouter } from './server/routes/liveRoutes.ts';
 import { quantResearchRouter } from './server/routes/quantResearchRoutes.ts';
 import { getPublicReferencePortfolio } from './server/store.ts';
 import { createDistributedRateLimit } from './src/db/rateLimiter.ts';
+import { pool } from './src/db/index.ts';
 import {
   cancelPaperOrderPg,
   createAlertPg,
@@ -634,12 +636,74 @@ app.post('/api/search/semantic', aiRateLimit, async (req, res) => {
   }
 });
 
-app.post('/api/ai/research', aiRateLimit, async (req, res) => {
-  const schema = z.object({ ticker: z.string().min(1).max(10), question: z.string().max(400).optional() });
+app.get('/api/ai/research/history/:ticker', requireAuth, async (req: AuthRequest, res) => {
+  const ticker = String(req.params.ticker ?? '').trim().toUpperCase();
+  if (!/^[A-Z0-9.-]{1,12}$/.test(ticker)) return res.status(400).json({ error: 'Invalid ticker.' });
+  try {
+    const result = await pool.query(
+      'SELECT id, ticker, question, generated_at, content_sha256, content_hash_version, report_json, created_at FROM agent_research_runs WHERE tenant_id = $1 AND ticker = $2 ORDER BY generated_at DESC LIMIT 20',
+      [req.auth!.tenantId, ticker],
+    );
+    const items = result.rows.map((row) => {
+      const verified = verifyResearchMemoryHash(row);
+      const integrityStatus = verified ? 'VERIFIED' : Number(row.content_hash_version) === 1 ? 'LEGACY_UNVERIFIED' : 'CORRUPT';
+      return {
+        id: row.id, ticker: row.ticker, question: row.question,
+        generatedAt: new Date(row.generated_at).toISOString(), createdAt: row.created_at,
+        contentSha256: row.content_sha256, integrityStatus,
+        report: integrityStatus === 'CORRUPT' ? null : row.report_json,
+      };
+    });
+    return res.json({ items, count: items.length });
+  } catch (err) {
+    console.error('Research memory read failed:', err instanceof Error ? err.message : 'unknown');
+    return res.status(503).json({ error: 'Research history is temporarily unavailable.' });
+  }
+});
+
+app.post('/api/ai/research', optionalAuth, aiRateLimit, async (req: AuthRequest, res) => {
+  const schema = z.object({ ticker: z.string().trim().min(1).max(12).regex(/^[A-Za-z0-9.-]{1,12}$/), question: z.string().trim().max(400).optional() });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid research request.' });
   try {
-    const analysis = await runMultiAgentResearch(parsed.data.ticker, parsed.data.question);
+    const ticker = parsed.data.ticker.toUpperCase();
+    let priorResearch: Array<{ generatedAt: string; question: string; investmentCase: string; bearCase: string; confidence: string }> = [];
+    if (req.auth) {
+      try {
+        const history = await pool.query(
+          'SELECT generated_at, report_json, content_sha256, content_hash_version FROM agent_research_runs WHERE tenant_id = $1 AND ticker = $2 ORDER BY generated_at DESC LIMIT 20',
+          [req.auth.tenantId, ticker],
+        );
+        priorResearch = history.rows.filter((row) => verifyResearchMemoryHash(row)).slice(0, 3).map((row) => {
+          const report = typeof row.report_json === 'string' ? JSON.parse(row.report_json) : row.report_json;
+          return {
+            generatedAt: new Date(row.generated_at).toISOString(),
+            question: String(report?.question ?? ''),
+            investmentCase: String(report?.investmentCase ?? ''),
+            bearCase: String(report?.bearCase ?? ''),
+            confidence: String(report?.confidence ?? 'Low'),
+          };
+        }).filter((row) => row.question && row.investmentCase && row.bearCase);
+      } catch (memoryError) {
+        console.warn('Research memory unavailable; continuing without historical context:', memoryError instanceof Error ? memoryError.message : 'unknown');
+      }
+    }
+    const analysis = await runMultiAgentResearch(ticker, parsed.data.question, priorResearch);
+    let memoryPersisted = false;
+    if (req.auth) {
+      try {
+        const serialized = canonicalResearchJson(analysis);
+        const digest = researchMemorySha256(analysis);
+        await pool.query(
+          'INSERT INTO agent_research_runs (tenant_id, user_id, ticker, question, generated_at, content_sha256, content_hash_version, report_json) VALUES ($1,$2,$3,$4,$5,$6,2,$7::jsonb)',
+          [req.auth.tenantId, req.auth.userId, ticker, analysis.question, analysis.generatedAt, digest, serialized],
+        );
+        memoryPersisted = true;
+      } catch (memoryError) {
+        console.warn('Research memory persistence failed:', memoryError instanceof Error ? memoryError.message : 'unknown');
+      }
+    }
+    res.setHeader('X-Research-Memory', req.auth ? (memoryPersisted ? 'saved' : 'unavailable') : 'not-authenticated');
     res.json(analysis);
   } catch (err) {
     const { status, message } = getErrStatusAndMessage(err);
