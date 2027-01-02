@@ -27,6 +27,7 @@ import {
 } from '../server/data/pitDataService.ts';
 import { getSecurityByTicker } from '../server/engines/quantEngine.ts';
 import { enqueueAiJob, heartbeatAiJobAttempt, completeAiJobAttempt, failAiJobAttempt } from '../server/engines/aiJobQueue.ts';
+import { ExperimentRecorderError, recordExperimentRun } from '../server/quant/experimentRecorder.ts';
 
 async function main() {
   const runTag = crypto.randomBytes(4).toString('hex');
@@ -47,6 +48,8 @@ async function main() {
       'alerts',
       'audit_logs',
       'backtests',
+      'market_bars',
+      'fundamental_observations',
       'corporate_actions',
       'delisted_securities',
       'orders',
@@ -55,6 +58,8 @@ async function main() {
       'positions',
       'rate_limits',
       'research_experiments',
+      'quant_research_experiments',
+      'quant_research_experiment_runs',
       'research_models',
       'saved_screens',
       'tenants',
@@ -95,6 +100,53 @@ async function main() {
         { id: 'pos-msft', ticker: 'MSFT', shares: 10, avgEntry: 400, stopLevel: 380, strategyTag: 'Test' },
       ],
     });
+
+    // 2a. Verify immutable experiment runs, idempotency, integrity hashes and tenant isolation.
+    const experimentInsert = await pool.query(
+      `INSERT INTO quant_research_experiments (tenant_id, name, description, tags_json, created_by)
+       VALUES ($1, $2, $3, $4::jsonb, $5) RETURNING id`,
+      [tenantA, `run-ledger-${runTag}`, 'Database integration fixture', JSON.stringify(['integration']), userA],
+    );
+    const experimentId = String(experimentInsert.rows[0].id);
+    const runInput = {
+      tenantId: tenantA,
+      experimentId,
+      userId: userA,
+      runKey: `run-${runTag}-001`,
+      status: 'COMPLETED' as const,
+      startedAt: '2027-01-02T00:00:00.000Z',
+      finishedAt: '2027-01-02T00:01:00.000Z',
+      codeRevision: 'abcdef1234567',
+      dataFingerprints: [{ datasetId: 'ci-fixture', source: 'synthetic', sha256: 'a'.repeat(64), asOf: '2027-01-01T00:00:00.000Z', recordCount: 30 }],
+      parameters: { lookback: 20 },
+      metrics: { sharpe: 0.5, returnPct: 0.12 },
+      artifacts: [],
+      warnings: [],
+      tags: ['integration'],
+      summary: 'Immutable recorder database fixture',
+    };
+    const recorded = await recordExperimentRun(runInput);
+    assert.equal(recorded.integrityStatus, 'VERIFIED');
+    assert.equal(recorded.idempotentReplay, false);
+    const replay = await recordExperimentRun(runInput);
+    assert.equal(replay.idempotentReplay, true, 'Identical run keys and payloads must replay idempotently.');
+    await assert.rejects(
+      () => recordExperimentRun({ ...runInput, metrics: { sharpe: 0.51, returnPct: 0.12 } }),
+      (error) => error instanceof ExperimentRecorderError && error.statusCode === 409,
+      'Reusing a run key with changed metrics must be rejected.',
+    );
+    const runId = String(recorded.run.id);
+    await assert.rejects(
+      () => pool.query('UPDATE quant_research_experiment_runs SET summary = $1 WHERE id = $2', ['tampered', runId]),
+      /append-only/,
+      'Terminal run rows must reject direct mutation.',
+    );
+    const crossTenant = await pool.query(
+      'SELECT id FROM quant_research_experiments WHERE tenant_id = $1 AND id = $2',
+      [tenantB, experimentId],
+    );
+    assert.equal(crossTenant.rowCount, 0, 'Experiment definitions must remain tenant-isolated.');
+    console.log('✓ Immutable experiment recorder passed (verified hashes, idempotent replay, tamper rejection and tenant isolation).');
 
     // 2a. Verify stale AI workers cannot mutate a job reclaimed by a later attempt.
     const fencedJob = await enqueueAiJob({

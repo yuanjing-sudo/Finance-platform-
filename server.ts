@@ -42,6 +42,7 @@ import {
 } from './server/engines/quantEngine.ts';
 import { analyticsRouter } from './server/routes/analyticsRoutes.ts';
 import { advancedResearchRouter } from './server/routes/advancedResearchRoutes.ts';
+import { experimentRecorderRouter } from './server/routes/experimentRecorderRoutes.ts';
 import { enterpriseRouter } from './server/routes/enterpriseRoutes.ts';
 import { liveRouter } from './server/routes/liveRoutes.ts';
 import { portfolioRiskDiagnosticsRouter } from './server/routes/portfolioRiskDiagnosticsRoutes.ts';
@@ -100,6 +101,7 @@ function getErrStatusAndMessage(err: unknown): { status: number; message: string
 
 app.use('/api', analyticsRouter);
 app.use('/api', advancedResearchRouter);
+app.use('/api/quant-research', experimentRecorderRouter);
 app.use('/api', enterpriseRouter);
 app.use('/api', liveRouter);
 app.use('/api/quant-research', portfolioRiskDiagnosticsRouter);

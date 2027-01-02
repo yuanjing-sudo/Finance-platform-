@@ -44,3 +44,11 @@ The output includes assumptions and warnings. The function does not fetch data, 
 3. skfolio-style portfolio construction interface with benchmark portfolios, risk budgets, group/turnover constraints and transaction-cost-aware evaluation. Optimizers must be compared with simple baselines and tested out-of-sample; a mathematically optimal in-sample solution is not evidence of future performance.
 
 These are research-system design references, not evidence that this platform is production-ready or that any model has predictive skill.
+
+## Immutable experiment and run recorder
+
+The Qlib-inspired recorder stores tenant-scoped experiment definitions and terminal run records. It assigns run numbers under an experiment row lock, uses idempotency keys, and rejects a key reused for a different immutable payload. Canonical JSON serialization and SHA-256 fingerprints cover the data manifest, configuration, and result metadata; the recorder verifies stored hashes on replay and read.
+
+The API stores source-vintage fingerprints, code revision, parameters, finite metrics, artifact metadata, warnings, tags and summary. Artifact bytes are not accepted or executed. Runs are terminal records (COMPLETED, FAILED or CANCELLED), not mutable RUNNING rows. Database triggers reject direct mutation, while narrowly scoped foreign-key anonymization remains possible for privacy cleanup.
+
+The recorder is a provenance mechanism, not proof that caller-supplied source hashes are truthful or that a model is predictive. Deployment must apply the explicit market-data and experiment-ledger migrations before using these endpoints. The endpoints are tenant-scoped and require analyst/admin authorization.
