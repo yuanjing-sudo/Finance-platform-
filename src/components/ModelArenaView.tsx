@@ -65,9 +65,10 @@ export default function ModelArenaView() {
   }
 
   async function runResearch() {
+    setError(null); setResult(null); setReview(null); setRunId(null); setObservations(null);
     if (!featureSchemaVersion.trim() || !targetDefinitionVersion.trim()) { setError('Enter the exact feature-schema and target-definition versions from PIT & Delisted.'); return; }
     if (!tiers.length) { setError('Choose at least one model tier.'); return; }
-    setBusy(true); setError(null); setResult(null); setReview(null); setRunId(null);
+    setBusy(true);
     try {
       const cutoff = new Date(evaluationCutoff + 'T23:59:59.999Z').toISOString();
       const response = await authFetch('/api/research/tree-ensembles/archive-walk-forward', {
@@ -88,7 +89,7 @@ export default function ModelArenaView() {
 
   async function runGeminiReview() {
     if (!result) return;
-    setReviewBusy(true); setError(null);
+    setReviewBusy(true); setError(null); setReview(null);
     try {
       const response = await authFetch('/api/research/model-arena/gemini-review', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
