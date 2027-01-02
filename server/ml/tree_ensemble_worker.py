@@ -217,7 +217,13 @@ def build_purged_temporal_folds(rows, n_splits=3, minimum_train_fraction=0.4):
     return folds
 
 
-def prepare_frame(rows, feature_names, categorical_names):
+def prepare_frame(rows, feature_names, categorical_names, time_origin_days=None, time_scale_days=1.0):
+    """Build a feature frame and a fold-local, shared-scale temporal coordinate.
+
+    The temporal coordinate is used only by the KNN specialist. Its origin and
+    scale are supplied from the fitting partition so validation/prediction rows
+    cannot change the reference distribution or leak future-window statistics.
+    """
     import numpy as np
     import pandas as pd
     data = []
@@ -229,8 +235,12 @@ def prepare_frame(rows, feature_names, categorical_names):
                 values[name] = "__MISSING__" if value is None else str(value)
             else:
                 values[name] = np.nan if value is None else float(value)
+        if time_origin_days is not None:
+            observed_days = parse_time(row["asOf"]).timestamp() / 86400.0
+            values["__time_index"] = (observed_days - time_origin_days) / max(float(time_scale_days), 1.0)
         data.append(values)
-    return pd.DataFrame(data, columns=feature_names)
+    columns = list(feature_names) + (["__time_index"] if time_origin_days is not None else [])
+    return pd.DataFrame(data, columns=columns)
 
 
 def _make_models(feature_names, categorical_names, y_train, seed, parameter_overrides=None, selected_models=None):
@@ -417,8 +427,16 @@ def fit_and_predict(train_rows, test_rows, feature_names, categorical_names, see
     """Fit specialists independently; one estimator failure must not erase peers."""
     import numpy as np
     from sklearn.utils.class_weight import compute_sample_weight
-    x_train = prepare_frame(train_rows, feature_names, categorical_names)
-    x_test = prepare_frame(test_rows, feature_names, categorical_names)
+    # Fit the KNN temporal coordinate on the training partition only and
+    # apply that exact reference to test rows. Do not independently normalize
+    # validation/test dates, which would erase temporal separation.
+    train_days = [parse_time(row["asOf"]).timestamp() / 86400.0 for row in train_rows]
+    time_origin_days = min(train_days)
+    time_scale_days = max(1.0, max(train_days) - time_origin_days)
+    x_train = prepare_frame(train_rows, feature_names, categorical_names,
+                            time_origin_days, time_scale_days)
+    x_test = prepare_frame(test_rows, feature_names, categorical_names,
+                           time_origin_days, time_scale_days)
     y_train = np.asarray([r["target"] for r in train_rows], dtype=int)
     try:
         built = _make_models(feature_names, categorical_names, y_train, seed,
@@ -432,8 +450,10 @@ def fit_and_predict(train_rows, test_rows, feature_names, categorical_names, see
     else:  # Backward-compatible test doubles and external callers.
         models, _, categorical = built
         initial_failures = {}
-    cat_train = x_train.copy()
-    cat_test = x_test.copy()
+    # CatBoost gets only caller-declared features and its native categorical
+    # columns; the synthetic temporal coordinate is a KNN-only feature.
+    cat_train = x_train.loc[:, feature_names].copy()
+    cat_test = x_test.loc[:, feature_names].copy()
     for name in categorical:
         cat_train[name] = cat_train[name].astype(str)
         cat_test[name] = cat_test[name].astype(str)
@@ -449,13 +469,6 @@ def fit_and_predict(train_rows, test_rows, feature_names, categorical_names, see
             else:
                 fit_kwargs = {"model__sample_weight": balanced_weights} if name in weighted_fit_models else {}
                 fit_x, fit_y, predict_x = x_train, y_train, x_test
-                if name == "knn":
-                    train_time = np.asarray([parse_time(row["asOf"]).timestamp() / 86400.0 for row in train_rows])
-                    test_time = np.asarray([parse_time(row["asOf"]).timestamp() / 86400.0 for row in test_rows])
-                    fit_x = x_train.copy()
-                    predict_x = x_test.copy()
-                    fit_x["__time_index"] = train_time
-                    predict_x["__time_index"] = test_time
                 if name in balanced_resample_models:
                     # Resample only within the current training fold; no validation rows enter this operation.
                     rng = np.random.default_rng(seed + MODEL_ORDER.index(name))
@@ -466,7 +479,6 @@ def fit_and_predict(train_rows, test_rows, feature_names, categorical_names, see
                         for indices in class_indices
                     ])
                     rng.shuffle(sampled)
-                    # Preserve KNN's engineered temporal feature when class balancing resamples rows.
                     fit_x, fit_y = fit_x.iloc[sampled], y_train[sampled]
                 model.fit(fit_x, fit_y, **fit_kwargs)
                 if name in ("svm_rbf", "svm_linear"):
@@ -538,6 +550,123 @@ def metrics(y_true, probabilities):
         "expectedCalibrationError10Bins": round(float(ece), 6),
     }
 
+
+
+def feature_distribution_drift(reference_rows, comparison_rows, feature_names, categorical_names, bins=10):
+    """Measure point-in-time feature distribution shift using reference-only binning."""
+    import numpy as np
+
+    categorical = set(categorical_names)
+    epsilon = 1e-6
+    output = {}
+    for name in feature_names:
+        reference = [row.get("features", {}).get(name) for row in reference_rows]
+        comparison = [row.get("features", {}).get(name) for row in comparison_rows]
+        reference_missing_rate = sum(value is None for value in reference) / max(1, len(reference))
+        comparison_missing_rate = sum(value is None for value in comparison) / max(1, len(comparison))
+
+        if name in categorical:
+            counts = Counter(str(value) for value in reference if value is not None)
+            vocabulary = [value for value, _ in counts.most_common(30)]
+            if not vocabulary:
+                output[name] = {"status": "NOT_AVAILABLE", "reason": "No reference categories."}
+                continue
+            def bucket(values):
+                return [str(value) if value is not None and str(value) in vocabulary else "__OTHER_OR_MISSING__"
+                        for value in values]
+            categories = vocabulary + ["__OTHER_OR_MISSING__"]
+            ref_values, cmp_values = bucket(reference), bucket(comparison)
+            ref_counts = np.asarray([ref_values.count(category) for category in categories], dtype=float)
+            cmp_counts = np.asarray([cmp_values.count(category) for category in categories], dtype=float)
+            method = "reference-vocabulary categorical PSI; unseen and missing values grouped"
+        else:
+            ref_values = np.asarray([
+                float(value) for value in reference
+                if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value))
+            ], dtype=float)
+            cmp_values = np.asarray([
+                float(value) for value in comparison
+                if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value))
+            ], dtype=float)
+            if ref_values.size < 2 or cmp_values.size < 2:
+                output[name] = {
+                    "status": "NOT_AVAILABLE", "reason": "Fewer than two finite observations in either window.",
+                    "referenceMissingRate": round(reference_missing_rate, 6),
+                    "comparisonMissingRate": round(comparison_missing_rate, 6),
+                }
+                continue
+            quantiles = np.quantile(ref_values, np.linspace(0.0, 1.0, max(3, int(bins) + 1)))
+            internal_edges = np.unique(quantiles[1:-1])
+            edges = np.concatenate(([-np.inf], internal_edges, [np.inf]))
+            ref_counts = np.concatenate((
+                np.histogram(ref_values, bins=edges)[0].astype(float),
+                [float(len(reference) - ref_values.size)],
+            ))
+            cmp_counts = np.concatenate((
+                np.histogram(cmp_values, bins=edges)[0].astype(float),
+                [float(len(comparison) - cmp_values.size)],
+            ))
+            method = "reference-window quantile-binned numeric PSI with explicit missing-value bin"
+
+        expected = (ref_counts + epsilon) / (ref_counts.sum() + epsilon * len(ref_counts))
+        actual = (cmp_counts + epsilon) / (cmp_counts.sum() + epsilon * len(cmp_counts))
+        psi = float(np.sum((actual - expected) * np.log(actual / expected)))
+        output[name] = {
+            "status": "MATERIAL_SHIFT" if psi >= 0.25 else "MODERATE_SHIFT" if psi >= 0.10 else "LOW_SHIFT",
+            "method": method,
+            "populationStabilityIndex": round(psi, 8),
+            "referenceObservations": len(reference),
+            "comparisonObservations": len(comparison),
+            "referenceMissingRate": round(reference_missing_rate, 6),
+            "comparisonMissingRate": round(comparison_missing_rate, 6),
+            "missingRateDelta": round(comparison_missing_rate - reference_missing_rate, 6),
+        }
+
+    available = [item["populationStabilityIndex"] for item in output.values()
+                 if item.get("populationStabilityIndex") is not None]
+    return {
+        "method": "population stability index with reference-only bins and explicit missing/unseen mass",
+        "referenceRows": len(reference_rows),
+        "comparisonRows": len(comparison_rows),
+        "features": output,
+        "availableFeatureCount": len(available),
+        "materialShiftFeatureCount": sum(item.get("status") == "MATERIAL_SHIFT" for item in output.values()),
+        "maximumFeaturePsi": round(max(available), 8) if available else None,
+    }
+
+
+def temporal_slice_metrics(y_true, probabilities, dates, slices=3, minimum_observations=10):
+    """Report chronological holdout metrics in contiguous date slices."""
+    import numpy as np
+
+    y = np.asarray(y_true, dtype=int)
+    p = np.asarray(probabilities, dtype=float)
+    if len(y) != len(p) or len(y) != len(dates):
+        raise ValueError("Temporal stability inputs must have identical lengths.")
+    unique_dates = sorted(set(dates))
+    if len(unique_dates) < slices:
+        return {"status": "INSUFFICIENT_DATES", "slices": []}
+    date_groups = np.array_split(np.asarray(unique_dates, dtype=object), slices)
+    results = []
+    for index, group in enumerate(date_groups):
+        selected_dates = set(group.tolist())
+        indices = [i for i, date in enumerate(dates) if date in selected_dates]
+        if len(indices) < minimum_observations:
+            results.append({"slice": index + 1, "status": "INSUFFICIENT_OBSERVATIONS", "observations": len(indices)})
+            continue
+        results.append({
+            "slice": index + 1, "status": "EVALUATED",
+            "startDate": min(selected_dates), "endDate": max(selected_dates),
+            "observations": len(indices), "metrics": metrics(y[indices], p[indices]),
+        })
+    evaluated = [item for item in results if item["status"] == "EVALUATED"]
+    return {
+        "status": "EVALUATED" if evaluated else "INSUFFICIENT_OBSERVATIONS",
+        "method": "contiguous chronological date slices; no random shuffling",
+        "sliceCount": len(results),
+        "evaluatedSliceCount": len(evaluated),
+        "slices": results,
+    }
 
 def block_bootstrap_intervals(y_true, probabilities, dates, seed, iterations=300):
     """Circular moving-block bootstrap over dates, preserving short-range dependence."""
@@ -1008,6 +1137,7 @@ def run(payload):
         raise RuntimeError("No specialist completed both OOF calibration and chronological holdout evaluation.")
     holdout_labels = [r["target"] for r in holdout_rows]
     holdout_dates = [parse_time(r["asOf"]).date().isoformat() for r in holdout_rows]
+    feature_drift = feature_distribution_drift(fit_rows, holdout_rows, feature_names, categorical)
     has_realized_returns = all("realizedExcessReturn" in row for row in training)
     fit_return_means = _conditional_return_means(fit_rows) if has_realized_returns else None
     holdout_realized_returns = [float(row["realizedExcessReturn"]) for row in holdout_rows] if has_realized_returns else None
@@ -1038,6 +1168,9 @@ def run(payload):
                 "intercept": round(float(calibrators[name].intercept_[0]), 6),
                 "slope": round(float(calibrators[name].coef_[0][0]), 6),
             },
+            "temporalStability": temporal_slice_metrics(
+                holdout_labels, calibrated, holdout_dates, slices=3, minimum_observations=10
+            ),
         }
         if has_realized_returns:
             expected = _expected_returns(calibrated, fit_return_means)
@@ -1099,7 +1232,7 @@ def run(payload):
         independent_models = final_return_regression.get("models", {})
         results.append({
             "permanentId": row.get("permanentId"), "symbol": row["symbol"].upper(), "asOf": row["asOf"],
-            "baselineProbability": round(baseline_probability, 6), "models": models,
+            "baselineProbability": baseline_probability, "models": models,
             "independentReturnForecast": round(float(independent_return[i]), 6) if i < len(independent_return) else None,
             "independentReturnRegressors": {
                 model_id: round(float(values["predictions"][i]), 6)
@@ -1175,6 +1308,7 @@ def run(payload):
             "temporalCalibrationFolds": fold_diagnostics,
             "outOfFoldCalibrationMetrics": oof_evaluation,
             "metrics": evaluation,
+            "featureDistributionDrift": feature_drift,
             "challengerTier": {"enabled": challenger.get("enabled", False), "status": challenger.get("status"), "metrics": challenger.get("evaluation", {}), "outOfFoldMetrics": challenger.get("outOfFoldMetrics", {})},
         },
         "predictions": results,
@@ -1211,6 +1345,15 @@ def run(payload):
     }
 
 
+def _require_integer(payload, name, default, minimum, maximum):
+    value = payload.get(name, default)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(name + " must be an integer.")
+    if value < minimum or value > maximum:
+        raise ValueError(name + " must be between " + str(minimum) + " and " + str(maximum) + ".")
+    return value
+
+
 def run_walk_forward(payload):
     """Repeated, expanding-window, purged OOS evaluation of all 16 specialist models."""
     import numpy as np
@@ -1226,17 +1369,13 @@ def run_walk_forward(payload):
     target_version = payload.get("targetDefinitionVersion")
     if not isinstance(target_version, str) or not target_version.strip() or len(target_version) > 100:
         raise ValueError("targetDefinitionVersion must be a non-empty versioned target identifier of at most 100 characters.")
-    minimum_dates = int(payload.get("minimumTrainingDates", 120))
-    test_dates = int(payload.get("testWindowDates", 20))
-    step_dates = int(payload.get("stepDates", test_dates))
-    max_folds = int(payload.get("maximumFolds", 3))
-    seed = int(payload.get("seed", 20261226))
-    if minimum_dates < 60 or minimum_dates > 2000 or test_dates < 10 or test_dates > 126:
-        raise ValueError("Use 60–2,000 minimum training dates after label purging and 10–126 dates per test window.")
-    if step_dates < test_dates or step_dates > 252 or max_folds < 3 or max_folds > 4:
+    minimum_dates = _require_integer(payload, "minimumTrainingDates", 120, 60, 2000)
+    test_dates = _require_integer(payload, "testWindowDates", 20, 10, 126)
+    step_dates = _require_integer(payload, "stepDates", test_dates, 1, 252)
+    max_folds = _require_integer(payload, "maximumFolds", 3, 3, 4)
+    seed = _require_integer(payload, "seed", 20261226, 0, 2147483647)
+    if step_dates < test_dates:
         raise ValueError("Walk-forward validation requires 3–4 non-overlapping folds and stepDates >= testWindowDates.")
-    if seed < 0 or seed > 2147483647:
-        raise ValueError("seed must be between 0 and 2,147,483,647.")
 
     seen, feature_names, feature_types = set(), None, {}
     for row in rows:
@@ -1273,6 +1412,8 @@ def run_walk_forward(payload):
         elif names != feature_names:
             raise ValueError("Feature archive contains mixed schemas; select one featureSchemaVersion.")
         for name, value in features.items():
+            if not isinstance(name, str) or not name.strip() or len(name) > 80:
+                raise ValueError("Feature names must be non-empty strings of at most 80 characters.")
             kind = _feature_value_type(value, name)
             if kind is not None:
                 prior = feature_types.get(name)
@@ -1283,6 +1424,7 @@ def run_walk_forward(payload):
     if any(return_presence) and not all(return_presence):
         raise ValueError("Continuous excess-return labels must be present for every walk-forward observation or none.")
     has_realized_returns = bool(return_presence and all(return_presence))
+    categorical_names = [name for name, kind in feature_types.items() if kind == "categorical"]
     rows = sorted(rows, key=lambda r: (parse_time(r["asOf"]), row_key(r)[0]))
     dates = sorted({parse_time(r["asOf"]).date() for r in rows})
     if len(dates) < minimum_dates + 2 * test_dates:
@@ -1334,12 +1476,19 @@ def run_walk_forward(payload):
                                     if k not in ("target", "labelAvailableAt", "realizedExcessReturn")})
         fold_cutoff = (test_start - timedelta(microseconds=1)).isoformat()
         fold_seed = (seed + fold_index * 1009) % 2147483647
+        fold_baseline_positive_rate = float(np.mean([row["target"] for row in train]))
         fold_result = run({
             "training": train,
             "prediction": prediction_rows,
             "trainingCutoff": fold_cutoff,
             "seed": fold_seed,
         })
+        for prediction_record in fold_result.get("predictions", []):
+            observed_baseline = prediction_record.get("baselineProbability")
+            if observed_baseline is None or not math.isclose(
+                float(observed_baseline), fold_baseline_positive_rate, rel_tol=0.0, abs_tol=1e-8
+            ):
+                raise RuntimeError("Fold prevalence baseline does not match the purged training partition.")
         if model_configuration is None:
             model_configuration = fold_result.get("modelConfiguration")
             runtime_versions = fold_result.get("runtimeVersions")
@@ -1357,7 +1506,10 @@ def run_walk_forward(payload):
         date_by_key = {row_key(r): parse_time(r["asOf"]).date().isoformat() for r in test}
         prediction_by_key = {}
         for prediction in fold_result["predictions"]:
-            key = ((prediction.get("permanentId") or prediction["symbol"]), parse_time(prediction["asOf"]).isoformat())
+            # Reuse the canonical identity normalizer used by the archive
+            # validator so whitespace/case and timezone offsets cannot break
+            # otherwise valid OOS prediction-to-label joins.
+            key = row_key(prediction)
             prediction_by_key[key] = prediction
         if set(prediction_by_key) != set(actual_by_key):
             raise ValueError("OOS prediction/label alignment failed in fold " + str(fold_index + 1) + ".")
@@ -1395,6 +1547,13 @@ def run_walk_forward(payload):
                 predictions[name].append(prediction_record)
         for name in model_names:
             fold_metrics[name].append(metrics(labels, per_model[name]))
+        fold_feature_drift = feature_distribution_drift(train, test, feature_names, categorical_names)
+        fold_temporal_stability = {
+            name: temporal_slice_metrics(
+                labels, per_model[name], fold_dates, slices=3, minimum_observations=10
+            )
+            for name in model_names
+        }
         fold_diagnostics.append({
             "fold": fold_index + 1,
             "seed": fold_seed,
@@ -1406,14 +1565,24 @@ def run_walk_forward(payload):
             "purgedRows": sum(1 for r in rows if parse_time(r["asOf"]) < test_start and parse_time(r["labelAvailableAt"]) >= test_start),
             "distinctTrainingDates": len({parse_time(r["asOf"]).date() for r in train}),
             "labelAvailabilityPurging": True,
+            "baselinePositiveRate": round(fold_baseline_positive_rate, 8),
+            "baselineEstimationScope": "purged_training_partition_only",
             "calibratorFitOnlyOnEarlierOOF": True,
             "successfulSpecialists": list(current_names),
             "failedSpecialists": fold_result.get("modelConfiguration", {}).get("specialistFailures", {}),
+            "featureDistributionDrift": fold_feature_drift,
+            "temporalStabilityByModel": fold_temporal_stability,
         })
 
     all_rows = {name: predictions[name] for name in model_names}
     labels = [row["target"] for row in predictions[model_names[0]]]
     dates_for_metrics = [row["date"] for row in predictions[model_names[0]]]
+    baseline_probabilities = [row["baselineProbability"] for row in predictions[model_names[0]]]
+    baseline_metrics = metrics(labels, baseline_probabilities)
+    baseline_confidence = block_bootstrap_intervals(
+        labels, baseline_probabilities, dates_for_metrics, seed + 4999,
+        iterations=60 if os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1" else 300,
+    )
     calibrated_metrics = {}
     confidence = {}
     raw_metrics = {}
@@ -1434,15 +1603,15 @@ def run_walk_forward(payload):
     block_length = max(2, int(math.sqrt(len(unique_dates))))
     pairwise = []
     raw_p_values = []
+    iterations = 60 if os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1" else 300
+    yy = np.asarray(labels, dtype=int)
     for i in range(len(model_names)):
         for j in range(i + 1, len(model_names)):
             a, b = model_names[i], model_names[j]
             pa = np.asarray([r["calibratedProbability"] for r in all_rows[a]], dtype=float)
             pb = np.asarray([r["calibratedProbability"] for r in all_rows[b]], dtype=float)
-            yy = np.asarray(labels, dtype=int)
             observed = float(np.mean((pa - yy) ** 2) - np.mean((pb - yy) ** 2))
             samples = []
-            iterations = 60 if os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1" else 300
             for _ in range(iterations):
                 chosen = []
                 while len(chosen) < len(unique_dates):
@@ -1451,11 +1620,46 @@ def run_walk_forward(payload):
                 idx = [n for d in chosen[:len(unique_dates)] for n in date_indices[d]]
                 samples.append(float(np.mean((pa[idx] - yy[idx]) ** 2) - np.mean((pb[idx] - yy[idx]) ** 2)))
             lower, upper = float(np.quantile(samples, .025)), float(np.quantile(samples, .975))
-            pvalue = min(1.0, 2 * min(float(np.mean(np.asarray(samples) <= 0)), float(np.mean(np.asarray(samples) >= 0))))
+            pvalue = min(1.0, (1 + 2 * min(
+                int(np.sum(np.asarray(samples) <= 0)),
+                int(np.sum(np.asarray(samples) >= 0)),
+            )) / (len(samples) + 1))
             raw_p_values.append(pvalue)
             pairwise.append({"modelA": a, "modelB": b, "metric": "calibratedBrierDifference(A-B; negative favours A)",
                              "observedDifference": round(observed, 6), "bootstrapCI95": [round(lower, 6), round(upper, 6)],
                              "rawBootstrapPValue": round(pvalue, 6)})
+
+    # Compare every specialist with the fold-specific historical-prevalence
+    # benchmark. Its probability is estimated only from that fold's purged
+    # training data, so it is a genuine no-feature baseline.
+    baseline = np.asarray(baseline_probabilities, dtype=float)
+    for name in model_names:
+        model_probability = np.asarray([r["calibratedProbability"] for r in all_rows[name]], dtype=float)
+        observed = float(np.mean((model_probability - yy) ** 2) - np.mean((baseline - yy) ** 2))
+        samples = []
+        for _ in range(iterations):
+            chosen = []
+            while len(chosen) < len(unique_dates):
+                start = int(rng.integers(0, len(unique_dates)))
+                chosen.extend(unique_dates[(start + k) % len(unique_dates)] for k in range(block_length))
+            idx = [n for d in chosen[:len(unique_dates)] for n in date_indices[d]]
+            samples.append(float(
+                np.mean((model_probability[idx] - yy[idx]) ** 2)
+                - np.mean((baseline[idx] - yy[idx]) ** 2)
+            ))
+        lower, upper = float(np.quantile(samples, .025)), float(np.quantile(samples, .975))
+        pvalue = min(1.0, (1 + 2 * min(
+            int(np.sum(np.asarray(samples) <= 0)),
+            int(np.sum(np.asarray(samples) >= 0)),
+        )) / (len(samples) + 1))
+        raw_p_values.append(pvalue)
+        pairwise.append({
+            "modelA": name, "modelB": "historical_prevalence_baseline",
+            "metric": "calibratedBrierDifference(model-baseline; negative favours model)",
+            "observedDifference": round(observed, 6),
+            "bootstrapCI95": [round(lower, 6), round(upper, 6)],
+            "rawBootstrapPValue": round(pvalue, 6),
+        })
     order = np.argsort(raw_p_values) if raw_p_values else []
     adjusted = [1.0] * len(raw_p_values)
     running = 0.0
@@ -1497,6 +1701,10 @@ def run_walk_forward(payload):
             "foldStability": stability[name],
             "overallRawMetrics": raw_metrics[name],
             "overallCalibratedMetrics": calibrated_metrics[name],
+            "brierSkillVsHistoricalPrevalence": round(
+                (baseline_metrics["brierScore"] - calibrated_metrics[name]["brierScore"])
+                / baseline_metrics["brierScore"], 6
+            ) if baseline_metrics["brierScore"] > 1e-12 else None,
             "calibratedMetricConfidenceIntervals": confidence[name],
         })
     comparison.sort(key=lambda x: (x["meanMetricRank"] if x["meanMetricRank"] is not None else 99, x["model"]))
@@ -1543,13 +1751,26 @@ def run_walk_forward(payload):
         "runtimeVersions": runtime_versions,
         "models": list(model_names),
         "modelRoles": {name: model_roles.get(name, {}) for name in model_names},
-        "comparison": comparison,
+        # Retain aligned, per-specialist OOS rows so downstream audits can
+        # inspect every prediction against its matured label and provenance.
         "predictions": {name: all_rows[name][:500] for name in model_names},
         "predictionPayload": {
             "maxRowsPerModel": 500,
             "totalRowsByModel": {name: len(all_rows[name]) for name in model_names},
             "truncated": any(len(all_rows[name]) > 500 for name in model_names),
             "ordering": "Chronological outer-fold order; at most the first 500 OOS observations per specialist are returned.",
+        },
+        "comparison": comparison,
+        "baselineBenchmark": {
+            "name": "historical_prevalence_baseline",
+            "method": "Each fold's positive-class prevalence estimated only from that fold's purged training partition.",
+            "overallCalibratedMetrics": baseline_metrics,
+            "confidenceIntervals": baseline_confidence,
+            "foldPositiveRates": [
+                {"fold": item["fold"], "positiveRate": item["baselinePositiveRate"]}
+                for item in fold_diagnostics
+            ],
+            "interpretation": "A model must improve on this benchmark to demonstrate value beyond the historical class prior; a positive-class probability is not a return forecast.",
         },
         "returnRegression": return_regression_summary,
         "pairwiseTests": pairwise,
@@ -1563,7 +1784,9 @@ def run_walk_forward(payload):
             "minimumTrainingDatesAfterPurge": minimum_dates,
             "testWindowDates": test_dates,
             "stepDates": step_dates,
-            "primaryComparisonMetric": "calibrated Brier score; lower is better, with paired date-block bootstrap and Holm adjustment",
+            "primaryComparisonMetric": "calibrated Brier score; lower is better, compared against a fold-specific historical-prevalence benchmark and across specialists with paired date-block bootstrap and Holm adjustment",
+            "pairwiseHypothesisCount": len(pairwise),
+            "multipleTestingCorrection": "Holm-Bonferroni across all specialist-vs-specialist and specialist-vs-prevalence-baseline Brier comparisons",
             "ranking": "Descriptive mean rank across six calibration/discrimination metrics; not a model-selection guarantee.",
         },
         "dataLineage": {
