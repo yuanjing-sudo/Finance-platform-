@@ -18,6 +18,10 @@ const sharpe=(x:number[],periods:number,rf:number)=>{
   const dailyRf=Math.pow(1+rf,1/periods)-1,ex=x.map(r=>r-dailyRf),sd=Math.sqrt(variance(ex));
   return sd>0?mean(ex)/sd*Math.sqrt(periods):null;
 };
+const perObservationSharpe=(x:number[],periods:number,rf:number)=>{
+  const dailyRf=Math.pow(1+rf,1/periods)-1,ex=x.map(r=>r-dailyRf),sd=Math.sqrt(variance(ex));
+  return sd>0?mean(ex)/sd:null;
+};
 const maxDrawdown=(x:number[])=>{
   let nav=1,peak=1,dd=0;for(const r of x){nav*=1+r;peak=Math.max(peak,nav);dd=Math.min(dd,nav/peak-1);}return -dd*100;
 };
@@ -148,7 +152,7 @@ export function buildResearchRobustness(folds:RobustnessFold[],candidates:Robust
     strategyMeanReturnPct:mean(x.strategy)*100,
     benchmarkMeanReturnPct:mean(x.benchmark)*100,
     activeMeanBps:mean(x.strategy.map((r,i)=>r-x.benchmark[i]))*10000,
-    annualizedSharpe:sharpe(x.strategy,periodsPerYear,annualRiskFreeRate),
+    perObservationSharpe:perObservationSharpe(x.strategy,periodsPerYear,annualRiskFreeRate),
     minimumSampleMet:x.strategy.length>=20,
   }));
   const foldStats=folds.map(f=>({
