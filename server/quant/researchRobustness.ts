@@ -189,13 +189,36 @@ export interface IndependentMarketExperiment {
   periodsPerYear:number; annualRiskFreeRate:number;
 }
 export function analyzeIndependentMarketExperiments(experiments:IndependentMarketExperiment[]){
-  if(experiments.length<2||experiments.length>10)throw new Error("Cross-market analysis requires 2–10 independently run market experiments.");
-  if(new Set(experiments.map(x=>x.marketId)).size!==experiments.length)throw new Error("Cross-market marketId values must be unique.");
-  if(experiments.some(x=>!x.marketId.trim()||!/^([A-Z]{3})$/.test(x.currency)||!/^([a-f0-9]{64})$/.test(x.inputSha256)||!/^([a-f0-9]{64})$/.test(x.candidateFamilySha256)||x.dailyReturns.length!==x.benchmarkDailyReturns.length||x.dailyReturns.length<30||!Array.isArray(x.sourceDatasetIds)||x.sourceDatasetIds.length===0||x.sourceDatasetIds.some(id=>!id.trim())||new Set(x.sourceDatasetIds).size!==x.sourceDatasetIds.length||!Number.isInteger(x.periodsPerYear)||x.periodsPerYear<1||!Number.isFinite(x.annualRiskFreeRate)||x.annualRiskFreeRate<=-1||x.dailyReturns.some(v=>!Number.isFinite(v)||v<=-1)||x.benchmarkDailyReturns.some(v=>!Number.isFinite(v)||v<=-1)))throw new Error("Each market needs valid fingerprints, currency and at least 30 aligned finite daily returns.");
-  if(new Set(experiments.map(x=>x.candidateFamilySha256)).size!==1)throw new Error("Cross-market experiments must use the identical candidate-family fingerprint.");
-  if(new Set(experiments.map(x=>x.inputSha256)).size!==experiments.length)throw new Error("Each market must have a distinct experiment input fingerprint.");
-  const datasetOwners=new Map<string,string>();
-  for(const e of experiments)for(const id of e.sourceDatasetIds){const prior=datasetOwners.get(id);if(prior)throw new Error("Source dataset overlap detected between "+prior+" and "+e.marketId+".");datasetOwners.set(id,e.marketId);}
+  if(!Array.isArray(experiments)||experiments.length<2||experiments.length>10)
+    throw new Error("Cross-market analysis requires an array of 2–10 independently run market experiments.");
+  const marketIds=new Set<string>();
+  const normalizedDatasets=new Map<string,string>();
+  for(const x of experiments){
+    if(!x||typeof x.marketId!=="string"||!x.marketId.trim()||x.marketId!==x.marketId.trim()||x.marketId.length>80||
+       marketIds.has(x.marketId.toUpperCase())||typeof x.currency!=="string"||!/^([A-Z]{3})$/.test(x.currency)||
+       typeof x.inputSha256!=="string"||!/^([a-f0-9]{64})$/.test(x.inputSha256)||
+       typeof x.candidateFamilySha256!=="string"||!/^([a-f0-9]{64})$/.test(x.candidateFamilySha256)||
+       !Array.isArray(x.dailyReturns)||!Array.isArray(x.benchmarkDailyReturns)||
+       x.dailyReturns.length!==x.benchmarkDailyReturns.length||x.dailyReturns.length<30||x.dailyReturns.length>100_000||
+       !Array.isArray(x.sourceDatasetIds)||x.sourceDatasetIds.length===0||x.sourceDatasetIds.length>100||
+       x.sourceDatasetIds.some(id=>typeof id!=="string"||!id.trim()||id!==id.trim()||id.length>120)||
+       new Set(x.sourceDatasetIds.map(id=>id.toLowerCase())).size!==x.sourceDatasetIds.length||
+       !Number.isInteger(x.periodsPerYear)||x.periodsPerYear<1||x.periodsPerYear>366||
+       !Number.isFinite(x.annualRiskFreeRate)||x.annualRiskFreeRate<=-.99||x.annualRiskFreeRate>1||
+       x.dailyReturns.some(v=>!Number.isFinite(v)||v<=-1)||x.benchmarkDailyReturns.some(v=>!Number.isFinite(v)||v<=-1)){
+      throw new Error("Each market needs valid identifiers, fingerprints, currency and 30–100,000 aligned finite daily returns.");
+    }
+    marketIds.add(x.marketId.toUpperCase());
+  }
+  if(new Set(experiments.map(x=>x.candidateFamilySha256)).size!==1)
+    throw new Error("Cross-market experiments must use the identical candidate-family fingerprint.");
+  if(new Set(experiments.map(x=>x.inputSha256)).size!==experiments.length)
+    throw new Error("Each market must have a distinct experiment input fingerprint.");
+  for(const e of experiments)for(const id of e.sourceDatasetIds){
+    const key=id.toLowerCase(),prior=normalizedDatasets.get(key);
+    if(prior)throw new Error("Source dataset overlap detected between "+prior+" and "+e.marketId+".");
+    normalizedDatasets.set(key,e.marketId);
+  }
   const markets=experiments.map(e=>{
     const active=e.dailyReturns.map((r,i)=>r-e.benchmarkDailyReturns[i]);
     return {marketId:e.marketId,currency:e.currency,observations:active.length,strategyTotalReturnPct:compound(e.dailyReturns)*100,
