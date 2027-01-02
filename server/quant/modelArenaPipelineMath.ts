@@ -78,11 +78,25 @@ function addPeerFeatures(rows:RawObservation[]):void{
 export function buildArenaPanel(input:{
   securities:ArenaSeriesInput[];benchmarkBars:OHLCVBar[];horizonDays:number;now?:Date;maxCohorts?:number;
 }):ArenaPanel{
-  const now=input.now??new Date(),today=now.toISOString().slice(0,10);
-  const benchmark=cleanBars(input.benchmarkBars,today),benchmarkMap=new Map(benchmark.map(b=>[b.time,b]));
+  if(!Number.isInteger(input.horizonDays)||input.horizonDays<1||input.horizonDays>365)
+    throw new Error('horizonDays must be an integer between 1 and 365.');
+  const maxCohorts=input.maxCohorts??24;
+  if(!Number.isInteger(maxCohorts)||maxCohorts<5||maxCohorts>100)
+    throw new Error('maxCohorts must be an integer between 5 and 100.');
+  if(!Array.isArray(input.securities)||input.securities.length<8||input.securities.length>2000)
+    throw new Error('Supply between 8 and 2,000 securities.');
+  const symbols=input.securities.map(s=>typeof s.symbol==='string'?s.symbol.trim().toUpperCase():'');
+  if(symbols.some(s=>!s)||new Set(symbols).size!==symbols.length)
+    throw new Error('Security symbols must be non-empty and unique.');
+  if(input.securities.some(s=>typeof s.sector!=='string'||!s.sector.trim()))
+    throw new Error('Every security must have a non-empty sector.');
+  const now=input.now??new Date();
+  if(!Number.isFinite(now.getTime()))throw new Error('now must be a valid date.');
+  const today=now.toISOString().slice(0,10);
+  const benchmark=cleanBars(input.benchmarkBars,today,'Benchmark'),benchmarkMap=new Map(benchmark.map(b=>[b.time,b]));
   if(benchmark.length<180)throw new Error('Alpha Arena needs at least 180 completed benchmark sessions.');
   const raw:RawObservation[]=[],byInstrument=new Map<string,ModelTargetHistoryObservation[]>(),currentByInstrument=new Map<string,{date:string;features:Record<string,number>;category:string}>();
-  const prepared=input.securities.map(s=>({symbol:s.symbol.toUpperCase(),sector:s.sector,bars:cleanBars(s.bars,today)})).filter(s=>s.bars.length>=180);
+  const prepared=input.securities.map(s=>({symbol:s.symbol.trim().toUpperCase(),sector:s.sector.trim(),bars:cleanBars(s.bars,today,s.symbol.trim().toUpperCase())})).filter(s=>s.bars.length>=180);
   for(const security of prepared){
     const bars=security.bars.filter(b=>benchmarkMap.has(b.time));
     if(bars.length<180)continue;
@@ -116,7 +130,7 @@ export function buildArenaPanel(input:{
   const matured=raw.filter(r=>r.asOf<currentDate&&r.labelAvailableAt<currentDate&&currentSymbols.has(r.instrument));
   const cohorts=new Map<string,RawObservation[]>();for(const row of matured){const a=cohorts.get(row.asOf)??[];a.push(row);cohorts.set(row.asOf,a);}
   const validDates=[...cohorts.entries()].filter(([,rows])=>rows.length>=5).map(([date])=>date).sort();
-  const max=input.maxCohorts??24;
+  const max=maxCohorts;
   // Retain the most recent cohorts with at least one full label horizon between them.
   // This keeps the training panel from presenting overlapping forward labels as
   // independent cross-sectional training dates.
