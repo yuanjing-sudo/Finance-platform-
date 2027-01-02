@@ -429,3 +429,30 @@ A fresh GitHub `is:merged` query returned 10 merged PRs. This corrects the earli
 - Semantic search now validates query/limit/vector dimensions, rejects non-finite or mismatched embedding vectors, and uses a single-flight embedding-index promise to avoid duplicate concurrent full-universe embedding requests.
 - The Model Arena UI clears stale results/reviews when a new request starts.
 - Added `tabularChallenger.test.py` and `geminiService.test.ts` to the CI test script. Latest branch workflow was not yet visible after the final update at the last poll.
+
+
+## TradingAgents / research-agent orchestration hardening (PR #28–29 track)
+
+### Specialist, debate and evidence integrity
+
+- Specialist confidence outside `[0,1]` is now rejected instead of clipped to 0 or 1, avoiding false certainty. Specialist disagreement rejects duplicate or unregistered agents so repeated votes cannot inflate consensus.
+- Debate output must cite at least one evidence ID from the supplied ledger; unknown/duplicate references are filtered and the final evidence-reference count is capped.
+- Deterministic research-tool selectors now validate focus keys and tool limits. Tool outputs are recursively bounded by node/depth/character budgets, and catalyst dates must be real calendar dates with explicit timezone information when timestamps are supplied.
+- Specialist-specific tool outputs are now included in each specialist's prompt instead of being computed and discarded. The shared ledger remains available for cross-specialist evidence.
+- Agentic context is capped at 250 KB, model outputs are size-bounded at each stage, JSON output is shape-checked, and all packet/news/memory/tool/reviewer text is explicitly treated as untrusted data rather than instructions.
+- Final synthesis requires bounded non-empty investment/bear cases, horizon and risk/reward fields, a recognized confidence label, and bounded catalyst/invalidation/disagreement lists.
+
+### Copilot tool execution
+
+- Copilot messages and tool arguments now have explicit length/type/range validation; ticker IDs are normalized; limits are bounded; only registered read-only tools can execute.
+- One model turn is limited to eight tool calls. Tool traces preserve request order, result payloads are bounded, and the second synthesis turn is not given tools it cannot execute.
+- Both Copilot interactions disable provider-side storage. General conceptual questions may be answered directly; market/platform facts must use structured data tools.
+
+### Research-memory privacy and integrity
+
+- Found an append-only trigger conflict: the old audit trigger rejected every DELETE, including FK cascades. This prevented privacy/tenant lifecycle cleanup for `agent_research_runs`. Migration `0009_audit_cascade_privacy.sql` now permits nested FK cascade deletes while continuing to reject direct DELETE and all UPDATE operations.
+- Added a composite `(tenant_id,user_id)` foreign key to `users(tenant_id,id)`; independent user and tenant FKs alone did not guarantee that a memory row's user actually belonged to the recorded tenant. The migration checks existing rows before adding the constraint.
+- Added versioned canonical SHA-256 integrity hashes. New records use hash version 2, canonical JSON key ordering, and a timing-safe verification helper. Prior research is supplied to Gemini only when the stored hash verifies. Legacy version-1 history is labelled `LEGACY_UNVERIFIED`; corrupt version-2 history is returned without its report body.
+- Research history ticker parsing now trims/normalizes and accepts only valid security identifiers.
+- Added migration and unit tests for canonical hash stability, tamper detection, object-only report payloads, tenant-scoped FK constraints, and cascade/privacy migration semantics.
+- Implementation commits include `33f76a24`, `85e09d42`, `391d5942`, `2324360b`, `7eb6b0b8`, `98d18038`, `f8f0ee34`, and `c46810ed`. Latest backend-integrity CI was pending after the final updates at the last poll.
