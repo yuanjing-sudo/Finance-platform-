@@ -50,6 +50,9 @@ export function calculateRegimeConditionalTailRisk(
       new Set(confidenceLevels).size !== confidenceLevels.length) {
     throw new Error("Invalid regime-conditioned tail-risk inputs.");
   }
+  if (observations.some(x => !x || typeof x.time !== "string" || typeof x.regime !== "string" || !x.regime.trim() || x.regime.length > 80)) {
+    throw new Error("Regime observations require non-empty regime labels of at most 80 characters.");
+  }
   const rows = observations.map(x => ({
     time: strictTimestamp(x.time),
     value: x.value,
