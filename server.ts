@@ -17,6 +17,8 @@ import {
   syncLiveEquitiesAndIndices,
 } from './server/data/liveMarketService.ts';
 import { runEventDrivenBacktest } from './server/engines/backtestEngine.ts';
+import { startAiJobWorker } from './server/engines/aiJobQueue.ts';
+import { aiGatewayRouter } from './server/routes/aiGatewayRoutes.ts';
 import { modelDiagnostics, runResearchOrchestrator } from './server/engines/researchPlatformEngine.ts';
 import { runEndToEndNestedResearch } from './server/quant/nestedResearchEngine.ts';
 import {
@@ -96,6 +98,7 @@ app.use('/api', analyticsRouter);
 app.use('/api', advancedResearchRouter);
 app.use('/api', enterpriseRouter);
 app.use('/api', liveRouter);
+app.use('/api/ai', aiGatewayRouter);
 
 // ---------- Market Overview & Regime ----------
 app.get('/api/market/overview', optionalAuth, async (req: AuthRequest, res) => {
@@ -779,6 +782,7 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Meridian Terminal server running at http://0.0.0.0:${PORT}`);
+    void startAiJobWorker();
     // Non-blocking boot sync against live public feeds (Yahoo Finance, CoinGecko, Coinbase, Binance)
     const tickers = ALL_SECURITY_SEEDS.map((s) => s.ticker);
     void Promise.all([
