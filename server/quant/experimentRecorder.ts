@@ -121,14 +121,14 @@ export async function recordExperimentRun(input: RecordExperimentRunInput) {
   try {
     await client.query('BEGIN');
     const experiment = await client.query(
-      'SELECT id FROM research_experiments WHERE tenant_id=$1 AND id=$2 FOR UPDATE',
+      'SELECT id FROM quant_research_experiments WHERE tenant_id=$1 AND id=$2 FOR UPDATE',
       [input.tenantId, input.experimentId],
     );
     if (!experiment.rowCount) throw new ExperimentRecorderError(404, 'Research experiment not found.');
     const existing = await client.query(
       `SELECT id,run_number,status,started_at,finished_at,created_by,code_revision,data_manifest_sha256,config_sha256,result_sha256,hash_version,
               data_fingerprints_json,parameters_json,metrics_json,artifacts_json,warnings_json,tags_json,summary,recorded_at
-         FROM research_experiment_runs
+         FROM quant_research_experiment_runs
         WHERE tenant_id=$1 AND experiment_id=$2 AND run_key=$3`,
       [input.tenantId, input.experimentId, input.runKey],
     );
@@ -148,12 +148,12 @@ export async function recordExperimentRun(input: RecordExperimentRunInput) {
       return { run: prior, integrityStatus: Number(prior.hash_version) === 1 ? 'LEGACY_UNVERIFIED' : 'VERIFIED', idempotentReplay: true };
     }
     const sequence = await client.query(
-      'SELECT COALESCE(MAX(run_number),0)::INTEGER + 1 AS next_run_number FROM research_experiment_runs WHERE tenant_id=$1 AND experiment_id=$2',
+      'SELECT COALESCE(MAX(run_number),0)::INTEGER + 1 AS next_run_number FROM quant_research_experiment_runs WHERE tenant_id=$1 AND experiment_id=$2',
       [input.tenantId, input.experimentId],
     );
     const runNumber = Number(sequence.rows[0].next_run_number);
     const inserted = await client.query(
-      `INSERT INTO research_experiment_runs (
+      `INSERT INTO quant_research_experiment_runs (
         tenant_id,experiment_id,run_key,run_number,status,started_at,finished_at,
         code_revision,data_manifest_sha256,config_sha256,result_sha256,
         data_fingerprints_json,parameters_json,metrics_json,artifacts_json,
