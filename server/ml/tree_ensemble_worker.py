@@ -1753,12 +1753,12 @@ def run_walk_forward(payload):
         "modelRoles": {name: model_roles.get(name, {}) for name in model_names},
         # Retain aligned, per-specialist OOS rows so downstream audits can
         # inspect every prediction against its matured label and provenance.
-        "predictions": {name: all_rows[name][:500] for name in model_names},
+        "predictions": {name: all_rows[name][-500:] for name in model_names},
         "predictionPayload": {
             "maxRowsPerModel": 500,
             "totalRowsByModel": {name: len(all_rows[name]) for name in model_names},
             "truncated": any(len(all_rows[name]) > 500 for name in model_names),
-            "ordering": "Chronological outer-fold order; at most the first 500 OOS observations per specialist are returned.",
+            "ordering": "Most recent 500 OOS observations per specialist, chronological within the retained window.",
         },
         "comparison": comparison,
         "baselineBenchmark": {
