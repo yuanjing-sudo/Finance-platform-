@@ -88,6 +88,10 @@ function acquire(providerId: string, now: number): { record: CircuitRecord; half
   return { record, halfOpenProbe: false };
 }
 
+function releaseHalfOpenProbe(record: CircuitRecord): void {
+  if (record.state === 'HALF_OPEN') record.probeInFlight = false;
+}
+
 function markSuccess(record: CircuitRecord, now: number): void {
   record.state = 'CLOSED';
   record.consecutiveFailures = 0;
@@ -186,7 +190,9 @@ export async function fetchWithResilience(
     } catch (error) {
       lastError = error;
       if (externalSignal?.aborted) {
-        markFailure(record, Date.now(), threshold, resetAfterMs);
+        // Caller cancellation is not evidence of provider failure. Release a
+        // half-open probe so another caller can test the provider later.
+        releaseHalfOpenProbe(record);
         throw error;
       }
       if (attempt === maxAttempts - 1) {
