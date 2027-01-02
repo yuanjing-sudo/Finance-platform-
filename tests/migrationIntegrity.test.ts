@@ -76,3 +76,6 @@ assert.match(m11, /hash_version IN \(1, 2\)/);
 assert.match(m11, /to_jsonb\(NEW\) - 'created_by'/);
 assert.match(m11, /to_jsonb\(OLD\) - 'created_by'/);
 assert.match(m11, /to_jsonb\(NEW\) -> 'created_by'/);
+
+assert.match(m11, /ALTER TABLE research_experiments[\s\S]*DROP CONSTRAINT IF EXISTS research_experiments_tenant_id_created_by_fkey/);
+assert.match(m11, /ALTER TABLE research_experiment_runs[\s\S]*DROP CONSTRAINT IF EXISTS research_experiment_runs_tenant_id_created_by_fkey/);
