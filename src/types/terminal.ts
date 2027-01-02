@@ -543,6 +543,7 @@ export interface AIResearchAnalysis {
   disagreementsReconciled: string[];
   agentPerspectives: Array<{
     agent: string;
+    stance?: 'BULLISH' | 'BEARISH' | 'MIXED' | 'NEUTRAL';
     conclusion: string;
     evidence: string[];
     confidence: number;

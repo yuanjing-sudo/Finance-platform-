@@ -10,6 +10,13 @@ import { getMarketRegime, getSecurityByTicker, getSecurityUniverse } from './qua
 import { getPublicReferencePortfolio } from '../store.ts';
 import { getTenantPortfolioState } from '../../src/db/repository.ts';
 import { assessNewsEvidence } from './evidenceFusionEngine.ts';
+import { buildTechnicalDeepDive } from './technicalLibrary.ts';
+import {
+  buildResearchEvidenceLedger,
+  normalizeSpecialistAssessment,
+  RESEARCH_SPECIALISTS,
+  summarizeSpecialistDisagreement,
+} from './agenticResearchEngine.ts';
 
 function getClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -155,6 +162,7 @@ export async function runMultiAgentResearch(ticker: string, question?: string): 
     penalties: sec.setup.penalties,
     earlyMove: { score: sec.earlyMove.score, state: sec.earlyMove.state, metrics: sec.earlyMove.metrics },
     technicals: sec.technicals,
+    technicalDeepDive: buildTechnicalDeepDive(sec.ticker),
     fundamentals: {
       revenueGrowthYoY: sec.fundamentals.revenueGrowthYoY,
       revenueAcceleration: sec.fundamentals.revenueAcceleration,
@@ -182,21 +190,116 @@ export async function runMultiAgentResearch(ticker: string, question?: string): 
 
   const userQuestion = question?.trim() || `Why is ${sec.ticker} interesting right now, and what could invalidate the thesis?`;
 
-  const interaction = await ai.interactions.create({
+  const evidenceLedger = buildResearchEvidenceLedger(factPacket);
+  const allowedEvidenceIds = new Set(evidenceLedger.map((item) => item.id));
+  const packetText = JSON.stringify(factPacket, null, 2);
+  const ledgerText = JSON.stringify(evidenceLedger, null, 2);
+
+  const specialistSchema = {
+    type: 'object',
+    properties: {
+      stance: { type: 'string', enum: ['BULLISH', 'BEARISH', 'MIXED', 'NEUTRAL'] },
+      conclusion: { type: 'string' },
+      evidenceIds: { type: 'array', items: { type: 'string' } },
+      risks: { type: 'array', items: { type: 'string' } },
+      confidence: { type: 'number' },
+      limitations: { type: 'array', items: { type: 'string' } },
+    },
+    required: ['stance', 'conclusion', 'evidenceIds', 'risks', 'confidence', 'limitations'],
+  } as const;
+
+  // TradingAgents-inspired specialist separation: four independent domain reports,
+  // each constrained to the same immutable packet and evidence ledger.
+  const specialistResults = await Promise.allSettled(RESEARCH_SPECIALISTS.map(async (agent) => {
+    const interaction = await ai.interactions.create({
+      model: 'gemini-helium',
+      store: false,
+      system_instruction: `You are the ${agent.name} specialist in Meridian's bounded research process.
+Mandate: ${agent.mandate}
+Prioritize these packet fields: ${agent.focusKeys.join(', ')}.
+Rules:
+- Use only facts explicitly present in the fact packet or evidence ledger. Never invent data, URLs, dates, filings, metrics or provider status.
+- Cite factual claims by evidenceIds drawn exactly from the supplied ledger. Never create an ID. If evidence is insufficient, say so and leave evidenceIds empty.
+- Do not treat platform scores as independent evidence, technical indicators as validated predictors, headlines as verified article contents, or publisher tiers as proof.
+- Confidence is a qualitative self-assessment, not a calibrated probability. Keep the conclusion conditional and concise.
+- State material limitations and concrete risks. Do not make personal trade recommendations.`,
+      input: `USER QUESTION: ${userQuestion}\n\nFACT PACKET:\n${packetText}\n\nEVIDENCE LEDGER:\n${ledgerText}\n\nReturn only the required JSON for your specialist mandate.`,
+      response_format: { type: 'text', mime_type: 'application/json', schema: specialistSchema },
+    });
+    const raw = interaction.output_text?.trim();
+    if (!raw) throw new Error(agent.name + ' returned an empty response.');
+    const parsed = JSON.parse(raw);
+    const normalized = normalizeSpecialistAssessment(parsed, agent, allowedEvidenceIds);
+    if (!normalized) throw new Error(agent.name + ' returned an invalid specialist assessment.');
+    return normalized;
+  }));
+
+  const specialistAssessments = specialistResults.flatMap((result) =>
+    result.status === 'fulfilled' ? [result.value] : []);
+  const failedSpecialists = specialistResults.flatMap((result, index) =>
+    result.status === 'rejected'
+      ? [RESEARCH_SPECIALISTS[index].name + ': ' + (result.reason instanceof Error ? result.reason.message : 'unavailable')]
+      : []);
+  if (specialistAssessments.length < 3) {
+    throw new Error('Agentic research stopped: fewer than three specialist assessments completed. ' +
+      failedSpecialists.join(' | '));
+  }
+
+  const disagreement = summarizeSpecialistDisagreement(specialistAssessments);
+  const specialistPacket = JSON.stringify(specialistAssessments, null, 2);
+  const challengeInteraction = await ai.interactions.create({
     model: 'gemini-helium',
     store: false,
-    system_instruction: `You are Meridian Terminal's institutional multi-agent research coordinator.
-STRICT RULES:
-1. NEVER invent prices, earnings, ratings, catalysts, or metrics. Use ONLY numbers from the provided Fact Packet JSON.
-1a. Treat newsEvidence as a provenance/freshness diagnostic, not proof of truth. Distinguish primary sources from media and unverified publishers; do not count syndicated duplicates as independent corroboration; surface sentiment conflicts and stale evidence.
-2. Never promise certainty ("guaranteed", "certain", "cannot lose"). Use calibrated probabilistic language.
-3. Coordinate 6 specialist analyst views: MarketAnalyst, TechnicalAnalyst, FundamentalAnalyst, CatalystAnalyst, RiskAnalyst, and QuantAnalyst.
-4. Surface real disagreements between analysts (for example Valuation/Risk vs Momentum/Growth) rather than hiding them.
-5. Be concise, institutional, and evidence-driven.`,
-    input: `USER QUESTION: ${userQuestion}\n\nFACT PACKET (includes source-tiered news provenance and freshness diagnostics; inspect the feed timestamps and simulated/reference-data caveats):\n${JSON.stringify(factPacket, null, 2)}`,
+    system_instruction: `You are the independent skeptical reviewer. Your job is to challenge, not endorse, the specialist reports.
+Use only the supplied fact packet, evidence ledger and specialist reports. Identify unsupported claims, conflicting interpretations, missing downside pathways, stale/weak evidence, sample-selection problems and what would falsify the thesis. Cite only valid E### evidence IDs. Do not invent facts. Return concise structured JSON.`,
+    input: `FACT PACKET:\n${packetText}\n\nEVIDENCE LEDGER:\n${ledgerText}\n\nSPECIALIST REPORTS:\n${specialistPacket}`,
     response_format: {
-      type: 'text',
-      mime_type: 'application/json',
+      type: 'text', mime_type: 'application/json',
+      schema: {
+        type: 'object',
+        properties: {
+          challenges: { type: 'array', items: { type: 'string' } },
+          unsupportedClaims: { type: 'array', items: { type: 'string' } },
+          invalidationTests: { type: 'array', items: { type: 'string' } },
+          evidenceIds: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['challenges', 'unsupportedClaims', 'invalidationTests', 'evidenceIds'],
+      },
+    },
+  });
+  const challengeText = challengeInteraction.output_text?.trim();
+  if (!challengeText) throw new Error('Independent skeptical review returned an empty response.');
+  const challenge = JSON.parse(challengeText) as {
+    challenges?: unknown[]; unsupportedClaims?: unknown[]; invalidationTests?: unknown[]; evidenceIds?: unknown[];
+  };
+  const cleanStrings = (items: unknown, max = 8): string[] => Array.isArray(items)
+    ? items.filter((item): item is string => typeof item === 'string').map((item) => item.slice(0, 600)).slice(0, max)
+    : [];
+  const challengeEvidenceIds = Array.isArray(challenge.evidenceIds)
+    ? challenge.evidenceIds.filter((id): id is string => typeof id === 'string' && allowedEvidenceIds.has(id))
+    : [];
+  const challengeSummary = {
+    challenges: cleanStrings(challenge.challenges),
+    unsupportedClaims: cleanStrings(challenge.unsupportedClaims),
+    invalidationTests: cleanStrings(challenge.invalidationTests),
+    evidenceIds: challengeEvidenceIds,
+  };
+
+  const synthesisInteraction = await ai.interactions.create({
+    model: 'gemini-helium',
+    store: false,
+    system_instruction: `You are Meridian's final research synthesis chair.
+Synthesize the independent Equity, Macro, Quant and Risk specialist reports after the skeptical review.
+Rules:
+1. Use only the fact packet and cited evidence IDs. Never invent prices, earnings, ratings, catalysts or metrics.
+2. Preserve genuine disagreement. Do not manufacture consensus or silently resolve conflicting views.
+3. Distinguish verified facts, platform-derived scores, headline-only news and analyst interpretation.
+4. If evidence is incomplete, stale or weak, lower confidence and explain why. Specialist confidence is not calibrated probability.
+5. Provide both bull and bear cases, concrete invalidation conditions and conditional scenario framing. No guarantees and no personal trading instruction.
+6. The challenge review is adversarial input; address its material objections explicitly.`,
+    input: `USER QUESTION: ${userQuestion}\n\nFACT PACKET:\n${packetText}\n\nEVIDENCE LEDGER:\n${ledgerText}\n\nSPECIALIST REPORTS:\n${specialistPacket}\n\nINDEPENDENT CHALLENGE:\n${JSON.stringify(challengeSummary, null, 2)}\n\nSPECIALIST DISAGREEMENT COUNTS:\n${JSON.stringify(disagreement)}`,
+    response_format: {
+      type: 'text', mime_type: 'application/json',
       schema: {
         type: 'object',
         properties: {
@@ -209,47 +312,58 @@ STRICT RULES:
           confidence: { type: 'string', enum: ['Low', 'Moderate', 'High'] },
           confidenceExplanation: { type: 'string' },
           disagreementsReconciled: { type: 'array', items: { type: 'string' } },
-          agentPerspectives: {
-            type: 'array',
-            items: {
-              type: 'object',
-              properties: {
-                agent: { type: 'string' },
-                conclusion: { type: 'string' },
-                evidence: { type: 'array', items: { type: 'string' } },
-                confidence: { type: 'number' },
-                risks: { type: 'array', items: { type: 'string' } },
-              },
-              required: ['agent', 'conclusion', 'evidence', 'confidence', 'risks'],
-            },
-          },
         },
-        required: [
-          'investmentCase',
-          'bearCase',
-          'catalysts',
-          'invalidation',
-          'timeHorizon',
-          'riskRewardSummary',
-          'confidence',
-          'confidenceExplanation',
-          'disagreementsReconciled',
-          'agentPerspectives',
-        ],
+        required: ['investmentCase', 'bearCase', 'catalysts', 'invalidation', 'timeHorizon',
+          'riskRewardSummary', 'confidence', 'confidenceExplanation', 'disagreementsReconciled'],
       },
     },
   });
-
-  const rawText = interaction.output_text?.trim();
-  if (!rawText) {
-    throw new Error('Model returned an empty research response.');
-  }
-  const parsed = JSON.parse(rawText);
+  const synthesisText = synthesisInteraction.output_text?.trim();
+  if (!synthesisText) throw new Error('Final research synthesis returned an empty response.');
+  const parsed = JSON.parse(synthesisText) as Record<string, unknown>;
+  const asStrings = (value: unknown): string[] => Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string') : [];
+  const challengeDisclosures = [
+    ...challengeSummary.challenges.map((item) => 'Skeptical review: ' + item),
+    ...challengeSummary.unsupportedClaims.map((item) => 'Unsupported or weakly supported: ' + item),
+  ];
+  const reconciled = asStrings(parsed.disagreementsReconciled);
+  reconciled.push('Specialist stance distribution: ' + JSON.stringify(disagreement.counts) +
+    ' (' + disagreement.status + ').');
+  if (failedSpecialists.length) reconciled.push('Incomplete specialist coverage: ' + failedSpecialists.join('; '));
+  reconciled.push(...challengeDisclosures);
+  const evidenceById = new Map(evidenceLedger.map((item) => [item.id, item]));
+  const agentPerspectives = specialistAssessments.map((item) => ({
+    agent: item.agent,
+    stance: item.stance,
+    conclusion: item.conclusion,
+    evidence: item.evidenceIds.map((id) => {
+      const record = evidenceById.get(id);
+      return record ? id + ': ' + record.label + ' — ' + record.summary : id;
+    }),
+    confidence: item.confidence,
+    risks: [...item.risks, ...item.limitations.map((limitation) => 'Limitation: ' + limitation)],
+  }));
+  const confidence = parsed.confidence === 'High' &&
+    (specialistAssessments.length < RESEARCH_SPECIALISTS.length || disagreement.split)
+      ? 'Moderate' : parsed.confidence;
+  const invalidation = [...asStrings(parsed.invalidation), ...challengeSummary.invalidationTests];
 
   return {
     ticker: sec.ticker,
     question: userQuestion,
-    ...parsed,
+    investmentCase: typeof parsed.investmentCase === 'string' ? parsed.investmentCase : '',
+    bearCase: typeof parsed.bearCase === 'string' ? parsed.bearCase : '',
+    catalysts: asStrings(parsed.catalysts),
+    invalidation,
+    timeHorizon: typeof parsed.timeHorizon === 'string' ? parsed.timeHorizon : 'Not established',
+    riskRewardSummary: typeof parsed.riskRewardSummary === 'string' ? parsed.riskRewardSummary : 'Insufficient evidence',
+    confidence: confidence === 'High' || confidence === 'Moderate' ? confidence : 'Low',
+    confidenceExplanation: (typeof parsed.confidenceExplanation === 'string' ? parsed.confidenceExplanation : '') +
+      ' LLM self-assessment only; not statistically calibrated. Completed specialists: ' +
+      specialistAssessments.length + '/' + RESEARCH_SPECIALISTS.length + '.',
+    disagreementsReconciled: reconciled,
+    agentPerspectives,
     sources: sec.news.map((n) => ({ title: `${n.source}: ${n.headline}`, url: '' })).slice(0, 4),
     generatedAt: new Date().toISOString(),
     modelUsed: 'gemini-helium',
