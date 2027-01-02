@@ -10,13 +10,14 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx tests/engine.test.ts && tsx tests/researchPlatform.test.ts && tsx tests/nestedResearchEngine.test.ts && tsx tests/advancedResearch.test.ts && tsx tests/advancedResearchLlm.test.ts && tsx tests/aiJobQueue.test.ts && tsx tests/feedHealth.test.ts && tsx tests/marketDataIntegrity.test.ts && tsx tests/providerResilience.test.ts",
+    "test": "tsx tests/engine.test.ts && tsx tests/researchPlatform.test.ts && tsx tests/nestedResearchEngine.test.ts && tsx tests/advancedResearch.test.ts && tsx tests/advancedResearchLlm.test.ts && tsx tests/aiJobQueue.test.ts && tsx tests/feedHealth.test.ts && tsx tests/marketDataIntegrity.test.ts && tsx tests/providerResilience.test.ts && tsx tests/normalizedOhlcv.test.ts && tsx tests/pointInTimeFundamentals.test.ts && tsx tests/yahooBarPersistence.test.ts",
     "test:ai": "tsx tests/aiJobQueue.test.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:check": "drizzle-kit check",
     "test:db": "tsx tests/db.integration.test.ts",
-    "db:push": "drizzle-kit push"
+    "db:push": "drizzle-kit push",
+    "db:migrate:market-data": "tsx scripts/migrate.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
