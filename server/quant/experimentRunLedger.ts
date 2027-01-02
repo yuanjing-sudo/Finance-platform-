@@ -21,7 +21,7 @@ export function canonicalizeExperimentValue(value: unknown): unknown {
       return item;
     }
     if (typeof item === 'undefined') {
-      if (inArray) throw new Error('Experiment metadata arrays must not contain undefined or non-JSON values.');
+      if (inArray) throw new Error('Experiment metadata arrays must contain only JSON-compatible values; undefined is not allowed.');
       return undefined;
     }
     if (Array.isArray(item)) {
