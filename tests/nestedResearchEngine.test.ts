@@ -242,3 +242,16 @@ assert.throws(()=>calculateSelectionInference({
   candidateReturns:{candidate_a:Array(30).fill(.01),candidate_b:Array(30).fill(.02)},
   benchmarkReturns:Array(30).fill(0),annualRiskFreeRate:.02,periodsPerYear:252,seed:-1,
 }));
+
+assert.throws(()=>analyzeIndependentMarketExperiments([
+  marketExperiment("MKT_A","dataset-a",0),
+  {...marketExperiment("MKT_B","dataset-b",.7),dailyReturns:[...marketExperiment("MKT_B","dataset-b",.7).dailyReturns.slice(0,79),NaN]},
+]),/aligned finite daily returns/);
+assert.throws(()=>analyzeIndependentMarketExperiments([
+  marketExperiment("MKT_A","dataset-a",0),
+  marketExperiment("mkt_a","dataset-b",.7),
+]),/valid identifiers/);
+assert.throws(()=>analyzeIndependentMarketExperiments([
+  marketExperiment("MKT_A","dataset-a",0),
+  {...marketExperiment("MKT_B","dataset-b",.7),periodsPerYear:500},
+]),/valid identifiers/);
