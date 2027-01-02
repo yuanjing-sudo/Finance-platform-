@@ -25,7 +25,7 @@ import { runTreeEnsembleModels } from '../quant/treeEnsembleRunner.ts';
 import { ingestPITFeatureSnapshots, ingestPITModelLabels, loadPITModelTrainingRows, saveModelValidationRun, listModelValidationRuns, getModelValidationRun } from '../quant/pitFeatureStore.ts';
 import { fetchYahooChart } from '../data/liveMarketService.ts';
 import { LIVE_RESEARCH_UNIVERSE } from '../data/liveResearchUniverse.ts';
-import { evaluateMonitoringSnapshot, type ModelMonitoringThresholds } from '../quant/modelMonitoring.ts';
+import { assessMonitoringCoverage, evaluateMonitoringSnapshot, type ModelMonitoringThresholds } from '../quant/modelMonitoring.ts';
 
 export const quantResearchRouter = Router();
 const researchLimit = createDistributedRateLimit({ namespace: 'quant-research', limit: 30, windowSeconds: 60 });
@@ -893,6 +893,7 @@ quantResearchRouter.post('/jobs/model-drift-monitor', async (_req, res) => {
   let snapshotsEvaluated = 0;
   let alertsCreated = 0;
   let alreadyEvaluated = 0;
+  let notEvaluable = 0;
   try {
     const rows = await pool.query(`
       SELECT r.tenant_id, r.model_id, r.model_version, r.metrics,
@@ -914,13 +915,16 @@ quantResearchRouter.post('/jobs/model-drift-monitor', async (_req, res) => {
     `);
     for (const row of rows.rows) {
       const thresholds = row.monitoring_thresholds as ModelMonitoringThresholds | undefined;
-      if (!thresholds || typeof thresholds !== 'object') continue;
-      const baseline = row.metrics as { auc?: number | null; brier?: number | null };
-      const breaches = evaluateMonitoringSnapshot(baseline, {
+      const baseline = (row.metrics && typeof row.metrics === 'object' ? row.metrics : {}) as { auc?: number | null; brier?: number | null };
+      const observed = {
         auc: row.auc, brier: row.brier,
         calibrationError: row.calibration_error,
         featureDriftScore: row.feature_drift_score,
-      }, thresholds);
+      };
+      const coverage = assessMonitoringCoverage(baseline, observed, thresholds);
+      const breaches = coverage.status === 'EVALUABLE'
+        ? evaluateMonitoringSnapshot(baseline, observed, thresholds!)
+        : [];
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
@@ -965,11 +969,16 @@ quantResearchRouter.post('/jobs/model-drift-monitor', async (_req, res) => {
         }
         await client.query(
           'INSERT INTO model_monitoring_evaluations (tenant_id,model_id,model_version,observation_id,alerts_created,evidence_json) VALUES ($1,$2,$3,$4,$5,$6::jsonb)',
-          [row.tenant_id,row.model_id,row.model_version,row.observation_id,observationAlerts,JSON.stringify({breachCount:breaches.length,breaches,sourceFingerprint:row.source_fingerprint,evaluatorVersion:'registered-thresholds-v1'})]
+          [row.tenant_id,row.model_id,row.model_version,row.observation_id,observationAlerts,JSON.stringify({
+            evaluationStatus:coverage.status,configuredMetrics:coverage.configuredMetrics,
+            missingMetrics:coverage.missingMetrics,breachCount:breaches.length,breaches,
+            sourceFingerprint:row.source_fingerprint,evaluatorVersion:'registered-thresholds-v2',
+          })]
         );
         await client.query('COMMIT');
         snapshotsEvaluated++;
         alertsCreated += observationAlerts;
+        if (coverage.status === 'NOT_EVALUABLE') notEvaluable++;
       } catch (error) {
         await client.query('ROLLBACK').catch(() => undefined);
         throw error;
@@ -977,7 +986,7 @@ quantResearchRouter.post('/jobs/model-drift-monitor', async (_req, res) => {
         client.release();
       }
     }
-    return res.json({ status: 'COMPLETED', snapshotsEvaluated, alertsCreated, alreadyEvaluated, pendingAtLeast: rows.rows.length === 5000 });
+    return res.json({ status: 'COMPLETED', snapshotsEvaluated, alertsCreated, alreadyEvaluated, notEvaluable, pendingAtLeast: rows.rows.length === 5000 });
   } catch {
     return res.status(503).json({ error: 'Scheduled model monitoring failed; completed snapshot transactions remain durable and can be safely retried.' });
   }
