@@ -15,9 +15,15 @@ export interface ForecastObservation {
 }
 const finite = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
 function timeMs(value: string, label: string): number {
+  const pattern = /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-](?:0\d|1[0-4]):[0-5]\d)$/;
+  if (typeof value !== "string" || !pattern.test(value)) throw new Error(label + " must be a timezone-qualified ISO-8601 timestamp.");
   const n = Date.parse(value);
-  if (!Number.isFinite(n) || !/^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/i.test(value))
-    throw new Error(label + " must be a timezone-qualified ISO-8601 timestamp.");
+  const datePart = value.slice(0, 10), dateMs = Date.parse(datePart + "T00:00:00.000Z");
+  const offset = value.match(/[+-](\d{2}):(\d{2})$/);
+  if (!Number.isFinite(n) || !Number.isFinite(dateMs) ||
+      new Date(dateMs).toISOString().slice(0, 10) !== datePart ||
+      (offset && Number(offset[1]) === 14 && Number(offset[2]) !== 0))
+    throw new Error(label + " must be a valid timezone-qualified ISO-8601 timestamp.");
   return n;
 }
 function validateObservations(rows: ForecastObservation[], evaluatedAt: string, min = 100): void {
