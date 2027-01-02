@@ -65,3 +65,5 @@ assert.equal(verifyResearchMemoryHash({ report_json: memoryReport, content_sha25
 assert.equal(verifyResearchMemoryHash({ report_json: { ...memoryReport, confidence: 'High' }, content_sha256: memoryHash, content_hash_version: 2 }), false);
 const cyclic: Record<string, unknown> = {}; cyclic.self = cyclic;
 assert.throws(() => canonicalResearchJson(cyclic), /cannot contain cycles/);
+
+assert.equal(verifyResearchMemoryHash({ report_json: ['not','a','report'], content_sha256: researchMemorySha256(['not','a','report']), content_hash_version: 2 }), false);
