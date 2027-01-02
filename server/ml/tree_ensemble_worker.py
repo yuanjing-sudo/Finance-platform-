@@ -11,12 +11,9 @@ import json
 import math
 import os
 import sys
-# Keep sibling worker modules importable when this file is loaded via importlib in tests.
-_WORKER_DIR = os.path.dirname(os.path.abspath(__file__))
-if _WORKER_DIR not in sys.path:
-    sys.path.insert(0, _WORKER_DIR)
 from collections import Counter
 from datetime import datetime, timezone
+from pathlib import Path as FilePath
 
 MODEL_ROLES = {
     "random_forest": {"bestFor": "Bagged nonlinear baseline with robust interaction discovery.", "advantage": "Bootstrap aggregation reduces variance and exposes stable nonlinear structure.", "watchout": "Cannot extrapolate smoothly and can be insensitive to sparse effects."},
@@ -187,7 +184,7 @@ def validate(payload):
     return training, prediction, cutoff, seed, list(feature_names), feature_types
 
 
-def build_purged_temporal_folds(rows, n_splits=3, minimum_train_fraction=0.4, minimum_valid_folds=3):
+def build_purged_temporal_folds(rows, n_splits=3, minimum_train_fraction=0.4):
     """Expanding folds grouped by date; purge labels unavailable at validation start."""
     # Group by UTC calendar date, not exact ingestion timestamp: all securities
     # observed in one session must stay together in the same fold.
@@ -215,12 +212,8 @@ def build_purged_temporal_folds(rows, n_splits=3, minimum_train_fraction=0.4, mi
         if len({r["target"] for r in valid}) < 2:
             continue
         folds.append({"fit": fit, "valid": valid, "validationStart": start})
-    if len(folds) < minimum_valid_folds:
-        if minimum_valid_folds == 3:
-            message = "At least three purged chronological calibration folds with both classes are required; provide more history."
-        else:
-            message = f"At least {minimum_valid_folds} purged chronological inner folds with both classes are required; provide more history."
-        raise ValueError(message)
+    if len(folds) < 3:
+        raise ValueError("At least three purged chronological calibration folds with both classes are required; provide more history.")
     return folds
 
 
@@ -240,7 +233,7 @@ def prepare_frame(rows, feature_names, categorical_names):
     return pd.DataFrame(data, columns=feature_names)
 
 
-def _make_models(feature_names, categorical_names, y_train, seed):
+def _make_models(feature_names, categorical_names, y_train, seed, parameter_overrides=None, selected_models=None):
     """Construct each specialist independently with fold-local preprocessing."""
     from sklearn import __version__ as sklearn_version
     from sklearn.compose import ColumnTransformer
@@ -381,10 +374,10 @@ def _make_models(feature_names, categorical_names, y_train, seed):
         "logistic_elasticnet": lambda: pipe(scaled_preprocessor, LogisticRegression(
             **elasticnet_kwargs)),
         "svm_rbf": lambda: pipe(scaled_preprocessor, SVC(
-            C=0.5, kernel="rbf", gamma="scale", class_weight="balanced",
+            C=0.5, kernel="rbf", gamma="scale", probability=False, class_weight="balanced",
             cache_size=512, random_state=seed)),
         "svm_linear": lambda: pipe(scaled_preprocessor, SVC(
-            C=0.15, kernel="linear", class_weight="balanced",
+            C=0.15, kernel="linear", probability=False, class_weight="balanced",
             cache_size=512, random_state=seed)),
         "knn": lambda: pipe(knn_preprocessor, KNeighborsClassifier(
             n_neighbors=25, weights="distance", p=2, n_jobs=2)),
@@ -402,11 +395,15 @@ def _make_models(feature_names, categorical_names, y_train, seed):
     }
 
     models = {}
+    selected = set(selected_models) if selected_models is not None else set(MODEL_ORDER)
     for name in MODEL_ORDER:
-        if name in initial_failures:
+        if name not in selected or name in initial_failures:
             continue
         try:
             models[name] = factories[name]()
+            overrides = (parameter_overrides or {}).get(name, {})
+            if overrides:
+                models[name].set_params(**overrides)
             initial_failures.pop(name, None)
         except Exception as exc:
             initial_failures[name] = {
@@ -416,223 +413,79 @@ def _make_models(feature_names, categorical_names, y_train, seed):
             }
     return models, numeric, categorical, initial_failures
 
-def _nested_tuning_candidates(model_name, fast_mode):
-    """Small, pre-registered model-specific grids; no data-dependent grid expansion."""
-    if model_name == "random_forest":
-        return [{"model__max_depth": 10, "model__min_samples_leaf": 5},
-                {"model__max_depth": 12, "model__min_samples_leaf": 5},
-                {"model__max_depth": 14, "model__min_samples_leaf": 10}]
-    if model_name == "extra_trees":
-        return [{"model__max_depth": 8, "model__min_samples_leaf": 8},
-                {"model__max_depth": 10, "model__min_samples_leaf": 8},
-                {"model__max_depth": 12, "model__min_samples_leaf": 5}]
-    if model_name == "xgboost":
-        return [{"model__max_depth": 2, "model__min_child_weight": 10, "model__reg_lambda": 10.0},
-                {"model__max_depth": 3, "model__min_child_weight": 10, "model__reg_lambda": 10.0},
-                {"model__max_depth": 4, "model__min_child_weight": 20, "model__reg_lambda": 15.0}]
-    if model_name == "catboost":
-        return [{"depth": 4, "l2_leaf_reg": 8.0}, {"depth": 5, "l2_leaf_reg": 8.0}, {"depth": 5, "l2_leaf_reg": 12.0}]
-    if model_name == "lightgbm":
-        return [{"model__num_leaves": 7, "model__min_child_samples": 25, "model__reg_lambda": 10.0},
-                {"model__num_leaves": 15, "model__min_child_samples": 20, "model__reg_lambda": 8.0},
-                {"model__num_leaves": 15, "model__min_child_samples": 40, "model__reg_lambda": 15.0}]
-    if model_name == "hist_gradient_boosting":
-        return [{"model__max_leaf_nodes": 7, "model__l2_regularization": 8.0},
-                {"model__max_leaf_nodes": 15, "model__l2_regularization": 8.0},
-                {"model__max_leaf_nodes": 31, "model__l2_regularization": 16.0}]
-    if model_name == "gradient_boosting":
-        return [{"model__max_depth": 1, "model__min_samples_leaf": 8},
-                {"model__max_depth": 2, "model__min_samples_leaf": 8},
-                {"model__max_depth": 2, "model__min_samples_leaf": 15}]
-    if model_name == "adaboost":
-        return [{"model__n_estimators": 25 if fast_mode else 250, "model__learning_rate": 0.03},
-                {"model__n_estimators": 25 if fast_mode else 150, "model__learning_rate": 0.03},
-                {"model__n_estimators": 40 if fast_mode else 250, "model__learning_rate": 0.015}]
-    if model_name == "logistic_ridge":
-        return [{"model__C": 0.05}, {"model__C": 0.15}, {"model__C": 0.25}]
-    if model_name == "logistic_elasticnet":
-        return [{"model__C": 0.05, "model__l1_ratio": 0.1},
-                {"model__C": 0.12, "model__l1_ratio": 0.15},
-                {"model__C": 0.25, "model__l1_ratio": 0.35}]
-    if model_name == "svm_rbf":
-        return [{"model__C": 0.1, "model__gamma": "scale"},
-                {"model__C": 0.5, "model__gamma": "scale"},
-                {"model__C": 0.75, "model__gamma": "scale"}]
-    if model_name == "svm_linear":
-        return [{"model__C": 0.05}, {"model__C": 0.15}, {"model__C": 0.4}]
-    if model_name == "knn":
-        return [{"model__n_neighbors": 15, "model__weights": "distance"},
-                {"model__n_neighbors": 25, "model__weights": "distance"},
-                {"model__n_neighbors": 35, "model__weights": "uniform"}]
-    if model_name == "mlp":
-        return [{"model__hidden_layer_sizes": (16,), "model__alpha": 0.05},
-                {"model__hidden_layer_sizes": (32, 16), "model__alpha": 0.02},
-                {"model__hidden_layer_sizes": (32, 16), "model__alpha": 0.1}]
-    if model_name == "gaussian_nb":
-        return [{"model__var_smoothing": 1e-9}, {"model__var_smoothing": 1e-8}, {"model__var_smoothing": 1e-7}]
-    if model_name == "ebm":
-        return [{"model__max_bins": 32, "model__interactions": 0},
-                {"model__max_bins": 64, "model__interactions": 5},
-                {"model__max_bins": 64, "model__interactions": 10}]
-    return []
-
-
-def _fit_one_specialist(name, model, train_rows, test_rows, feature_names, categorical, seed):
+def fit_and_predict(train_rows, test_rows, feature_names, categorical_names, seed, parameter_overrides=None, selected_models=None):
+    """Fit specialists independently; one estimator failure must not erase peers."""
     import numpy as np
     from sklearn.utils.class_weight import compute_sample_weight
-    x_train = prepare_frame(train_rows, feature_names, categorical)
-    x_test = prepare_frame(test_rows, feature_names, categorical)
-    y_train = np.asarray([int(row["target"]) for row in train_rows], dtype=int)
-    cat_train, cat_test = x_train.copy(), x_test.copy()
-    for column in categorical:
-        cat_train[column] = cat_train[column].astype(str)
-        cat_test[column] = cat_test[column].astype(str)
-    balanced_weights = compute_sample_weight(class_weight="balanced", y=y_train)
-    fit_kwargs = {"model__sample_weight": balanced_weights} if name in {
-        "hist_gradient_boosting", "gradient_boosting", "adaboost", "gaussian_nb", "ebm"
-    } else {}
-    fit_x, fit_y, predict_x = x_train, y_train, x_test
-    if name == "catboost":
-        model.fit(cat_train, y_train, cat_features=categorical)
-        probabilities = model.predict_proba(cat_test)[:, 1]
-    else:
-        if name == "knn":
-            train_time = np.asarray([parse_time(row["asOf"]).timestamp() / 86400.0 for row in train_rows])
-            test_time = np.asarray([parse_time(row["asOf"]).timestamp() / 86400.0 for row in test_rows])
-            fit_x, predict_x = x_train.copy(), x_test.copy()
-            fit_x["__time_index"], predict_x["__time_index"] = train_time, test_time
-        if name in {"knn", "mlp"}:
-            rng = np.random.default_rng(seed + MODEL_ORDER.index(name))
-            class_indices = [np.flatnonzero(y_train == label) for label in (0, 1)]
-            target_count = max(len(indices) for indices in class_indices)
-            sampled = np.concatenate([
-                rng.choice(indices, size=target_count, replace=len(indices) < target_count)
-                for indices in class_indices
-            ])
-            rng.shuffle(sampled)
-            fit_x, fit_y = fit_x.iloc[sampled], fit_y[sampled]
-        model.fit(fit_x, fit_y, **fit_kwargs)
-        if name in {"svm_rbf", "svm_linear"}:
-            margins = np.asarray(model.decision_function(predict_x), dtype=float)
-            probabilities = 1.0 / (1.0 + np.exp(-np.clip(margins, -30.0, 30.0)))
-        else:
-            probabilities = model.predict_proba(predict_x)[:, 1]
-    values = np.asarray(probabilities, dtype=float)
-    if not np.isfinite(values).all() or (values < 0).any() or (values > 1).any():
-        raise ValueError("Estimator returned non-finite or out-of-range probabilities.")
-    return [float(value) for value in values]
-
-
-def _nested_tune_models(train_rows, feature_names, categorical, seed):
-    """Select each specialist's hyperparameters using only purged inner temporal folds."""
-    import numpy as np
-    from sklearn.base import clone
-    fast_mode = os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1"
-    dates = {parse_time(row["asOf"]).date() for row in train_rows}
-    report = {
-        "method": "Model-specific nested expanding-window tuning; inner folds are grouped by UTC date and purge labels unavailable before validation start; objective is mean raw-probability Brier score.",
-        "innerFoldCount": 0, "models": {},
-    }
-    if len(dates) < 24 or len(train_rows) < 100:
-        report["status"] = "INSUFFICIENT_INNER_HISTORY"
-        report["reason"] = "At least 24 distinct dates and 100 observations are required before nested tuning; fixed regularized defaults are retained."
-        return {}, report
+    x_train = prepare_frame(train_rows, feature_names, categorical_names)
+    x_test = prepare_frame(test_rows, feature_names, categorical_names)
+    y_train = np.asarray([r["target"] for r in train_rows], dtype=int)
     try:
-        inner_folds = build_purged_temporal_folds(
-            train_rows, n_splits=2, minimum_train_fraction=0.55, minimum_valid_folds=2,
-        )
-    except Exception as exc:
-        report["status"] = "INNER_FOLD_CONSTRUCTION_FAILED"
-        report["reason"] = str(exc)[:500]
-        return {}, report
-    report["innerFoldCount"] = len(inner_folds)
-    selected = {}
-    for model_index, model_name in enumerate(MODEL_ORDER):
-        candidates = _nested_tuning_candidates(model_name, fast_mode)
-        if not candidates:
-            report["models"][model_name] = {"status": "NO_CANDIDATE_GRID"}
-            continue
-        candidate_results = []
-        for candidate_index, parameters in enumerate(candidates):
-            fold_scores, fold_failures = [], []
-            for fold_index, fold in enumerate(inner_folds):
-                fit_rows, valid_rows = fold["fit"], fold["valid"]
-                fit_counts = Counter(row["target"] for row in fit_rows)
-                if len(valid_rows) < 10 or min(fit_counts.get(0, 0), fit_counts.get(1, 0)) < 5:
-                    fold_failures.append({"fold": fold_index + 1, "reason": "Insufficient class support after temporal purge."})
-                    continue
-                y_fit = np.asarray([row["target"] for row in fit_rows], dtype=int)
-                models, _, _, initialization_failures = _make_models(
-                    feature_names, categorical, y_fit, seed + model_index * 1000 + fold_index,
-                )
-                model = models.get(model_name)
-                if model is None:
-                    fold_failures.append({"fold": fold_index + 1,
-                                          "reason": initialization_failures.get(model_name, {}).get("message", "Model unavailable.")})
-                    continue
-                try:
-                    model.set_params(**parameters)
-                    probabilities = _fit_one_specialist(
-                        model_name, model, fit_rows, valid_rows, feature_names, categorical,
-                        seed + model_index * 1000 + candidate_index * 100 + fold_index,
-                    )
-                    labels = np.asarray([row["target"] for row in valid_rows], dtype=float)
-                    fold_scores.append(float(np.mean((np.asarray(probabilities) - labels) ** 2)))
-                except Exception as exc:
-                    fold_failures.append({"fold": fold_index + 1, "errorType": type(exc).__name__, "reason": str(exc)[:300]})
-            candidate_results.append({
-                "parameters": parameters, "foldScores": [round(score, 8) for score in fold_scores],
-                "meanBrier": float(np.mean(fold_scores)) if fold_scores else None,
-                "successfulFolds": len(fold_scores), "failures": fold_failures,
-            })
-        viable = [item for item in candidate_results if item["meanBrier"] is not None and item["successfulFolds"] == len(inner_folds)]
-        if viable:
-            best = min(viable, key=lambda item: item["meanBrier"])
-            selected[model_name] = best["parameters"]
-            report["models"][model_name] = {
-                "status": "TUNED", "selectedParameters": best["parameters"],
-                "innerMeanBrier": round(best["meanBrier"], 8), "candidates": candidate_results,
-            }
-        else:
-            report["models"][model_name] = {
-                "status": "DEFAULTS_RETAINED", "reason": "No candidate completed every purged inner fold.",
-                "candidates": candidate_results,
-            }
-    report["status"] = "COMPLETED" if selected else "NO_MODELS_TUNED"
-    report["tunedModelCount"] = len(selected)
-    return selected, report
-
-
-def fit_and_predict(train_rows, test_rows, feature_names, categorical_names, seed, tuning_report=None):
-    """Tune within the supplied training window, then fit each specialist independently."""
-    import numpy as np
-    y_train = np.asarray([int(row["target"]) for row in train_rows], dtype=int)
-    parameter_overrides, report = _nested_tune_models(
-        train_rows, feature_names, categorical_names, seed,
-    )
-    if tuning_report is not None:
-        tuning_report.update(report)
-    built = _make_models(feature_names, categorical_names, y_train, seed)
+        built = _make_models(feature_names, categorical_names, y_train, seed,
+                              parameter_overrides=parameter_overrides, selected_models=selected_models)
+    except TypeError as exc:
+        if "unexpected keyword argument" not in str(exc):
+            raise
+        built = _make_models(feature_names, categorical_names, y_train, seed)
     if len(built) == 4:
-        models, _, _, initial_failures = built
-    else:
-        models, _, _ = built
+        models, _, categorical, initial_failures = built
+    else:  # Backward-compatible test doubles and external callers.
+        models, _, categorical = built
         initial_failures = {}
+    cat_train = x_train.copy()
+    cat_test = x_test.copy()
+    for name in categorical:
+        cat_train[name] = cat_train[name].astype(str)
+        cat_test[name] = cat_test[name].astype(str)
+    balanced_weights = compute_sample_weight(class_weight="balanced", y=y_train)
+    weighted_fit_models = {"hist_gradient_boosting", "gradient_boosting", "adaboost", "gaussian_nb", "ebm"}
+    balanced_resample_models = {"knn", "mlp"}
     predictions, failures = {}, dict(initial_failures)
     for name, model in models.items():
         try:
-            if name in parameter_overrides:
-                model.set_params(**parameter_overrides[name])
-            predictions[name] = _fit_one_specialist(
-                name, model, train_rows, test_rows, feature_names, categorical_names, seed,
-            )
+            if name == "catboost":
+                model.fit(cat_train, y_train, cat_features=categorical)
+                probabilities = model.predict_proba(cat_test)[:, 1]
+            else:
+                fit_kwargs = {"model__sample_weight": balanced_weights} if name in weighted_fit_models else {}
+                fit_x, fit_y, predict_x = x_train, y_train, x_test
+                if name == "knn":
+                    train_time = np.asarray([parse_time(row["asOf"]).timestamp() / 86400.0 for row in train_rows])
+                    test_time = np.asarray([parse_time(row["asOf"]).timestamp() / 86400.0 for row in test_rows])
+                    fit_x = x_train.copy()
+                    predict_x = x_test.copy()
+                    fit_x["__time_index"] = train_time
+                    predict_x["__time_index"] = test_time
+                if name in balanced_resample_models:
+                    # Resample only within the current training fold; no validation rows enter this operation.
+                    rng = np.random.default_rng(seed + MODEL_ORDER.index(name))
+                    class_indices = [np.flatnonzero(y_train == label) for label in (0, 1)]
+                    target_count = max(len(indices) for indices in class_indices)
+                    sampled = np.concatenate([
+                        rng.choice(indices, size=target_count, replace=len(indices) < target_count)
+                        for indices in class_indices
+                    ])
+                    rng.shuffle(sampled)
+                    # Preserve KNN's engineered temporal feature when class balancing resamples rows.
+                    fit_x, fit_y = fit_x.iloc[sampled], y_train[sampled]
+                model.fit(fit_x, fit_y, **fit_kwargs)
+                if name in ("svm_rbf", "svm_linear"):
+                    margins = np.asarray(model.decision_function(predict_x), dtype=float)
+                    probabilities = 1.0 / (1.0 + np.exp(-np.clip(margins, -30.0, 30.0)))
+                else:
+                    probabilities = model.predict_proba(predict_x)[:, 1]
+            values = np.asarray(probabilities, dtype=float)
+            if not np.isfinite(values).all() or (values < 0).any() or (values > 1).any():
+                raise ValueError("Estimator returned non-finite or out-of-range probabilities.")
+            predictions[name] = [float(v) for v in values]
         except Exception as exc:
             failures[name] = {
-                "status": "FIT_FAILED", "errorType": type(exc).__name__,
+                "status": "FIT_FAILED",
+                "errorType": type(exc).__name__,
                 "message": str(exc)[:500],
             }
     if not predictions:
-        detail = "; ".join(f"{name}: {item.get('message', item)}" for name, item in failures.items())
+        detail = "; ".join(f"{name}: {item['message']}" for name, item in failures.items())
         raise RuntimeError("All specialist estimators failed independently. " + detail[:2000])
     return predictions, failures
 
@@ -758,6 +611,349 @@ def _optional_distribution_version(metadata_module, distribution_name):
         return None
 
 
+
+SPECIALIST_CANDIDATES = {
+    # Four deliberately diverse, multi-parameter configurations per specialist.
+    # Search spaces are bounded to control compute and avoid pathological models.
+    "random_forest": [
+        {"model__min_samples_leaf": 2, "model__max_depth": 10, "model__max_features": "sqrt"},
+        {"model__min_samples_leaf": 5, "model__max_depth": 14, "model__max_features": 0.7},
+        {"model__min_samples_leaf": 8, "model__max_depth": 8, "model__max_features": 0.9},
+        {"model__min_samples_leaf": 3, "model__max_depth": None, "model__max_features": 0.6},
+    ],
+    "extra_trees": [
+        {"model__min_samples_leaf": 2, "model__max_depth": 8, "model__max_features": 0.6},
+        {"model__min_samples_leaf": 5, "model__max_depth": 12, "model__max_features": 0.8},
+        {"model__min_samples_leaf": 10, "model__max_depth": None, "model__max_features": 0.7},
+        {"model__min_samples_leaf": 4, "model__max_depth": 10, "model__max_features": 1.0},
+    ],
+    "xgboost": [
+        {"model__max_depth": 2, "model__learning_rate": 0.015, "model__min_child_weight": 5, "model__reg_lambda": 5.0},
+        {"model__max_depth": 3, "model__learning_rate": 0.03, "model__min_child_weight": 10, "model__reg_lambda": 10.0},
+        {"model__max_depth": 4, "model__learning_rate": 0.02, "model__min_child_weight": 15, "model__reg_lambda": 15.0},
+        {"model__max_depth": 2, "model__learning_rate": 0.05, "model__min_child_weight": 10, "model__reg_lambda": 8.0},
+    ],
+    "catboost": [
+        {"depth": 4, "learning_rate": 0.015, "l2_leaf_reg": 5.0, "random_strength": 0.5},
+        {"depth": 5, "learning_rate": 0.025, "l2_leaf_reg": 8.0, "random_strength": 0.8},
+        {"depth": 6, "learning_rate": 0.02, "l2_leaf_reg": 12.0, "random_strength": 1.2},
+        {"depth": 4, "learning_rate": 0.04, "l2_leaf_reg": 10.0, "random_strength": 1.5},
+    ],
+    "lightgbm": [
+        {"model__num_leaves": 7, "model__max_depth": 3, "model__min_child_samples": 10, "model__reg_lambda": 4.0},
+        {"model__num_leaves": 15, "model__max_depth": 4, "model__min_child_samples": 20, "model__reg_lambda": 8.0},
+        {"model__num_leaves": 23, "model__max_depth": 5, "model__min_child_samples": 25, "model__reg_lambda": 12.0},
+        {"model__num_leaves": 31, "model__max_depth": 5, "model__min_child_samples": 15, "model__reg_lambda": 6.0},
+    ],
+    "hist_gradient_boosting": [
+        {"model__max_leaf_nodes": 7, "model__learning_rate": 0.025, "model__l2_regularization": 4.0, "model__min_samples_leaf": 10},
+        {"model__max_leaf_nodes": 15, "model__learning_rate": 0.04, "model__l2_regularization": 8.0, "model__min_samples_leaf": 15},
+        {"model__max_leaf_nodes": 23, "model__learning_rate": 0.025, "model__l2_regularization": 12.0, "model__min_samples_leaf": 20},
+        {"model__max_leaf_nodes": 7, "model__learning_rate": 0.06, "model__l2_regularization": 6.0, "model__min_samples_leaf": 8},
+    ],
+    "gradient_boosting": [
+        {"model__max_depth": 1, "model__learning_rate": 0.015, "model__min_samples_leaf": 5, "model__subsample": 0.7},
+        {"model__max_depth": 2, "model__learning_rate": 0.025, "model__min_samples_leaf": 8, "model__subsample": 0.8},
+        {"model__max_depth": 3, "model__learning_rate": 0.02, "model__min_samples_leaf": 12, "model__subsample": 0.7},
+        {"model__max_depth": 2, "model__learning_rate": 0.05, "model__min_samples_leaf": 5, "model__subsample": 0.9},
+    ],
+    "adaboost": [
+        {"model__n_estimators": 75, "model__learning_rate": 0.015},
+        {"model__n_estimators": 150, "model__learning_rate": 0.03},
+        {"model__n_estimators": 250, "model__learning_rate": 0.06},
+        {"model__n_estimators": 100, "model__learning_rate": 0.1},
+    ],
+    "logistic_ridge": [
+        {"model__C": 0.03, "model__tol": 1e-4},
+        {"model__C": 0.1, "model__tol": 1e-4},
+        {"model__C": 0.3, "model__tol": 1e-5},
+        {"model__C": 1.0, "model__tol": 1e-4},
+    ],
+    "logistic_elasticnet": [
+        {"model__C": 0.03, "model__l1_ratio": 0.05},
+        {"model__C": 0.1, "model__l1_ratio": 0.15},
+        {"model__C": 0.3, "model__l1_ratio": 0.35},
+        {"model__C": 0.5, "model__l1_ratio": 0.6},
+    ],
+    "svm_rbf": [
+        {"model__C": 0.1, "model__gamma": "scale"},
+        {"model__C": 0.3, "model__gamma": 0.01},
+        {"model__C": 0.7, "model__gamma": "scale"},
+        {"model__C": 1.0, "model__gamma": 0.03},
+    ],
+    "svm_linear": [
+        {"model__C": 0.03, "model__tol": 1e-3},
+        {"model__C": 0.1, "model__tol": 1e-4},
+        {"model__C": 0.3, "model__tol": 1e-3},
+        {"model__C": 0.7, "model__tol": 1e-4},
+    ],
+    "knn": [
+        {"model__n_neighbors": 11, "model__weights": "distance", "model__p": 1},
+        {"model__n_neighbors": 21, "model__weights": "distance", "model__p": 2},
+        {"model__n_neighbors": 31, "model__weights": "uniform", "model__p": 2},
+        {"model__n_neighbors": 41, "model__weights": "distance", "model__p": 2},
+    ],
+    "mlp": [
+        {"model__alpha": 0.005, "model__hidden_layer_sizes": (16, 8), "model__learning_rate_init": 0.0005},
+        {"model__alpha": 0.02, "model__hidden_layer_sizes": (32, 16), "model__learning_rate_init": 0.001},
+        {"model__alpha": 0.05, "model__hidden_layer_sizes": (32, 16), "model__learning_rate_init": 0.002},
+        {"model__alpha": 0.1, "model__hidden_layer_sizes": (48, 24), "model__learning_rate_init": 0.001},
+    ],
+    "gaussian_nb": [
+        {"model__var_smoothing": 1e-10},
+        {"model__var_smoothing": 1e-9},
+        {"model__var_smoothing": 1e-8},
+        {"model__var_smoothing": 1e-7},
+    ],
+    "ebm": [
+        {"model__max_bins": 32, "model__interactions": 0, "model__learning_rate": 0.01},
+        {"model__max_bins": 48, "model__interactions": 3, "model__learning_rate": 0.01},
+        {"model__max_bins": 64, "model__interactions": 5, "model__learning_rate": 0.015},
+        {"model__max_bins": 96, "model__interactions": 8, "model__learning_rate": 0.01},
+    ],
+}
+
+
+def tune_specialist_configs(training_rows, feature_names, categorical_names, seed):
+    """Select specialist hyperparameters using robust, purged inner-fold scoring."""
+    import numpy as np
+    from sklearn.metrics import log_loss, roc_auc_score
+
+    selected, diagnostics = {}, {}
+    try:
+        folds = build_purged_temporal_folds(training_rows, n_splits=3)
+    except ValueError as exc:
+        reason = "Insufficient purged temporal history: " + str(exc)
+        for model_name in MODEL_ORDER:
+            selected[model_name] = {}
+            diagnostics[model_name] = {
+                "status": "BASELINE_FALLBACK",
+                "selectedParameters": {},
+                "candidateCount": len(SPECIALIST_CANDIDATES[model_name]),
+                "completedCandidateCount": 0,
+                "failedCandidates": [],
+                "reason": reason,
+            }
+        return selected, {
+            "status": "BASELINE_FALLBACK",
+            "method": "registered estimator defaults; insufficient purged inner-fold history",
+            "objective": "not_evaluated",
+            "outerTestUsed": False,
+            "tuningRows": len(training_rows),
+            "innerFoldCount": 0,
+            "candidateCountPerSpecialist": {
+                name: len(values) for name, values in SPECIALIST_CANDIDATES.items()
+            },
+            "totalCandidateFits": 0,
+            "specialists": diagnostics,
+        }
+    for model_index, model_name in enumerate(MODEL_ORDER):
+        candidate_results = []
+        for candidate_index, parameters in enumerate(SPECIALIST_CANDIDATES[model_name]):
+            fold_scores = []
+            failure = None
+            for fold_index, fold in enumerate(folds):
+                try:
+                    predicted, failures = fit_and_predict(
+                        fold["fit"], fold["valid"], feature_names, categorical_names,
+                        seed + model_index * 100003 + candidate_index * 1009 + fold_index,
+                        parameter_overrides={model_name: parameters},
+                        selected_models=[model_name],
+                    )
+                    if model_name not in predicted:
+                        raise RuntimeError(failures.get(model_name, {}).get("message", "specialist unavailable"))
+                    y = np.asarray([row["target"] for row in fold["valid"]], dtype=int)
+                    p = np.asarray(predicted[model_name], dtype=float)
+                    if len(y) != len(p) or not np.isfinite(p).all():
+                        raise ValueError("Invalid inner-fold prediction vector.")
+                    if np.any((p < 0.0) | (p > 1.0)):
+                        raise ValueError("Inner-fold probabilities must lie in [0, 1].")
+                    clipped = np.clip(p, 1e-7, 1.0 - 1e-7)
+                    fold_scores.append({
+                        "brier": float(np.mean((clipped - y) ** 2)),
+                        "logLoss": float(log_loss(y, clipped, labels=[0, 1])),
+                        "auc": float(roc_auc_score(y, clipped)),
+                    })
+                except Exception as exc:
+                    failure = {"errorType": type(exc).__name__, "message": str(exc)[:300]}
+                    break
+            if failure is None and len(fold_scores) == len(folds):
+                briers = [score["brier"] for score in fold_scores]
+                log_losses = [score["logLoss"] for score in fold_scores]
+                aucs = [score["auc"] for score in fold_scores]
+                mean_brier = float(np.mean(briers))
+                brier_dispersion = float(np.std(briers))
+                mean_log_loss = float(np.mean(log_losses))
+                mean_auc = float(np.mean(aucs))
+                # Penalize fold instability; log-loss penalizes overconfident errors.
+                robust_score = mean_brier + 0.15 * brier_dispersion + 0.02 * mean_log_loss
+                candidate_results.append({
+                    "parameters": dict(parameters), "status": "COMPLETED",
+                    "robustScore": robust_score, "meanBrier": mean_brier,
+                    "brierStd": brier_dispersion, "meanLogLoss": mean_log_loss,
+                    "meanAuc": mean_auc, "foldScores": fold_scores,
+                })
+            else:
+                candidate_results.append({
+                    "parameters": dict(parameters), "status": "FAILED",
+                    "failure": failure or {"message": "Candidate did not complete every inner fold."},
+                })
+
+        completed = [item for item in candidate_results if item["status"] == "COMPLETED"]
+        if not completed:
+            selected[model_name] = {}
+            diagnostics[model_name] = {
+                "status": "BASELINE_FALLBACK", "selectedParameters": {},
+                "candidateCount": len(SPECIALIST_CANDIDATES[model_name]),
+                "completedCandidateCount": 0, "failedCandidates": candidate_results,
+                "reason": "No candidate completed every purged inner fold.",
+            }
+            continue
+        completed.sort(key=lambda item: (
+            item["robustScore"], -item["meanAuc"],
+            json.dumps(item["parameters"], sort_keys=True, separators=(",", ":")),
+        ))
+        winner = completed[0]
+        selected[model_name] = winner["parameters"]
+        diagnostics[model_name] = {
+            "status": "TUNED", "selectedParameters": winner["parameters"],
+            "selectedRobustScore": round(winner["robustScore"], 8),
+            "selectedMeanInnerBrier": round(winner["meanBrier"], 8),
+            "selectedBrierStd": round(winner["brierStd"], 8),
+            "selectedMeanLogLoss": round(winner["meanLogLoss"], 8),
+            "selectedMeanAuc": round(winner["meanAuc"], 8),
+            "candidateResults": [
+                {
+                    "parameters": item["parameters"], "status": item["status"],
+                    "robustScore": round(item["robustScore"], 8),
+                    "meanBrier": round(item["meanBrier"], 8),
+                    "brierStd": round(item["brierStd"], 8),
+                    "meanLogLoss": round(item["meanLogLoss"], 8),
+                    "meanAuc": round(item["meanAuc"], 8),
+                    "foldScores": [
+                        {key: round(value, 8) for key, value in score.items()}
+                        for score in item["foldScores"]
+                    ],
+                } for item in completed
+            ] + [
+                {"parameters": item["parameters"], "status": item["status"], "failure": item["failure"]}
+                for item in candidate_results if item["status"] == "FAILED"
+            ],
+            "candidateCount": len(SPECIALIST_CANDIDATES[model_name]),
+            "completedCandidateCount": len(completed), "foldCount": len(folds),
+        }
+    return selected, {
+        "method": "per-specialist multi-parameter search; purged expanding-window folds; robust Brier + fold-dispersion + log-loss objective; AUC tie-break",
+        "objective": "mean_brier + 0.15 * std_brier + 0.02 * mean_log_loss",
+        "outerTestUsed": False, "tuningRows": len(training_rows),
+        "innerFoldCount": len(folds),
+        "candidateCountPerSpecialist": {name: len(values) for name, values in SPECIALIST_CANDIDATES.items()},
+        "totalCandidateFits": sum(len(values) for values in SPECIALIST_CANDIDATES.values()) * len(folds),
+        "specialists": diagnostics,
+    }
+
+
+def fit_nested_oof_calibration(training_rows, feature_names, categorical_names, seed):
+    """Generate OOF probabilities with hyperparameters selected only inside each fold's fit window.
+
+    Every outer validation block is untouched by both parameter selection and
+    estimator fitting. All securities sharing a UTC session date remain in the
+    same outer block, and each outer fit is independently purged by label
+    availability before the inner search begins.
+    """
+    import numpy as np
+
+    folds = build_purged_temporal_folds(training_rows, n_splits=3)
+    predictions = {name: [] for name in MODEL_ORDER}
+    labels = []
+    diagnostics = []
+    failures = {name: [] for name in MODEL_ORDER}
+
+    for fold_index, fold in enumerate(folds):
+        fit_rows = fold["fit"]
+        valid_rows = fold["valid"]
+        validation_start = fold["validationStart"]
+
+        try:
+            tuned_parameters, tuning_diagnostics = tune_specialist_configs(
+                fit_rows, feature_names, categorical_names,
+                seed + 1000003 * (fold_index + 1),
+            )
+        except Exception as exc:
+            # Explicitly fall back to estimator defaults if this fold does not
+            # have enough matured history for a valid inner search. The outer
+            # validation remains untouched; the fallback is visible in output.
+            tuned_parameters = {name: {} for name in MODEL_ORDER}
+            tuning_diagnostics = {
+                "status": "BASELINE_FALLBACK",
+                "reason": "Insufficient purged temporal history or tuning runtime failure: "
+                          + type(exc).__name__ + ": " + str(exc)[:240],
+                "tuningRows": len(fit_rows),
+                "outerTestUsed": False,
+                "specialists": {
+                    name: {
+                        "status": "BASELINE_FALLBACK",
+                        "selectedParameters": {},
+                        "reason": "Fold-local inner tuning unavailable; estimator defaults used.",
+                    } for name in MODEL_ORDER
+                },
+            }
+
+        # Defensive boundary assertions: no outer-validation row or label may
+        # leak into the fold-local selection sample.
+        validation_ids = {id(row) for row in valid_rows}
+        if any(id(row) in validation_ids for row in fit_rows):
+            raise RuntimeError("Outer OOF validation rows overlap the fold training partition.")
+        if any(parse_time(row["labelAvailableAt"]) >= validation_start for row in fit_rows):
+            raise RuntimeError("Unmatured labels crossed the outer OOF training boundary.")
+
+        fold_predictions, fold_failures = fit_and_predict(
+            fit_rows, valid_rows, feature_names, categorical_names,
+            seed + 2000003 * (fold_index + 1),
+            parameter_overrides=tuned_parameters,
+        )
+        for model_name in MODEL_ORDER:
+            if model_name in fold_predictions:
+                values = np.asarray(fold_predictions[model_name], dtype=float)
+                if len(values) != len(valid_rows) or not np.isfinite(values).all():
+                    failures[model_name].append({
+                        "stage": "nested_oof_fold",
+                        "fold": fold_index,
+                        "message": "Invalid or misaligned outer-fold probability vector.",
+                    })
+                else:
+                    predictions[model_name].extend(values.tolist())
+            else:
+                failure = fold_failures.get(model_name, {
+                    "errorType": "MissingPrediction",
+                    "message": "Specialist did not produce outer-fold predictions.",
+                })
+                failures[model_name].append({
+                    "stage": "nested_oof_fold", "fold": fold_index, **failure,
+                })
+
+        labels.extend(int(row["target"]) for row in valid_rows)
+        diagnostics.append({
+            "fold": fold_index,
+            "fitRows": len(fit_rows),
+            "validationRows": len(valid_rows),
+            "validationStart": validation_start.isoformat(),
+            "hyperparameterSelectionScope": "fold_training_only",
+            "hyperparameterTuning": tuning_diagnostics,
+            "fitFailures": fold_failures,
+        })
+
+    # Keep only complete specialist OOF vectors. Partial vectors must never be
+    # silently aligned to the full label vector during calibration.
+    for model_name in MODEL_ORDER:
+        if len(predictions[model_name]) != len(labels):
+            if not failures[model_name]:
+                failures[model_name].append({
+                    "stage": "nested_oof_aggregation",
+                    "message": "Specialist did not produce predictions for every outer OOF row.",
+                })
+    return predictions, labels, diagnostics, failures, folds
+
 def run(payload):
     import numpy as np
     import sklearn
@@ -787,46 +983,23 @@ def run(payload):
         raise ValueError("Chronological holdout requires at least five examples of each class.")
 
     categorical = [name for name, kind in feature_types.items() if kind == "categorical"]
-    folds = build_purged_temporal_folds(fit_rows, n_splits=3)
-    oof_predictions = {name: [] for name in MODEL_ORDER}
-    oof_labels = []
-    fold_diagnostics = []
-    model_failures = {name: [] for name in MODEL_ORDER}
-    calibration_tuning_reports = []
-    for fold_index, fold in enumerate(folds):
-        fold_tuning_report = {}
-        fold_predictions, fold_failures = fit_and_predict(
-            fold["fit"], fold["valid"], feature_names, categorical, seed + fold_index,
-            tuning_report=fold_tuning_report,
-        )
-        calibration_tuning_reports.append(fold_tuning_report)
-        labels = [r["target"] for r in fold["valid"]]
-        oof_labels.extend(labels)
-        for name in MODEL_ORDER:
-            if name in fold_predictions:
-                oof_predictions[name].extend(fold_predictions[name])
-            else:
-                model_failures[name].append({"stage": "calibration_fold", "fold": fold_index + 1, **fold_failures.get(name, {})})
-        fold_diagnostics.append({
-            "fold": fold_index + 1,
-            "validationStart": fold["validationStart"].isoformat(),
-            "trainingObservations": len(fold["fit"]),
-            "validationObservations": len(fold["valid"]),
-            "trainingLabelAvailabilityPurged": True,
-            "successfulSpecialists": list(fold_predictions),
-            "failedSpecialists": fold_failures,
-            "nestedTuning": fold_tuning_report,
-        })
+    (oof_predictions, oof_labels, fold_diagnostics, model_failures, folds) = fit_nested_oof_calibration(
+        fit_rows, feature_names, categorical, seed + 30000
+    )
+    # The chronological holdout is never used by this search. Its parameters are
+    # selected once on the complete purged fit partition, then reused for final
+    # inference so the holdout remains a valid evaluation of the selected pipeline.
+    tuned_parameters, holdout_tuning_diagnostics = tune_specialist_configs(
+        fit_rows, feature_names, categorical, seed + 60000
+    )
     active_models = [name for name in MODEL_ORDER if len(oof_predictions[name]) == len(oof_labels)]
     if not active_models:
         raise RuntimeError("No specialist completed every purged calibration fold; no calibrated outputs can be published.")
     calibrators = fit_calibrators({name: oof_predictions[name] for name in active_models}, oof_labels)
 
-    holdout_tuning_report = {}
     holdout_raw, holdout_failures = fit_and_predict(
         fit_rows, holdout_rows, feature_names, categorical, seed + 100,
-        tuning_report=holdout_tuning_report,
-    )
+        parameter_overrides=tuned_parameters)
     for name, failure in holdout_failures.items():
         model_failures[name].append({"stage": "chronological_holdout", **failure})
     active_models = [name for name in active_models if name in holdout_raw]
@@ -838,7 +1011,13 @@ def run(payload):
     has_realized_returns = all("realizedExcessReturn" in row for row in training)
     fit_return_means = _conditional_return_means(fit_rows) if has_realized_returns else None
     holdout_realized_returns = [float(row["realizedExcessReturn"]) for row in holdout_rows] if has_realized_returns else None
-    from return_regression import evaluate_return_regressors, fit_return_regressors
+    try:
+        from .return_regression import evaluate_return_regressors, fit_return_regressors
+    except ImportError:  # Support direct script execution used by the worker and CI.
+        ml_directory = str(FilePath(__file__).resolve().parent)
+        if ml_directory not in sys.path:
+            sys.path.insert(0, ml_directory)
+        from return_regression import evaluate_return_regressors, fit_return_regressors
     return_regression_holdout = evaluate_return_regressors(
         fit_rows, holdout_rows, feature_names, categorical, seed + 700,
         fast_mode=os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1",
@@ -878,11 +1057,17 @@ def run(payload):
     final_counts = Counter(r["target"] for r in training)
     if min(final_counts.get(0, 0), final_counts.get(1, 0)) < 20:
         raise ValueError("Final training sample requires at least 20 examples of each class.")
-    final_tuning_report = {}
+
+    # The holdout evaluation above must retain parameters selected without its
+    # labels. Once that evaluation is complete, final production-style inference
+    # may select parameters using every label matured by trainingCutoff. Do not
+    # reuse the smaller fit-only search result for a model trained on all rows.
+    final_tuned_parameters, final_tuning_diagnostics = tune_specialist_configs(
+        training, feature_names, categorical, seed + 80000
+    )
     final_raw, final_failures = fit_and_predict(
         training, prediction, feature_names, categorical, seed + 200,
-        tuning_report=final_tuning_report,
-    )
+        parameter_overrides=final_tuned_parameters)
     final_return_means = _conditional_return_means(training) if has_realized_returns else None
     final_return_regression = fit_return_regressors(
         training, prediction, feature_names, categorical, seed + 900,
@@ -959,6 +1144,12 @@ def run(payload):
         "modelVersion": "tree-ensembles-3.5.0",
         "modelConfiguration": {
             "specialistCount": len(active_models),
+            "nestedHyperparameterTuning": {
+                "method": "fold-nested purged temporal selection for OOF calibration; fit-only selection for untouched chronological holdout; full matured-history selection for final inference after holdout evaluation",
+                "oofCalibrationFolds": [fold["hyperparameterTuning"] for fold in fold_diagnostics],
+                "holdoutEvaluation": holdout_tuning_diagnostics,
+                "finalInference": final_tuning_diagnostics,
+            },
             "specialistOrder": list(active_models),
             "specialistFailures": {name: failures for name, failures in model_failures.items() if failures},
             "challengerCount": len(challenger.get("models", [])),
@@ -967,14 +1158,7 @@ def run(payload):
             "calibration": "Each specialist is calibrated only on purged expanding-window out-of-fold predictions.",
             "randomSeed": seed,
             "testFastMode": fast_mode,
-            "complexityControls": "Regularized shallow tree ensembles, bounded categorical cardinality, deterministic seeds and worker thread limits.",
-            "nestedTemporalTuning": {
-                "method": "Model-specific two-candidate expanding-window tuning on two date-grouped inner folds with label-availability purging; hyperparameters selected without access to the current validation/test partition.",
-                "calibrationFoldReports": calibration_tuning_reports,
-                "chronologicalHoldoutSelection": holdout_tuning_report,
-                "finalInferenceSelection": final_tuning_report,
-            },
-            "returnRegressionNestedTuning": final_return_regression.get("nestedTemporalTuning", {}),
+            "complexityControls": "Regularized shallow tree ensembles, bounded categorical cardinality, fixed model budgets, deterministic seeds and worker thread limits.",
             "expectedReturnForecast": "Calibrated class probability combined with winsorized class-conditional realized excess-return means estimated only on the fit partition." if has_realized_returns else "Unavailable because continuous realized-return labels were not supplied.",
         },
         "models": all_models,
@@ -1225,8 +1409,6 @@ def run_walk_forward(payload):
             "calibratorFitOnlyOnEarlierOOF": True,
             "successfulSpecialists": list(current_names),
             "failedSpecialists": fold_result.get("modelConfiguration", {}).get("specialistFailures", {}),
-            "nestedTuning": fold_result.get("modelConfiguration", {}).get("nestedTemporalTuning", {}),
-            "returnRegressionTuning": fold_result.get("modelConfiguration", {}).get("returnRegressionNestedTuning", {}),
         })
 
     all_rows = {name: predictions[name] for name in model_names}
@@ -1323,105 +1505,52 @@ def run_walk_forward(payload):
     if has_realized_returns and return_regression_oos:
         import numpy as np
         from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
-
-        def date_block_metrics(pairs, seed_value):
-            # Each pair is (date, forecast, realized); resample 20-session circular
-            # blocks of dates so same-day securities and overlapping labels are clustered.
-            grouped = {}
-            for date_value, forecast_value, realized_value in pairs:
-                if forecast_value is None:
-                    continue
-                forecast_number, realized_number = float(forecast_value), float(realized_value)
-                if math.isfinite(forecast_number) and math.isfinite(realized_number):
-                    grouped.setdefault(date_value, []).append((forecast_number, realized_number))
-            unique = sorted(grouped)
-            if not unique:
-                return {"observations": 0, "distinctDates": 0, "mae": None, "rmse": None,
-                        "r2": None, "zeroForecastMae": None, "maeSkillVsZero": None,
-                        "directionalAccuracy": None, "bootstrap": {"available": False}}
-            flat = [pair for date_value in unique for pair in grouped[date_value]]
-            pred = np.asarray([pair[0] for pair in flat], dtype=float)
-            actual_values = np.asarray([pair[1] for pair in flat], dtype=float)
-            mae_value = float(mean_absolute_error(actual_values, pred))
-            zero_mae_value = float(np.mean(np.abs(actual_values)))
-            base = {
-                "observations": len(flat), "distinctDates": len(unique),
-                "mae": round(mae_value, 6),
-                "rmse": round(float(np.sqrt(mean_squared_error(actual_values, pred))), 6),
-                "r2": round(float(r2_score(actual_values, pred)), 6) if len(flat) > 1 else None,
-                "zeroForecastMae": round(zero_mae_value, 6),
-                "maeSkillVsZero": round(1 - mae_value / zero_mae_value, 6) if zero_mae_value > 1e-12 else None,
-                "directionalAccuracy": round(float(np.mean(np.sign(pred) == np.sign(actual_values))), 6),
+        actual = np.asarray([row["realizedReturn"] for row in return_regression_oos], dtype=float)
+        forecast = np.asarray([row["forecast"] for row in return_regression_oos], dtype=float)
+        valid = np.isfinite(forecast) & np.isfinite(actual)
+        if valid.any():
+            zero_mae = float(np.mean(np.abs(actual[valid])))
+            mae = float(mean_absolute_error(actual[valid], forecast[valid]))
+            model_metrics = {}
+            model_ids = sorted({model_id for row in return_regression_oos for model_id in row["models"]})
+            for model_id in model_ids:
+                pairs = [(row["models"].get(model_id), row["realizedReturn"]) for row in return_regression_oos]
+                pairs = [(float(pred), float(real)) for pred, real in pairs if pred is not None and math.isfinite(float(pred))]
+                if pairs:
+                    pred_values = np.asarray([pair[0] for pair in pairs], dtype=float)
+                    real_values = np.asarray([pair[1] for pair in pairs], dtype=float)
+                    model_mae = float(mean_absolute_error(real_values, pred_values))
+                    model_metrics[model_id] = {
+                        "observations": len(pairs), "mae": round(model_mae, 6),
+                        "rmse": round(float(np.sqrt(mean_squared_error(real_values, pred_values))), 6),
+                        "maeSkillVsZero": round(1 - model_mae / float(np.mean(np.abs(real_values))), 6)
+                            if float(np.mean(np.abs(real_values))) > 1e-12 else None,
+                    }
+            return_regression_summary = {
+                "available": True,
+                "method": "Independent regression families; predictions are generated inside each purged outer training window and evaluated only on untouched OOS observations.",
+                "observations": int(valid.sum()), "mae": round(mae, 6),
+                "rmse": round(float(np.sqrt(mean_squared_error(actual[valid], forecast[valid]))), 6),
+                "r2": round(float(r2_score(actual[valid], forecast[valid])), 6) if valid.sum() > 1 else None,
+                "zeroForecastMae": round(zero_mae, 6),
+                "maeSkillVsZero": round(1 - mae / zero_mae, 6) if zero_mae > 1e-12 else None,
+                "models": model_metrics,
+                "oosPredictions": return_regression_oos,
             }
-            if len(unique) < 20:
-                base["bootstrap"] = {"available": False, "reason": "At least 20 distinct OOS dates are required for a 20-session block bootstrap."}
-                return base
-            block_length = min(len(unique), max(20, int(round(len(unique) ** (1 / 3)))))
-            rng = np.random.default_rng(seed_value)
-            mae_draws, skill_draws = [], []
-            iterations = 100 if os.environ.get("TREE_ENSEMBLE_TEST_FAST") == "1" else 500
-            for _ in range(iterations):
-                chosen = []
-                while len(chosen) < len(unique):
-                    origin = int(rng.integers(0, len(unique)))
-                    chosen.extend(unique[(origin + offset) % len(unique)] for offset in range(block_length))
-                sampled_pairs = [pair for date_value in chosen[:len(unique)] for pair in grouped[date_value]]
-                sample_pred = np.asarray([pair[0] for pair in sampled_pairs], dtype=float)
-                sample_actual = np.asarray([pair[1] for pair in sampled_pairs], dtype=float)
-                sample_mae = float(np.mean(np.abs(sample_pred - sample_actual)))
-                sample_zero = float(np.mean(np.abs(sample_actual)))
-                mae_draws.append(sample_mae)
-                skill_draws.append(1 - sample_mae / sample_zero if sample_zero > 1e-12 else 0.0)
-            base["bootstrap"] = {
-                "available": True, "method": "circular moving-block bootstrap clustered by date",
-                "iterations": iterations, "blockLengthSessions": block_length,
-                "mae95": [round(float(np.quantile(mae_draws, .025)), 6), round(float(np.quantile(mae_draws, .975)), 6)],
-                "maeSkillVsZero95": [round(float(np.quantile(skill_draws, .025)), 6), round(float(np.quantile(skill_draws, .975)), 6)],
-            }
-            return base
-
-        ensemble_pairs = [(row["date"], row["forecast"], row["realizedReturn"]) for row in return_regression_oos]
-        ensemble_metrics = date_block_metrics(ensemble_pairs, seed + 31000)
-        model_metrics = {}
-        model_ids = sorted({model_id for row in return_regression_oos for model_id in row["models"]})
-        for model_index, model_id in enumerate(model_ids):
-            pairs = [(row["date"], row["models"].get(model_id), row["realizedReturn"]) for row in return_regression_oos]
-            model_metrics[model_id] = date_block_metrics(pairs, seed + 32000 + model_index)
-        return_regression_summary = {
-            "available": ensemble_metrics["observations"] > 0,
-            "method": "Independent regression families are tuned only inside each purged outer training window and evaluated on untouched, non-overlapping OOS folds.",
-            "target": "20-session excess return versus SPY",
-            "ensemble": ensemble_metrics,
-            "models": model_metrics,
-            "nestedTuningByOuterFold": [
-                {
-                    "fold": diagnostic["fold"],
-                    "regressionTuning": diagnostic.get("returnRegressionTuning", {}),
-                } for diagnostic in fold_diagnostics
-            ],
-            "oosPredictions": return_regression_oos,
-            "warnings": [
-                "Confidence intervals use 20-session circular moving blocks of UTC dates; overlapping securities within a date are resampled together.",
-                "The zero-return forecast is the naive benchmark. Positive lower confidence bounds on MAE skill are stronger evidence than a positive point estimate.",
-                "These metrics exclude transaction costs, borrow costs, slippage, capacity, turnover and portfolio constraints.",
-            ],
-        }
     return {
         "modelVersion": "tree-ensemble-walk-forward-3.3.0",
         "modelConfiguration": model_configuration,
         "runtimeVersions": runtime_versions,
         "models": list(model_names),
-        "predictions": all_rows,
-        "predictionPreview": {name: rows[:500] for name, rows in all_rows.items()},
-        "predictionPayload": {
-            "maxPreviewRowsPerModel": 500,
-            "totalRowsByModel": {name: len(rows) for name, rows in all_rows.items()},
-            "truncated": any(len(rows) > 500 for rows in all_rows.values()),
-            "fullPredictionsIncluded": True,
-            "ordering": "Chronological outer-fold order; full predictions are retained in predictions.",
-        },
         "modelRoles": {name: model_roles.get(name, {}) for name in model_names},
         "comparison": comparison,
+        "predictions": {name: all_rows[name][:500] for name in model_names},
+        "predictionPayload": {
+            "maxRowsPerModel": 500,
+            "totalRowsByModel": {name: len(all_rows[name]) for name in model_names},
+            "truncated": any(len(all_rows[name]) > 500 for name in model_names),
+            "ordering": "Chronological outer-fold order; at most the first 500 OOS observations per specialist are returned.",
+        },
         "returnRegression": return_regression_summary,
         "pairwiseTests": pairwise,
         "foldDiagnostics": fold_diagnostics,
