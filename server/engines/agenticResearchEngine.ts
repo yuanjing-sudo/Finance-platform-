@@ -3,6 +3,61 @@
  * Architectural ideas adapted from TradingAgents: specialist separation and evidence references.
  * Deterministic only; this module does not assign truth to LLM output or infer missing data.
  */
+import { createHash, timingSafeEqual } from 'node:crypto';
+
+export function canonicalResearchJson(value: unknown): string {
+  const ancestors = new Set<object>();
+  let visited = 0;
+  const serialize = (item: unknown, depth: number, inArray = false): string | undefined => {
+    if (++visited > 100_000 || depth > 40) throw new Error('Research memory JSON exceeds canonicalization limits.');
+    if (item === null) return 'null';
+    if (typeof item === 'string' || typeof item === 'boolean') return JSON.stringify(item);
+    if (typeof item === 'number') return Number.isFinite(item) ? JSON.stringify(item) : 'null';
+    if (typeof item === 'undefined' || typeof item === 'function' || typeof item === 'symbol') return inArray ? 'null' : undefined;
+    if (Array.isArray(item)) {
+      if (ancestors.has(item)) throw new Error('Research memory JSON cannot contain cycles.');
+      ancestors.add(item);
+      const values = item.map(value => serialize(value, depth + 1, true) ?? 'null');
+      ancestors.delete(item);
+      return '[' + values.join(',') + ']';
+    }
+    if (typeof item === 'object') {
+      if (ancestors.has(item)) throw new Error('Research memory JSON cannot contain cycles.');
+      ancestors.add(item);
+      const object = item as Record<string, unknown>;
+      const keys = Object.keys(object).sort((a,b)=>a<b?-1:a>b?1:0);
+      const entries: string[] = [];
+      for (const key of keys) {
+        const encoded = serialize(object[key], depth + 1, false);
+        if (encoded !== undefined) entries.push(JSON.stringify(key) + ':' + encoded);
+      }
+      ancestors.delete(item);
+      return '{' + entries.join(',') + '}';
+    }
+    return inArray ? 'null' : undefined;
+  };
+  return serialize(value, 0, true) ?? 'null';
+}
+
+export function researchMemorySha256(value: unknown): string {
+  return createHash('sha256').update(canonicalResearchJson(value), 'utf8').digest('hex');
+}
+
+export function verifyResearchMemoryHash(row: {
+  report_json: unknown; content_sha256: unknown; content_hash_version: unknown;
+}): boolean {
+  if (!row || Number(row.content_hash_version) !== 2 ||
+      typeof row.content_sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(row.content_sha256.trim())) return false;
+  try {
+    const report = typeof row.report_json === 'string' ? JSON.parse(row.report_json) : row.report_json;
+    const expected = Buffer.from(researchMemorySha256(report), 'hex');
+    const supplied = Buffer.from(row.content_sha256.trim(), 'hex');
+    return expected.length === supplied.length && timingSafeEqual(expected, supplied);
+  } catch {
+    return false;
+  }
+}
+
 export type ResearchDomain = 'EQUITY' | 'MACRO' | 'QUANT' | 'RISK' | 'BULL_CASE' | 'BEAR_CASE';
 export interface ResearchEvidenceRecord {
   id: string; domain: ResearchDomain | 'SHARED'; label: string; summary: string;
