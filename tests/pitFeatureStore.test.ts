@@ -35,6 +35,7 @@ assert.throws(() => validatePITFeatureInput({ ...validFeature, features: { flag:
 assert.throws(() => validatePITFeatureInput({ ...validFeature, featureAvailableAt: '2026-12-26' }), /offset-aware/);
 assert.throws(() => validatePITFeatureInput({ ...validFeature, featureAvailableAt: '2026-12-26T13:00:00.000Z' }), /cannot follow observedAt/);
 assert.throws(() => validatePITFeatureInput({ ...validFeature, sourceIngestedAt: '2026-12-26T13:00:00.000Z' }), /cannot follow observedAt/);
+assert.throws(() => validatePITFeatureInput({ ...validFeature, featureAvailableAt: '2026-12-26T12:15:00.000Z', sourceIngestedAt: '2026-12-26T12:10:00.000Z' }), /cannot precede feature availability/);
 assert.throws(() => validatePITFeatureInput({ ...validFeature, features: {} }), /1–100/);
 assert.throws(() => validatePITLabelInput({
   snapshotId: 'snapshot-1', target: 2 as 0 | 1,
