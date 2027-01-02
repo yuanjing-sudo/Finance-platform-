@@ -60,6 +60,20 @@ export interface LiveModelResearchSummary {
   warning?: string;
   modelArena?: ModelArenaResult;
   returnRegression?: Record<string, unknown> | null;
+  featureDrift?: LiveFeatureDriftSummary;
+}
+export interface LiveFeatureDriftSummary {
+  status: 'LOW' | 'MODERATE' | 'MATERIAL' | 'UNAVAILABLE';
+  folds: number;
+  features: Record<string, {
+    meanPsi: number;
+    maximumPsi: number;
+    materialShiftFolds: number;
+    meanMissingRateDelta: number;
+    status: 'LOW' | 'MODERATE' | 'MATERIAL';
+  }>;
+  materialShiftFeatureCount: number;
+  moderateShiftFeatureCount: number;
 }
 interface CachedAssessment {
   key: string;
@@ -70,6 +84,49 @@ interface CachedAssessment {
 const cachedAssessments = new Map<string, CachedAssessment>();
 const inFlightAssessments = new Map<string, Promise<CachedAssessment>>();
 const failedAssessments = new Map<string, { failedAt: number; reason: string }>();
+export function summarizeFeatureDrift(validationResult: any): LiveFeatureDriftSummary {
+  const foldDiagnostics = Array.isArray(validationResult?.foldDiagnostics) ? validationResult.foldDiagnostics : [];
+  const byFeature = new Map<string, Array<{ psi: number; missingDelta: number; status: string }>>();
+  for (const fold of foldDiagnostics) {
+    const features = fold?.featureDistributionDrift?.features;
+    if (!features || typeof features !== 'object') continue;
+    for (const [name, item] of Object.entries(features) as Array<[string, any]>) {
+      const psi = Number(item?.populationStabilityIndex);
+      const missingDelta = Number(item?.missingRateDelta ?? 0);
+      if (!Number.isFinite(psi)) continue;
+      const values = byFeature.get(name) ?? [];
+      values.push({ psi, missingDelta: Number.isFinite(missingDelta) ? missingDelta : 0, status: String(item?.status ?? '') });
+      byFeature.set(name, values);
+    }
+  }
+  const features: LiveFeatureDriftSummary['features'] = {};
+  for (const [name, values] of byFeature) {
+    const meanPsi = values.reduce((sum, item) => sum + item.psi, 0) / values.length;
+    const maximumPsi = Math.max(...values.map(item => item.psi));
+    const materialShiftFolds = values.filter(item => item.status === 'MATERIAL_SHIFT' || item.psi >= 0.25).length;
+    const status = materialShiftFolds >= Math.ceil(values.length / 2) ? 'MATERIAL'
+      : meanPsi >= 0.10 || maximumPsi >= 0.25 ? 'MODERATE' : 'LOW';
+    features[name] = {
+      meanPsi: Number(meanPsi.toFixed(6)),
+      maximumPsi: Number(maximumPsi.toFixed(6)),
+      materialShiftFolds,
+      meanMissingRateDelta: Number((values.reduce((sum, item) => sum + item.missingDelta, 0) / values.length).toFixed(6)),
+      status,
+    };
+  }
+  const values = Object.values(features);
+  const materialShiftFeatureCount = values.filter(item => item.status === 'MATERIAL').length;
+  const moderateShiftFeatureCount = values.filter(item => item.status === 'MODERATE').length;
+  return {
+    status: !foldDiagnostics.length || !values.length ? 'UNAVAILABLE'
+      : materialShiftFeatureCount ? 'MATERIAL' : moderateShiftFeatureCount ? 'MODERATE' : 'LOW',
+    folds: foldDiagnostics.length,
+    features,
+    materialShiftFeatureCount,
+    moderateShiftFeatureCount,
+  };
+}
+
 function cacheAssessment(assessment: CachedAssessment) {
   cachedAssessments.set(assessment.key, assessment);
   if (cachedAssessments.size > 20) {
@@ -395,6 +452,8 @@ async function calculateAssessment(
   if (scored.validatedModels < 2) warnings.push('Fewer than two model families passed both walk-forward validation and matured Model Arena skill gates; no blended research-rank adjustment is applied.');
   if (!modelArena.models.some(model => model.eligible && model.weight > 0)) warnings.push('Model Arena found no specialist with positive matured out-of-sample skill; model consensus is withheld.');
   if (modelArena.models.some(model => model.eligible && model.weight === 0)) warnings.push('One or more otherwise eligible specialists received zero weight under the 20% concentration cap.');
+  const featureDrift = summarizeFeatureDrift(validationResult);
+  if (featureDrift.status === 'MATERIAL') warnings.push('Point-in-time walk-forward feature drift is material for ' + featureDrift.materialShiftFeatureCount + ' feature(s); investigate source-vintage changes and consider retraining before relying on model consensus.');
   if (!validationMatchesCurrentTraining) warnings.push('The recent walk-forward report was generated from a different archive fingerprint; its reliability metrics are prior-period evidence, not an exact same-snapshot validation.');
   summary = {
     status, featureSchemaVersion: LIVE_MODEL_FEATURE_SCHEMA, targetDefinitionVersion: LIVE_MODEL_TARGET,
@@ -402,6 +461,7 @@ async function calculateAssessment(
     positiveClassPct: scored.positiveRatePct, validatedModels: scored.validatedModels,
     validationRunId, validationCutoff, validationMatchesCurrentTraining, modelArena,
     returnRegression: validationResult?.returnRegression ?? null,
+    featureDrift,
     ...(warnings.length ? { warning: warnings.join(' ') } : {}),
   };
   return { key: stableHash({ dataKey, validationRunId }), createdAt: Date.now(), summary, byPermanentId };
