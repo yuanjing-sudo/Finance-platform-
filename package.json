@@ -17,7 +17,8 @@
     "db:check": "drizzle-kit check",
     "test:db": "tsx tests/db.integration.test.ts",
     "db:push": "drizzle-kit push",
-    "db:migrate:market-data": "tsx scripts/migrate.ts"
+    "db:migrate:market-data": "tsx scripts/migrate.ts",
+    "db:migrate:server": "tsx scripts/migrate.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
