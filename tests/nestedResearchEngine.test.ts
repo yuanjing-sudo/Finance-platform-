@@ -231,11 +231,9 @@ const inference=calculateSelectionInference({
   annualRiskFreeRate:.02,periodsPerYear:252,bootstrapReplicates:99,seed:123,
 });
 assert.equal(inference.pbo.partitions,70);
-assert.ok("blockLengths" in inference.pbo);
-if("blockLengths" in inference.pbo){
-  assert.equal(inference.pbo.blockLengths.reduce((sum,value)=>sum+value,0),43);
-  assert.equal(inference.pbo.discardedTailObservations,0);
-}
+assert.ok(inference.pbo.blockLengths);
+assert.equal(inference.pbo.blockLengths!.reduce((sum,value)=>sum+value,0),43);
+assert.equal(inference.pbo.discardedTailObservations,0);
 assert.throws(()=>calculateSelectionInference({
   candidateReturns:{candidate_a:[.01],candidate_b:null as unknown as number[]},
   benchmarkReturns:Array(30).fill(0),annualRiskFreeRate:.02,periodsPerYear:252,
