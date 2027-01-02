@@ -1,7 +1,17 @@
 import { z } from 'zod';
 
-const validTimestamp = (value: string) => Number.isFinite(Date.parse(value));
-const timestampSchema = z.string().refine(validTimestamp, 'Must be a valid ISO-8601 timestamp');
+const timestampPattern = /^\\d{4}-\\d{2}-\\d{2}T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d{1,9})?(?:Z|[+-](?:0\\d|1[0-4]):[0-5]\\d)$/;
+const validTimestamp = (value: string) => {
+  if (!timestampPattern.test(value)) return false;
+  const timestamp = Date.parse(value);
+  if (!Number.isFinite(timestamp)) return false;
+  const datePart = value.slice(0, 10);
+  const dateTimestamp = Date.parse(datePart + 'T00:00:00.000Z');
+  if (!Number.isFinite(dateTimestamp) || new Date(dateTimestamp).toISOString().slice(0, 10) !== datePart) return false;
+  const offset = value.match(/[+-](\\d{2}):(\\d{2})$/);
+  return !offset || Number(offset[1]) < 14 || Number(offset[2]) === 0;
+};
+const timestampSchema = z.string().refine(validTimestamp, 'Must be a valid ISO-8601 timestamp with an explicit timezone');
 const positive = z.number().finite().positive();
 
 export const marketBarSchema = z.object({
@@ -28,6 +38,9 @@ export const marketBarSchema = z.object({
   if (Date.parse(bar.observedAt) > Date.parse(bar.ingestedAt) + 60_000) {
     ctx.addIssue({ code: 'custom', path: ['observedAt'], message: 'Observed time cannot materially exceed ingestion time' });
   }
+  if (Date.parse(bar.time) > Date.parse(bar.observedAt) + 60_000) {
+    ctx.addIssue({ code: 'custom', path: ['time'], message: 'A market bar cannot be timestamped materially after it was observed' });
+  }
 });
 
 export type NormalizedMarketBar = z.infer<typeof marketBarSchema>;
@@ -38,6 +51,7 @@ export interface BarBatchResult {
   duplicateCount: number;
   replacedRevisionCount: number;
   gaps: Array<{ symbol: string; interval: NormalizedMarketBar['interval']; after: string; before: string; missingIntervals: number }>;
+  gapBasis: 'wall-clock intervals; exchange sessions and holidays are not modeled';
 }
 
 const intervalMs: Record<NormalizedMarketBar['interval'], number> = {
@@ -46,7 +60,7 @@ const intervalMs: Record<NormalizedMarketBar['interval'], number> = {
 };
 
 function naturalKey(bar: NormalizedMarketBar): string {
-  return [bar.provider.toLowerCase(), bar.symbol, bar.interval, bar.time].join('|');
+  return [bar.provider.toLowerCase(), bar.symbol, bar.interval, new Date(Date.parse(bar.time)).toISOString(), bar.currency].join('|');
 }
 
 /**
@@ -55,10 +69,11 @@ function naturalKey(bar: NormalizedMarketBar): string {
  * This is an in-memory ingestion boundary, not durable persistence.
  */
 export function reconcileOhlcvBatch(input: unknown[]): BarBatchResult {
+  if (!Array.isArray(input) || input.length > 100_000) {
+    throw new Error('OHLCV batch must be an array of at most 100,000 records.');
+  }
   const rejected: BarBatchResult['rejected'] = [];
-  const byKey = new Map<string, NormalizedMarketBar>();
-  let duplicateCount = 0;
-  let replacedRevisionCount = 0;
+  const groups = new Map<string, Array<{ bar: NormalizedMarketBar; index: number }>>();
 
   input.forEach((candidate, index) => {
     const parsed = marketBarSchema.safeParse(candidate);
@@ -68,19 +83,36 @@ export function reconcileOhlcvBatch(input: unknown[]): BarBatchResult {
     }
     const bar = parsed.data;
     const key = naturalKey(bar);
-    const existing = byKey.get(key);
-    if (!existing) {
-      byKey.set(key, bar);
-      return;
-    }
-    duplicateCount += 1;
-    if (Date.parse(bar.ingestedAt) > Date.parse(existing.ingestedAt)) {
-      byKey.set(key, bar);
-      replacedRevisionCount += 1;
-    }
+    const group = groups.get(key) ?? [];
+    group.push({ bar, index });
+    groups.set(key, group);
   });
 
-  const accepted = [...byKey.values()].sort((a, b) =>
+  const accepted: NormalizedMarketBar[] = [];
+  let duplicateCount = 0;
+  let replacedRevisionCount = 0;
+  for (const [key, versions] of groups) {
+    duplicateCount += Math.max(0, versions.length - 1);
+    const latestIngestion = Math.max(...versions.map(({ bar }) => Date.parse(bar.ingestedAt)));
+    const latest = versions.filter(({ bar }) => Date.parse(bar.ingestedAt) === latestIngestion);
+    replacedRevisionCount += versions.length - latest.length;
+    const comparable = (bar: NormalizedMarketBar) => {
+      const { sourceRecordId: _sourceRecordId, ...marketData } = bar;
+      return JSON.stringify(marketData);
+    };
+    const payloads = new Set(latest.map(({ bar }) => comparable(bar)));
+    if (payloads.size > 1) {
+      for (const version of latest) rejected.push({
+        index: version.index,
+        reason: 'Conflicting latest revisions share the same ingestion timestamp for key ' + key + '.',
+      });
+      continue;
+    }
+    latest.sort((a, b) => (a.bar.sourceRecordId ?? '').localeCompare(b.bar.sourceRecordId ?? '') || a.index - b.index);
+    accepted.push(latest[0].bar);
+  }
+
+  accepted.sort((a, b) =>
     a.symbol.localeCompare(b.symbol) ||
     a.interval.localeCompare(b.interval) ||
     a.provider.localeCompare(b.provider) ||
@@ -88,14 +120,14 @@ export function reconcileOhlcvBatch(input: unknown[]): BarBatchResult {
   );
 
   const gaps: BarBatchResult['gaps'] = [];
-  const groups = new Map<string, NormalizedMarketBar[]>();
+  const groupsBySeries = new Map<string, NormalizedMarketBar[]>();
   for (const bar of accepted) {
-    const key = [bar.symbol, bar.interval, bar.provider].join('|');
-    const group = groups.get(key) ?? [];
+    const key = [bar.symbol, bar.interval, bar.provider, bar.currency].join('|');
+    const group = groupsBySeries.get(key) ?? [];
     group.push(bar);
-    groups.set(key, group);
+    groupsBySeries.set(key, group);
   }
-  for (const bars of groups.values()) {
+  for (const bars of groupsBySeries.values()) {
     for (let i = 1; i < bars.length; i += 1) {
       const delta = Date.parse(bars[i].time) - Date.parse(bars[i - 1].time);
       const step = intervalMs[bars[i].interval];
@@ -111,5 +143,5 @@ export function reconcileOhlcvBatch(input: unknown[]): BarBatchResult {
     }
   }
 
-  return { accepted, rejected, duplicateCount, replacedRevisionCount, gaps };
+  return { accepted, rejected, duplicateCount, replacedRevisionCount, gaps, gapBasis: 'wall-clock intervals; exchange sessions and holidays are not modeled' };
 }
