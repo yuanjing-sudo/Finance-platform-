@@ -1,8 +1,8 @@
 import { Router } from 'express';
-import type { PoolClient } from 'pg';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { auditMarketData, runNestedWalkForward, verifySymmetricMatrix, calculateExtremeTailRisk, evaluateModelChallenger } from '../quant/qualityAssurance.ts';
 import { pool } from '../../src/db/index.ts';
+import { ExperimentRecorderError, fingerprintCanonicalResearchValue, recordExperimentRun } from '../quant/experimentRecorder.ts';
 import { runRobustnessGrid, optimizeLongOnlyPortfolio, calculateAdvancedRisk, validateModelManifest, analyzeMultiAssetUniverse, analyzeFactorIndependence, analyzeFactorStructure, runBlockRobustness, optimizeRiskParity, calculatePortfolioStress, calculateFeatureDrift, calculateCrossAssetDependence } from '../quant/quantitativeExpansion.ts';
 
 import { z } from 'zod';
@@ -177,100 +177,17 @@ quantResearchRouter.post('/experiments/:id/runs', async (req: AuthRequest, res) 
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid experiment run.', details: parsed.error.flatten() });
-  if (Date.parse(parsed.data.startedAt) > Date.parse(parsed.data.finishedAt)) {
-    return res.status(400).json({ error: 'finishedAt must not precede startedAt.' });
-  }
-  let serializedPayload: string;
-  try { serializedPayload = serializeExperimentValue(parsed.data); }
-  catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Experiment metadata is not valid bounded JSON.' }); }
-  const payloadBytes = Buffer.byteLength(serializedPayload, 'utf8');
-  if (payloadBytes > EXPERIMENT_RUN_METADATA_MAX_BYTES) return res.status(413).json({ error: 'Experiment run metadata exceeds the 128 KiB limit.' });
-
-  let hashes: ReturnType<typeof computeExperimentRunHashes>;
   try {
-    hashes = computeExperimentRunHashes({
-      dataFingerprints: parsed.data.dataFingerprints, parameters: parsed.data.parameters, tags: parsed.data.tags,
-      status: parsed.data.status, startedAt: parsed.data.startedAt, finishedAt: parsed.data.finishedAt,
-      codeRevision: parsed.data.codeRevision, metrics: parsed.data.metrics, artifacts: parsed.data.artifacts,
-      warnings: parsed.data.warnings, summary: parsed.data.summary,
+    const saved = await recordExperimentRun({
+      tenantId: req.auth!.tenantId,
+      experimentId: req.params.id,
+      userId: req.auth!.userId,
+      ...parsed.data,
     });
-  } catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Experiment run fingerprinting failed.' }); }
-  const { dataManifestSha256, configSha256, resultSha256 } = hashes;
-  // Pool.connect has callback and promise overloads; ReturnType resolves to the
-  // callback overload (void), so use the concrete client type explicitly.
-  let client: PoolClient;
-  try {
-    client = await pool.connect();
-  } catch {
-    return res.status(503).json({ error: 'Research run storage is unavailable.' });
-  }
-  try {
-    await client.query('BEGIN');
-    const experiment = await client.query(
-      'SELECT id FROM research_experiments WHERE tenant_id=$1 AND id=$2 FOR UPDATE',
-      [req.auth!.tenantId, req.params.id],
-    );
-    if (!experiment.rowCount) {
-      await client.query('ROLLBACK');
-      return res.status(404).json({ error: 'Research experiment not found.' });
-    }
-    const existing = await client.query(
-      `SELECT id,run_number,status,code_revision,data_manifest_sha256,config_sha256,result_sha256,hash_version,
-              started_at,finished_at,data_fingerprints_json,parameters_json,metrics_json,artifacts_json,
-              warnings_json,tags_json,summary,recorded_at
-         FROM research_experiment_runs
-        WHERE tenant_id=$1 AND experiment_id=$2 AND run_key=$3`,
-      [req.auth!.tenantId, req.params.id, parsed.data.runKey],
-    );
-    if (existing.rowCount) {
-      const prior = existing.rows[0];
-      if (Number(prior.hash_version) === 2 && !verifyExperimentRunIntegrity(prior)) {
-        await client.query('COMMIT');
-        return res.status(409).json({ error: 'Stored run failed its immutable payload integrity check; do not overwrite or replay it.' });
-      }
-      const samePayload = prior.data_manifest_sha256 === dataManifestSha256 &&
-        prior.config_sha256 === configSha256 && prior.result_sha256 === resultSha256 &&
-        prior.code_revision === parsed.data.codeRevision && prior.status === parsed.data.status;
-      await client.query('COMMIT');
-      if (!samePayload) return res.status(409).json({ error: 'runKey was already used for a different immutable run payload.' });
-      return res.status(200).json({ run: prior, integrityStatus: Number(prior.hash_version) === 1 ? 'LEGACY_UNVERIFIED' : 'VERIFIED', idempotentReplay: true });
-    }
-    const sequence = await client.query(
-      'SELECT COALESCE(MAX(run_number),0)::INTEGER + 1 AS next_run_number FROM research_experiment_runs WHERE tenant_id=$1 AND experiment_id=$2',
-      [req.auth!.tenantId, req.params.id],
-    );
-    const runNumber = Number(sequence.rows[0].next_run_number);
-    const inserted = await client.query(
-      `INSERT INTO research_experiment_runs (
-        tenant_id,experiment_id,run_key,run_number,status,started_at,finished_at,
-        code_revision,data_manifest_sha256,config_sha256,result_sha256,
-        data_fingerprints_json,parameters_json,metrics_json,artifacts_json,
-        warnings_json,tags_json,summary,created_by,hash_version
-      ) VALUES (
-        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13::jsonb,$14::jsonb,
-        $15::jsonb,$16::jsonb,$17::jsonb,$18,$19,2
-      ) RETURNING id,run_number,run_key,status,started_at,finished_at,recorded_at,
-        code_revision,data_manifest_sha256,config_sha256,result_sha256,hash_version,
-        data_fingerprints_json,parameters_json,metrics_json,artifacts_json,
-        warnings_json,tags_json,summary,created_by`,
-      [
-        req.auth!.tenantId, req.params.id, parsed.data.runKey, runNumber, parsed.data.status,
-        parsed.data.startedAt, parsed.data.finishedAt, parsed.data.codeRevision,
-        dataManifestSha256, configSha256, resultSha256,
-        JSON.stringify(parsed.data.dataFingerprints), JSON.stringify(parsed.data.parameters),
-        JSON.stringify(parsed.data.metrics), JSON.stringify(parsed.data.artifacts),
-        JSON.stringify(parsed.data.warnings), JSON.stringify(parsed.data.tags),
-        parsed.data.summary, req.auth!.userId,
-      ],
-    );
-    await client.query('COMMIT');
-    return res.status(201).json({ run: inserted.rows[0], integrityStatus: verifyExperimentRunIntegrity(inserted.rows[0]) ? 'VERIFIED' : 'CORRUPT', idempotentReplay: false });
+    return res.status(saved.idempotentReplay ? 200 : 201).json(saved);
   } catch (error) {
-    await client.query('ROLLBACK').catch(() => undefined);
-    if ((error as { code?: string })?.code === '23505') return res.status(409).json({ error: 'A conflicting run number or idempotency key was recorded; retry with a new runKey.' });
+    if (error instanceof ExperimentRecorderError) return res.status(error.statusCode).json({ error: error.message });
     return res.status(503).json({ error: 'Research run could not be persisted.' });
-  } finally {
-    client.release();
   }
 });
 
@@ -1001,7 +918,7 @@ quantResearchRouter.post('/quality/nested-walk-forward', requireRole(['admin','a
 });
 
 
-quantResearchRouter.post('/quality/nested-research', requireRole(['admin','analyst']), (req,res)=>{
+quantResearchRouter.post('/quality/nested-research', requireRole(['admin','analyst']), async (req: AuthRequest,res)=>{
   const bar=z.object({
     sessionTime:timestamp,open:z.number().positive().finite(),high:z.number().positive().finite(),
     low:z.number().positive().finite(),close:z.number().positive().finite(),volume:z.number().min(0).finite(),
@@ -1044,14 +961,87 @@ quantResearchRouter.post('/quality/nested-research', requireRole(['admin','analy
     transactionCostBpsPerSide:z.number().min(0).max(500),
     slippageBpsPerSide:z.number().min(0).max(500),initialCapital:z.number().positive().max(1e12),
     maximumParticipationPct:z.number().gt(0).max(50),impactCoefficient:z.number().gt(0).max(3),
-    drawdownPenalty:z.number().min(0).max(10).optional()
+    drawdownPenalty:z.number().min(0).max(10).optional(),
+    recording:z.object({
+      experimentId:z.string().uuid(),
+      runKey:z.string().min(8).max(120).regex(/^[A-Za-z0-9._:-]+$/)
+    }).optional()
   });
   const p=schema.safeParse(req.body);
   if(!p.success)return res.status(400).json({error:'Invalid end-to-end nested research request.',details:p.error.flatten()});
+  const codeRevision=(process.env.GIT_COMMIT_SHA??process.env.VERCEL_GIT_COMMIT_SHA??process.env.GITHUB_SHA??process.env.COMMIT_SHA??'').toLowerCase();
+  if(p.data.recording&&!/^[0-9a-f]{7,64}$/.test(codeRevision))
+    return res.status(503).json({error:'Automatic experiment recording requires the deployment to expose its immutable Git commit as GIT_COMMIT_SHA.'});
+  const startedAt=new Date().toISOString();
+  let computedResult:ReturnType<typeof runEndToEndNestedResearch>|null=null;
   try{
-    const result=runEndToEndNestedResearch(p.data);
-    return res.json({result});
+    computedResult=runEndToEndNestedResearch(p.data);
+    if(p.data.recording){
+      const finishedAt=new Date().toISOString();
+      const dataSha256=fingerprintCanonicalResearchValue({
+        sessions:p.data.sessions,assets:p.data.assets,benchmark:p.data.benchmark
+      });
+      const asOf=computedResult.outOfSample.observationCloseTimes.at(-1)??p.data.sessions.at(-1)!.closeTime;
+      const recordCount=p.data.sessions.length+p.data.benchmark.bars.length+
+        p.data.assets.reduce((sum,asset)=>sum+asset.bars.length+asset.memberships.length,0);
+      const metricValues:Record<string,unknown>={
+        totalReturnPct:computedResult.outOfSample.totalReturnPct,
+        cagrPct:computedResult.outOfSample.cagrPct,
+        annualizedVolatilityPct:computedResult.outOfSample.annualizedVolatilityPct,
+        annualizedSharpe:computedResult.outOfSample.annualizedSharpe,
+        maxDrawdownPct:computedResult.outOfSample.maxDrawdownPct,
+        hitRatePct:computedResult.outOfSample.hitRatePct,
+        excessTotalReturnPct:computedResult.outOfSample.excessTotalReturnPct,
+        dailyActiveReturnMeanBps:computedResult.outOfSample.dailyActiveReturnMeanBps,
+        informationRatio:computedResult.outOfSample.informationRatio,
+        beta:computedResult.outOfSample.beta,
+        correlation:computedResult.outOfSample.correlation,
+        averageDailyTurnoverPct:computedResult.outOfSample.averageDailyTurnoverPct,
+        totalEstimatedTradingCostPct:computedResult.outOfSample.totalEstimatedTradingCostPct,
+        requestedOrderNotional:computedResult.outOfSample.requestedOrderNotional,
+        filledOrderNotional:computedResult.outOfSample.filledOrderNotional,
+        fillRatioPct:computedResult.outOfSample.fillRatioPct,
+        partialFillCount:computedResult.outOfSample.partialFillCount
+      };
+      const metrics:Record<string,number>={};
+      for(const [key,value] of Object.entries(metricValues))
+        if(typeof value==='number'&&Number.isFinite(value))metrics[key]=value;
+      const saved=await recordExperimentRun({
+        tenantId:req.auth!.tenantId,
+        experimentId:p.data.recording.experimentId,
+        userId:req.auth!.userId,
+        runKey:p.data.recording.runKey,
+        status:'COMPLETED',
+        startedAt,
+        finishedAt,
+        codeRevision,
+        dataFingerprints:[{
+          datasetId:'nested-research-input-panel-v1',
+          source:'caller-supplied-point-in-time-market-panel',
+          sha256:dataSha256,
+          asOf,
+          recordCount
+        }],
+        parameters:{
+          candidates:p.data.candidates,outer:p.data.outer,inner:p.data.inner,
+          periodsPerYear:p.data.periodsPerYear,annualRiskFreeRate:p.data.annualRiskFreeRate,
+          transactionCostBpsPerSide:p.data.transactionCostBpsPerSide,
+          slippageBpsPerSide:p.data.slippageBpsPerSide,initialCapital:p.data.initialCapital,
+          maximumParticipationPct:p.data.maximumParticipationPct,
+          impactCoefficient:p.data.impactCoefficient,drawdownPenalty:p.data.drawdownPenalty??0.25
+        },
+        metrics,
+        artifacts:[],
+        warnings:computedResult.warnings,
+        tags:['nested-walk-forward','out-of-sample','deterministic'],
+        summary:`Nested research ${computedResult.reproducibility.engineVersion}; ${computedResult.foldCount} outer folds.`
+      });
+      return res.json({result:computedResult,recording:saved});
+    }
+    return res.json({result:computedResult});
   }catch(e){
+    if(e instanceof ExperimentRecorderError&&computedResult)
+      return res.status(e.statusCode).json({result:computedResult,recording:{status:'FAILED',error:e.message}});
     return res.status(422).json({error:e instanceof Error?e.message:'End-to-end nested research failed.'});
   }
 });
