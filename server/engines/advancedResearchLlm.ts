@@ -1,3 +1,14 @@
+import { GoogleGenAI } from '@google/genai';
+
+export type AdvancedResearchPacket = {
+  datasetId: string;
+  asOf: string;
+  graph: unknown;
+  alphaDiscovery: unknown;
+  systemicRisk: unknown;
+  modelGovernance: unknown;
+};
+
 const SYNTHESIS_EVIDENCE_IDS = [
   'graph.centrality', 'graph.communities', 'graph.correlationEdges',
   'alpha.candidates', 'alpha.researchGate', 'alpha.multipleTesting',
