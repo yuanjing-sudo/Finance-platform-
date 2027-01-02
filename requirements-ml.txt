@@ -7,3 +7,7 @@ catboost>=1.2.8,<2
 lightgbm>=4.5,<5
 xgboost>=2.1,<4
 interpret>=0.6.10,<1
+# Optional Python runtime for POST /api/research/tree-ensembles.
+# Install separately from the Node application: python3 -m pip install -r requirements-ml.txt
+# Upper bounds avoid unreviewed major/minor dependency transitions in research runs.
+pandas>=2.1,<3
