@@ -24,8 +24,8 @@ console.log("Canonical experiment recorder fingerprint tests passed.");
 
 
 // Fingerprints must reject values whose JSON serialization is lossy or ambiguous.
-assert.throws(() => fingerprintCanonicalResearchValue({ metric: Number.NaN }), /finite numbers/);
-assert.throws(() => fingerprintCanonicalResearchValue({ metric: Number.POSITIVE_INFINITY }), /finite numbers/);
+assert.throws(() => fingerprintCanonicalResearchValue({ metric: Number.NaN }), /numbers must be finite/);
+assert.throws(() => fingerprintCanonicalResearchValue({ metric: Number.POSITIVE_INFINITY }), /numbers must be finite/);
 assert.throws(() => fingerprintCanonicalResearchValue({ date: new Date('2026-01-01T00:00:00.000Z') }), /plain JSON objects/);
 const circular: Record<string, unknown> = {};
 circular.self = circular;
