@@ -21,6 +21,7 @@ export function validatePITFeatureInput(row: PITFeatureInput): void {
   if (!isOffsetTime(row.featureAvailableAt)) throw new Error('featureAvailableAt must be an offset-aware ISO-8601 timestamp.');
   if (row.observedAt !== undefined && !isOffsetTime(row.observedAt)) throw new Error('observedAt must be an offset-aware ISO-8601 timestamp.');
   if (row.sourceIngestedAt !== undefined && !isOffsetTime(row.sourceIngestedAt)) throw new Error('sourceIngestedAt must be an offset-aware ISO-8601 timestamp.');
+  if (row.sourceIngestedAt !== undefined && Date.parse(row.sourceIngestedAt) < Date.parse(row.featureAvailableAt)) throw new Error('Source ingestion cannot precede feature availability.');
   if (row.observedAt !== undefined && Date.parse(row.featureAvailableAt) > Date.parse(row.observedAt)) throw new Error('Feature availability cannot follow observedAt.');
   if (row.observedAt !== undefined && row.sourceIngestedAt !== undefined && Date.parse(row.sourceIngestedAt) > Date.parse(row.observedAt)) throw new Error('Source ingestion cannot follow observedAt.');
   if (row.observedAt !== undefined && Date.parse(row.observedAt) > Date.now()) throw new Error('observedAt cannot be in the future.');
