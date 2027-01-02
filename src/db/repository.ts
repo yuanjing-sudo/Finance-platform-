@@ -36,9 +36,7 @@ import { getSecurityByTicker } from '../../server/engines/quantEngine.ts';
 
 export type UserRole = 'admin' | 'trader' | 'analyst' | 'viewer';
 
-// Never embed privileged identities in source control. Only explicitly configured,
-// Firebase-verified email addresses may receive the bootstrap administrator role.
-const BOOTSTRAP_ADMIN_EMAILS = new Set(
+const BOOTSTRAP_ADMIN_EMAILS = new Set<string>(
   (process.env.BOOTSTRAP_ADMIN_EMAILS ?? '')
     .split(',')
     .map((email) => email.trim().toLowerCase())
@@ -50,6 +48,7 @@ export interface AuthenticatedUserContext {
   tenantId: string;
   tenantName: string;
   email: string;
+  emailVerified: boolean;
   displayName: string;
   role: UserRole;
   isActive: boolean;
@@ -286,6 +285,7 @@ export async function syncUserAndTenant(input: {
   uid: string;
   email: string;
   displayName: string;
+  emailVerified: boolean;
 }): Promise<AuthenticatedUserContext> {
   const email = input.email.toLowerCase().trim();
   const isBootstrapAdmin = BOOTSTRAP_ADMIN_EMAILS.has(email);
@@ -306,6 +306,7 @@ export async function syncUserAndTenant(input: {
           .update(users)
           .set({
             email,
+            emailVerified: input.emailVerified,
             displayName: input.displayName,
             role: nextRole,
             lastLoginAt: new Date(),
@@ -323,6 +324,7 @@ export async function syncUserAndTenant(input: {
           tenantId: current.tenantId,
           tenantName: tenantRow?.name ?? 'Workspace',
           email,
+          emailVerified: input.emailVerified,
           displayName: input.displayName,
           role: nextRole,
           isActive: current.isActive,
@@ -351,6 +353,7 @@ export async function syncUserAndTenant(input: {
           id: input.uid,
           tenantId,
           email,
+          emailVerified: input.emailVerified,
           displayName: input.displayName,
           role: assignedRole,
           isActive: true,
@@ -375,6 +378,7 @@ export async function syncUserAndTenant(input: {
         tenantId,
         tenantName,
         email,
+        emailVerified: input.emailVerified,
         displayName: input.displayName,
         role: assignedRole,
         isActive: true,

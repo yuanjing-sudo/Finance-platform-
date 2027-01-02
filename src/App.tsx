@@ -16,6 +16,7 @@ import {
   LogIn,
   LogOut,
   Menu,
+  Mail,
   MessageSquare,
   Search,
   ShieldCheck,
@@ -54,6 +55,9 @@ import AuditView from './components/AuditView';
 import PitDataView from './components/PitDataView';
 import GlobalSearchModal from './components/GlobalSearchModal';
 import QuantResearchPlatformView from './components/QuantResearchPlatformView';
+import QuantResearchView from './components/QuantResearchView';
+import EmailUpdatesView from './components/EmailUpdatesView';
+import LiveResearchView from './components/LiveResearchView';
 import { authFetch, logOut, signInWithGoogle, subscribeAuth } from './lib/firebase';
 
 interface AuthProfile {
@@ -80,11 +84,17 @@ type ViewKey =
   | 'quality'
   | 'apidocs'
   | 'security'
-  | 'quant';
+  | 'quant'
+  | 'quant-terminal'
+  | 'research'
+  | 'email';
 
 const NAV_ITEMS: Array<{ id: ViewKey; label: string; icon: typeof LayoutDashboard }> = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'quant', label: 'Quant Research Lab', icon: FlaskConical },
+  { id: 'quant-terminal', label: 'Quant Analytics', icon: BarChart3 },
+  { id: 'research', label: 'Live Research', icon: Activity },
+  { id: 'email', label: 'Email Updates', icon: Mail },
   { id: 'discover', label: 'Discover', icon: Compass },
   { id: 'setups', label: 'Setups & Early Move', icon: Target },
   { id: 'crypto', label: 'Crypto Markets', icon: Coins },
@@ -443,6 +453,18 @@ export default function App() {
           ) : (
             <>
               {view === 'quant' && <QuantResearchPlatformView />}
+              {view === 'quant-terminal' && <QuantResearchView />}
+              {view === 'research' && <LiveResearchView onSelectTicker={openSecurity} />}
+              {view === 'email' && (authProfile ? (
+                <EmailUpdatesView />
+              ) : (
+                <div className="mx-auto max-w-lg border border-slate-800 bg-[#0D1320] p-8 text-center">
+                  <Mail className="mx-auto h-6 w-6 text-sky-400" />
+                  <h2 className="mt-3 text-base font-semibold text-white">Sign In to Manage Email Updates</h2>
+                  <p className="mt-2 text-xs text-slate-400">Weekly market briefings are opt-in and are delivered to your verified account email.</p>
+                  <button onClick={() => void handleSignIn()} className="mt-5 bg-sky-600 px-4 py-2 text-xs font-medium text-white hover:bg-sky-500">Sign In with Google</button>
+                </div>
+              ))}
               {view === 'dashboard' && overview && (
                 <DashboardView data={overview} onSelectTicker={openSecurity} onNavigate={navigateTo} />
               )}

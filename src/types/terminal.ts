@@ -389,6 +389,7 @@ export interface PortfolioAnalytics {
   annualizedVolPct: number;
   maxDrawdownPct: number;
   sharpeEstimate: number;
+  analyticsWarnings?: string[];
   concentrationHHI: number;
   hiddenConcentrationAlerts: Array<{
     theme: string;
@@ -804,7 +805,7 @@ export interface StructuredResearchReport {
 }
 
 export interface ApiEndpointDoc {
-  method: 'GET' | 'POST' | 'DELETE';
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE';
   path: string;
   category: string;
   description: string;

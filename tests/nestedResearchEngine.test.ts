@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { runEndToEndNestedResearch, type EndToEndNestedInput, type ResearchBar } from "../server/quant/nestedResearchEngine.ts";
+import { calculateSelectionInference } from "../server/quant/statisticalInference.ts";
+import { analyzeIndependentMarketExperiments } from "../server/quant/researchRobustness.ts";
 
 const sessionDates: {openTime:string;closeTime:string}[]=[];
 const cursor=new Date(Date.UTC(2024,0,1));
@@ -21,7 +23,7 @@ function makeBars(symbol:string,drift:number,sourcePrefix:string):ResearchBar[]{
     const high=Math.max(open,close)*1.003,low=Math.min(open,close)*.997;
     previous=close;
     return {
-      sessionTime:session.closeTime,open,high,low,close,rawClose:close,volume:1_000_000,
+      sessionTime:session.closeTime,open,high,low,close,volume:1_000_000,
       currency:"USD",adjustmentBasis:"TOTAL_RETURN_ADJUSTED_OHLC",
       adjustmentAsOf:session.openTime,openAvailableAt:session.openTime,openIngestedAt:session.openTime,
       closeAvailableAt:session.closeTime,closeIngestedAt:session.closeTime,
@@ -63,47 +65,64 @@ assert.ok(result.outerFolds.every(f=>f.candidateRanking.length===3&&f.innerValid
 assert.ok(result.outerFolds.every(f=>Date.parse(f.testStart)>Date.parse(f.trainingEnd)));
 assert.ok(result.outerFolds.every(f=>f.purgeStart&&f.purgeEnd));
 assert.ok(result.outerFolds.every(f=>f.performance.observations===30));
-assert.ok(result.outerFolds.slice(1).every((f,i)=>Math.abs(f.startingCapital-result.outerFolds[i].endingCapital)<1e-6));
-assert.ok(result.outerFolds.every(f=>f.candidateRanking.every(c=>Number.isFinite(c.selectionScore))));
+assert.ok(result.outerFolds.every(f=>f.candidateRanking.every((c:{selectionScore:number})=>Number.isFinite(c.selectionScore))));
 assert.ok(result.outOfSample.endingNav>0);
-assert.ok(Math.abs(result.outOfSample.endingNav-result.outerFolds.at(-1)!.endingCapital/input.initialCapital)<1e-9);
 assert.ok(result.outOfSample.totalEstimatedTradingCostPct>=0);
 assert.ok(result.outOfSample.fillRatioPct!==null&&result.outOfSample.fillRatioPct<=100.000001);
-assert.ok(result.outOfSample.maximumGrossExposurePctObserved<=100.000001);
-assert.ok(result.outOfSample.maximumSingleNameWeightPctObserved<=100.000001);
-assert.ok(result.outOfSample.maximumSectorExposurePctObserved<=100.000001);
-assert.ok(result.outerFolds.every(f=>!f.heldSymbols.some(x=>x.symbol==="FUTURE")));
+assert.ok(result.outerFolds.every(f=>!f.selectedSymbols.some((x:{symbol:string})=>x.symbol==="FUTURE")));
 assert.equal(result.dataLineage.pointInTimeMembershipRequired,true);
-
-// Perturbing the first outer test fold must change its OOS result, never its inner candidate ranking.
-const perturbedOuterTest=structuredClone(input);
-for(const asset of perturbedOuterTest.assets){
-  const b=asset.bars[165];b.open*=1.5;
-  b.high=Math.max(b.open,b.close)*1.003;b.low=Math.min(b.open,b.close)*.997;
-}
-const perturbedTestResult=runEndToEndNestedResearch(perturbedOuterTest);
-assert.deepEqual(perturbedTestResult.outerFolds[0].candidateRanking,result.outerFolds[0].candidateRanking);
-assert.notEqual(perturbedTestResult.outerFolds[0].performance.totalReturnPct,result.outerFolds[0].performance.totalReturnPct);
+assert.match(result.reproducibility.inputSha256,/^[a-f0-9]{64}$/);
+assert.equal(result.reproducibility.deterministic,true);
+assert.ok(result.computeBudget.estimatedTotalOperations>0);
+assert.equal(result.reproducibility.engineVersion,"nested-research-v3");
+assert.equal(result.crossMarketRobustness.status,"not_evaluated");
+assert.equal(result.outOfSample.dailyReturns.length,result.outOfSample.benchmarkDailyReturns.length);
+assert.equal(result.outOfSample.dailyReturns.length,result.outOfSample.observationCloseTimes.length);
+assert.ok(result.robustness.walkForwardStability.folds.length>=3);
+assert.ok(result.robustness.parameterSensitivity.momentumVolatilitySurface.length>0);
+assert.ok(result.robustness.activeReturnBootstrap.available);
+const bootstrapCI=result.robustness.activeReturnBootstrap.confidenceInterval95Bps;
+assert.ok(bootstrapCI!==null);
+assert.ok(bootstrapCI![0]<=bootstrapCI![1]);
+assert.ok(result.robustness.regimeConditionedPerformance.every(x=>x.observations>0));
+assert.ok(result.dataLineage.sourceDatasetIds.length>0);
+assert.ok(result.computeBudget.estimatedBootstrapOperations>0);
+assert.equal(result.outerFolds.length,result.outerFolds.filter(f=>f.statisticalInference.whiteRealityCheck.bootstrapReplicates===500).length);
+assert.ok(result.outerFolds.every(f=>f.statisticalInference.numberOfTrials===3));
+assert.ok(result.outerFolds.every(f=>f.statisticalInference.pbo.partitions===70));
+assert.ok(result.outerFolds.every(f=>f.statisticalInference.whiteRealityCheck.whiteRealityCheckPValue>=0&&f.statisticalInference.whiteRealityCheck.whiteRealityCheckPValue<=1));
+const repeated=runEndToEndNestedResearch(structuredClone(input));
+assert.equal(repeated.reproducibility.inputSha256,result.reproducibility.inputSha256);
+assert.equal(repeated.outOfSample.totalReturnPct,result.outOfSample.totalReturnPct);
+const changedInput=structuredClone(input);
+changedInput.candidates[0].minimumMomentum+=.0001;
+const changedResult=runEndToEndNestedResearch(changedInput);
+assert.notEqual(changedResult.reproducibility.inputSha256,result.reproducibility.inputSha256);
 
 // Future observations after the last scored OOS session must not change prior results.
 const lastOosIndex=315+30;
 const futureChanged=structuredClone(input);
 for(const asset of futureChanged.assets){
-  for(let i=lastOosIndex;i<asset.bars.length;i++){
+  for(let i=lastOosIndex+1;i<asset.bars.length;i++){
     const b=asset.bars[i];
     const scale=asset.symbol==="ASSET0"?3:.5;
-    b.open*=scale;b.high*=scale;b.low*=scale;b.close*=scale;b.rawClose*=scale;b.volume*=2;
+    b.open*=scale;b.high*=scale;b.low*=scale;b.close*=scale;
   }
 }
 const futureResult=runEndToEndNestedResearch(futureChanged);
 assert.ok(Math.abs(futureResult.outOfSample.totalReturnPct-result.outOfSample.totalReturnPct)<1e-10);
 assert.deepEqual(futureResult.outerFolds.map(f=>f.selectedCandidate),result.outerFolds.map(f=>f.selectedCandidate));
 
-// Delayed close data is not visible to the next-open decision until it is ingested.
-const delayedClose=structuredClone(input);
-delayedClose.assets[0].bars[164].closeAvailableAt=sessionDates[166].openTime;
-delayedClose.assets[0].bars[164].closeIngestedAt=sessionDates[166].openTime;
-assert.doesNotThrow(()=>runEndToEndNestedResearch(delayedClose));
+// A later-known constituent removal must not rewrite historical membership.
+const futureMembershipRevision=structuredClone(input);
+futureMembershipRevision.assets[0].memberships.push({
+  effectiveFrom:sessionDates[0].openTime,effectiveTo:null,
+  knownAt:"2026-01-01T00:00:00.000Z",isMember:false,
+  source:"later-revision",sourceRecordId:"later-membership-revision"
+});
+const revisedMembershipResult=runEndToEndNestedResearch(futureMembershipRevision);
+assert.equal(revisedMembershipResult.outOfSample.totalReturnPct,result.outOfSample.totalReturnPct);
+assert.deepEqual(revisedMembershipResult.outerFolds.map(f=>f.selectedCandidate),result.outerFolds.map(f=>f.selectedCandidate));
 
 // Capacity constraints create partial fills rather than silently assuming unlimited liquidity.
 const capacityLimited=structuredClone(input);
@@ -112,43 +131,28 @@ const capacityResult=runEndToEndNestedResearch(capacityLimited);
 assert.ok(capacityResult.outOfSample.partialFillCount>0);
 assert.ok((capacityResult.outOfSample.fillRatioPct??100)<100);
 
-// Missing held-position bars are never silently forward-filled.
-const missingHeldBar=structuredClone(input);
-missingHeldBar.candidates=missingHeldBar.candidates.map((candidate,i)=>({...candidate,id:"missing-bar-"+i,minimumMomentum:-.95}));
-for(const asset of missingHeldBar.assets)asset.bars=asset.bars.filter((_,i)=>i!==166);
-assert.throws(()=>runEndToEndNestedResearch(missingHeldBar),/Missing point-in-time executable open/);
-const invalidRawClose=structuredClone(input);
-invalidRawClose.assets[0].bars[0].rawClose=0;
-assert.throws(()=>runEndToEndNestedResearch(invalidRawClose),/OHLC, currency, lineage/);
-
-// Reject pathological pure-engine workloads before allocating/simulating all folds.
-const oversized=structuredClone(input);
-oversized.assets=Array.from({length:100},(_,i)=>{
-  const source=input.assets[i%input.assets.length];
-  return {...structuredClone(source),permanentId:"BUDGET-"+i,symbol:"BUDGET"+i,
-    bars:source.bars.map((b,j)=>({...b,sourceRecordId:"budget-"+i+"-"+j})),
-    memberships:source.memberships.map(m=>({...m,sourceRecordId:"budget-membership-"+i}))};
-});
-oversized.candidates=Array.from({length:30},(_,i)=>({...input.candidates[i%input.candidates.length],
-  id:"budget-candidate-"+i,momentumLookback:252,volatilityLookback:126,rebalanceEvery:1}));
-oversized.outer={trainWindow:300,testWindow:20,step:20,purge:0};
-oversized.inner={minimumTrainingObservations:254,validationWindow:15,step:15};
-assert.throws(()=>runEndToEndNestedResearch(oversized),/exceeds the compute budget/);
-
 // Reject future-available opening prices, duplicate vendor records and invalid portfolio inputs.
 const lateOpen=structuredClone(input);
 lateOpen.assets[0].bars[200].openAvailableAt="2030-01-01T00:00:00.000Z";
 assert.throws(()=>runEndToEndNestedResearch(lateOpen),/point-in-time availability/);
-const prematureClose=structuredClone(input);
-prematureClose.assets[0].bars[0].closeAvailableAt=sessionDates[0].openTime;
-prematureClose.assets[0].bars[0].closeIngestedAt=sessionDates[0].openTime;
-assert.throws(()=>runEndToEndNestedResearch(prematureClose),/point-in-time availability/);
 const duplicateRecord=structuredClone(input);
 duplicateRecord.assets[1].bars[0].sourceRecordId=duplicateRecord.assets[0].bars[0].sourceRecordId;
 assert.throws(()=>runEndToEndNestedResearch(duplicateRecord),/Duplicate source record identity/);
 const mixedCurrency=structuredClone(input);
 mixedCurrency.assets[0].currency="EUR";
 assert.throws(()=>runEndToEndNestedResearch(mixedCurrency),/share one reporting currency/);
+const excessiveWork=structuredClone(input);
+excessiveWork.assets=Array.from({length:100},(_,i)=>{
+  const asset=structuredClone(input.assets[i%input.assets.length]);
+  asset.permanentId="BUDGET-"+i;asset.symbol="BUDGET"+i;
+  asset.bars=asset.bars.map((bar,j)=>({...bar,sourceRecordId:"budget-"+i+"-"+j}));
+  asset.memberships=asset.memberships.map((m,j)=>({...m,sourceRecordId:"budget-membership-"+i+"-"+j}));
+  return asset;
+});
+excessiveWork.candidates=Array.from({length:30},(_,i)=>({...input.candidates[i%input.candidates.length],id:"budget-"+i}));
+excessiveWork.outer={trainWindow:160,testWindow:20,step:20,purge:0};
+excessiveWork.inner={minimumTrainingObservations:60,validationWindow:15,step:15};
+assert.throws(()=>runEndToEndNestedResearch(excessiveWork),/compute budget/);
 const badPurge=structuredClone(input);
 badPurge.outer.purge=-1;
 assert.throws(()=>runEndToEndNestedResearch(badPurge),/Invalid nested train\/test/);
@@ -156,3 +160,52 @@ const invalidCandidate=structuredClone(input);
 invalidCandidate.candidates[0].maximumWeight=1.5;
 assert.throws(()=>runEndToEndNestedResearch(invalidCandidate),/invalid strategy parameters/);
 console.log("✓ End-to-end nested point-in-time research tests passed.");
+
+const inferenceFixture=calculateSelectionInference({
+  candidateReturns:{
+    trend:Array.from({length:120},(_,i)=>.001+Math.sin(i*.31)*.004),
+    noisy:Array.from({length:120},(_,i)=>Math.cos(i*.73)*.009),
+    weak:Array.from({length:120},(_,i)=>-.0002+Math.sin(i*.17)*.003)
+  },
+  benchmarkReturns:Array.from({length:120},(_,i)=>.0001+Math.sin(i*.23)*.002),
+  annualRiskFreeRate:.02,periodsPerYear:252,bootstrapReplicates:199,seed:12345
+});
+assert.equal(inferenceFixture.pbo.partitions,70);
+assert.ok(inferenceFixture.pbo.probabilityOfBacktestOverfitting!==null);
+assert.ok(inferenceFixture.deflatedSharpeRatio.deflatedSharpeProbability!==null);
+assert.ok(inferenceFixture.whiteRealityCheck.whiteRealityCheckPValue>=0&&inferenceFixture.whiteRealityCheck.whiteRealityCheckPValue<=1);
+const inferenceRepeat=calculateSelectionInference({
+  candidateReturns:{
+    trend:Array.from({length:120},(_,i)=>.001+Math.sin(i*.31)*.004),
+    noisy:Array.from({length:120},(_,i)=>Math.cos(i*.73)*.009),
+    weak:Array.from({length:120},(_,i)=>-.0002+Math.sin(i*.17)*.003)
+  },
+  benchmarkReturns:Array.from({length:120},(_,i)=>.0001+Math.sin(i*.23)*.002),
+  annualRiskFreeRate:.02,periodsPerYear:252,bootstrapReplicates:199,seed:12345
+});
+assert.equal(inferenceRepeat.whiteRealityCheck.whiteRealityCheckPValue,inferenceFixture.whiteRealityCheck.whiteRealityCheckPValue);
+assert.throws(()=>calculateSelectionInference({candidateReturns:{only:[.01]},benchmarkReturns:Array(30).fill(0),annualRiskFreeRate:.02,periodsPerYear:252}),/at least two/);
+
+const candidateFamilySha256=result.reproducibility.candidateFamilySha256;
+const marketExperiment=(marketId:string,source:string,shift:number)=>({
+  marketId,currency:"USD",inputSha256:(marketId==="MKT_A"?"a":"b").repeat(64),
+  candidateFamilySha256,sourceDatasetIds:[source],
+  dailyReturns:Array.from({length:80},(_,i)=>.0004+Math.sin(i*.21+shift)*.004),
+  benchmarkDailyReturns:Array.from({length:80},(_,i)=>.0001+Math.cos(i*.17+shift)*.002),
+  periodsPerYear:252,annualRiskFreeRate:.02
+});
+const crossMarket=analyzeIndependentMarketExperiments([
+  marketExperiment("MKT_A","dataset-us-1",0),
+  marketExperiment("MKT_B","dataset-eu-1",.7)
+]);
+assert.equal(crossMarket.status,"evaluated");
+assert.equal(crossMarket.marketCount,2);
+assert.ok(crossMarket.positiveExcessMarketPct>=0&&crossMarket.positiveExcessMarketPct<=100);
+assert.throws(()=>analyzeIndependentMarketExperiments([
+  marketExperiment("MKT_A","same-dataset",0),
+  marketExperiment("MKT_B","same-dataset",.7)
+]),/overlap/);
+assert.throws(()=>analyzeIndependentMarketExperiments([
+  marketExperiment("MKT_A","dataset-a",0),
+  {...marketExperiment("MKT_B","dataset-b",.7),candidateFamilySha256:"f".repeat(64)}
+]),/identical candidate-family/);

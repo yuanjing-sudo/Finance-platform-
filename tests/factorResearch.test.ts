@@ -1,0 +1,11 @@
+import assert from "node:assert/strict";
+import { runFactorModel } from "../server/quant/factorResearch.ts";
+import { adjustMultipleTests, bootstrapMeanCI, evaluateRegimeStability } from "../server/quant/researchValidation.ts";
+const rows=Array.from({length:120},(_,i)=>{const market=Math.sin(i*.37)*.01,momentum=Math.cos(i*.13)*.008;return{time:new Date(Date.UTC(2026,0,1+i)).toISOString(),portfolioReturn:.0004+1.2*market+.35*momentum,factors:{market,momentum},benchmarkReturn:market};});
+const model=runFactorModel(rows,{factors:["market","momentum"],periodsPerYear:252,rollingWindow:60,bootstrapSamples:500,seed:7});
+assert.equal(model.observations,120);assert.ok(Math.abs(model.factors[0].beta-1.2)<.05);assert.ok(model.rSquared>.99);assert.ok(model.factors[0].bootstrapCi95);
+const ci=bootstrapMeanCI(Array.from({length:30},(_,i)=>i/100),500,7);assert.ok(ci.ci95[0]<ci.mean&&ci.ci95[1]>ci.mean);
+const regimes=evaluateRegimeStability(rows.map((r,i)=>({time:r.time,strategyReturn:r.portfolioReturn,regime:i<60?"risk-on":"risk-off"})));assert.equal(regimes.length,2);
+const adjusted=adjustMultipleTests([{id:"a",pValue:.01},{id:"b",pValue:.04},{id:"c",pValue:.2}]);assert.ok(adjusted[0].holmAdjusted>=.01);assert.ok(adjusted[0].benjaminiHochbergQ<=1);
+assert.throws(()=>runFactorModel(rows.slice(0,10),{factors:["market"],periodsPerYear:252}));
+console.log("✓ Factor attribution, bootstrap inference, regime stability and multiple-testing controls passed.");
