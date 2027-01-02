@@ -180,13 +180,13 @@ export async function syncFmpPITSnapshots(tickers: string[], asOf = new Date().t
         }
         let recentByDataset = new Map<string, number>();
         try {
-          const prior = await pool.query(
+          const prior = await pool.query<{ dataset_id: string; latest: string | Date | null }>(
             'SELECT dataset_id, MAX(observed_at) AS latest FROM pit_external_source_snapshots ' +
             'WHERE permanent_id=$1 AND vendor=$2 AND dataset_id IN ($3,$4,$5) GROUP BY dataset_id',
             [permanentId, 'FMP', 'analyst-estimates-annual', 'analyst-estimates-quarterly', 'earnings-calendar'],
           );
           for (const row of prior.rows ?? []) {
-            recentByDataset.set(row.dataset_id, row.latest ? new Date(row.latest).getTime() : 0);
+            recentByDataset.set(row.dataset_id, row.latest ? (row.latest instanceof Date ? row.latest.getTime() : Date.parse(String(row.latest))) : 0);
           }
         } catch (error) {
           errors.push({ ticker, message: error instanceof Error ? error.message : 'FMP snapshot ledger lookup failed.' });
