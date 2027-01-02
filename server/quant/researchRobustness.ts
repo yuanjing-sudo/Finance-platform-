@@ -33,6 +33,7 @@ function bootstrapMeanCI(activeSegments:number[][],periods:number,seed:number,re
   const segments=activeSegments.filter(segment=>segment.length>0);
   const active=segments.flat(),total=active.length;
   const blockLengths=segments.map(segment=>Math.min(segment.length,Math.max(1,Math.ceil(Math.pow(segment.length,1/3)))));
+  if(total*reps>50_000_000)throw new Error("Fold-isolated robustness bootstrap exceeds the 50-million observation-resample budget.");
   if(total<30)return {
     available:false,reason:"At least 30 active daily observations are required.",
     observations:total,replicates:0,blockLength:null,foldBlockLengths:blockLengths,
