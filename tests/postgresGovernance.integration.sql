@@ -111,3 +111,34 @@ BEGIN
   END;
   IF NOT blocked THEN RAISE EXCEPTION 'monitoring evaluation ledger mutation was not blocked'; END IF;
 END $$;
+
+
+-- Migration 0011: immutable end-to-end research archive.
+INSERT INTO quantitative_research_experiments (
+  tenant_id,created_by,experiment_type,engine_version,input_sha256,candidate_family_sha256,
+  source_dataset_ids,input_json,result_json,compute_budget_json
+) VALUES (
+  'qa-tenant-a','qa-submitter','nested_portfolio_research','integration-v1',
+  repeat('a',64),repeat('b',64),'["dataset-fixture"]'::jsonb,
+  '{"datasetId":"dataset-fixture"}'::jsonb,'{"status":"COMPLETED"}'::jsonb,'{"fits":3}'::jsonb
+);
+
+DO $$
+DECLARE blocked BOOLEAN := FALSE;
+BEGIN
+  BEGIN
+    UPDATE quantitative_research_experiments SET result_json='{"tampered":true}'::jsonb
+     WHERE tenant_id='qa-tenant-a' AND experiment_type='nested_portfolio_research';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM='quantitative audit records are append-only' THEN blocked := TRUE; ELSE RAISE; END IF;
+  END;
+  IF NOT blocked THEN RAISE EXCEPTION 'immutable research experiment archive mutation was not blocked'; END IF;
+END $$;
+
+DO $$
+DECLARE archive_count INTEGER;
+BEGIN
+  SELECT COUNT(*) INTO archive_count FROM quantitative_research_experiments
+   WHERE tenant_id='qa-tenant-a' AND experiment_type='nested_portfolio_research';
+  IF archive_count <> 1 THEN RAISE EXCEPTION 'immutable research experiment archive insert/isolation failed'; END IF;
+END $$;
