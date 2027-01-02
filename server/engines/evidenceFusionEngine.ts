@@ -31,7 +31,7 @@ function hostMatches(host: string, allowed: Set<string>): boolean {
 }
 /** Transparent source classification, not a learned reliability claim. Unknown publishers stay unverified. */
 export function classifyEvidenceSource(source: string): EvidenceSourceTier {
-  const label = source.trim().toLowerCase().replace(/\\s+/g, ' ');
+  const label = source.trim().toLowerCase().replace(/\s+/g, ' ');
   const primaryLabels = new Set(['sec', 'sec edgar', 'u.s. securities and exchange commission', 'federal reserve', 'fda', 'food and drug administration', 'department of justice', 'ftc', 'finra', 'nasdaq', 'nyse', 'hkex']);
   const mediaLabels = new Set(['reuters', 'bloomberg', 'the wall street journal', 'wsj', 'financial times', 'ft', 'associated press', 'ap', 'cnbc', 'marketwatch', 'barrons', "barron's"]);
   if (primaryLabels.has(label)) return 'PRIMARY';
@@ -66,7 +66,13 @@ export function assessNewsEvidence(articles: NewsArticle[], asOf = new Date().to
   const grouped = new Map<string, NewsArticle[]>();
   for (const article of articles) {
     if (!article || typeof article.headline !== 'string' || !article.headline.trim()) continue;
-    const key = article.clusterId?.trim() || titleKey(article.headline);
+    const tickerKey = typeof article.ticker === 'string' && article.ticker.trim()
+      ? article.ticker.trim().toUpperCase()
+      : 'MARKET';
+    // Cluster IDs are not guaranteed to be globally unique across securities.
+    // Scope them by normalized ticker to prevent unrelated issuers being merged.
+    const localClusterId = article.clusterId?.trim() || titleKey(article.headline);
+    const key = localClusterId ? `${tickerKey}::${localClusterId}` : '';
     if (key) grouped.set(key, [...(grouped.get(key) ?? []), article]);
   }
   const sourceCoverage = { PRIMARY: 0, ESTABLISHED_MEDIA: 0, UNVERIFIED: 0 };
@@ -100,7 +106,7 @@ export function assessNewsEvidence(articles: NewsArticle[], asOf = new Date().to
     evidence.push({
       id: best.article.id, ticker, headline: best.article.headline.trim(), source: best.article.source,
       publishedAt: best.article.publishedAt, sentiment, sourceTier: best.sourceTier,
-      freshness: best.freshness, evidenceWeight: best.weight, clusterId, duplicateCount: Math.max(0,members.length-1),
+      freshness: best.freshness, evidenceWeight: best.weight, clusterId, duplicateCount: Math.max(0,valid.length-1),
     });
   }
   evidence.sort((a,b)=>b.evidenceWeight-a.evidenceWeight || Date.parse(b.publishedAt)-Date.parse(a.publishedAt));
