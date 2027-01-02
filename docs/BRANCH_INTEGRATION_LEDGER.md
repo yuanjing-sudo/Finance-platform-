@@ -96,3 +96,31 @@ The three PRs are not safe to merge as independent whole-file changes:
 - **`src/db/schema.ts`**: PR #38 adds email preference/delivery tables and expands PIT fundamentals with permanent identifiers and availability/ingestion timestamps; PR #40 adds model registry and experiment ledger tables. Keep both schema families and reconcile migrations/indexes/constraints. Schema declarations alone are not proof that deployed databases can migrate safely.
 
 **Important:** these are source-level patch observations, not a completed merge. No conflict has been resolved by dropping one side. The current three track PRs remain separate and unmerged while this reconciliation is pending.
+
+
+## Targeted branch audits and fixes (2027-01-02)
+
+### AI gateway orchestration — `feat/ai-gateway-job-orchestration`
+
+- Compared with `feat/advanced-research-intelligence`: 20 commits ahead, 19 behind, with 26 changed paths in the branch-to-branch comparison. The AI gateway contributes distinct queue/provider/routes/UI/test files and cannot be assumed covered by PR #40 merely because the branches share history.
+- Audited `server/engines/aiJobQueue.ts`, `aiProviderRegistry.ts`, `aiGatewayRoutes.ts`, the Copilot view, schema, and the existing queue test.
+- **Defect found:** a worker whose three-minute lease expired could continue running after another worker reclaimed the same job. The old worker's heartbeat and terminal update were keyed only by job ID, so it could extend or overwrite the newer worker's lease/result (a stale-worker race).
+- **Fix committed on the source branch:** commit `33605636a7a10e99b55e61f38ca557346df42d61`. The monotonically increasing attempt count is now used as a fencing token for heartbeat, success, and failure updates. A worker that has lost ownership cannot overwrite a later attempt, and stale completion does not emit a webhook.
+- **Validation status:** GitHub Actions had not yet produced a workflow run for this exact commit when checked. The existing unit test only validates webhook signatures; it does not exercise lease reclamation or stale-worker fencing. Add a database-backed concurrency regression test and run the complete branch suite before this track can be accepted.
+- **Integration caution:** the queue currently creates its table/indexes at runtime while the Drizzle schema also declares `ai_jobs`. Reconcile this with a versioned migration and schema ownership before production use; do not treat runtime `CREATE TABLE IF NOT EXISTS` as a substitute for reviewed migrations.
+
+### Model drift monitoring — `feat/automated-model-drift-monitoring`
+
+- Compared with `feat/institutional-model-suite-hardening`: 14 commits ahead, 276 behind, 10 changed paths.
+- The unique delta includes a scheduled GitHub Actions monitor, operations documentation, model-monitoring evaluation logic, route additions, migration `0007_model_monitoring_evaluations.sql`, and migration/integration tests.
+- This is a distinct governance capability; retain it when consolidating the model-suite track. Its route and migration changes overlap the main quantitative research route/schema/test surface and need explicit migration-order and authorization review.
+- Status remains audit pending; no branch merge or test certification is claimed.
+
+### Daily stock-analysis evidence integration — `feat/daily-stock-analysis-evidence-integration`
+
+- Compared with `feat/institutional-model-suite-hardening`: 26 commits ahead, 180 behind, 14 changed paths.
+- The unique delta includes `server/engines/evidenceFusionEngine.ts`, changes to Gemini and tree-ensemble worker integration, a Model Arena UI, evidence-fusion tests, and challenger-model documentation/tests.
+- This capability is not safely represented by the model-suite branch's broader file overlap alone. Preserve its evidence provenance and model-worker behavior, and review the modifications to existing worker code additively rather than replacing the model-suite implementation.
+- Status remains audit pending; no branch merge or test certification is claimed.
+
+**Updated progress:** 3 additional feature branches have concrete comparison and source-audit notes. One targeted concurrency defect has been fixed on its source branch, but its new commit is not yet CI-validated. All 37 feature branches remain retained; 0 are certified integrated into `main`.
