@@ -1,6 +1,5 @@
 import 'dotenv/config';
 import express from 'express';
-import { createHash } from 'node:crypto';
 import path from 'path';
 import fs from 'fs';
 import { z } from 'zod';
@@ -18,6 +17,7 @@ import {
   syncLiveEquitiesAndIndices,
 } from './server/data/liveMarketService.ts';
 import { runEventDrivenBacktest } from './server/engines/backtestEngine.ts';
+import { canonicalResearchJson, researchMemorySha256, verifyResearchMemoryHash } from './server/engines/agenticResearchEngine.ts';
 import { buildTechnicalIndicatorReport } from './server/engines/technicalIndicatorEngine.ts';
 import {
   generateDailyMarketBrief,
@@ -641,10 +641,20 @@ app.get('/api/ai/research/history/:ticker', requireAuth, async (req: AuthRequest
   if (!/^[A-Z0-9.\\-]{1,12}$/.test(ticker)) return res.status(400).json({ error: 'Invalid ticker.' });
   try {
     const result = await pool.query(
-      'SELECT id, ticker, question, generated_at, content_sha256, report_json, created_at FROM agent_research_runs WHERE tenant_id = $1 AND ticker = $2 ORDER BY generated_at DESC LIMIT 20',
+      'SELECT id, ticker, question, generated_at, content_sha256, content_hash_version, report_json, created_at FROM agent_research_runs WHERE tenant_id = $1 AND ticker = $2 ORDER BY generated_at DESC LIMIT 20',
       [req.auth!.tenantId, ticker],
     );
-    return res.json({ items: result.rows, count: result.rowCount ?? result.rows.length });
+    const items = result.rows.map((row) => {
+      const verified = verifyResearchMemoryHash(row);
+      const integrityStatus = verified ? 'VERIFIED' : Number(row.content_hash_version) === 1 ? 'LEGACY_UNVERIFIED' : 'CORRUPT';
+      return {
+        id: row.id, ticker: row.ticker, question: row.question,
+        generatedAt: new Date(row.generated_at).toISOString(), createdAt: row.created_at,
+        contentSha256: row.content_sha256, integrityStatus,
+        report: integrityStatus === 'CORRUPT' ? null : row.report_json,
+      };
+    });
+    return res.json({ items, count: items.length });
   } catch (err) {
     console.error('Research memory read failed:', err instanceof Error ? err.message : 'unknown');
     return res.status(503).json({ error: 'Research history is temporarily unavailable.' });
@@ -661,14 +671,19 @@ app.post('/api/ai/research', optionalAuth, aiRateLimit, async (req: AuthRequest,
     if (req.auth) {
       try {
         const history = await pool.query(
-          "SELECT generated_at, question, report_json->>'investmentCase' AS investment_case, report_json->>'bearCase' AS bear_case, report_json->>'confidence' AS confidence FROM agent_research_runs WHERE tenant_id = $1 AND ticker = $2 ORDER BY generated_at DESC LIMIT 3",
+          'SELECT generated_at, report_json, content_sha256, content_hash_version FROM agent_research_runs WHERE tenant_id = $1 AND ticker = $2 ORDER BY generated_at DESC LIMIT 20',
           [req.auth.tenantId, ticker],
         );
-        priorResearch = history.rows.map((row) => ({
-          generatedAt: new Date(row.generated_at).toISOString(), question: String(row.question ?? ''),
-          investmentCase: String(row.investment_case ?? ''), bearCase: String(row.bear_case ?? ''),
-          confidence: String(row.confidence ?? 'Low'),
-        }));
+        priorResearch = history.rows.filter(verifyResearchMemoryHash).slice(0, 3).map((row) => {
+          const report = typeof row.report_json === 'string' ? JSON.parse(row.report_json) : row.report_json;
+          return {
+            generatedAt: new Date(row.generated_at).toISOString(),
+            question: String(report?.question ?? ''),
+            investmentCase: String(report?.investmentCase ?? ''),
+            bearCase: String(report?.bearCase ?? ''),
+            confidence: String(report?.confidence ?? 'Low'),
+          };
+        }).filter((row) => row.question && row.investmentCase && row.bearCase);
       } catch (memoryError) {
         console.warn('Research memory unavailable; continuing without historical context:', memoryError instanceof Error ? memoryError.message : 'unknown');
       }
@@ -677,10 +692,10 @@ app.post('/api/ai/research', optionalAuth, aiRateLimit, async (req: AuthRequest,
     let memoryPersisted = false;
     if (req.auth) {
       try {
-        const serialized = JSON.stringify(analysis);
-        const digest = createHash('sha256').update(serialized).digest('hex');
+        const serialized = canonicalResearchJson(analysis);
+        const digest = researchMemorySha256(analysis);
         await pool.query(
-          'INSERT INTO agent_research_runs (tenant_id, user_id, ticker, question, generated_at, content_sha256, report_json) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb)',
+          'INSERT INTO agent_research_runs (tenant_id, user_id, ticker, question, generated_at, content_sha256, content_hash_version, report_json) VALUES ($1,$2,$3,$4,$5,$6,2,$7::jsonb)',
           [req.auth.tenantId, req.auth.userId, ticker, analysis.question, analysis.generatedAt, digest, serialized],
         );
         memoryPersisted = true;
