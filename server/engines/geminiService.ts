@@ -282,7 +282,7 @@ Rules:
   const failedSpecialists = specialistResults.flatMap((result, index) =>
     result.status === 'rejected'
       ? [RESEARCH_SPECIALISTS[index].name + ': ' + (result.reason instanceof Error ? result.reason.message : 'unavailable')
-        .replace(/(key|token|authorization|secret)[=: ]+[^\\s,;]+/gi, '$1=[redacted]').slice(0, 300)]
+        .replace(/(key|token|authorization|secret)[=: ]+[^\s,;]+/gi, '$1=[redacted]').slice(0, 300)]
       : []);
   const completedRoles = new Set(specialistAssessments.map((item) => item.agent));
   const requiredRoles = ['Risk Analysis', 'Independent Bull Analyst', 'Independent Bear Analyst'];
