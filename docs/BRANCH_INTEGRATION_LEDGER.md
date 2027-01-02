@@ -155,3 +155,50 @@ The three PRs are not safe to merge as independent whole-file changes:
 - Model-monitoring test head `7511ca7814f790a2c3a37d37081aa61ac30c5f52`: no workflow run had appeared in the Actions API at the time of the check.
 
 These are source-branch fixes and partial/in-progress CI results, not merged or certified integration.
+
+
+## Additional multi-branch audit and quantitative fixes (2027-01-02)
+
+### Independent quantitative reference validation / Alpha Arena
+
+Branch: `feat/independent-quant-reference-validation` (PR #5; remains open and unmerged).
+
+Source audit of `server/quant/modelArenaPipelineMath.ts` found that `cleanBars` silently overwrote duplicate daily bars and did not reject malformed OHLCV records. This could make the same historical date depend on input ordering and allow malformed volume/price data into feature generation.
+
+- Fixed duplicate-date handling to fail closed.
+- Added strict calendar-date, OHLC, volume and optional VWAP validation.
+- Added bounds/validation for the horizon, cohort count, security-universe size, duplicate symbols and missing sectors.
+- Added regression coverage for duplicate bars, malformed volume, invalid horizons/cohort counts and duplicate security symbols.
+- Implementation commit: `5e0108c3260c447b67d6dc6714026c374faecfc8`.
+- Test commit: `5fa1de62588cc465c0e010560a1a1eba13382f35`.
+- CI for the test commit was cancelled after another push to the same branch; the latest branch head has not yet produced a confirmed passing run. Do not mark validated yet.
+
+A second audit found an EWMA initialization defect in `server/quant/portfolioRisk.ts`: the engine initialized with full-sample portfolio variance and then replayed every observation, effectively double-counting the historical sample.
+
+- Changed EWMA to initialize from a 20-observation squared-return warm-up and apply subsequent observations once.
+- Added validation for stress scenario count, unique names, known asset keys and finite bounded shocks.
+- Added deterministic EWMA recursion and invalid stress-input tests.
+- Implementation commit: `2de184f8f641c078b54e80b5bb784b28d86fe872`.
+- Test commit: `db0a23dcaed9d8ddd9febdb4bf015022e65dab79`.
+- No completed CI run has yet been observed for this latest risk-test commit. Pending.
+
+### Additional branch-family comparison findings
+
+- `feat/deepen-eight-research-domains`, `feat/eight-pillar-research-platform`, `feat/end-to-end-nested-research`, and `feat/institutional-eight-upgrades` contain overlapping but non-identical nested research, quantitative expansion, monitoring, workbench, route and migration changes. They must be consolidated by capability and tests, not merged as four independent whole branches.
+- `feat/eight-pillar-quant-research` has a comparatively small nine-file delta against the institutional model-suite track, including a distinct research platform engine, route registration, UI view and CI workflow.
+- `feat/independent-quant-reference-validation` has a large unique model-arena, reference-validation, migration and test surface. It cannot be considered subsumed by PR #38.
+- `feat/model-validation-milestone` has a focused delta in tree-ensemble diagnostics, nested tuning and worker implementation. It overlaps PR #38's ML worker files and needs an additive reconciliation.
+- `feat/nested-research-run-recorder` adds an experiment recorder, migration `0010_research_experiment_run_ledger.sql`, risk diagnostics and worker changes; its 73-commit divergence from the institutional branch means it needs targeted file-level reconciliation.
+- `feat/nested-temporal-hyperparameter-tuning` adds a substantial worker tuning delta and tests; compare its final worker implementation with the run-recorder and model-validation branches before choosing an integration base.
+- `feat/model-monitoring-automation-integration` overlaps the monitoring capability already audited. `feat/model-monitoring-ops-current` has zero changed paths against the institutional branch in the compare result and should be treated as a likely historical ancestor, not counted as integrated until its content is verified.
+- `feat/lean-inspired-execution-models` has extreme divergence and a broad snapshot-like diff including generated `server.js`, lockfile/state files, routes, data services, UI, models and migrations. It must not be wholesale merged; extract and validate the execution-cost model and any truly unique capabilities separately.
+
+### CI status update
+
+- Evidence fusion regression head `0a6fd5323c895cefb7f439da5055e0e2204dfb11`: both `verify` and `ml-model-integration` passed.
+- Model monitoring regression head `7511ca7814f790a2c3a37d37081aa61ac30c5f52`: both `verify` and `ml-model-integration` passed.
+- AI gateway fencing commit `33605636a7a10e99b55e61f38ca557346df42d61`: both `verify` and `ml-worker-smoke` passed.
+- Alpha Arena latest regression-test commit `5fa1de62588cc465c0e010560a1a1eba13382f35`: its observed workflow run was cancelled after a subsequent branch push; latest status is pending.
+- Portfolio-risk latest regression-test commit `db0a23dcaed9d8ddd9febdb4bf015022e65dab79`: no completed workflow run observed; pending.
+
+All work above remains on source branches. No feature branch has been merged into `main` as part of this audit.
