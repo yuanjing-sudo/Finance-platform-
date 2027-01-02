@@ -1,4 +1,11 @@
 import { Router } from 'express';
+import { timingSafeEqual } from 'node:crypto';
+import { getLiveSetupScan } from '../data/liveResearchService.ts';
+import { applyLiveModelResearch } from '../quant/liveModelResearch.ts';
+import { optionalAuth, type AuthRequest } from '../../src/middleware/auth.ts';
+import { queryResearchPriceArchive } from '../data/researchArchiveService.ts';
+import { syncSecCompanyFacts } from '../data/secFundamentalsIngestion.ts';
+import { LIVE_RESEARCH_UNIVERSE } from '../data/liveResearchUniverse.ts';
 import {
   fetchCryptoChart,
   fetchLiveCrypto,
@@ -8,7 +15,6 @@ import {
   syncSingleSecurityLive,
 } from '../data/liveMarketService.ts';
 import {
-  ALL_SECURITY_SEEDS,
   getSecurityByTicker,
   invalidateQuantCache,
 } from '../engines/quantEngine.ts';
@@ -22,13 +28,70 @@ import {
 
 export const liveRouter = Router();
 
+function validCronSecret(req: import('express').Request): boolean {
+  const expected=process.env.CRON_SECRET??'';
+  const supplied=String(req.header('X-Cron-Secret')??req.header('Authorization')?.replace(/^Bearer\s+/i,'')??'');
+  if(expected.length<32||supplied.length!==expected.length)return false;
+  return timingSafeEqual(Buffer.from(supplied),Buffer.from(expected));
+}
+liveRouter.post('/jobs/live-research-refresh',async(req,res)=>{
+  if(!validCronSecret(req))return res.status(401).json({error:'Unauthorized scheduler request.'});
+  try{
+    const scan=await getLiveSetupScan(true,true);
+    if(scan.coverage.live===0||scan.coverage.fresh===0||scan.marketRegime==='UNAVAILABLE')return res.status(503).json({ok:false,reason:'Live benchmark or equity coverage is unavailable.',coverage:scan.coverage,marketAsOf:scan.marketAsOf});
+    res.json({ok:true,generatedAt:scan.generatedAt,marketAsOf:scan.marketAsOf,marketRegime:scan.marketRegime,coverage:scan.coverage,archive:scan.archive});
+  }catch(error){res.status(502).json({error:error instanceof Error?error.message:'Scheduled live research refresh failed.'});}
+});
+liveRouter.post('/jobs/sec-fundamentals-sync',async(req,res)=>{
+  if(!validCronSecret(req))return res.status(401).json({error:'Unauthorized scheduler request.'});
+  try{
+    const result=await syncSecCompanyFacts(true);
+    const healthy=result.available&&result.symbolsWithFacts>0&&result.errors.length===0;
+    res.status(healthy?200:503).json(result);
+  }catch(error){res.status(502).json({error:error instanceof Error?error.message:'Scheduled SEC fundamentals sync failed.'});}
+});
+
+liveRouter.get('/research/live-setups', optionalAuth, async (req:AuthRequest,res) => {
+  try {
+    const force=req.query.refresh==='1';
+    const scan=await getLiveSetupScan(force);
+    // The technical scan is shared, but model validation reports are tenant-scoped.
+    // Clone before attaching them so one tenant's validation cannot leak to another.
+    const response=structuredClone(scan);
+    response.modelResearch=await applyLiveModelResearch(response.setups,response.marketRegime,req.auth?.tenantId,req.auth?.role==='admin'||req.auth?.role==='analyst');
+    if(response.modelResearch.warning)response.warnings.push(response.modelResearch.warning);
+    const priority=(s:typeof response.setups[number])=>s.status==='HIGH_PRIORITY_RESEARCH'?0:s.status==='WATCH_FOR_CONFIRMATION'?1:2;
+    response.setups.sort((a,b)=>priority(a)-priority(b)||
+      (b.modelSignal?.researchRankScore??b.score)-(a.modelSignal?.researchRankScore??a.score)||
+      b.score-a.score||b.metrics.relativeStrength20Pct-a.metrics.relativeStrength20Pct);
+    res.setHeader('Cache-Control','no-store');
+    res.json(response);
+  } catch(error) {
+    res.status(502).json({error:error instanceof Error?error.message:'Live research scan failed.'});
+  }
+});
+
+liveRouter.get('/research/archive/:ticker', async (req,res) => {
+  const ticker=String(req.params.ticker??'').trim().toUpperCase();
+  if(!/^[A-Z0-9.\\-]{1,20}$/.test(ticker))return res.status(400).json({error:'Invalid ticker.'});
+  const rawLimit=Number(req.query.limit??252);
+  if(!Number.isFinite(rawLimit)||rawLimit<61||rawLimit>1000)return res.status(400).json({error:'limit must be between 61 and 1000.'});
+  try {
+    const result=await queryResearchPriceArchive({ticker,limit:rawLimit,asOf:typeof req.query.asOf==='string'?req.query.asOf:undefined});
+    res.setHeader('Cache-Control','no-store');
+    res.json(result);
+  } catch(error) {
+    res.status(503).json({error:error instanceof Error?error.message:'Research archive query failed.'});
+  }
+});
+
 liveRouter.get('/live/status', (_req, res) => {
   res.json(getLiveStatusSummary());
 });
 
 liveRouter.post('/live/sync', async (_req, res) => {
   try {
-    const tickers = ALL_SECURITY_SEEDS.map((s) => s.ticker);
+    const tickers = LIVE_RESEARCH_UNIVERSE.map((s) => s.ticker);
     const [eqResult] = await Promise.all([
       syncLiveEquitiesAndIndices(tickers, invalidateQuantCache),
       fetchLiveCrypto(true),

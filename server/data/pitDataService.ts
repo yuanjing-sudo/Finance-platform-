@@ -413,7 +413,14 @@ export async function ensurePitReferenceSeeded(force = false): Promise<{
       await db.insert(corporateActions).values(row).onConflictDoNothing();
     }
     for (const row of REFERENCE_PIT_FUNDAMENTALS) {
-      await db.insert(pitFundamentals).values(row).onConflictDoNothing();
+      await db.insert(pitFundamentals).values({
+        ...row,
+        permanentId: 'LEGACY:' + row.ticker,
+        publishedAt: new Date(row.filingDate + 'T00:00:00.000Z'),
+        availableAt: new Date(row.knowledgeDate + 'T00:00:00.000Z'),
+        ingestedAt: new Date(),
+        sourceRecordId: row.id,
+      }).onConflictDoNothing();
     }
     seededOnce = true;
   }

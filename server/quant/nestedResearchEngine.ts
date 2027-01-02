@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { calculateSelectionInference } from "./statisticalInference.ts";
+import { buildResearchRobustness } from "./researchRobustness.ts";
 /**
  * End-to-end nested, point-in-time portfolio research engine.
  *
@@ -11,9 +14,7 @@
 export interface ResearchSession { openTime: string; closeTime: string }
 export interface ResearchBar {
   sessionTime: string;
-  open: number; high: number; low: number; close: number;
-  /** Unadjusted raw close and raw share volume; used only for dollar-volume capacity estimates. */
-  rawClose: number; volume: number;
+  open: number; high: number; low: number; close: number; volume: number;
   currency: string; adjustmentBasis: "TOTAL_RETURN_ADJUSTED_OHLC";
   adjustmentAsOf: string;
   openAvailableAt: string; openIngestedAt: string;
@@ -45,26 +46,27 @@ export interface EndToEndNestedInput {
   initialCapital: number; maximumParticipationPct: number; impactCoefficient: number;
   drawdownPenalty?: number;
 }
-type ParsedSession = { open: number; close: number };
+type ParsedSession = { open: number; close: number; openMs: number; closeMs: number };
 type Feature = { symbol: string; momentum: number; volatility: number; averageDollarVolume: number; score: number };
-type SimResult = { returns: number[]; turnover: number[]; costs: number[]; heldExposureCounts: Map<string,number>; requestedOrderNotional: number; filledOrderNotional: number; partialFillCount: number; maximumGrossExposure: number; maximumSingleNameWeight: number; maximumSectorExposure: number };
-type CandidateScore = {
-  candidateId:string; innerFoldCount:number; innerFoldSharpes:number[];
-  meanInnerSharpe:number; worstInnerDrawdownPct:number; selectionScore:number;
-};
-type FoldResult = {
-  fold:number; selectedCandidate:string; startingCapital:number; endingCapital:number; trainingStart:string; trainingEnd:string;
-  purgeStart:string|null; purgeEnd:string|null; testStart:string; testEnd:string;
-  innerValidationWindows:{start:string;end:string}[]; candidateRanking:CandidateScore[];
-  performance:ReturnType<typeof metrics>; benchmark:ReturnType<typeof metrics>;
-  excessTotalReturnPct:number; averageDailyTurnoverPct:number; totalEstimatedTradingCostPct:number;
-  requestedOrderNotional:number; filledOrderNotional:number; fillRatioPct:number|null;
-  partialFillCount:number; heldSymbols:{symbol:string;rebalances:number}[];
-  maximumGrossExposure:number; maximumSingleNameWeight:number; maximumSectorExposure:number;
-  executionModel:string;
-};
+type SimResult = { returns: number[]; turnover: number[]; costs: number[]; selectedCounts: Map<string,number>; requestedOrderNotional: number; filledOrderNotional: number; partialFillCount: number };
 
 const finite = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
+const MAX_RESEARCH_WORK_UNITS = 25_000_000;
+const INFERENCE_BOOTSTRAP_REPLICATES = 500;
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([key, v]) => [key, canonicalize(v)]));
+  }
+  return value;
+}
+function fingerprintInput(input: EndToEndNestedInput): string {
+  return createHash("sha256").update(JSON.stringify(canonicalize(input))).digest("hex");
+}
+
 function ms(value: string, label: string): number {
   const n = Date.parse(value);
   if (!Number.isFinite(n) || !/^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/i.test(value))
@@ -141,10 +143,11 @@ function validateBar(bar: ResearchBar, session: ParsedSession, label: string, cu
   const vintage=ms(bar.adjustmentAsOf,label+" adjustmentAsOf"), barTime=ms(bar.sessionTime,label+" sessionTime");
   if(barTime!==session.close||bar.currency!==currency||bar.adjustmentBasis!=="TOTAL_RETURN_ADJUSTED_OHLC"||
     !bar.source.trim()||!bar.sourceDatasetId.trim()||!bar.sourceRecordId.trim()||
-    ![bar.open,bar.high,bar.low,bar.close,bar.rawClose,bar.volume].every(finite)||
-    bar.open<=0||bar.high<=0||bar.low<=0||bar.close<=0||bar.rawClose<=0||bar.volume<0||
+    ![bar.open,bar.high,bar.low,bar.close,bar.volume].every(finite)||
+    bar.open<=0||bar.high<=0||bar.low<=0||bar.close<=0||bar.volume<0||
     bar.high<Math.max(bar.open,bar.close,bar.low)||bar.low>Math.min(bar.open,bar.close)||
-    oa!==session.open||oi!==session.open||ca<session.close||ci<ca||vintage>session.open)
+    oa>session.open||oi>session.open||ca>session.close||ci>session.close||
+    oa<session.open-60_000||ca<session.close-60_000||oi<oa||ci<ca||vintage>session.open)
     throw new Error(label+" violates OHLC, currency, lineage, adjustment-vintage or point-in-time availability requirements.");
 }
 function membershipAt(asset: ResearchAsset, decision: number): boolean {
@@ -158,10 +161,10 @@ function membershipAt(asset: ResearchAsset, decision: number): boolean {
   return applicable[0].isMember;
 }
 function buildFeatures(
-  assets: ResearchAsset[], barMaps: Map<string,Map<number,ResearchBar>>,
-  decisionIndex: number, candidate: ResearchCandidate, decisionTime: number,
+  assets: ResearchAsset[], barMaps: Map<string,Map<number,ResearchBar>>, sessions: ParsedSession[],
+  decisionIndex: number, candidate: ResearchCandidate,
 ): Feature[] {
-  const decision=decisionTime;
+  const decision=sessions[decisionIndex].close;
   const out:Feature[]=[];
   for(const asset of assets){
     if(!membershipAt(asset,decision))continue;
@@ -185,7 +188,7 @@ function buildFeatures(
     for(let j=window.length-candidate.volatilityLookback;j<window.length;j++)
       returns.push(window[j].close/window[j-1].close-1);
     const volatility=Math.sqrt(variance(returns));
-    const averageDollarVolume=mean(window.slice(-20).map(b=>b.rawClose*b.volume));
+    const averageDollarVolume=mean(window.slice(-20).map(b=>b.close*b.volume));
     if(!finite(momentum)||!finite(volatility)||volatility<=0||!finite(averageDollarVolume)||
       averageDollarVolume<candidate.minimumAverageDollarVolume||momentum<candidate.minimumMomentum)continue;
     out.push({symbol:asset.symbol,momentum,volatility,averageDollarVolume,score:momentum/volatility});
@@ -206,7 +209,7 @@ function trailingLiquidity(map:Map<number,ResearchBar>,decisionIndex:number,deci
       ms(b.adjustmentAsOf,"adjustmentAsOf")>decisionTime)return null;
     bars.push(b);
   }
-  const adv=mean(bars.map(b=>b.rawClose*b.volume));
+  const adv=mean(bars.map(b=>b.close*b.volume));
   const dailyReturns=bars.slice(1).map((b,i)=>b.close/bars[i].close-1);
   const dailyVolatility=Math.sqrt(variance(dailyReturns));
   return finite(adv)&&adv>0&&finite(dailyVolatility)?{averageDollarVolume:adv,dailyVolatility}:null;
@@ -219,32 +222,19 @@ function simulate(
   const assetBySymbol=new Map(assets.map(a=>[a.symbol,a]));
   let closeWeights=new Map<string,number>(),cashWeight=1;
   const returns:number[]=[],turnovers:number[]=[],costs:number[]=[];
-  const heldExposureCounts=new Map<string,number>();
+  const selectedCounts=new Map<string,number>();
   let nav=1,requestedOrderNotional=0,filledOrderNotional=0,partialFillCount=0;
-  let maximumGrossExposure=0,maximumSingleNameWeight=0,maximumSectorExposure=0;
   const baseCostBps=execution.transactionCostBpsPerSide+execution.slippageBpsPerSide;
   for(let i=start;i<endExclusive;i++){
-    const current=sessions[i],decisionIndex=i-1,decisionTime=current.open;
+    const current=sessions[i],decisionIndex=i-1,decisionTime=sessions[decisionIndex].close;
     let openFactor=cashWeight;
     const preTrade=new Map<string,number>();
     for(const [symbol,weight] of closeWeights){
       const asset=assetBySymbol.get(symbol)!;
       const map=barMaps.get(asset.permanentId)!;
-      const today=map.get(i);
-      let prior:ResearchBar|undefined;
-      // Use the latest close that was actually available at this execution open.
-      // A delayed vendor close is not exposed to the decision; the position is
-      // marked from the most recent known close to today's executable open.
-      for(let j=i-1;j>=0;j--){
-        const candidate=map.get(j);
-        if(candidate&&ms(candidate.closeAvailableAt,"prior close availability")<=current.open&&
-          ms(candidate.closeIngestedAt,"prior close ingestion")<=current.open&&
-          ms(candidate.adjustmentAsOf,"prior adjustment vintage")<=current.open){prior=candidate;break;}
-      }
-      if(!today||!validOpen(today,current))
+      const prior=map.get(i-1),today=map.get(i);
+      if(!prior||!today||!validOpen(today,current))
         throw new Error("Missing point-in-time executable open for held position "+symbol+" at "+new Date(current.open).toISOString()+". No stale-price forward fill is permitted.");
-      if(!prior)
-        throw new Error("Missing point-in-time prior close for held position "+symbol+" at "+new Date(current.open).toISOString()+". No stale-price forward fill is permitted.");
       const overnight=today.open/prior.close;
       if(!finite(overnight)||overnight<=0)throw new Error("Invalid overnight price ratio for "+symbol+".");
       const value=weight*overnight;
@@ -252,10 +242,9 @@ function simulate(
     }
     if(!finite(openFactor)||openFactor<=0)throw new Error("Portfolio value became non-positive before open execution.");
     for(const [symbol,value] of preTrade)preTrade.set(symbol,value/openFactor);
-    const preCash=cashWeight/openFactor;
     const rebalance=(i-start)%candidate.rebalanceEvery===0;
     const desired=rebalance
-      ? capWeights(buildFeatures(assets,barMaps,decisionIndex,candidate,decisionTime),candidate)
+      ? capWeights(buildFeatures(assets,barMaps,sessions,decisionIndex,candidate),candidate)
       : new Map(preTrade);
     const desiredBeforeOpenChecks=new Map(desired);
     // A new order without an available opening print is rejected; existing holdings
@@ -286,7 +275,7 @@ function simulate(
       const liquidity=trailingLiquidity(barMaps.get(asset.permanentId)!,decisionIndex,decisionTime);
       const adv=liquidity?.averageDollarVolume??0;
       const maxNotional=adv*execution.maximumParticipationPct/100;
-      const maxWeight=capitalAtOpen>0?Math.min(1,maxNotional/capitalAtOpen):0;
+      const maxWeight=capitalAtOpen>0?maxNotional/capitalAtOpen:0;
       let fill=0;
       if(delta<0)fill=-Math.min(-delta,maxWeight);
       else{
@@ -309,19 +298,13 @@ function simulate(
     filledOrderNotional+=filledAtThisOpen;
     if(!finite(filledOrderNotional))throw new Error('Filled order notional overflowed the numeric range.');
     const target=actual;
-    if(rebalance)for(const symbol of target.keys())heldExposureCounts.set(symbol,(heldExposureCounts.get(symbol)??0)+1);
+    if(rebalance)for(const symbol of target.keys())selectedCounts.set(symbol,(selectedCounts.get(symbol)??0)+1);
     const targetGross=[...target.values()].reduce((s,x)=>s+x,0);
     if(targetGross>1+1e-9)throw new Error("Portfolio construction exceeded 100% gross exposure.");
-    maximumGrossExposure=Math.max(maximumGrossExposure,targetGross);
-    for(const weight of target.values())maximumSingleNameWeight=Math.max(maximumSingleNameWeight,weight);
-    const openSectorWeights=new Map<string,number>();
-    for(const [symbol,weight] of target){const sector=assetBySymbol.get(symbol)!.sector;openSectorWeights.set(sector,(openSectorWeights.get(sector)??0)+weight);}
-    for(const weight of openSectorWeights.values())maximumSectorExposure=Math.max(maximumSectorExposure,weight);
     const targetCash=1-targetGross;
     let absoluteWeightChange=0;
     for(const symbol of new Set([...preTrade.keys(),...target.keys()]))
       absoluteWeightChange+=Math.abs((target.get(symbol)??0)-(preTrade.get(symbol)??0));
-    absoluteWeightChange+=Math.abs(targetCash-preCash);
     const turnover=absoluteWeightChange/2;
     const costFraction=executionCostNotional/capitalAtOpen;
     if(!finite(costFraction)||costFraction>=1)throw new Error("Execution friction consumes the entire portfolio value.");
@@ -330,7 +313,8 @@ function simulate(
     for(const [symbol,weight] of target){
       const asset=assetBySymbol.get(symbol)!;
       const bar=barMaps.get(asset.permanentId)!.get(i)!;
-      if(!validOpen(bar,current))
+      if(!validOpen(bar,current)||ms(bar.closeAvailableAt,"closeAvailableAt")>current.close||
+         ms(bar.closeIngestedAt,"closeIngestedAt")>current.close)
         throw new Error("Missing point-in-time open/close mark for "+symbol+".");
       intradayFactor+=weight*(bar.close/bar.open);
     }
@@ -345,12 +329,6 @@ function simulate(
       if(drifted>1e-12)nextWeights.set(symbol,drifted);
     }
     closeWeights=nextWeights;cashWeight=targetCash/intradayFactor;nav=newNav;
-    const closeGross=[...nextWeights.values()].reduce((s,x)=>s+x,0);
-    maximumGrossExposure=Math.max(maximumGrossExposure,closeGross);
-    for(const weight of nextWeights.values())maximumSingleNameWeight=Math.max(maximumSingleNameWeight,weight);
-    const closeSectorWeights=new Map<string,number>();
-    for(const [symbol,weight] of nextWeights){const sector=assetBySymbol.get(symbol)!.sector;closeSectorWeights.set(sector,(closeSectorWeights.get(sector)??0)+weight);}
-    for(const weight of closeSectorWeights.values())maximumSectorExposure=Math.max(maximumSectorExposure,weight);
     returns.push(dailyReturn);turnovers.push(turnover);costs.push(costFraction);
   }
   // A fold boundary is an explicit close liquidation, not a free reset to cash.
@@ -359,7 +337,7 @@ function simulate(
   let terminalCostNotional=0;
   for(const [symbol,weight] of closeWeights){
     const asset=assetBySymbol.get(symbol)!;
-    const liquidity=trailingLiquidity(barMaps.get(asset.permanentId)!,endExclusive-2,sessions[endExclusive-1].close);
+    const liquidity=trailingLiquidity(barMaps.get(asset.permanentId)!,endExclusive-1,sessions[endExclusive-1].close);
     const notional=weight*terminalCapital,adv=liquidity?.averageDollarVolume??0;
     const participation=adv>0?notional/adv:1;
     const impactBps=execution.impactCoefficient*(liquidity?.dailyVolatility??0)*Math.sqrt(participation)*10000;
@@ -372,18 +350,19 @@ function simulate(
     const priorNav=nav/(1+returns[returns.length-1]);
     nav*=1-liquidationCost;
     returns[returns.length-1]=nav/priorNav-1;
-    turnovers[turnovers.length-1]+=grossAtEnd;
+    turnovers[turnovers.length-1]+=grossAtEnd/2;
     costs[costs.length-1]+=liquidationCost;
   }
-  return {returns,turnover:turnovers,costs,heldExposureCounts,requestedOrderNotional,filledOrderNotional,partialFillCount,maximumGrossExposure,maximumSingleNameWeight,maximumSectorExposure};
+  return {returns,turnover:turnovers,costs,selectedCounts,requestedOrderNotional,filledOrderNotional,partialFillCount};
 }
-function benchmarkReturns(start:number,end:number,benchmark:ResearchBar[]):number[] {
+function benchmarkReturns(start:number,end:number,benchmark:ResearchBar[],sessions:ParsedSession[]):number[] {
   const map=new Map(benchmark.map((b,i)=>[i,b]));
   const result:number[]=[];
   for(let i=start;i<end;i++){
     const prior=map.get(i-1),current=map.get(i);
-    if(!prior||!current)
-      throw new Error("Benchmark is missing a close mark in an OOS session.");
+    if(!prior||!current||ms(current.closeAvailableAt,"benchmark close availability")>sessions[i].close||
+      ms(current.closeIngestedAt,"benchmark close ingestion")>sessions[i].close)
+      throw new Error("Benchmark is missing a point-in-time close in an OOS session.");
     result.push(i===start?current.close/current.open-1:current.close/prior.close-1);
   }
   return result;
@@ -422,7 +401,7 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
     const priorClose=i>0?ms(sessions[i-1].closeTime,"prior closeTime"):-Infinity;
     if(open>=close||(i>0&&(open<=priorClose||close<=priorClose)))
       throw new Error("Exchange sessions must be strictly chronological and non-overlapping with open before close.");
-    return {open,close};
+    return {open,close,openMs:open,closeMs:close};
   });
   const sessionIndex=new Map(parsed.map((s,i)=>[s.close,i]));
   const allRecordIds=new Set<string>();
@@ -462,7 +441,7 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
     !finite(input.annualRiskFreeRate)||input.annualRiskFreeRate<=-1||input.annualRiskFreeRate>1||
     !finite(input.transactionCostBpsPerSide)||input.transactionCostBpsPerSide<0||input.transactionCostBpsPerSide>500||
     !finite(input.slippageBpsPerSide)||input.slippageBpsPerSide<0||input.slippageBpsPerSide>500||
-    !finite(input.initialCapital)||input.initialCapital<1||input.initialCapital>1e12||
+    !finite(input.initialCapital)||input.initialCapital<=0||input.initialCapital>1e12||
     !finite(input.maximumParticipationPct)||input.maximumParticipationPct<=0||input.maximumParticipationPct>50||
     !finite(input.impactCoefficient)||input.impactCoefficient<=0||input.impactCoefficient>3||
     !Number.isInteger(input.outer.trainWindow)||input.outer.trainWindow<120||
@@ -475,19 +454,28 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
     throw new Error("Invalid nested train/test, purge, inner-validation, risk-free or execution-friction settings.");
   const maxLookback=Math.max(20,...candidates.map(c=>Math.max(c.momentumLookback,c.volatilityLookback)));
   if(input.inner.minimumTrainingObservations<maxLookback+2)throw new Error("Inner training history must exceed every candidate feature lookback.");
-  const estimatedOuterFolds=Math.max(0,Math.floor((sessions.length-(input.outer.trainWindow+input.outer.purge+input.outer.testWindow))/input.outer.testWindow)+1);
-  const estimatedInnerFolds=Math.max(0,Math.floor((input.outer.trainWindow-input.inner.minimumTrainingObservations-input.inner.validationWindow)/input.inner.step)+1);
-  const estimatedFeatureWorkUnits=estimatedOuterFolds*assets.length*maxLookback*
-    (candidates.length*estimatedInnerFolds*input.inner.validationWindow+input.outer.testWindow);
-  const maximumFeatureWorkUnits=100_000_000;
-  if(!finite(estimatedFeatureWorkUnits)||estimatedFeatureWorkUnits>maximumFeatureWorkUnits)
-    throw new Error("Requested nested research exceeds the compute budget ("+Math.round(estimatedFeatureWorkUnits)+" estimated feature-work units; maximum "+maximumFeatureWorkUnits+"). Reduce assets, candidates, lookback or fold density.");
-
   const penalty=input.drawdownPenalty??0.25;
   if(!finite(penalty)||penalty<0||penalty>10)throw new Error("drawdownPenalty must be finite and between 0 and 10.");
-  const outerFolds:FoldResult[]=[],allOos:number[]=[],allBenchmark:number[]=[],allTurnover:number[]=[],allCosts:number[]=[];
+
+  // Bound worst-case work before beginning any simulation. The estimate deliberately
+  // over-counts outer-test candidate work so an untrusted request cannot monopolize
+  // the research worker with a huge candidate × fold × universe Cartesian product.
+  const estimatedOuterFolds=Math.floor((sessions.length-input.outer.trainWindow-input.outer.purge)/input.outer.testWindow);
+  const estimatedInnerFolds=Math.floor((input.outer.trainWindow-input.inner.minimumTrainingObservations-input.inner.validationWindow)/input.inner.step)+1;
+  const estimatedFeatureWorkUnits=estimatedOuterFolds*candidates.length*
+    (estimatedInnerFolds*input.inner.validationWindow+input.outer.testWindow)*assets.length*maxLookback;
+  const estimatedInferenceWorkUnits=estimatedOuterFolds*INFERENCE_BOOTSTRAP_REPLICATES*
+    candidates.length*estimatedInnerFolds*input.inner.validationWindow;
+  const estimatedWorkUnits=estimatedFeatureWorkUnits+estimatedInferenceWorkUnits;
+  if(!Number.isSafeInteger(estimatedWorkUnits)||estimatedWorkUnits>MAX_RESEARCH_WORK_UNITS)
+    throw new Error(`Research request exceeds the deterministic compute budget (${estimatedWorkUnits.toLocaleString()} estimated feature and inference operations; maximum ${MAX_RESEARCH_WORK_UNITS.toLocaleString()}). Reduce the universe, candidate grid or validation windows.`);
+  if(estimatedOuterFolds<3||estimatedInnerFolds<2)
+    throw new Error("The requested windows cannot produce at least three outer folds and two inner validation folds.");
+
+  const inputFingerprint=fingerprintInput(input);
+  const candidateFamilySha256=createHash("sha256").update(JSON.stringify(canonicalize(candidates))).digest("hex");
+  const outerFolds:any[]=[],robustnessFolds:any[]=[],allOos:number[]=[],allBenchmark:number[]=[],allOosDates:string[]=[],allTurnover:number[]=[],allCosts:number[]=[];
   let testStart=input.outer.trainWindow+input.outer.purge;
-  let oosCapitalMultiplier=1;
   while(testStart+input.outer.testWindow<=sessions.length){
     const trainStart=Math.max(0,testStart-input.outer.purge-input.outer.trainWindow);
     const trainEnd=testStart-input.outer.purge; // exclusive; purge interval is never used for selection
@@ -495,13 +483,20 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
     for(let v=trainStart+input.inner.minimumTrainingObservations;
         v+input.inner.validationWindow<=trainEnd;v+=input.inner.step)innerStarts.push(v);
     if(innerStarts.length<2)throw new Error("Each outer fold needs at least two inner validation folds; enlarge the outer training window or shorten inner windows.");
+    const innerReturnStreams:Record<string,number[]>={};
+    const benchmarkBars=[...benchmarkMap.entries()].sort((a,b)=>a[0]-b[0]).map(x=>x[1]);
+    const innerBenchmarkReturns=innerStarts.flatMap(vStart=>
+      benchmarkReturns(vStart,vStart+input.inner.validationWindow,benchmarkBars,parsed));
     const candidateScores=candidates.map(candidate=>{
       const foldScores:number[]=[],foldDrawdowns:number[]=[];
+      const candidateReturns:number[]=[];
       for(const vStart of innerStarts){
         const sim=simulate(vStart,vStart+input.inner.validationWindow,candidate,assets,barMaps,parsed,input);
+        candidateReturns.push(...sim.returns);
         const m=metrics(sim.returns,input.periodsPerYear,input.annualRiskFreeRate);
         foldScores.push(m.annualizedSharpe??-10);foldDrawdowns.push(m.maxDrawdownPct);
       }
+      innerReturnStreams[candidate.id]=candidateReturns;
       const meanSharpe=mean(foldScores),worstDrawdownPct=Math.max(...foldDrawdowns);
       return {candidateId:candidate.id,innerFoldCount:innerStarts.length,innerFoldSharpes:foldScores,
         meanInnerSharpe:meanSharpe,worstInnerDrawdownPct:worstDrawdownPct,
@@ -509,35 +504,35 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
     }).sort((a,b)=>b.selectionScore-a.selectionScore||a.candidateId.localeCompare(b.candidateId));
     const winner=candidates.find(c=>c.id===candidateScores[0].candidateId)!;
     const testEnd=testStart+input.outer.testWindow;
-    const startingCapital=input.initialCapital*oosCapitalMultiplier;
-    if(!finite(startingCapital)||startingCapital<=0)throw new Error('Compounded OOS capital is outside the supported execution range.');
-    const testExecution={...input,initialCapital:startingCapital};
-    const test=simulate(testStart,testEnd,winner,assets,barMaps,parsed,testExecution);
-    const benchmarkReturnsForFold=benchmarkReturns(testStart,testEnd,[...benchmarkMap.entries()].sort((a,b)=>a[0]-b[0]).map(x=>x[1]));
+    const test=simulate(testStart,testEnd,winner,assets,barMaps,parsed,input);
+    const benchmarkReturnsForFold=benchmarkReturns(testStart,testEnd,benchmarkBars,parsed);
+    const statisticalInference=calculateSelectionInference({
+      candidateReturns:innerReturnStreams,benchmarkReturns:innerBenchmarkReturns,
+      annualRiskFreeRate:input.annualRiskFreeRate,periodsPerYear:input.periodsPerYear,
+      bootstrapReplicates:INFERENCE_BOOTSTRAP_REPLICATES,
+      seed:Number.parseInt(inputFingerprint.slice(0,8),16)
+    });
     const m=metrics(test.returns,input.periodsPerYear,input.annualRiskFreeRate);
     const bm=metrics(benchmarkReturnsForFold,input.periodsPerYear,input.annualRiskFreeRate);
-    const endingCapital=startingCapital*m.endingNav;
-    if(!finite(endingCapital)||endingCapital<=0)throw new Error('Compounded OOS ending capital is outside the supported execution range.');
-    const fold={fold:outerFolds.length+1,selectedCandidate:winner.id,startingCapital,endingCapital,
+    const fold={fold:outerFolds.length+1,selectedCandidate:winner.id,
       trainingStart:sessions[trainStart].closeTime,trainingEnd:sessions[trainEnd-1].closeTime,
       purgeStart:input.outer.purge?sessions[trainEnd].closeTime:null,
       purgeEnd:input.outer.purge?sessions[testStart-1].closeTime:null,
       testStart:sessions[testStart].openTime,testEnd:sessions[testEnd-1].closeTime,
       innerValidationWindows:innerStarts.map(s=>({start:sessions[s].openTime,end:sessions[s+input.inner.validationWindow-1].closeTime})),
-      candidateRanking:candidateScores,performance:m,benchmark:bm,
+      candidateRanking:candidateScores,statisticalInference,performance:m,benchmark:bm,
       excessTotalReturnPct:m.totalReturnPct-bm.totalReturnPct,
-      averageDailyTurnoverPct:mean(test.turnover)*100,
-      totalEstimatedTradingCostPct:(1-test.costs.reduce((factor,x)=>factor*(1-x),1))*100,
+      averageDailyTurnoverPct:mean(test.turnover)*100,totalEstimatedTradingCostPct:test.costs.reduce((s,x)=>s+x,0)*100,
       requestedOrderNotional:test.requestedOrderNotional,filledOrderNotional:test.filledOrderNotional,
       fillRatioPct:test.requestedOrderNotional>0?test.filledOrderNotional/test.requestedOrderNotional*100:null,
       partialFillCount:test.partialFillCount,
-      maximumGrossExposure:test.maximumGrossExposure,maximumSingleNameWeight:test.maximumSingleNameWeight,
-      maximumSectorExposure:test.maximumSectorExposure,
-      heldSymbols:[...test.heldExposureCounts.entries()].sort((a,b)=>b[1]-a[1]).slice(0,20).map(([symbol,rebalances])=>({symbol,rebalances})),
-      executionModel:"Next-session open proxy; total-return-adjusted OHLC; raw-close ADV capacity, partial fills, fixed per-side friction and stylised square-root impact."
+      selectedSymbols:[...test.selectedCounts.entries()].sort((a,b)=>b[1]-a[1]).slice(0,20).map(([symbol,rebalances])=>({symbol,rebalances})),
+      executionModel:"Next-session open execution proxy; total-return-adjusted OHLC; spread/impact approximated only by explicit per-side bps."
     };
-    outerFolds.push(fold);allOos.push(...test.returns);allBenchmark.push(...benchmarkReturnsForFold);
-    oosCapitalMultiplier=endingCapital/input.initialCapital;
+    outerFolds.push(fold);
+    robustnessFolds.push({fold:fold.fold,selectedCandidate:winner.id,strategyReturns:[...test.returns],benchmarkReturns:[...benchmarkReturnsForFold],candidateRanking:candidateScores.map(c=>({candidateId:c.candidateId,selectionScore:c.selectionScore,worstDrawdownPct:c.worstInnerDrawdownPct}))});
+    allOos.push(...test.returns);allBenchmark.push(...benchmarkReturnsForFold);
+    allOosDates.push(...Array.from({length:test.returns.length},(_,i)=>sessions[testStart+i].closeTime));
     allTurnover.push(...test.turnover);allCosts.push(...test.costs);
     testStart+=input.outer.step;
   }
@@ -547,29 +542,32 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
   const active=allOos.map((x,i)=>x-allBenchmark[i]);
   const covariance=allOos.length>1?allOos.reduce((s,x,i)=>s+(x-mean(allOos))*(allBenchmark[i]-mean(allBenchmark)),0)/(allOos.length-1):0;
   const benchmarkVariance=variance(allBenchmark);
+  const robustness=buildResearchRobustness(robustnessFolds,candidates,input.periodsPerYear,input.annualRiskFreeRate,Number.parseInt(inputFingerprint.slice(8,16),16));
   return {
     methodology:"Nested chronological walk-forward. Inner validation selects a fixed candidate per outer fold; features, membership, weights and execution are regenerated from point-in-time OHLCV in every inner and outer simulation.",
-    foldCount:outerFolds.length,outerFolds,
-    computeBudget:{estimatedFeatureWorkUnits,maximumFeatureWorkUnits},
-    outOfSample:{...aggregate,benchmarkTotalReturnPct:benchmarkAggregate.totalReturnPct,
+    reproducibility:{engineVersion:"nested-research-v3",inputSha256:inputFingerprint,candidateFamilySha256,deterministic:true,hashMethod:"SHA-256 over canonical JSON input with recursively sorted object keys; array order preserved."},
+    computeBudget:{estimatedTotalOperations:estimatedWorkUnits,estimatedFeatureWindowAssetSessionOperations:estimatedFeatureWorkUnits,
+      estimatedBootstrapOperations:estimatedInferenceWorkUnits,maximumOperations:MAX_RESEARCH_WORK_UNITS,
+      bootstrapReplicates:INFERENCE_BOOTSTRAP_REPLICATES,maximumFeatureLookback:maxLookback,estimatedOuterFolds,estimatedInnerFolds},
+    foldCount:outerFolds.length,outerFolds,robustness,
+    crossMarketRobustness:{status:"not_evaluated",reason:"This run contains one market panel. Use analyzeIndependentMarketExperiments with separate completed engine outputs to evaluate cross-market consistency.",candidateFamilySha256},
+    outOfSample:{...aggregate,dailyReturns:allOos,benchmarkDailyReturns:allBenchmark,observationCloseTimes:allOosDates,benchmarkTotalReturnPct:benchmarkAggregate.totalReturnPct,
       excessTotalReturnPct:aggregate.totalReturnPct-benchmarkAggregate.totalReturnPct,
       dailyActiveReturnMeanBps:mean(active)*10000,
       informationRatio:Math.sqrt(variance(active))>0?mean(active)/Math.sqrt(variance(active))*Math.sqrt(input.periodsPerYear):null,
       beta:benchmarkVariance>0?covariance/benchmarkVariance:null,
       correlation:correlation(allOos,allBenchmark),
       averageDailyTurnoverPct:mean(allTurnover)*100,
-      totalEstimatedTradingCostPct:(1-allCosts.reduce((factor,x)=>factor*(1-x),1))*100,
+      totalEstimatedTradingCostPct:allCosts.reduce((s,x)=>s+x,0)*100,
       requestedOrderNotional:outerFolds.reduce((s,f)=>s+f.requestedOrderNotional,0),
       filledOrderNotional:outerFolds.reduce((s,f)=>s+f.filledOrderNotional,0),
       fillRatioPct:outerFolds.reduce((s,f)=>s+f.requestedOrderNotional,0)>0?
         outerFolds.reduce((s,f)=>s+f.filledOrderNotional,0)/outerFolds.reduce((s,f)=>s+f.requestedOrderNotional,0)*100:null,
-      partialFillCount:outerFolds.reduce((s,f)=>s+f.partialFillCount,0),
-      maximumGrossExposurePctObserved:Math.max(...outerFolds.map(f=>f.maximumGrossExposure))*100,
-      maximumSingleNameWeightPctObserved:Math.max(...outerFolds.map(f=>f.maximumSingleNameWeight))*100,
-      maximumSectorExposurePctObserved:Math.max(...outerFolds.map(f=>f.maximumSectorExposure))*100},
+      partialFillCount:outerFolds.reduce((s,f)=>s+f.partialFillCount,0)},
     benchmark:{symbol:benchmark.symbol,currency,performance:benchmarkAggregate},
     candidateSelectionCounts:candidates.map(c=>({candidateId:c.id,outerFoldsSelected:outerFolds.filter(f=>f.selectedCandidate===c.id).length})),
     dataLineage:{assetCount:assets.length,sessionCount:sessions.length,barCount:assets.reduce((s,a)=>s+a.bars.length,0)+benchmark.bars.length,
+      sourceDatasetIds:[...new Set([...assets.flatMap(a=>a.bars.map(b=>b.sourceDatasetId)),...benchmark.bars.map(b=>b.sourceDatasetId)])].sort(),
       pointInTimeMembershipRequired:true,sourceRecordIdentityValidated:true,currency},
     assumptions:{outer:input.outer,inner:input.inner,periodsPerYear:input.periodsPerYear,
       annualRiskFreeRate:input.annualRiskFreeRate,initialCapital:input.initialCapital,
@@ -579,8 +577,6 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
       "This is a deterministic research simulator, not broker execution. Total-return-adjusted OHLC open prices are synthetic proxies; raw fills, split processing and dividend cash ledgers require a corporate-action-aware execution feed.",
       "Partial fills are capped by trailing 20-session average dollar volume participation. Square-root impact is a stylised coefficient model, not calibrated market impact; order-book depth, halts, borrow, funding and taxes remain excluded. Terminal fold liquidation assumes a complete closing execution and may understate capacity risk for illiquid holdings.",
       "Point-in-time membership and vendor lineage are validated as supplied, not independently authenticated. Licensed delisted-security and historical-universe coverage remains a data-vendor responsibility.",
-      "Sector concentration diagnostics use caller-supplied static sector labels; no point-in-time sector taxonomy or sector exposure constraint is applied.",
-      "AdjustmentAsOf timestamps are checked, but a single supplied bar version is not a fully versioned corporate-action vintage archive; independent adjusted-series parity and corporate-action cash ledgers remain external requirements.",
       "The candidate grid and strategy family are researcher-specified. Nested validation reduces but does not eliminate data-snooping, regime and model-selection risk.",
       "Only one reporting currency is supported. FX translation, cash yield, financing and corporate-action cash flows are not modelled.",
       "The output is research evidence, not an investment recommendation or guarantee of future performance."

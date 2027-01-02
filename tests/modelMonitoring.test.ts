@@ -1,0 +1,26 @@
+import assert from "node:assert/strict";
+import { evaluateMonitoringSnapshot, validateMonitoringThresholds } from "../server/quant/modelMonitoring.ts";
+
+const baseline = { auc: 0.82, brier: 0.14 };
+const thresholds = { maxAucDrop: 0.05, maxBrierIncrease: 0.03, maxCalibrationError: 0.08, maxFeatureDriftPsi: 0.25 };
+
+assert.deepEqual(evaluateMonitoringSnapshot(baseline, {
+  auc: 0.80, brier: 0.15, calibrationError: 0.04, featureDriftScore: 0.10,
+}, thresholds), []);
+
+const breaches = evaluateMonitoringSnapshot(baseline, {
+  auc: 0.70, brier: 0.21, calibrationError: 0.14, featureDriftScore: 0.40,
+}, thresholds);
+assert.equal(breaches.length, 4);
+assert.deepEqual(breaches.map((x) => x.metric), ["auc", "brier", "calibrationError", "featureDriftPsi"]);
+assert.equal(breaches[0].severity, "CRITICAL");
+assert.equal(breaches[1].severity, "CRITICAL");
+assert.equal(breaches[2].severity, "CRITICAL");
+assert.equal(breaches[3].severity, "CRITICAL");
+
+assert.equal(validateMonitoringThresholds(thresholds), true);
+assert.equal(validateMonitoringThresholds({}), false);
+assert.equal(validateMonitoringThresholds({ maxAucDrop: 0 }), false);
+assert.equal(validateMonitoringThresholds({ maxFeatureDriftPsi: 11 }), false);
+assert.equal(validateMonitoringThresholds({ maxAucDrop: Number.NaN }), false);
+console.log("Model monitoring threshold tests passed.");
