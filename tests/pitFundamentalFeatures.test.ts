@@ -67,3 +67,8 @@ assert.throws(() => buildPITFundamentalFeatures({
   fundamentals: { ...vintage, sourceIngestedAt: '2026-05-01T11:00:00.000Z', values: { revenueTtm: 1 } },
 }), /cannot precede vendor availability/);
 console.log('Point-in-time multi-domain feature tests passed.');
+
+assert.throws(() => buildPITFundamentalFeatures({
+  permanentId: 'CIK:0000000005', ticker: 'BADVINTAGE', observedAt,
+  fundamentals: { ...vintage, availableAt: '2026-07-01T00:00:00.000Z', sourceIngestedAt: '2026-06-30T00:00:00.000Z', values: { revenueTtm: 1 } },
+}), /cannot precede vendor availability/);
