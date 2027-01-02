@@ -75,3 +75,13 @@ assert.equal(losingReview.eligibleForIndependentReview,false);
 assert.throws(()=>evaluateModelChallenger({championReturns:champion,challengerReturns:challenger,periodsPerYear:252,championMaxDrawdownPct:12,challengerMaxDrawdownPct:12,featureDriftPsi:.08,dataCompleteness:.999,foldWindows:[foldWindows[0],foldWindows[0],foldWindows[2],foldWindows[3]]}));
 assert.throws(()=>evaluateModelChallenger({championReturns:champion,challengerReturns:challenger.map((x,i)=>i===0?{...x,time:"2022-12-31T00:00:00.000Z"}:x),periodsPerYear:252,championMaxDrawdownPct:12,challengerMaxDrawdownPct:12,featureDriftPsi:.08,dataCompleteness:.999,foldWindows}));
 console.log("✓ Quantitative quality-assurance tests passed.");
+
+
+// Deterministic Pareto(alpha=2) losses have a theoretical 99% quantile
+// near 10% when scaled by 1%; the Hill extrapolation should agree in sample.
+const paretoReturns=Array.from({length:2000},(_,i)=>-0.01/Math.sqrt(1-(i+0.5)/2000));
+const paretoTail=calculateExtremeTailRisk(paretoReturns,.99,30);
+assert.equal(paretoTail.evtAvailable,true);
+assert.ok(paretoTail.peaksOverThresholdVaRPct!==null);
+assert.ok(Math.abs(paretoTail.peaksOverThresholdVaRPct!-paretoTail.empiricalVaRPct)/paretoTail.empiricalVaRPct<0.08,
+  'Hill-Pareto extrapolation should remain close to the known synthetic Pareto quantile');
