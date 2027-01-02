@@ -49,7 +49,7 @@ export function canonicalizeResearchValue(value: unknown): unknown {
   if (isPlainRecord(value)) {
     return Object.fromEntries(Object.entries(value)
       .filter(([, item]) => item !== undefined)
-      .sort(([a], [b]) => a.localeCompare(b))
+      .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
       .map(([key, item]) => [key, canonicalizeResearchValue(item)]));
   }
   return value;
