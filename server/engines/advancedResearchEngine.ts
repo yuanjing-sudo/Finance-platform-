@@ -167,10 +167,17 @@ export function buildMarketIntelligenceGraph(
     }
   }
   for (const relation of relations) {
-    const from = relation.from.toUpperCase(), to = relation.to.toUpperCase();
+    if (!relation || typeof relation.from !== 'string' || typeof relation.to !== 'string' ||
+        typeof relation.type !== 'string' || !/^[a-z][a-z0-9-]{1,49}$/.test(relation.type) ||
+        typeof relation.source !== 'string' || !relation.source.trim() || relation.source.length > 500) {
+      throw new Error('Every factual graph relation requires valid endpoints, a relation type and a source.');
+    }
+    const from = relation.from.trim().toUpperCase(), to = relation.to.trim().toUpperCase();
     if (!nodes.has(from) || !nodes.has(to) || from === to) throw new Error(`Graph relation references unknown or identical entities: ${from} -> ${to}`);
-    if (!relation.source.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(relation.observedAt) || relation.observedAt > ds.asOf) throw new Error('Every factual graph relation requires a source and an observedAt date no later than the dataset as-of date.');
-    edges.push({ from, to, type: relation.type, weight: 1, evidence: 'user-supplied', source: relation.source, observedAt: relation.observedAt });
+    if (!isValidCalendarDateOnly(relation.observedAt) || relation.observedAt > ds.asOf) {
+      throw new Error('Every factual graph relation requires a source and a valid observedAt date no later than the dataset as-of date.');
+    }
+    edges.push({ from, to, type: relation.type, weight: 1, evidence: 'user-supplied', source: relation.source.trim(), observedAt: relation.observedAt });
   }
   const correlationEdges: Edge[] = [];
   for (let i = 0; i < ds.assets.length; i++) for (let j = i + 1; j < ds.assets.length; j++) {
