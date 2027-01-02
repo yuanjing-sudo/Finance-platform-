@@ -1,7 +1,14 @@
+import importlib.util
 import unittest
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
-import server.ml.tree_ensemble_worker as worker
+WORKER = Path(__file__).resolve().parents[1] / "server" / "ml" / "tree_ensemble_worker.py"
+SPEC = importlib.util.spec_from_file_location("tree_ensemble_worker", WORKER)
+if SPEC is None or SPEC.loader is None:
+    raise RuntimeError("Unable to load the tree ensemble worker for nested-tuning tests.")
+worker = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(worker)
 
 
 class NestedSpecialistTuningTests(unittest.TestCase):
@@ -122,7 +129,7 @@ class NestedSpecialistTuningTests(unittest.TestCase):
             ))
         self.assertEqual(len(labels), sum(len(fold["valid"]) for fold in folds))
         self.assertTrue(all(len(predictions[name]) == len(labels) for name in worker.MODEL_ORDER))
-        self.assertFalse(failures)
+        self.assertFalse({name: errors for name, errors in failures.items() if errors})
 
     def test_short_history_uses_explicit_baseline_fallback_instead_of_failing(self):
         base = datetime(2024, 1, 1, tzinfo=timezone.utc)

@@ -10,7 +10,8 @@ const migrations = [
   "0006_quality_governance_and_audit.sql",
   "0007_model_monitoring_evaluations.sql",
   "0008_continuous_excess_return_labels.sql",
-  "0009_pit_source_ingestion_vintage.sql"
+  "0009_pit_source_ingestion_vintage.sql",
+  "0011_research_experiment_run_ledger.sql"
 ];
 for (const file of migrations) {
   const path = `sql/migrations/${file}`;
@@ -54,3 +55,27 @@ assert.match(m7, /FOREIGN KEY \(tenant_id, observation_id\)/);
 const m9 = readFileSync("sql/migrations/0009_pit_source_ingestion_vintage.sql", "utf8");
 assert.match(m9, /source_ingested_at/);
 assert.match(m9, /SET source_ingested_at = ingested_at/);
+
+const m11 = readFileSync("sql/migrations/0011_research_experiment_run_ledger.sql", "utf8");
+assert.match(m11, /research_experiments/);
+assert.match(m11, /research_experiment_runs/);
+assert.match(m11, /UNIQUE \(tenant_id, experiment_id, run_key\)/);
+assert.match(m11, /data_manifest_sha256/);
+assert.match(m11, /config_sha256/);
+assert.match(m11, /result_sha256/);
+assert.match(m11, /research_experiments_append_only/);
+assert.match(m11, /research_experiment_runs_append_only/);
+assert.match(m11, /FOREIGN KEY \(tenant_id, experiment_id\)/);
+assert.match(m11, /ON DELETE SET NULL \(created_by\)/);
+assert.match(m11, /CREATE OR REPLACE FUNCTION reject_quantitative_audit_mutation/);
+assert.match(m11, /pg_trigger_depth\(\) > 1/);
+
+assert.match(m11, /hash_version SMALLINT NOT NULL DEFAULT 1/);
+assert.match(m11, /hash_version IN \(1, 2\)/);
+
+assert.match(m11, /to_jsonb\(NEW\) - 'created_by'/);
+assert.match(m11, /to_jsonb\(OLD\) - 'created_by'/);
+assert.match(m11, /to_jsonb\(NEW\) -> 'created_by'/);
+
+assert.match(m11, /ALTER TABLE research_experiments[\s\S]*DROP CONSTRAINT IF EXISTS research_experiments_tenant_id_created_by_fkey/);
+assert.match(m11, /ALTER TABLE research_experiment_runs[\s\S]*DROP CONSTRAINT IF EXISTS research_experiment_runs_tenant_id_created_by_fkey/);
