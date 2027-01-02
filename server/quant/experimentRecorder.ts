@@ -19,10 +19,35 @@ export class ExperimentRecorderError extends Error {
   constructor(public readonly statusCode: number, message: string) { super(message); this.name = 'ExperimentRecorderError'; }
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+function assertCanonicalJsonValue(value: unknown, stack = new Set<object>()): void {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return;
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw new Error('Research fingerprint values must contain only finite numbers.');
+    return;
+  }
+  if (typeof value !== 'object') throw new Error('Research fingerprint values must be JSON-compatible.');
+  if (stack.has(value)) throw new Error('Research fingerprint values must not contain circular references.');
+  if (!Array.isArray(value) && !isPlainRecord(value)) throw new Error('Research fingerprint values must use plain JSON objects.');
+  stack.add(value);
+  if (Array.isArray(value)) {
+    for (const item of value) assertCanonicalJsonValue(item, stack);
+  } else {
+    for (const item of Object.values(value as Record<string, unknown>)) {
+      if (item !== undefined) assertCanonicalJsonValue(item, stack);
+    }
+  }
+  stack.delete(value);
+}
 export function canonicalizeResearchValue(value: unknown): unknown {
+  assertCanonicalJsonValue(value);
   if (Array.isArray(value)) return value.map(canonicalizeResearchValue);
-  if (value && typeof value === 'object') {
-    return Object.fromEntries(Object.entries(value as Record<string, unknown>)
+  if (isPlainRecord(value)) {
+    return Object.fromEntries(Object.entries(value)
       .filter(([, item]) => item !== undefined)
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([key, item]) => [key, canonicalizeResearchValue(item)]));
@@ -45,12 +70,40 @@ export async function recordExperimentRun(input: RecordExperimentRunInput) {
   if (!Number.isFinite(startedMs) || !Number.isFinite(finishedMs) || startedMs > finishedMs) {
     throw new ExperimentRecorderError(400, 'Run timestamps must be valid and finishedAt must not precede startedAt.');
   }
+  if (![input.tenantId, input.experimentId, input.userId].every(value => typeof value === 'string' && value.trim().length > 0 && value.length <= 160)) {
+    throw new ExperimentRecorderError(400, 'Tenant, experiment and user identifiers are required.');
+  }
   if (!Array.isArray(input.dataFingerprints) || input.dataFingerprints.length < 1 || input.dataFingerprints.length > 100 ||
-      input.dataFingerprints.some(item => !item.datasetId || !item.source || !/^[0-9a-f]{64}$/.test(item.sha256) || !Number.isFinite(Date.parse(item.asOf)))) {
+      input.dataFingerprints.some(item => !item || typeof item.datasetId !== 'string' || !item.datasetId.trim() || item.datasetId.length > 160 ||
+        typeof item.source !== 'string' || !item.source.trim() || item.source.length > 160 ||
+        !/^[0-9a-f]{64}$/.test(item.sha256) || typeof item.asOf !== 'string' || !Number.isFinite(Date.parse(item.asOf)) ||
+        (item.recordCount !== undefined && (!Number.isInteger(item.recordCount) || item.recordCount < 0)))) {
     throw new ExperimentRecorderError(400, 'Data fingerprints must contain 1–100 valid source-vintage records.');
   }
-  if (Object.values(input.metrics).some(value => !Number.isFinite(value))) {
-    throw new ExperimentRecorderError(400, 'Experiment metrics must be finite numbers.');
+  if (!isPlainRecord(input.parameters) || !isPlainRecord(input.metrics) ||
+      Object.values(input.metrics).some(value => typeof value !== 'number' || !Number.isFinite(value))) {
+    throw new ExperimentRecorderError(400, 'Experiment parameters and metrics must be plain JSON objects; metrics must be finite numbers.');
+  }
+  if (!Array.isArray(input.artifacts) || input.artifacts.length > 100 ||
+      input.artifacts.some(item => !item || typeof item.name !== 'string' || !item.name.trim() || item.name.length > 200 ||
+        typeof item.mediaType !== 'string' || !item.mediaType.trim() || item.mediaType.length > 120 ||
+        !Number.isSafeInteger(item.bytes) || item.bytes < 0 || !/^[0-9a-f]{64}$/.test(item.sha256))) {
+    throw new ExperimentRecorderError(400, 'Artifacts must contain valid names, media types, byte sizes and SHA-256 digests.');
+  }
+  if (!Array.isArray(input.warnings) || input.warnings.length > 100 ||
+      input.warnings.some(value => typeof value !== 'string' || value.length > 1000) ||
+      !Array.isArray(input.tags) || input.tags.length > 100 ||
+      input.tags.some(value => typeof value !== 'string' || !value.trim() || value.length > 80) ||
+      typeof input.summary !== 'string' || input.summary.length > 4000) {
+    throw new ExperimentRecorderError(400, 'Warnings, tags or summary exceed the experiment metadata contract.');
+  }
+  try {
+    assertCanonicalJsonValue(input.parameters);
+    assertCanonicalJsonValue(input.metrics);
+    assertCanonicalJsonValue(input.dataFingerprints);
+    assertCanonicalJsonValue(input.artifacts);
+  } catch {
+    throw new ExperimentRecorderError(400, 'Experiment metadata must contain only finite, acyclic JSON values.');
   }
   let serialized: string;
   try {
@@ -66,7 +119,11 @@ export async function recordExperimentRun(input: RecordExperimentRunInput) {
   const payloadBytes = Buffer.byteLength(serialized, 'utf8');
   if (payloadBytes > 131072) throw new ExperimentRecorderError(413, 'Experiment run metadata exceeds the 128 KiB limit.');
   const dataManifestSha256 = fingerprintCanonicalResearchValue(input.dataFingerprints);
-  const configSha256 = fingerprintCanonicalResearchValue({ parameters: input.parameters, tags: input.tags });
+  const configSha256 = fingerprintCanonicalResearchValue({
+    parameters: input.parameters, tags: input.tags,
+    startedAt: new Date(startedMs).toISOString(), finishedAt: new Date(finishedMs).toISOString(),
+    userId: input.userId,
+  });
   const resultSha256 = fingerprintCanonicalResearchValue({
     status: input.status, metrics: input.metrics, artifacts: input.artifacts,
     warnings: input.warnings, summary: input.summary,
@@ -82,7 +139,7 @@ export async function recordExperimentRun(input: RecordExperimentRunInput) {
     );
     if (!experiment.rowCount) throw new ExperimentRecorderError(404, 'Research experiment not found.');
     const existing = await client.query(
-      `SELECT id,run_number,status,code_revision,data_manifest_sha256,config_sha256,result_sha256,recorded_at
+      `SELECT id,run_number,status,started_at,finished_at,created_by,code_revision,data_manifest_sha256,config_sha256,result_sha256,recorded_at
          FROM research_experiment_runs
         WHERE tenant_id=$1 AND experiment_id=$2 AND run_key=$3`,
       [input.tenantId, input.experimentId, input.runKey],
@@ -91,7 +148,9 @@ export async function recordExperimentRun(input: RecordExperimentRunInput) {
       const prior = existing.rows[0];
       const samePayload = prior.data_manifest_sha256 === dataManifestSha256 &&
         prior.config_sha256 === configSha256 && prior.result_sha256 === resultSha256 &&
-        prior.code_revision === input.codeRevision && prior.status === input.status;
+        prior.code_revision === input.codeRevision && prior.status === input.status &&
+        new Date(prior.started_at).getTime() === startedMs &&
+        new Date(prior.finished_at).getTime() === finishedMs && prior.created_by === input.userId;
       await client.query('COMMIT');
       if (!samePayload) throw new ExperimentRecorderError(409, 'runKey was already used for a different immutable run payload.');
       return { run: prior, idempotentReplay: true };
