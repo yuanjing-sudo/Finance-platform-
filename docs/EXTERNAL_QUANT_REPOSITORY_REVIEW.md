@@ -63,9 +63,25 @@ The end-to-end nested walk-forward endpoint can optionally record its completed 
 
 The nested engine records a hash of the supplied session/asset/benchmark panel separately from the candidate/configuration parameters, and stores finite out-of-sample metrics, warnings and fold count.
 
+### LEAN-inspired execution-model separation
+
+Added `server/quant/executionCostModel.ts` with separate, composable estimators:
+
+- `estimateOrderCapacity`: one-day fill capacity, unfilled notional, fill ratio and estimated liquidation days from ADV and a participation cap.
+- `estimateSquareRootImpactBps`: volatility- and participation-dependent market-impact estimate.
+- `estimateExecutionCost`: one-way half-spread, commission, fixed slippage and market-impact decomposition.
+- `estimateFixedFrictionBps`: shared fixed-friction convention for engines that do not have order-level liquidity inputs.
+
+Integrated the shared primitives into:
+- `advancedRisk.ts` for capacity and liquidity-cost diagnostics;
+- `nestedResearchEngine.ts` for participation-limited fills and square-root impact;
+- `universeBacktest.ts`, `compositeSelectionBacktest.ts` and `walkForwardEvaluation.ts` for a consistent fixed-friction convention.
+
+The separation is intentionally limited to research simulation. It does not create a brokerage interface, order router, real-time fill service or execution permission. The fixed-friction engines still do not simulate order-book depth or partial fills; their limitations remain explicit. The square-root impact estimate is stylised and must be calibrated to independent execution data before any operational interpretation.
+
 ## Next integration opportunities
 
-1. LEAN-style explicit market/session and fill-model interfaces shared by all backtests, so costs, partial fills, corporate actions and market calendars are not independently reimplemented by each engine.
-2. skfolio-style portfolio construction interface with benchmark portfolios, risk budgets, group/turnover constraints and transaction-cost-aware evaluation. Optimizers must be compared with simple baselines and tested out-of-sample; a mathematically optimal in-sample solution is not evidence of future performance.
+1. skfolio-style portfolio construction interface with benchmark portfolios, risk budgets, group/turnover constraints and transaction-cost-aware evaluation. Optimizers must be compared with simple baselines and tested out-of-sample; a mathematically optimal in-sample solution is not evidence of future performance.
+2. Exchange-calendar-aware session engine and point-in-time corporate-action normalization shared by every backtest, rather than relying on caller-provided daily bars with asserted adjustment metadata.
 
 These are research-system design references, not evidence that this platform is production-ready or that any model has predictive skill.
