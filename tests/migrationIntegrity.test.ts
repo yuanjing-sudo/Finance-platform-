@@ -9,8 +9,8 @@ const migrations = [
   "0005_quantitative_platform_governance.sql",
   "0006_quality_governance_and_audit.sql",
   "0007_model_monitoring_evaluations.sql",
-  "0008_agent_research_memory.sql",
-  "0009_audit_cascade_privacy.sql"
+  "0011_agent_research_memory.sql",
+  "0012_audit_cascade_privacy.sql"
 ];
 for (const file of migrations) {
   const path = `sql/migrations/${file}`;
@@ -46,22 +46,22 @@ assert.match(m7, /FOREIGN KEY \(tenant_id, model_id, model_version\)/);
 assert.match(m7, /FOREIGN KEY \(tenant_id, observation_id\)/);
 
 
-const m8 = readFileSync("sql/migrations/0008_agent_research_memory.sql", "utf8");
-assert.match(m8, /agent_research_runs/);
-assert.match(m8, /tenant_id TEXT NOT NULL REFERENCES tenants\(id\) ON DELETE CASCADE/);
-assert.match(m8, /user_id TEXT NOT NULL REFERENCES users\(id\) ON DELETE CASCADE/);
-assert.match(m8, /agent_research_runs_append_only/);
-const m9 = readFileSync("sql/migrations/0009_audit_cascade_privacy.sql", "utf8");
-assert.match(m9, /CREATE OR REPLACE FUNCTION reject_quantitative_audit_mutation/);
-assert.match(m9, /TG_OP = 'DELETE' AND pg_trigger_depth\(\) > 1/);
-assert.match(m9, /RETURN OLD/);
-assert.match(m9, /RAISE EXCEPTION/);
+const m11 = readFileSync("sql/migrations/0011_agent_research_memory.sql", "utf8");
+assert.match(m11, /agent_research_runs/);
+assert.match(m11, /tenant_id TEXT NOT NULL REFERENCES tenants\(id\) ON DELETE CASCADE/);
+assert.match(m11, /user_id TEXT NOT NULL REFERENCES users\(id\) ON DELETE CASCADE/);
+assert.match(m11, /agent_research_runs_append_only/);
+const m12 = readFileSync("sql/migrations/0012_audit_cascade_privacy.sql", "utf8");
+assert.match(m12, /CREATE OR REPLACE FUNCTION reject_quantitative_audit_mutation/);
+assert.match(m12, /TG_OP = 'DELETE' AND pg_trigger_depth\(\) > 1/);
+assert.match(m12, /RETURN OLD/);
+assert.match(m12, /RAISE EXCEPTION/);
 console.log("✓ Research memory privacy-cascade migration checks passed.");
 
-assert.match(m9, /users_tenant_id_id_uq/);
-assert.match(m9, /agent_research_runs_tenant_user_fk/);
-assert.match(m9, /FOREIGN KEY \(tenant_id, user_id\) REFERENCES users \(tenant_id, id\) ON DELETE CASCADE/);
-assert.match(m9, /user\/tenant ownership mismatch/);
+assert.match(m12, /users_tenant_id_id_uq/);
+assert.match(m12, /agent_research_runs_tenant_user_fk/);
+assert.match(m12, /FOREIGN KEY \(tenant_id, user_id\) REFERENCES users \(tenant_id, id\) ON DELETE CASCADE/);
+assert.match(m12, /user\/tenant ownership mismatch/);
 
-assert.match(m9, /content_hash_version SMALLINT NOT NULL DEFAULT 1/);
-assert.match(m9, /content_hash_version IN \(1, 2\)/);
+assert.match(m12, /content_hash_version SMALLINT NOT NULL DEFAULT 1/);
+assert.match(m12, /content_hash_version IN \(1, 2\)/);
