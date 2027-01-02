@@ -13,6 +13,7 @@ import os
 import sys
 from collections import Counter
 from datetime import datetime, timezone
+from pathlib import Path as FilePath
 
 MODEL_ROLES = {
     "random_forest": {"bestFor": "Bagged nonlinear baseline with robust interaction discovery.", "advantage": "Bootstrap aggregation reduces variance and exposes stable nonlinear structure.", "watchout": "Cannot extrapolate smoothly and can be insensitive to sparse effects."},
@@ -1012,7 +1013,10 @@ def run(payload):
     holdout_realized_returns = [float(row["realizedExcessReturn"]) for row in holdout_rows] if has_realized_returns else None
     try:
         from .return_regression import evaluate_return_regressors, fit_return_regressors
-    except ImportError:  # Support direct execution from the ml_worker deployment directory.
+    except ImportError:  # Support direct script execution and ml_worker deployment.
+        ml_directory = str(FilePath(__file__).resolve().parent)
+        if ml_directory not in sys.path:
+            sys.path.insert(0, ml_directory)
         from return_regression import evaluate_return_regressors, fit_return_regressors
     return_regression_holdout = evaluate_return_regressors(
         fit_rows, holdout_rows, feature_names, categorical, seed + 700,
