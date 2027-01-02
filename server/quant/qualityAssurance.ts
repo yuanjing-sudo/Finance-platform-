@@ -90,7 +90,7 @@ export function auditMarketData(rows: QAObservation[], decisionAsOf: string, exp
   };
 }
 
-export type CandidateReturnSeries = { id: string; returns: { time: string; value: number }[] };
+export type CandidateReturnSeries = { id: string; returns: { time: string; value: number; turnover?: number }[] };
 /**
  * Expanding/rolling model-selection evaluation. Candidate selection is performed
  * on training rows only; a purge gap separates training from each test segment.
@@ -110,8 +110,9 @@ export function runNestedWalkForward(
     let prior = -Infinity;
     for (const [i, r] of c.returns.entries()) {
       const t = timestamp(r.time);
-      if (!Number.isFinite(t) || t <= prior || !isFiniteNumber(r.value) || r.value <= -1)
-        throw new Error(`Candidate ${c.id} has invalid, non-chronological or non-finite returns.`);
+      if (!Number.isFinite(t) || t <= prior || !isFiniteNumber(r.value) || r.value <= -1 ||
+          (r.turnover !== undefined && (!isFiniteNumber(r.turnover) || r.turnover < 0 || r.turnover > 10)))
+        throw new Error(`Candidate ${c.id} has invalid returns, turnover or non-chronological observations.`);
       if (t !== referenceTimes[i]) throw new Error('Candidate return streams must share identical normalized timestamps.');
       prior = t;
     }
@@ -129,13 +130,16 @@ export function runNestedWalkForward(
     const trainStart = Math.max(0, trainEnd - trainWindow);
     const testStart = trainEnd + purge, testEnd = testStart + testWindow;
     const scored = candidates.map(c => {
-      const x = c.returns.slice(trainStart, trainEnd).map(r => r.value);
+      const x = c.returns.slice(trainStart, trainEnd).map(r =>
+        r.value - 2 * (costBps + slippageBps) / 10000 * (r.turnover ?? 1));
       const sd = Math.sqrt(sampleVariance(x));
       return { id: c.id, trainSharpe: sd > 0 ? average(x) / sd * Math.sqrt(periodsPerYear) : -Infinity };
     }).sort((a, b) => b.trainSharpe - a.trainSharpe);
     const selected = scored[0];
-    const gross = candidates.find(c => c.id === selected.id)!.returns.slice(testStart, testEnd).map(r => r.value);
-    const net = gross.map(r => r - 2 * (costBps + slippageBps) / 10000);
+    const selectedRows = candidates.find(c => c.id === selected.id)!.returns.slice(testStart, testEnd);
+    const gross = selectedRows.map(r => r.value);
+    const net = selectedRows.map(r =>
+      r.value - 2 * (costBps + slippageBps) / 10000 * (r.turnover ?? 1));
     if (net.some(r => !Number.isFinite(r) || r <= -1)) throw new Error('Transaction costs produce an invalid return at or below -100%.');
     const growth = net.reduce((v, r) => v * (1 + r), 1) - 1;
     aggregate.push(...net);
@@ -161,6 +165,7 @@ export function runNestedWalkForward(
     maxDrawdownPct: -maxDrawdown * 100,
     assumptions: { trainWindow, testWindow, step, purge, costBps, slippageBps },
     warnings: [
+      "Transaction costs are applied to both training selection and test returns; missing turnover defaults to 100% one-way notional turnover per observation, a conservative proxy rather than measured turnover.",
       "Selection is train-only and test windows do not overlap. Purge is measured in observations, not calendar days.",
       "This evaluates supplied candidate return streams; it cannot repair look-ahead already embedded in how those streams were generated.",
       "No borrow, market impact, partial fills, capacity, taxes or portfolio-level cross-sectional competition is simulated."
