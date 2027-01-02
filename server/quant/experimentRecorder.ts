@@ -1,4 +1,8 @@
 import { pool } from '../../src/db/index.ts';
+import {
+  computeExperimentRunHashes, EXPERIMENT_RUN_METADATA_MAX_BYTES,
+  serializeExperimentValue, verifyExperimentRunIntegrity,
+} from './experimentRunLedger.ts';
 import { canonicalizeExperimentValue, computeExperimentRunHashes, EXPERIMENT_RUN_METADATA_MAX_BYTES, fingerprintExperimentValue, isValidExperimentTimestamp, serializeExperimentValue, verifyExperimentRunIntegrity } from './experimentRunLedger.ts';
 
 export interface ExperimentDataFingerprint {
