@@ -121,7 +121,7 @@ export function calculateSelectionInference(input:InferenceInput) {
   }
   const entries=Object.entries(input.candidateReturns).sort(([a],[b])=>a.localeCompare(b));
   if(entries.length<2||entries.length>100||entries.some(([id])=>!id.trim()||id.length>120))
-    throw new Error("Statistical inference requires 2–100 named candidate return streams.");
+    throw new Error("Statistical inference requires at least two and at most 100 named candidate return streams.");
   const n=input.benchmarkReturns.length;
   if(!Number.isInteger(n)||n<30||n>100000||entries.some(([,r])=>!Array.isArray(r)||r.length!==n)||
     entries.some(([,r])=>r.some(x=>!Number.isFinite(x)||x<=-1))||
