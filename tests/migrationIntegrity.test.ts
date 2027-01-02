@@ -11,7 +11,8 @@ const migrations = [
   "0007_model_monitoring_evaluations.sql",
   "0008_continuous_excess_return_labels.sql",
   "0009_pit_source_ingestion_vintage.sql",
-  "0010_external_pit_source_snapshots.sql"
+  "0010_external_pit_source_snapshots.sql",
+  "0011_quantitative_research_experiments.sql"
 ];
 for (const file of migrations) {
   const path = `sql/migrations/${file}`;
@@ -61,3 +62,11 @@ assert.match(m10, /pit_external_source_snapshots/);
 assert.match(m10, /observed_at TIMESTAMPTZ/);
 assert.match(m10, /available_at <= observed_at AND observed_at <= ingested_at/);
 assert.match(m10, /UNIQUE \(vendor, dataset_id, permanent_id, source_record_id\)/);
+
+const m11 = readFileSync("sql/migrations/0011_quantitative_research_experiments.sql", "utf8");
+assert.match(m11, /quantitative_research_experiments/);
+assert.match(m11, /input_sha256/);
+assert.match(m11, /candidate_family_sha256/);
+assert.match(m11, /source_dataset_ids/);
+assert.match(m11, /quantitative_research_experiments_append_only/);
+assert.match(m11, /reject_quantitative_audit_mutation/);
