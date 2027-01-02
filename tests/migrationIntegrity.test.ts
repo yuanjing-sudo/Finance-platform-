@@ -47,10 +47,10 @@ assert.match(m7, /FOREIGN KEY \(tenant_id, observation_id\)/);
 
 
 const m12 = readFileSync("sql/migrations/0012_agent_research_memory.sql", "utf8");
-assert.match(m13, /agent_research_runs/);
-assert.match(m13, /tenant_id TEXT NOT NULL REFERENCES tenants\(id\) ON DELETE CASCADE/);
-assert.match(m13, /user_id TEXT NOT NULL REFERENCES users\(id\) ON DELETE CASCADE/);
-assert.match(m13, /agent_research_runs_append_only/);
+assert.match(m12, /agent_research_runs/);
+assert.match(m12, /tenant_id TEXT NOT NULL REFERENCES tenants\(id\) ON DELETE CASCADE/);
+assert.match(m12, /user_id TEXT NOT NULL REFERENCES users\(id\) ON DELETE CASCADE/);
+assert.match(m12, /agent_research_runs_append_only/);
 const m13 = readFileSync("sql/migrations/0013_audit_cascade_privacy.sql", "utf8");
 assert.match(m13, /CREATE OR REPLACE FUNCTION reject_quantitative_audit_mutation/);
 assert.match(m13, /pg_trigger_depth\(\) > 1/);
