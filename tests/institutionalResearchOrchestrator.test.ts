@@ -1,0 +1,9 @@
+import assert from "node:assert/strict";
+import { runInstitutionalResearch } from "../server/quant/researchOrchestrator.ts";
+const start=Date.UTC(2024,0,1);
+const observations=Array.from({length:180},(_,i)=>Array.from({length:5},(_,j)=>({id:`r${i}-${j}`,symbol:`S${j}`,assetClass:"equity" as const,time:new Date(start+i*86400000).toISOString(),featureAvailableAt:new Date(start+i*86400000).toISOString(),labelAvailableAt:new Date(start+(i+2)*86400000).toISOString(),score:(j*19+i%7*3)%100,forwardReturnPct:(j-2)*.35+(i%5)*.08,factors:{quality:j*2+i%17,momentum:j*3+i%11}}))).flat();
+const assets=["AAA","BBB"].map((symbol,j)=>({symbol,assetClass:(j?"fixed_income":"equity") as const,currency:"USD",observations:Array.from({length:150},(_,i)=>({time:new Date(start+i*86400000).toISOString(),return:Math.sin(i/7+j)*.01+(j?-.0001:.0004)}))}));
+const result=runInstitutionalResearch({datasetId:"fixture-v1",sourceFingerprint:"sha256:"+"a".repeat(64),asOf:new Date(start+181*86400000).toISOString(),observations,assets,scoreThreshold:60,trainFraction:.7,transactionCostBps:3,slippageBps:2,periodsPerYear:252,maxAssetWeight:.7});
+assert.equal(result.dataQuality.status,"PASS");assert.equal(result.researchValidation.trainingRows,620);assert.equal(result.researchValidation.purgedTrainingRows,10);assert.ok(result.researchValidation.folds.length>=3);assert.ok(Math.abs(result.portfolioConstruction.weights.reduce((s,x)=>s+x.weight,0)-1)<1e-8);assert.equal(result.multiAsset.commonTimestampCount,150);assert.equal(result.regimeAnalysis.status,"ESTIMATED");assert.equal(result.modelIntelligence.promotionAllowed,false);assert.ok(result.explicitNonClaims.length>=4);
+assert.throws(()=>runInstitutionalResearch({datasetId:"x",sourceFingerprint:"bad",asOf:new Date().toISOString(),observations,assets,scoreThreshold:60,trainFraction:.7,transactionCostBps:0,slippageBps:0,periodsPerYear:252}));
+console.log("✓ Institutional research orchestration tests passed.");
