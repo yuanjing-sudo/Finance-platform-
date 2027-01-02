@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { runEndToEndNestedResearch, type EndToEndNestedInput, type ResearchBar } from "../server/quant/nestedResearchEngine.ts";
 import { calculateSelectionInference } from "../server/quant/statisticalInference.ts";
-import { analyzeIndependentMarketExperiments } from "../server/quant/researchRobustness.ts";
+import { analyzeIndependentMarketExperiments, buildResearchRobustness } from "../server/quant/researchRobustness.ts";
 
 const sessionDates: {openTime:string;closeTime:string}[]=[];
 const cursor=new Date(Date.UTC(2024,0,1));
@@ -213,9 +213,12 @@ assert.throws(()=>analyzeIndependentMarketExperiments([
   {...marketExperiment("MKT_B","dataset-b",.7),candidateFamilySha256:"f".repeat(64)}
 ]),/identical candidate-family/);
 
-const invalidRobustnessInput=structuredClone(input);
-invalidRobustnessInput.candidates[0].maximumWeight=1.5;
-assert.throws(()=>runEndToEndNestedResearch(invalidRobustnessInput),/invalid strategy parameters/);
+const invalidRobustnessCandidate={...candidates[0],maximumWeight:1.5};
+const dummyRobustnessFolds=[0,1].map(fold=>({
+  fold,selectedCandidate:invalidRobustnessCandidate.id,strategyReturns:[.01],benchmarkReturns:[0],
+  candidateRanking:[{candidateId:invalidRobustnessCandidate.id,selectionScore:0,worstDrawdownPct:0}],
+}));
+assert.throws(()=>buildResearchRobustness(dummyRobustnessFolds,[invalidRobustnessCandidate],252,.02,1),/invalid strategy parameters/);
 
 
 const inferenceDates=Array.from({length:43},(_,i)=>i);
