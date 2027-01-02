@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { buildResearchEvidenceLedger, normalizeSpecialistAssessment, normalizeResearchDebateReview, RESEARCH_SPECIALISTS, summarizeSpecialistDisagreement, sanitizeEvidenceIds } from '../server/engines/agenticResearchEngine.ts';
+import { buildResearchEvidenceLedger, normalizeSpecialistAssessment, normalizeResearchDebateReview, RESEARCH_SPECIALISTS, summarizeSpecialistDisagreement, sanitizeEvidenceIds, canonicalResearchJson, researchMemorySha256, verifyResearchMemoryHash } from '../server/engines/agenticResearchEngine.ts';
 const ledger = buildResearchEvidenceLedger({ ticker: 'TEST', price: 42, fundamentals: { revenueGrowthYoY: 12 }, news: [{ headline: 'Example headline' }], catalysts: [{ title: 'Earnings' }], analoguesSummary: [{ ticker: 'ABC', fwd60d: 8 }], researchTools: [{ toolId: 'fundamental_quality' }], priorResearch: [{ generatedAt: '2026-12-01T00:00:00Z', investmentCase: 'Old thesis' }] });
 assert.ok(ledger.length >= 5);
 assert.equal(ledger[0].id, 'E001');
@@ -53,3 +53,15 @@ assert.ok(oversizedEvidence.some(item => item.label === 'Evidence omitted by bou
 const manyIds=Array.from({length:100},(_,i)=>'E'+String(i+1).padStart(3,'0'));
 const cappedIds=sanitizeEvidenceIds(manyIds,new Set(manyIds));
 assert.equal(cappedIds.length,20);
+
+
+const canonicalA = { z: 3, nested: { b: 2, a: 1 }, a: 1 };
+const canonicalB = { a: 1, nested: { a: 1, b: 2 }, z: 3 };
+assert.equal(canonicalResearchJson(canonicalA), canonicalResearchJson(canonicalB));
+const memoryReport = { ticker: 'AAPL', question: 'What changed?', confidence: 'Moderate', nested: { z: 1, a: 2 } };
+const memoryHash = researchMemorySha256(memoryReport);
+assert.equal(verifyResearchMemoryHash({ report_json: memoryReport, content_sha256: memoryHash, content_hash_version: 2 }), true);
+assert.equal(verifyResearchMemoryHash({ report_json: memoryReport, content_sha256: memoryHash, content_hash_version: 1 }), false);
+assert.equal(verifyResearchMemoryHash({ report_json: { ...memoryReport, confidence: 'High' }, content_sha256: memoryHash, content_hash_version: 2 }), false);
+const cyclic: Record<string, unknown> = {}; cyclic.self = cyclic;
+assert.throws(() => canonicalResearchJson(cyclic), /cannot contain cycles/);
