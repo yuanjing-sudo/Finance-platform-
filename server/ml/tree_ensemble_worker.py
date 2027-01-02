@@ -1534,10 +1534,14 @@ def run_walk_forward(payload):
                 "oosPredictions": return_regression_oos,
             }
     return {
-        "modelVersion": "tree-ensemble-walk-forward-3.2.0",
+        "modelVersion": "tree-ensemble-walk-forward-3.3.0",
         "modelConfiguration": model_configuration,
         "runtimeVersions": runtime_versions,
         "models": list(model_names),
+        "predictions": {name: predictions[name][:100] for name in model_names},
+        "predictionCounts": {name: len(predictions[name]) for name in model_names},
+        "predictionPreviewLimit": 100,
+        "predictionsTruncated": any(len(predictions[name]) > 100 for name in model_names),
         "modelRoles": {name: model_roles.get(name, {}) for name in model_names},
         "comparison": comparison,
         "returnRegression": return_regression_summary,
