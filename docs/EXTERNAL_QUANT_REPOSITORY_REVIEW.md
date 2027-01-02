@@ -41,14 +41,12 @@ The output includes assumptions and warnings. The function does not fetch data, 
 
 ### Qlib-inspired experiment/run recorder
 
-Added migration `0010_research_experiment_run_ledger.sql` and tenant-scoped endpoints:
+Added migration `0011_research_experiment_run_ledger.sql` and tenant-scoped endpoints:
 
 - `POST /api/quant-research/experiments`
 - `GET /api/quant-research/experiments`
 - `POST /api/quant-research/experiments/:id/runs`
 - `GET /api/quant-research/experiments/:id/runs`
-- The end-to-end nested walk-forward endpoint can optionally record its completed output by receiving a `recording` object containing an experiment ID and run key. Automatic recording requires the server deployment to expose its immutable Git commit through `GIT_COMMIT_SHA` (or the supported deployment commit variables); the API does not trust a client-supplied code revision.
-- The nested engine records a hash of the supplied session/asset/benchmark panel separately from the candidate/configuration parameters, and stores finite out-of-sample metrics, warnings and fold count.
 
 The recorder stores immutable experiment definitions and terminal run records with:
 - tenant and user ownership;
@@ -60,6 +58,10 @@ The recorder stores immutable experiment definitions and terminal run records wi
 - append-only database triggers and composite tenant foreign keys.
 
 A run is recorded as `COMPLETED`, `FAILED` or `CANCELLED`; it is not mutated through a RUNNING lifecycle. This avoids treating an editable status row as immutable evidence. The caller is responsible for hashing the actual source data and recording trustworthy data-vintage metadata; a hash does not independently prove data correctness.
+
+The end-to-end nested walk-forward endpoint can optionally record its completed output by receiving a `recording` object containing an experiment ID and run key. Automatic recording requires the server deployment to expose its immutable Git commit through `GIT_COMMIT_SHA` (or the supported deployment commit variables); the API does not trust a client-supplied code revision.
+
+The nested engine records a hash of the supplied session/asset/benchmark panel separately from the candidate/configuration parameters, and stores finite out-of-sample metrics, warnings and fold count.
 
 ## Next integration opportunities
 
