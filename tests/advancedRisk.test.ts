@@ -27,3 +27,11 @@ assert.equal(liquidity.portfolio.totalStressedGapLoss, 120_000);
 assert.throws(() => calculateLiquidityRisk([{symbol:"X",currency:"USD",marketValue:1,averageDailyDollarVolume:0,dailyVolatilityPct:1,quotedSpreadBps:1,maxParticipationPct:10,stressedGapPct:1}]));
 assert.throws(() => calculateLiquidityRisk([{symbol:"Y",currency:"USD",marketValue:1e308,averageDailyDollarVolume:1e-308,dailyVolatilityPct:1,quotedSpreadBps:1,maxParticipationPct:10,stressedGapPct:1}]));
 console.log("Advanced risk tests passed.");
+
+assert.throws(()=>calculateRegimeConditionalTailRisk(
+  Array.from({length:60},(_,i)=>({time:i===0?"2026-02-31T00:00:00.000Z":new Date(Date.UTC(2024,0,1+i)).toISOString(),value:.001,regime:"normal"})),
+));
+assert.throws(()=>calculateRegimeConditionalTailRisk(
+  Array.from({length:60},(_,i)=>({time:new Date(Date.UTC(2024,0,1+i)).toISOString(),value:.001,regime:"normal"})),
+  [.95,.95],
+));

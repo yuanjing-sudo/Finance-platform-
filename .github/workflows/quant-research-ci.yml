@@ -51,6 +51,16 @@ jobs:
         run: python -m compileall -q ml_worker
       # Production deployments must use reviewed, versioned migrations instead.
       - run: bunx drizzle-kit push --force
+      - name: Apply versioned SQL migrations twice
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/finance_platform
+        run: |
+          for migration in sql/migrations/*.sql; do
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$migration"
+          done
+          for migration in sql/migrations/*.sql; do
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$migration"
+          done
       - name: Apply server-owned SQL migrations
         run: bun run db:migrate:server
       - run: bun run test:db

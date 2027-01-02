@@ -212,3 +212,12 @@ The nested engine now emits a separate robustness report built from untouched ou
 The engine also exposes aligned outer-OOS daily strategy/benchmark returns, observation close times, candidate-family fingerprint and source dataset IDs. These enable a separate cross-market comparison without pooling unrelated trading calendars or currencies. The exported `analyzeIndependentMarketExperiments` requires at least two independently completed market experiments, the identical candidate-family fingerprint, distinct input fingerprints, unique market IDs and non-overlapping source dataset IDs. It reports each market separately and summarizes sign consistency, median excess return and worst-market excess return. It does not claim to independently authenticate market or vendor independence.
 
 Cross-market comparison is deliberately separate from a single-market run: the engine reports `not_evaluated` until independent panels are supplied. Percentage returns are compared in local currency; FX conversion and cross-market portfolio construction are not implied.
+
+
+## Forecast and regime-aware validation
+
+Forecast outputs are evaluated only after labels are available. The forecast-intelligence endpoints report reliability/calibration, regime-transfer stability and sequential drift alarms; they do not treat predicted probabilities as realised outcomes. Every evaluation must carry prediction availability, label availability and evaluation timestamps, and observations are ordered chronologically before scoring.
+
+## Immutable nested-research archive
+
+End-to-end nested portfolio research is archived with a canonical input fingerprint, candidate-family fingerprint, source dataset identifiers, engine version, complete input/result payloads and compute-budget diagnostics. The archive is tenant-scoped and append-only. The ordered database migration is `0011_quantitative_research_experiments.sql`; archival failure is returned explicitly rather than silently reporting a durable record.
