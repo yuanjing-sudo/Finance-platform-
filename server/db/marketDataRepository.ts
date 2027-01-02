@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
 import { pool } from "../../src/db/index.ts";
-import { reconcileOhlcvBatch, type NormalizedMarketBar } from "../data/normalizedOhlcv.ts";
+import { reconcileOhlcvBatch } from "../data/normalizedOhlcv.ts";
 import { fundamentalObservationSchema, type FundamentalObservation } from "../data/pointInTimeFundamentals.ts";
 
 async function inTransaction<T>(work:(client:PoolClient)=>Promise<T>):Promise<T>{
@@ -72,7 +72,7 @@ export async function queryFundamentalsAsOf(asOf:string,ticker?:string):Promise<
   ticker,metric,period_end,published_at,ingested_at,source,value,unit,accession_number
   FROM fundamental_observations
   WHERE published_at <= $1 AND ingested_at <= $1${tickerClause}
-  ORDER BY ticker,metric,period_end,unit,published_at DESC,ingested_at DESC,revision DESC`,values);
+  ORDER BY ticker,metric,period_end,unit,published_at DESC,ingested_at DESC,source ASC,revision DESC`,values);
  return result.rows.map(row=>({
   ticker:String(row.ticker),metric:String(row.metric),periodEnd:new Date(String(row.period_end)).toISOString(),
   publishedAt:new Date(String(row.published_at)).toISOString(),ingestedAt:new Date(String(row.ingested_at)).toISOString(),
