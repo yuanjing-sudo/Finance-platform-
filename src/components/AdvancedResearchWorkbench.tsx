@@ -13,12 +13,12 @@ function Panel({ title, subtitle, icon: Icon, children }: { title: string; subti
 function Output({ value }: { value: unknown }) {
   return <pre className="mt-3 max-h-[420px] overflow-auto whitespace-pre-wrap break-words border border-slate-800 bg-[#080D16] p-3 text-[10px] leading-relaxed text-slate-300">{JSON.stringify(value, null, 2)}</pre>;
 }
-function JsonInput({ value, onChange, height = 'h-40' }: { value: string; onChange: (value: string) => void; height?: string }) {
-  return <textarea value={value} onChange={(event) => onChange(event.target.value)} spellCheck={false} className={`w-full ${height} resize-y border border-slate-700 bg-[#080D16] p-3 font-mono text-[10px] leading-relaxed text-slate-200 outline-none focus:border-sky-500`}/>;
+function JsonInput({ value, onChange, label, height = 'h-40' }: { value: string; onChange: (value: string) => void; label: string; height?: string }) {
+  return <textarea aria-label={label} value={value} onChange={(event) => onChange(event.target.value)} spellCheck={false} className={`w-full ${height} resize-y border border-slate-700 bg-[#080D16] p-3 font-mono text-[10px] leading-relaxed text-slate-200 outline-none focus:border-sky-500`}/>;
 }
 function ActionButton({ onClick, busy, children, tone = 'sky' }: { onClick: () => void; busy?: boolean; children: React.ReactNode; tone?: 'sky' | 'violet' | 'emerald' }) {
   const color = tone === 'violet' ? 'bg-violet-600 hover:bg-violet-500' : tone === 'emerald' ? 'bg-emerald-700 hover:bg-emerald-600' : 'bg-sky-600 hover:bg-sky-500';
-  return <button onClick={onClick} disabled={busy} className={`inline-flex items-center gap-2 ${color} px-3 py-2 text-[11px] font-semibold text-white disabled:opacity-50`}>{busy ? <RefreshCw className="h-3 w-3 animate-spin"/> : <Play className="h-3 w-3"/>}{children}</button>;
+  return <button type="button" onClick={onClick} disabled={busy} className={`inline-flex items-center gap-2 ${color} px-3 py-2 text-[11px] font-semibold text-white disabled:opacity-50`}>{busy ? <RefreshCw className="h-3 w-3 animate-spin"/> : <Play className="h-3 w-3"/>}{children}</button>;
 }
 
 export default function AdvancedResearchWorkbench({ datasetPayload }: { datasetPayload: string }) {
@@ -63,7 +63,7 @@ export default function AdvancedResearchWorkbench({ datasetPayload }: { datasetP
   const [promotionMessage, setPromotionMessage] = useState('');
 
   async function runAdvanced() {
-    setAdvancedBusy(true); setAdvancedError(''); setSynthesis(null);
+    setAdvancedBusy(true); setAdvancedError(''); setAdvanced(null); setSynthesis(null);
     try {
       const response = await authFetch('/api/research-platform/advanced', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -78,7 +78,7 @@ export default function AdvancedResearchWorkbench({ datasetPayload }: { datasetP
 
   async function runSynthesis() {
     if (!advanced) return;
-    setSynthesisBusy(true); setSynthesisError('');
+    setSynthesisBusy(true); setSynthesisError(''); setSynthesis(null);
     try {
       const response = await authFetch('/api/research-platform/advanced/synthesize', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -96,7 +96,7 @@ export default function AdvancedResearchWorkbench({ datasetPayload }: { datasetP
   }
 
   async function runGovernance() {
-    setGovernanceBusy(true); setGovernanceError('');
+    setGovernanceBusy(true); setGovernanceError(''); setGovernance(null);
     try {
       const response = await authFetch('/api/research/models/governance', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: governancePayload });
       const json = await response.json();
@@ -108,7 +108,7 @@ export default function AdvancedResearchWorkbench({ datasetPayload }: { datasetP
   }
 
   async function trainModels() {
-    setTrainingBusy(true); setTrainingError('');
+    setTrainingBusy(true); setTrainingError(''); setTraining(null);
     try {
       const response = await authFetch('/api/research-platform/models/train', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: trainPayload });
       const json = await response.json();
@@ -120,7 +120,7 @@ export default function AdvancedResearchWorkbench({ datasetPayload }: { datasetP
   }
 
   async function loadLedger() {
-    setLedgerBusy(true); setLedgerError('');
+    setLedgerBusy(true); setLedgerError(''); setRegistry(null); setExperiments(null);
     try {
       const [modelsResponse, experimentsResponse] = await Promise.all([
         authFetch('/api/research/models'), authFetch('/api/research/experiments?limit=50'),
@@ -187,8 +187,8 @@ export default function AdvancedResearchWorkbench({ datasetPayload }: { datasetP
 
     <div className="grid gap-3 xl:grid-cols-2">
       <Panel title="1 · Market intelligence graph" subtitle="Add company metadata and sourced relationships. Counterparties may be unlisted and need not have a price series." icon={Network}>
-        <label className="mb-1 block text-[10px] text-slate-400">Entity metadata JSON</label><JsonInput value={entities} onChange={setEntities}/>
-        <label className="mb-1 mt-3 block text-[10px] text-slate-400">Sourced relationship edges JSON</label><JsonInput value={relations} onChange={setRelations} height="h-28"/>
+        <label className="mb-1 block text-[10px] text-slate-400">Entity metadata JSON</label><JsonInput label="Entity metadata JSON" value={entities} onChange={setEntities}/>
+        <label className="mb-1 mt-3 block text-[10px] text-slate-400">Sourced relationship edges JSON</label><JsonInput label="Sourced relationship edges JSON" value={relations} onChange={setRelations} height="h-28"/>
         <p className="mt-2 text-[10px] text-amber-300">Every factual relation must include a source and observedAt date no later than the dataset as-of date. Correlation edges are associations, never causal claims.</p><label className="mt-3 block text-[10px] text-slate-400">One-way turnover cost assumption (basis points)</label><input type="number" min="0" max="200" step="1" value={oneWayCostBps} onChange={(event) => setOneWayCostBps(event.target.value)} className="mt-1 w-32 border border-slate-700 bg-[#080D16] p-2 text-[11px] text-slate-200 outline-none focus:border-sky-500"/>
       </Panel>
       <Panel title="2 + 3 · Alpha discovery and systemic risk" subtitle="One run computes factor ICs, net factor returns, multiple-testing diagnostics, portfolio tail risk, conditional losses and a dependence network." icon={Activity}>
@@ -205,12 +205,12 @@ export default function AdvancedResearchWorkbench({ datasetPayload }: { datasetP
 
     <div className="grid gap-3 xl:grid-cols-2">
       <Panel title="4 · Model governance and ensemble allocation" subtitle="Evaluate immutable model versions using OOS sample count, PIT lineage, independent holdout, DSR, drawdown, PSI and calibration gates. Residual correlations reduce redundant weights." icon={ShieldCheck}>
-        <JsonInput value={governancePayload} onChange={setGovernancePayload} height="h-44"/>
+        <JsonInput label="Model governance JSON payload" value={governancePayload} onChange={setGovernancePayload} height="h-44"/>
         <div className="mt-3 flex flex-wrap items-center gap-2"><ActionButton onClick={() => void runGovernance()} busy={governanceBusy} tone="emerald">Evaluate + register versions</ActionButton><span className="text-[10px] text-slate-500">Analyst/Admin · new version for every artifact change.</span></div>
         {governanceError && <p className="mt-2 text-[11px] text-rose-300">{governanceError}</p>}{governance && <Output value={governance}/>}
       </Panel>
       <Panel title="Ensemble training workbench" subtitle="Optional private Python worker trains CatBoost, LightGBM, XGBoost, linear and neural baselines, plus an interpretable EBM. The meta-model learns only from purged chronological OOF predictions." icon={GitBranch}>
-        <JsonInput value={trainPayload} onChange={setTrainPayload} height="h-44"/>
+        <JsonInput label="Model training JSON payload" value={trainPayload} onChange={setTrainPayload} height="h-44"/>
         <div className="mt-3 flex flex-wrap items-center gap-2"><ActionButton onClick={() => void trainModels()} busy={trainingBusy} tone="violet">Train and compare all model families</ActionButton><span className="text-[10px] text-slate-500">200+ ordered rows + strictly increasing ISO timestamps · private worker required.</span></div>
         {trainingError && <p className="mt-2 text-[11px] text-rose-300">{trainingError}</p>}{training && <Output value={training}/>}
       </Panel>
@@ -221,7 +221,7 @@ export default function AdvancedResearchWorkbench({ datasetPayload }: { datasetP
       {ledgerError && <p className="mt-2 text-[11px] text-rose-300">{ledgerError}</p>}
       {registry && <div className="mt-3"><h4 className="text-[11px] font-semibold text-white">Registered model versions ({registry.models?.length ?? 0})</h4><Output value={registry.models}/></div>}
       {experiments && <div className="mt-3"><h4 className="text-[11px] font-semibold text-white">Recent experiments ({experiments.experiments?.length ?? 0})</h4><Output value={experiments.experiments}/></div>}
-      <div className="mt-4 border-t border-slate-800 pt-3"><h4 className="text-[11px] font-semibold text-white">Human-reviewed paper-stage record / rollback</h4><p className="mt-1 text-[10px] text-slate-500">Admin only. Paper promotion must reference a completed experiment for the same dataset. Production promotion is disabled until independent evidence verification, deployment controls and rollback validation exist. Registry stages never deploy artifacts or route orders.</p><input value={selectedModelId} onChange={(event) => setSelectedModelId(event.target.value)} placeholder="Model registry record ID" className="mt-2 w-full border border-slate-700 bg-[#080D16] p-2 font-mono text-[10px] text-slate-200 outline-none focus:border-sky-500"/><label className="mb-1 mt-3 block text-[10px] text-slate-400">Promotion approval JSON (evidenceId must be a completed experiment ID for this dataset)</label><JsonInput value={promotionPayload} onChange={setPromotionPayload} height="h-36"/><div className="mt-2 flex flex-wrap gap-2"><ActionButton onClick={() => void promoteModel()} busy={promotionBusy} tone="emerald">Record approved promotion</ActionButton><ActionButton onClick={() => void rollbackModel()} busy={promotionBusy} tone="violet">Record rollback</ActionButton></div><input value={rollbackReason} onChange={(event) => setRollbackReason(event.target.value)} placeholder="Rollback reason (at least 20 characters)" className="mt-2 w-full border border-slate-700 bg-[#080D16] p-2 text-[10px] text-slate-200 outline-none focus:border-sky-500"/>{promotionMessage && <p className="mt-2 text-[10px] text-amber-300">{promotionMessage}</p>}</div>
+      <div className="mt-4 border-t border-slate-800 pt-3"><h4 className="text-[11px] font-semibold text-white">Human-reviewed paper-stage record / rollback</h4><p className="mt-1 text-[10px] text-slate-500">Admin only. Paper promotion must reference a completed experiment for the same dataset. Production promotion is disabled until independent evidence verification, deployment controls and rollback validation exist. Registry stages never deploy artifacts or route orders.</p><input aria-label="Model registry record ID" value={selectedModelId} onChange={(event) => setSelectedModelId(event.target.value)} placeholder="Model registry record ID" className="mt-2 w-full border border-slate-700 bg-[#080D16] p-2 font-mono text-[10px] text-slate-200 outline-none focus:border-sky-500"/><label className="mb-1 mt-3 block text-[10px] text-slate-400">Promotion approval JSON (evidenceId must be a completed experiment ID for this dataset)</label><JsonInput label="Promotion approval JSON" value={promotionPayload} onChange={setPromotionPayload} height="h-36"/><div className="mt-2 flex flex-wrap gap-2"><ActionButton onClick={() => void promoteModel()} busy={promotionBusy} tone="emerald">Record approved promotion</ActionButton><ActionButton onClick={() => void rollbackModel()} busy={promotionBusy} tone="violet">Record rollback</ActionButton></div><input aria-label="Rollback reason" value={rollbackReason} onChange={(event) => setRollbackReason(event.target.value)} placeholder="Rollback reason (at least 20 characters)" className="mt-2 w-full border border-slate-700 bg-[#080D16] p-2 text-[10px] text-slate-200 outline-none focus:border-sky-500"/>{promotionMessage && <p className="mt-2 text-[10px] text-amber-300">{promotionMessage}</p>}</div>
     </Panel>
     <p className="text-[10px] leading-relaxed text-slate-500">Interpretability note: EBM/GAM shape functions provide transparent additive structure; tree importances and coefficient magnitudes are descriptive, not causal. A good holdout score is not a production promotion. Human approval, independently authenticated data lineage and paper evidence remain mandatory.</p>
   </div>;
