@@ -110,7 +110,7 @@ export function buildResearchEvidenceLedger(packet: Record<string, unknown>): Re
 }
 export function sanitizeEvidenceIds(ids: unknown, allowedIds: ReadonlySet<string>): string[] {
   if (!Array.isArray(ids)) return [];
-  return [...new Set(ids.filter((id): id is string => typeof id === 'string' && allowedIds.has(id)))];
+  return [...new Set(ids.filter((id): id is string => typeof id === 'string' && allowedIds.has(id)))].slice(0, 20);
 }
 export function summarizeSpecialistDisagreement(assessments: readonly SpecialistAssessment[]) {
   const counts = { bullish: 0, bearish: 0, mixed: 0, neutral: 0 };
