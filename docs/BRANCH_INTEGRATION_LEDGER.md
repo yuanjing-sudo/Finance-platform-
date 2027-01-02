@@ -450,7 +450,7 @@ A fresh GitHub `is:merged` query returned 10 merged PRs. This corrects the earli
 
 ### Research-memory privacy and integrity
 
-- Found an append-only trigger conflict: the old audit trigger rejected every DELETE, including FK cascades. This prevented privacy/tenant lifecycle cleanup for `agent_research_runs`. Migration `0013_audit_cascade_privacy.sql` now permits only nested FK cascade deletes while continuing to reject direct DELETE and every UPDATE, including nested UPDATEs.
+- Found an append-only trigger conflict: the old audit trigger rejected every DELETE, including FK cascades. This prevented privacy/tenant lifecycle cleanup for `agent_research_runs`. Migration `0013_audit_cascade_privacy.sql` permits nested FK cascade DELETE and only the narrowly defined nested `ON DELETE SET NULL` operation that clears `created_by`; direct mutations and every other UPDATE remain blocked. This preserves the privacy behavior required by the experiment recorder migration without opening a general nested-update bypass.
 - Added a composite `(tenant_id,user_id)` foreign key to `users(tenant_id,id)`; independent user and tenant FKs alone did not guarantee that a memory row's user actually belonged to the recorded tenant. The migration checks existing rows before adding the constraint.
 - Added versioned canonical SHA-256 integrity hashes. New records use hash version 2, canonical JSON key ordering, and a timing-safe verification helper. Prior research is supplied to Gemini only when the stored hash verifies. Legacy version-1 history is labelled `LEGACY_UNVERIFIED`; corrupt version-2 history is returned without its report body.
 - Research history ticker parsing now trims/normalizes and accepts only valid security identifiers.
