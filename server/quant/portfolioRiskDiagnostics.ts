@@ -62,13 +62,22 @@ function blockBootstrapMeanInterval(values: number[], periodsPerYear: number, it
   };
   const n = values.length;
   const blockLength = Math.max(2, Math.min(n, Math.ceil(Math.pow(n, 1 / 3))));
+  const blocksPerDraw = Math.ceil(n / blockLength);
+  if (iterations * blocksPerDraw > 25_000_000) throw new Error("Bootstrap compute budget exceeded.");
+  // Prefix sums make each circular block sum O(1), avoiding O(n * iterations)
+  // work on the largest supported 100,000-observation input.
+  const prefix = new Array<number>(n + 1).fill(0);
+  for (let i = 0; i < n; i++) prefix[i + 1] = prefix[i] + values[i];
   const samples: number[] = [];
   for (let draw = 0; draw < iterations; draw++) {
     let sum = 0, count = 0;
     while (count < n) {
       const start = Math.floor(random() * n);
       const take = Math.min(blockLength, n - count);
-      for (let offset = 0; offset < take; offset++) sum += values[(start + offset) % n];
+      const end = start + take;
+      sum += end <= n
+        ? prefix[end] - prefix[start]
+        : (prefix[n] - prefix[start]) + prefix[end - n];
       count += take;
     }
     samples.push(sum / n);
