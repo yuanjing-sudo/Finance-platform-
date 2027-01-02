@@ -50,6 +50,7 @@ export function verifyResearchMemoryHash(row: {
       typeof row.content_sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(row.content_sha256.trim())) return false;
   try {
     const report = typeof row.report_json === 'string' ? JSON.parse(row.report_json) : row.report_json;
+    if (!report || typeof report !== 'object' || Array.isArray(report)) return false;
     const expected = Buffer.from(researchMemorySha256(report), 'hex');
     const supplied = Buffer.from(row.content_sha256.trim(), 'hex');
     return expected.length === supplied.length && timingSafeEqual(expected, supplied);
