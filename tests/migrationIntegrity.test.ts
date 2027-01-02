@@ -53,7 +53,9 @@ assert.match(m11, /user_id TEXT NOT NULL REFERENCES users\(id\) ON DELETE CASCAD
 assert.match(m11, /agent_research_runs_append_only/);
 const m12 = readFileSync("sql/migrations/0012_audit_cascade_privacy.sql", "utf8");
 assert.match(m12, /CREATE OR REPLACE FUNCTION reject_quantitative_audit_mutation/);
-assert.match(m12, /TG_OP = 'DELETE' AND pg_trigger_depth\(\) > 1/);
+assert.match(m12, /pg_trigger_depth\(\) > 1/);
+assert.match(m12, /TG_OP = 'UPDATE' THEN RETURN NEW/);
+assert.match(m12, /quantitative audit records are append-only/);
 assert.match(m12, /RETURN OLD/);
 assert.match(m12, /RAISE EXCEPTION/);
 console.log("✓ Research memory privacy-cascade migration checks passed.");
