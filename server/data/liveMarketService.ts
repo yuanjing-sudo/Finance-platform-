@@ -125,6 +125,7 @@ let liveIndicesCount = 0;
 let totalEquitiesTracked = 41;
 let isSyncing = false;
 let liveSyncedTickers = new Set<string>();
+let liveIndexSymbols = new Set<string>();
 let liveTimestamp = new Date().toISOString();
 
 let cryptoCache: { data: LiveCryptoResponse; fetchedAt: number } | null = null;
@@ -421,6 +422,7 @@ export async function syncLiveEquitiesAndIndices(
 ): Promise<{ equitiesSynced: number; indicesSynced: number }> {
   if (isSyncing) return { equitiesSynced: liveEquitiesCount, indicesSynced: liveIndicesCount };
   isSyncing = true;
+  liveIndexSymbols.clear();
   totalEquitiesTracked = tickers.length;
   const t0 = Date.now();
   let equitiesSynced = 0;
@@ -435,6 +437,7 @@ export async function syncLiveEquitiesAndIndices(
       const yfSym = INDEX_YF_MAP[sym];
       const parsed = await fetchYahooChart(yfSym, '1y');
       if (!parsed) return;
+      liveIndexSymbols.add(sym);
 
       const idxEntry = MARKET_INDICES.find((m) => m.symbol === sym);
       if (idxEntry) {
