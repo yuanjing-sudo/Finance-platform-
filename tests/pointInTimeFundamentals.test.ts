@@ -23,3 +23,13 @@ const earlier = selectPointInTimeFundamentals([
 ], '2026-02-20T00:00:00.000Z');
 assert.equal(earlier.observations[0].value, 100);
 console.log('✓ Point-in-time availability and restatement tests passed.');
+
+
+const malformed = selectPointInTimeFundamentals([
+  observation(),
+  observation({ publishedAt: '2026-02-31T00:00:00.000Z' }),
+], '2026-02-20T00:00:00.000Z');
+assert.equal(malformed.observations.length, 1);
+assert.equal(malformed.rejectedRecords, 1);
+assert.equal(malformed.rejectionExamples.length, 1);
+assert.throws(() => selectPointInTimeFundamentals([], '2026-02-31T00:00:00.000Z'), /valid ISO-8601 timestamp/);
