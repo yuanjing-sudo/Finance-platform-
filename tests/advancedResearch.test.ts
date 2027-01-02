@@ -113,5 +113,5 @@ const validGraph = buildMarketIntelligenceGraph(dataset, [{ symbol: 'PRIVATE' }]
 ]);
 assert.ok(validGraph.edges.some(edge => edge.from === 'AAA' && edge.to === 'PRIVATE'));
 assert.throws(() => buildMarketIntelligenceGraph(dataset, [{ symbol: 'PRIVATE' }], [
-  { from: 'AAA', to: 'PRIVATE', type: 'supplier', source: 'future fixture', observedAt: '2025-03-02' },
+  { from: 'AAA', to: 'PRIVATE', type: 'supplier', source: 'future fixture', observedAt: '2025-08-01' },
 ]), /no later than the dataset as-of date/);
