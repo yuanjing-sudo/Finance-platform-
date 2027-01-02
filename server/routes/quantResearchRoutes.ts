@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { auditMarketData, runNestedWalkForward, verifySymmetricMatrix, calculateExtremeTailRisk, evaluateModelChallenger } from '../quant/qualityAssurance.ts';
 import { pool } from '../../src/db/index.ts';
+import { ExperimentRecorderError, fingerprintCanonicalResearchValue, recordExperimentRun } from '../quant/experimentRecorder.ts';
 import { runRobustnessGrid, optimizeLongOnlyPortfolio, calculateAdvancedRisk, validateModelManifest, analyzeMultiAssetUniverse, analyzeFactorIndependence, analyzeFactorStructure, runBlockRobustness, optimizeRiskParity, calculatePortfolioStress, calculateFeatureDrift, calculateCrossAssetDependence } from '../quant/quantitativeExpansion.ts';
 
 import { z } from 'zod';
@@ -10,7 +11,6 @@ import { createDistributedRateLimit } from '../../src/db/rateLimiter.ts';
 import { calculatePerformanceAnalytics } from '../quant/performanceAnalytics.ts';
 import { calculatePortfolioRisk } from '../quant/portfolioRisk.ts';
 import { calculatePortfolioRiskDiagnostics } from '../quant/portfolioRiskDiagnostics.ts';
-import { ExperimentRecorderError, fingerprintCanonicalResearchValue, recordExperimentRun } from '../quant/experimentRecorder.ts';
 import { runFactorModel } from '../quant/factorResearch.ts';
 import { runBlockBootstrapMonteCarlo } from '../quant/monteCarlo.ts';
 import { adjustMultipleTests, bootstrapMeanCI, evaluateRegimeStability } from '../quant/researchValidation.ts';
@@ -30,6 +30,7 @@ import { LIVE_RESEARCH_UNIVERSE } from '../data/liveResearchUniverse.ts';
 import { evaluateMonitoringSnapshot, type ModelMonitoringThresholds } from '../quant/modelMonitoring.ts';
 import { calculateLiquidityRisk, calculateRegimeConditionalTailRisk } from '../quant/advancedRisk.ts';
 import { runEndToEndNestedResearch } from '../quant/nestedResearchEngine.ts';
+import { computeExperimentRunHashes, EXPERIMENT_RUN_METADATA_MAX_BYTES, isValidExperimentTimestamp, serializeExperimentValue, verifyExperimentRunIntegrity } from '../quant/experimentRunLedger.ts';
 
 export const quantResearchRouter = Router();
 const researchLimit = createDistributedRateLimit({ namespace: 'quant-research', limit: 30, windowSeconds: 60 });
@@ -51,8 +52,9 @@ quantResearchRouter.use((req, res, next) => {
   return requireAuth(req, res, next);
 }, researchLimit);
 
-const timestamp = z.string().datetime({ offset: true });
-
+const timestamp = z.string().datetime({ offset: true }).refine(isValidExperimentTimestamp, {
+  message: 'Timestamp must be a valid calendar date and time.',
+});
 const periodicReturn = z.object({ time: timestamp, return: z.number().finite().gt(-1) });
 const factorObservation = z.object({
   time: timestamp, portfolioReturn: z.number().finite().gt(-1),
@@ -137,7 +139,7 @@ quantResearchRouter.get('/experiments/:id/runs', async (req: AuthRequest, res) =
     if (!experiment.rowCount) return res.status(404).json({ error: 'Research experiment not found.' });
     const result = await pool.query(
       `SELECT id,run_number,run_key,status,started_at,finished_at,recorded_at,
-              code_revision,data_manifest_sha256,config_sha256,result_sha256,
+              code_revision,data_manifest_sha256,config_sha256,result_sha256,hash_version,
               data_fingerprints_json,parameters_json,metrics_json,artifacts_json,
               warnings_json,tags_json,summary,created_by
          FROM research_experiment_runs
@@ -146,7 +148,12 @@ quantResearchRouter.get('/experiments/:id/runs', async (req: AuthRequest, res) =
         LIMIT $3`,
       [req.auth!.tenantId, req.params.id, rawLimit],
     );
-    return res.json({ runs: result.rows });
+    const runs = result.rows.map((row) => ({
+      ...row,
+      integrityStatus: Number(row.hash_version) === 1 ? 'LEGACY_UNVERIFIED' :
+        verifyExperimentRunIntegrity(row) ? 'VERIFIED' : 'CORRUPT',
+    }));
+    return res.json({ runs });
   } catch {
     return res.status(503).json({ error: 'Research run history is unavailable; apply migration 0011.' });
   }
