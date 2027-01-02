@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { validateMultiAgentResearchResponse } from '../server/engines/geminiService.ts';
+import { validateMultiAgentResearchResponse, validateModelArenaPassOutput, validateModelArenaSynthesisOutput } from '../server/engines/geminiService.ts';
 
 const agents = ['MarketAnalyst','TechnicalAnalyst','FundamentalAnalyst','CatalystAnalyst','RiskAnalyst','QuantAnalyst'];
 const valid = {
