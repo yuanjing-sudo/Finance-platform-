@@ -296,3 +296,36 @@ In `feat/quantitative-reference-validation-final`, I reviewed `calculateExtremeT
 - Latest model-monitoring telemetry coverage test commit `ab8fddd942338560b3d8cfc5529bfdf652ea0167`: Backend integrity checks passed.
 - Experiment recorder commit `c272766849cf74cf44c704151ef106be8d459410`: `verify` passed; `ml-model-integration` remained in progress.
 - Alpha Arena corrected test commit `4773d19f21572194bccae3f56d4a8cc88caf0a44`: ML-model integration passed; `verify` remained in progress.
+
+
+## Nested ML branch dependency audit
+
+### KNN temporal feature branch versus nested temporal tuning
+
+- PR #30: base `feat/institutional-model-suite-hardening`, head `feat/nested-temporal-hyperparameter-tuning`; currently open and non-mergeable due branch divergence.
+- PR #32: base `feat/nested-temporal-hyperparameter-tuning`, head `feat/knn-temporal-resampling-fix`; currently open and non-mergeable due branch divergence.
+- Compare result: the KNN-fix branch is 7 commits ahead / 32 behind the nested-temporal branch. The nested-temporal implementation already contains the core fix: KNN's synthetic time coordinate is normalized using the training partition, included in the KNN preprocessor, and retained when balanced resampling selects rows (`fit_x.iloc[sampled]`).
+- The KNN-fix branch also had a valuable integration regression test proving that the temporal feature survives class-balanced resampling. I transplanted that test into the nested-temporal candidate's `tests/treeEnsembleIntegration.test.py` in commit `dce32f95bd0333f70b7e76ca61d74beb5b42c2c1`.
+- CI for the transplanted test was in progress at the last poll. The rest of PR #32's seven-commit delta still requires file-level reconciliation; this does not certify the entire branch as integrated.
+
+### Closed OOF-calibration PR
+
+- PR #31 (`Prevent temporal OOF calibration leakage with fold-local tuning`) is **closed but unmerged**; it must not be counted as a merged branch.
+- Its source branch `feat/nested-tuning-oof-crossfit` is 7 commits ahead / 49 behind `feat/nested-temporal-hyperparameter-tuning`. The nested-temporal candidate already contains the fold-local OOF tuning design and adds stronger baseline, temporal-stability and feature-drift diagnostics. The old OOF branch's remaining deltas include import compatibility and older implementation/test variants; they need final content review, not a blind merge.
+
+### PR dependency graph (not yet mainline integration)
+
+- #25: `feat/16-specialist-model-suite-v2` → `feat/institutional-model-suite-hardening`; compare confirms the source branch is an ancestor of the institutional suite candidate.
+- #35: `feat/skfolio-inspired-portfolio-risk-suite` → `feat/qlib-inspired-experiment-run-ledger`.
+- #37: `feat/qlib-inspired-experiment-run-ledger` → `feat/nested-research-run-recorder`.
+- #36: `feat/qlib-inspired-experiment-run-ledger` → `feat/lean-inspired-execution-models`; the head contains a broad divergent snapshot, so selectively retain the execution-cost model rather than merging the snapshot wholesale.
+- #29: `feat/tradingagents-multiagent-research` → `feat/research-agent-tooling-and-debate`.
+- #30 and #32 form the nested-temporal/KNN sequence above.
+- These are branch-to-branch pull requests; their existence does not mean any work has reached `main`.
+
+### Statistical quality CI
+
+- Quality-assurance test commit `655a23c94bdf1b274d8799054d05d27478383481` passed Backend integrity checks. This run includes the corrected Hill/Pareto quantile formula and turnover-aware cost application during both candidate selection and test evaluation.
+- The Hill test uses deterministic synthetic Pareto(alpha=2) data and checks the 99% tail estimate against the known quantile.
+- The nested walk-forward engine now accepts explicit per-observation turnover, validates it, and applies transaction costs to the training selection metric as well as out-of-sample returns. Missing turnover is explicitly documented as a conservative 100% one-way turnover assumption.
+- Alpha Arena strict OHLCV validation exposed an invalid benchmark fixture in its test data (the synthetic close could exceed the declared high or fall below the declared low). The fixture was corrected in `3080516edb14c581a54fc307e02fef675e36681a`; latest workflow pending.
