@@ -59,8 +59,8 @@ function boundedToolOutput(value: unknown, budget = { remaining: 12_000 }, depth
     return text;
   }
   if (Array.isArray(value)) {
-    const items = value.slice(0, 40).map(item => boundedToolOutput(item, budget, depth + 1));
-    if (value.length > 40) items.push('[TRUNCATED: ' + (value.length - 40) + ' additional items]');
+    const items = value.slice(0, 50).map(item => boundedToolOutput(item, budget, depth + 1));
+    if (value.length > 50) items.push('[TRUNCATED: ' + (value.length - 50) + ' additional items]');
     return items;
   }
   if (typeof value === 'object') {
