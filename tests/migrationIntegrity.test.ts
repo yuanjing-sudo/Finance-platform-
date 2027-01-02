@@ -9,8 +9,8 @@ const migrations = [
   "0005_quantitative_platform_governance.sql",
   "0006_quality_governance_and_audit.sql",
   "0007_model_monitoring_evaluations.sql",
-  "0011_agent_research_memory.sql",
-  "0012_audit_cascade_privacy.sql"
+  "0012_agent_research_memory.sql",
+  "0013_audit_cascade_privacy.sql"
 ];
 for (const file of migrations) {
   const path = `sql/migrations/${file}`;
@@ -46,24 +46,24 @@ assert.match(m7, /FOREIGN KEY \(tenant_id, model_id, model_version\)/);
 assert.match(m7, /FOREIGN KEY \(tenant_id, observation_id\)/);
 
 
-const m11 = readFileSync("sql/migrations/0011_agent_research_memory.sql", "utf8");
-assert.match(m11, /agent_research_runs/);
-assert.match(m11, /tenant_id TEXT NOT NULL REFERENCES tenants\(id\) ON DELETE CASCADE/);
-assert.match(m11, /user_id TEXT NOT NULL REFERENCES users\(id\) ON DELETE CASCADE/);
-assert.match(m11, /agent_research_runs_append_only/);
-const m12 = readFileSync("sql/migrations/0012_audit_cascade_privacy.sql", "utf8");
-assert.match(m12, /CREATE OR REPLACE FUNCTION reject_quantitative_audit_mutation/);
-assert.match(m12, /pg_trigger_depth\(\) > 1/);
-assert.match(m12, /TG_OP = 'UPDATE' THEN RETURN NEW/);
-assert.match(m12, /quantitative audit records are append-only/);
-assert.match(m12, /RETURN OLD/);
-assert.match(m12, /RAISE EXCEPTION/);
+const m12 = readFileSync("sql/migrations/0012_agent_research_memory.sql", "utf8");
+assert.match(m13, /agent_research_runs/);
+assert.match(m13, /tenant_id TEXT NOT NULL REFERENCES tenants\(id\) ON DELETE CASCADE/);
+assert.match(m13, /user_id TEXT NOT NULL REFERENCES users\(id\) ON DELETE CASCADE/);
+assert.match(m13, /agent_research_runs_append_only/);
+const m13 = readFileSync("sql/migrations/0013_audit_cascade_privacy.sql", "utf8");
+assert.match(m13, /CREATE OR REPLACE FUNCTION reject_quantitative_audit_mutation/);
+assert.match(m13, /pg_trigger_depth\(\) > 1/);
+assert.match(m13, /TG_OP = 'UPDATE' THEN RETURN NEW/);
+assert.match(m13, /quantitative audit records are append-only/);
+assert.match(m13, /RETURN OLD/);
+assert.match(m13, /RAISE EXCEPTION/);
 console.log("✓ Research memory privacy-cascade migration checks passed.");
 
-assert.match(m12, /users_tenant_id_id_uq/);
-assert.match(m12, /agent_research_runs_tenant_user_fk/);
-assert.match(m12, /FOREIGN KEY \(tenant_id, user_id\) REFERENCES users \(tenant_id, id\) ON DELETE CASCADE/);
-assert.match(m12, /user\/tenant ownership mismatch/);
+assert.match(m13, /users_tenant_id_id_uq/);
+assert.match(m13, /agent_research_runs_tenant_user_fk/);
+assert.match(m13, /FOREIGN KEY \(tenant_id, user_id\) REFERENCES users \(tenant_id, id\) ON DELETE CASCADE/);
+assert.match(m13, /user\/tenant ownership mismatch/);
 
-assert.match(m12, /content_hash_version SMALLINT NOT NULL DEFAULT 1/);
-assert.match(m12, /content_hash_version IN \(1, 2\)/);
+assert.match(m13, /content_hash_version SMALLINT NOT NULL DEFAULT 1/);
+assert.match(m13, /content_hash_version IN \(1, 2\)/);
