@@ -36,3 +36,18 @@ assert.ok(history.length>=120,'two-year panel should provide matured history for
 assert.ok(history.every((row,i)=>Date.parse(row.labelAvailableAt)<Date.parse(panel.asOf)&&(i===0||Date.parse(row.asOf)>Date.parse(history[i-1].asOf))));
 assert.ok(panel.warnings.some(w=>w.toLowerCase().includes('survivorship')));
 console.log('Alpha Arena point-in-time pipeline panel tests passed.');
+
+
+// Invalid source data must fail closed instead of silently selecting the last
+// duplicate bar or coercing malformed volume/OHLC values into model features.
+const duplicateBarInput=structuredClone({securities,benchmarkBars});
+duplicateBarInput.securities[0].bars.push({...duplicateBarInput.securities[0].bars[0]});
+assert.throws(()=>buildArenaPanel({securities:duplicateBarInput.securities,benchmarkBars,horizonDays:20,now:new Date('2026-12-26T00:00:00.000Z')}),/duplicate daily bars/);
+const malformedBarInput=structuredClone({securities,benchmarkBars});
+malformedBarInput.securities[0].bars[0].volume=-1;
+assert.throws(()=>buildArenaPanel({securities:malformedBarInput.securities,benchmarkBars,horizonDays:20,now:new Date('2026-12-26T00:00:00.000Z')}),/invalid OHLCV bar/);
+assert.throws(()=>buildArenaPanel({securities,benchmarkBars,horizonDays:0,now:new Date('2026-12-26T00:00:00.000Z')}),/horizonDays must be an integer/);
+assert.throws(()=>buildArenaPanel({securities,benchmarkBars,horizonDays:20,maxCohorts:2,now:new Date('2026-12-26T00:00:00.000Z')}),/maxCohorts must be an integer/);
+const duplicateSecurity=[...securities,{...securities[0],bars:[...securities[0].bars]}];
+assert.throws(()=>buildArenaPanel({securities:duplicateSecurity,benchmarkBars,horizonDays:20,now:new Date('2026-12-26T00:00:00.000Z')}),/Security symbols must be non-empty and unique/);
+console.log('Alpha Arena invalid-input and duplicate-bar rejection tests passed.');
