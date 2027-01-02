@@ -637,8 +637,8 @@ app.post('/api/search/semantic', aiRateLimit, async (req, res) => {
 });
 
 app.get('/api/ai/research/history/:ticker', requireAuth, async (req: AuthRequest, res) => {
-  const ticker = String(req.params.ticker ?? '').toUpperCase();
-  if (!/^[A-Z0-9.\\-]{1,12}$/.test(ticker)) return res.status(400).json({ error: 'Invalid ticker.' });
+  const ticker = String(req.params.ticker ?? '').trim().toUpperCase();
+  if (!/^[A-Z0-9.-]{1,12}$/.test(ticker)) return res.status(400).json({ error: 'Invalid ticker.' });
   try {
     const result = await pool.query(
       'SELECT id, ticker, question, generated_at, content_sha256, content_hash_version, report_json, created_at FROM agent_research_runs WHERE tenant_id = $1 AND ticker = $2 ORDER BY generated_at DESC LIMIT 20',
@@ -662,7 +662,7 @@ app.get('/api/ai/research/history/:ticker', requireAuth, async (req: AuthRequest
 });
 
 app.post('/api/ai/research', optionalAuth, aiRateLimit, async (req: AuthRequest, res) => {
-  const schema = z.object({ ticker: z.string().min(1).max(10), question: z.string().max(400).optional() });
+  const schema = z.object({ ticker: z.string().trim().min(1).max(12).regex(/^[A-Za-z0-9.-]{1,12}$/), question: z.string().trim().max(400).optional() });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid research request.' });
   try {
@@ -674,7 +674,7 @@ app.post('/api/ai/research', optionalAuth, aiRateLimit, async (req: AuthRequest,
           'SELECT generated_at, report_json, content_sha256, content_hash_version FROM agent_research_runs WHERE tenant_id = $1 AND ticker = $2 ORDER BY generated_at DESC LIMIT 20',
           [req.auth.tenantId, ticker],
         );
-        priorResearch = history.rows.filter(verifyResearchMemoryHash).slice(0, 3).map((row) => {
+        priorResearch = history.rows.filter((row) => verifyResearchMemoryHash(row)).slice(0, 3).map((row) => {
           const report = typeof row.report_json === 'string' ? JSON.parse(row.report_json) : row.report_json;
           return {
             generatedAt: new Date(row.generated_at).toISOString(),
