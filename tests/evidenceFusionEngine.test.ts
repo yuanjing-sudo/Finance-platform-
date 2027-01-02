@@ -24,3 +24,15 @@ assert.equal(result.evidence.find(x=>x.ticker==='XYZ')?.freshness,'STALE');
 assert.equal(result.sentimentConflicts[0]?.ticker,'ABC');
 assert.ok(result.warnings.some(x=>x.includes('Conflicting')));
 console.log('News evidence fusion tests passed.');
+
+
+// Cluster identifiers may be reused by separate upstream feeds; identical IDs
+// for different securities must not collapse independent issuer evidence.
+const crossTicker = assessNewsEvidence([
+  base({ id:'same-id-a', ticker:'ABC', clusterId:'shared-upstream-id' }),
+  base({ id:'same-id-b', ticker:'XYZ', clusterId:'shared-upstream-id' }),
+], '2026-12-30T12:00:00.000Z');
+assert.equal(crossTicker.usableItems, 2);
+assert.equal(crossTicker.uniqueClusters, 2);
+assert.deepEqual(crossTicker.evidence.map(x => x.ticker).sort(), ['ABC', 'XYZ']);
+console.log('Cross-security evidence cluster isolation test passed.');
