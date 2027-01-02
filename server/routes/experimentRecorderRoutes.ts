@@ -106,6 +106,11 @@ experimentRecorderRouter.get('/experiments/:experimentId/runs', requireAuth, req
   const requestedLimit = Number(req.query.limit ?? 50);
   const limit = Number.isInteger(requestedLimit) ? Math.max(1, Math.min(100, requestedLimit)) : 50;
   try {
+    const experiment = await pool.query(
+      'SELECT id FROM research_experiments WHERE tenant_id = $1 AND id = $2',
+      [actor.tenantId, req.params.experimentId],
+    );
+    if (!experiment.rowCount) return res.status(404).json({ error: 'Research experiment not found.' });
     const result = await pool.query(
       `SELECT id, run_number, run_key, status, started_at, finished_at, recorded_at,
               code_revision, data_manifest_sha256, config_sha256, result_sha256, hash_version,
