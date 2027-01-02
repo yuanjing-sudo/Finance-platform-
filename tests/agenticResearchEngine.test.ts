@@ -34,3 +34,13 @@ assert.ok(debate);
 assert.deepEqual(debate.evidenceIds, [ledger[0].id]);
 assert.equal(normalizeResearchDebateReview({ bullRebuttal: [], bearRebuttal: ['x'], judgeFindings: ['y'] }, allowed), null);
 console.log('Research debate normalization tests passed.');
+
+
+const oversizedEvidence = buildResearchEvidenceLedger({
+  ticker: 'CAP',
+  catalysts: Array.from({ length: 300 }, (_, i) => ({ title: 'Catalyst ' + i })),
+  news: Array.from({ length: 300 }, (_, i) => ({ headline: 'News ' + i })),
+  analoguesSummary: Array.from({ length: 300 }, (_, i) => ({ ticker: 'S' + i, fwd60d: i })),
+});
+assert.ok(oversizedEvidence.length <= 100);
+assert.ok(oversizedEvidence.some(item => item.label === 'Evidence omitted by bounded context limit'));
