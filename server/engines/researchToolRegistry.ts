@@ -31,6 +31,52 @@ const median = (values: number[]): number | null => {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 };
 
+const isValidCatalystDate = (value: unknown): value is string => {
+  if (typeof value !== 'string') return false;
+  const dateOnly = /^\\d{4}-\\d{2}-\\d{2}$/;
+  const timestamp = /^\\d{4}-\\d{2}-\\d{2}T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d{1,9})?(?:Z|[+-](?:0\\d|1[0-4]):[0-5]\\d)$/;
+  if (!dateOnly.test(value) && !timestamp.test(value)) return false;
+  const datePart = value.slice(0, 10);
+  const dayMs = Date.parse(datePart + 'T00:00:00.000Z');
+  const instant = Date.parse(value);
+  const offset = value.match(/[+-](\\d{2}):(\\d{2})$/);
+  return Number.isFinite(dayMs) && Number.isFinite(instant) &&
+    new Date(dayMs).toISOString().slice(0, 10) === datePart &&
+    (!offset || Number(offset[1]) < 14 || Number(offset[2]) === 0);
+};
+function boundedToolOutput(value: unknown, budget = { remaining: 12_000 }, depth = 0): unknown {
+  if (budget.remaining <= 0) return '[TRUNCATED: tool output character budget reached]';
+  if (value === null || typeof value === 'boolean' || typeof value === 'number') return value;
+  if (typeof value === 'string') {
+    const text = value.slice(0, Math.min(2_000, budget.remaining));
+    budget.remaining -= text.length;
+    return text;
+  }
+  if (depth >= 5) {
+    let text: string;
+    try { text = JSON.stringify(value); } catch { text = '[unserializable]'; }
+    text = (text ?? String(value)).slice(0, Math.min(500, budget.remaining));
+    budget.remaining -= text.length;
+    return text;
+  }
+  if (Array.isArray(value)) {
+    const items = value.slice(0, 40).map(item => boundedToolOutput(item, budget, depth + 1));
+    if (value.length > 40) items.push('[TRUNCATED: ' + (value.length - 40) + ' additional items]');
+    return items;
+  }
+  if (typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>);
+    const result: Record<string, unknown> = {};
+    for (const [key, item] of entries.slice(0, 40)) {
+      if (budget.remaining <= 0) break;
+      result[key.slice(0, 80)] = boundedToolOutput(item, budget, depth + 1);
+    }
+    if (entries.length > 40) result._omittedKeys = entries.length - 40;
+    return result;
+  }
+  return String(value).slice(0, 200);
+}
+
 const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
   {
     id: 'fundamental_quality',
@@ -77,12 +123,18 @@ const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
     run: (p) => ({
       catalysts: array(p.catalysts).slice(0, 50).map((item) => {
         const c = record(item);
-        return { eventType: c.eventType ?? null, title: c.title ?? null, date: c.date ?? null, daysAway: finite(c.daysAway), upside: c.upside ?? null, downside: c.downside ?? null };
+        const validDate = isValidCatalystDate(c.date);
+        return {
+          eventType: typeof c.eventType === 'string' ? c.eventType.trim().slice(0, 80) : null,
+          title: typeof c.title === 'string' ? c.title.trim().slice(0, 500) : null,
+          date: validDate ? c.date : null,
+          dateStatus: validDate ? 'VALID_CALENDAR_DATE' : 'INVALID_OR_MISSING_DATE',
+          daysAway: finite(c.daysAway), upside: c.upside ?? null, downside: c.downside ?? null,
+        };
       }),
       omittedCatalystCount: Math.max(0, array(p.catalysts).length - 50),
       datedCatalystCount: array(p.catalysts).filter((item) => {
-        const date = record(item).date;
-        return typeof date === 'string' && Number.isFinite(Date.parse(date));
+        return isValidCatalystDate(record(item).date);
       }).length,
     }),
     limitations: ['Catalyst dates and scenarios are only as reliable as their originating feed.', 'An event date does not establish probability or market expectations.'],
@@ -142,17 +194,25 @@ const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
 
 /** Deterministic specialist-specific tool selection; unknown focus keys select nothing. */
 export function selectResearchTools(focusKeys: readonly string[], maxTools = 5): readonly ToolDefinition[] {
+  if (!Array.isArray(focusKeys) || focusKeys.length > 30 ||
+      focusKeys.some(key => typeof key !== 'string' || !key.trim() || key.length > 80)) {
+    throw new Error('Research tool focus keys must be an array of at most 30 non-empty strings.');
+  }
+  if (!Number.isInteger(maxTools) || maxTools < 0 || maxTools > 7) {
+    throw new Error('maxTools must be an integer between 0 and 7.');
+  }
   const focus = new Set(focusKeys);
-  const safeLimit = Math.max(0, Math.min(7, Math.floor(maxTools)));
+  const safeLimit = maxTools;
   return TOOL_DEFINITIONS.filter((tool) => tool.focusKeys.some((key) => focus.has(key))).slice(0, safeLimit);
 }
 
 /** Run only registered read-only tools. Output order is stable for reproducibility. */
 export function runResearchTools(packet: Packet, focusKeys: readonly string[], maxTools = 5): ResearchToolResult[] {
+  const safePacket = record(packet);
   return selectResearchTools(focusKeys, maxTools).map((tool) => ({
     toolId: tool.id,
     label: tool.label,
-    result: tool.run(packet),
+    result: boundedToolOutput(tool.run(safePacket)) as Record<string, unknown>,
     limitations: [...tool.limitations],
   }));
 }
