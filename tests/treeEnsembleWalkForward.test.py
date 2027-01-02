@@ -65,10 +65,10 @@ class TreeEnsembleWalkForwardTests(unittest.TestCase):
             self.assertEqual(len(comparison["bootstrapCI95"]), 2)
         self.assertEqual(set(result["predictions"]), set(result["models"]))
         self.assertFalse(result["predictionPayload"]["truncated"])
-        self.assertEqual(result["predictionPreviewLimit"], 500)
+        self.assertEqual(result["predictionPreviewLimit"], 100)
         self.assertEqual(result["predictionCounts"], result["predictionPayload"]["totalRowsByModel"])
         self.assertEqual(result["predictionsTruncated"], result["predictionPayload"]["truncated"])
-        self.assertTrue(all(len(result["predictions"][model]) <= 500 for model in result["models"]))
+        self.assertTrue(all(len(result["predictions"][model]) <= 100 for model in result["models"]))
         self.assertTrue(all(count > 0 for count in result["predictionPayload"]["totalRowsByModel"].values()))
         for model in result["models"]:
             observations = result["predictions"][model]
