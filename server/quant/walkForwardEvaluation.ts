@@ -1,3 +1,5 @@
+import { estimateFixedFrictionBps } from './executionCostModel.ts';
+
 export interface ResearchObservation {
   id: string;
   symbol: string;
@@ -44,7 +46,7 @@ function metrics(rows: ResearchObservation[], config: WalkForwardConfig): Evalua
   if (selected.length === 0) {
     return { observations: rows.length, selectedObservations: 0, winRatePct: null, averageNetReturnPct: null, compoundedReturnPct: null, maxDrawdownPct: null, sharpeEstimate: null };
   }
-  const frictionPct = (config.transactionCostBps + config.slippageBps) / 100;
+  const frictionPct = estimateFixedFrictionBps(config.transactionCostBps, config.slippageBps) / 100;
   const returns = selected.map((row) => row.forwardReturnPct - frictionPct);
   let equity = 1;
   let peak = 1;

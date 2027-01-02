@@ -1,4 +1,5 @@
 import { analyzeStockSelection, type SelectionBar, type SelectionFundamentals } from './stockSelection.ts';
+import { estimateFixedFrictionBps } from './executionCostModel.ts';
 
 export interface PITFundamentalRecord {
   permanentId: string; availableAt: string; publishedAt: string; ingestedAt: string; fiscalPeriod: string; revision: number;
@@ -138,7 +139,7 @@ export function backtestCompositeSetupSelection(input:CompositeBacktestInput){
   const byPermanentId=new Map<string,UniverseMembership[]>();for(const m of input.universe)byPermanentId.set(m.permanentId,[...(byPermanentId.get(m.permanentId)??[]),m]);
   for(const [permanentId,records] of byPermanentId)validateMembershipOverlap(records,'permanent security '+permanentId);
   for(const records of memberBySymbol.values())for(const m of records)if(m.delistedAt&&(!finite(m.finalSettlementPrice??NaN)||!(m.finalSettlementPrice!>0)))throw new Error('Delisted membership requires an explicit positive final settlement price.');
-  const friction=(cost+slippage)/10000;
+  const friction=estimateFixedFrictionBps(cost,slippage)/10000;
   let cash=initial;const holdings=new Map<string,Holding>();const nav:number[]=[],dailyReturns:number[]=[],rebalanceLog:any[]=[],equityCurve:Array<{time:string;nav:number;cash:number;invested:number}>=[];
   const allScoreRows:Array<{time:string;symbol:string;score:number;confidence:number;rank:number;researchStatus:string;featureProvenance:Record<string,string>}>=[];
   let previousNav=initial;

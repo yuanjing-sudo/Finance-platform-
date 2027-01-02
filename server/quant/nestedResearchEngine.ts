@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { calculateSelectionInference } from "./statisticalInference.ts";
 import { buildResearchRobustness } from "./researchRobustness.ts";
+import { estimateFixedFrictionBps, estimateOrderCapacity, estimateSquareRootImpactBps, estimateMultiDayLiquidationCost } from "./executionCostModel.ts";
 /**
  * End-to-end nested, point-in-time portfolio research engine.
  *
@@ -48,7 +49,7 @@ export interface EndToEndNestedInput {
 }
 type ParsedSession = { open: number; close: number; openMs: number; closeMs: number };
 type Feature = { symbol: string; momentum: number; volatility: number; averageDollarVolume: number; score: number };
-type SimResult = { returns: number[]; turnover: number[]; costs: number[]; selectedCounts: Map<string,number>; requestedOrderNotional: number; filledOrderNotional: number; partialFillCount: number };
+type SimResult = { returns: number[]; turnover: number[]; costs: number[]; selectedCounts: Map<string,number>; requestedOrderNotional: number; filledOrderNotional: number; partialFillCount: number; terminalLiquidationNotional: number; terminalLiquidationCostNotional: number; terminalLiquidationCostPct: number; terminalLiquidationDays: number; terminalLiquidationSessions: number };
 
 const finite = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
 const MAX_RESEARCH_WORK_UNITS = 25_000_000;
@@ -224,7 +225,7 @@ function simulate(
   const returns:number[]=[],turnovers:number[]=[],costs:number[]=[];
   const selectedCounts=new Map<string,number>();
   let nav=1,requestedOrderNotional=0,filledOrderNotional=0,partialFillCount=0;
-  const baseCostBps=execution.transactionCostBpsPerSide+execution.slippageBpsPerSide;
+  const baseCostBps=estimateFixedFrictionBps(execution.transactionCostBpsPerSide,execution.slippageBpsPerSide);
   for(let i=start;i<endExclusive;i++){
     const current=sessions[i],decisionIndex=i-1,decisionTime=sessions[decisionIndex].close;
     let openFactor=cashWeight;
@@ -274,7 +275,8 @@ function simulate(
       const asset=assetBySymbol.get(order.symbol)!;
       const liquidity=trailingLiquidity(barMaps.get(asset.permanentId)!,decisionIndex,decisionTime);
       const adv=liquidity?.averageDollarVolume??0;
-      const maxNotional=adv*execution.maximumParticipationPct/100;
+      const requestedNotional=Math.abs(delta)*capitalAtOpen;
+      const maxNotional=adv>0?estimateOrderCapacity({orderNotional:requestedNotional,averageDailyDollarVolume:adv,maxParticipationPct:execution.maximumParticipationPct}).maximumDailyFillNotional:0;
       const maxWeight=capitalAtOpen>0?maxNotional/capitalAtOpen:0;
       let fill=0;
       if(delta<0)fill=-Math.min(-delta,maxWeight);
@@ -291,7 +293,7 @@ function simulate(
       if(notional>0){
         const participation=adv>0?notional/adv:1;
         const volatility=liquidity?.dailyVolatility??0;
-        const impactBps=execution.impactCoefficient*volatility*Math.sqrt(participation)*10000;
+        const impactBps=estimateSquareRootImpactBps(volatility,participation,execution.impactCoefficient);
         executionCostNotional+=notional*(baseCostBps+impactBps)/10000;
       }
     }
@@ -331,20 +333,31 @@ function simulate(
     closeWeights=nextWeights;cashWeight=targetCash/intradayFactor;nav=newNav;
     returns.push(dailyReturn);turnovers.push(turnover);costs.push(costFraction);
   }
-  // A fold boundary is an explicit close liquidation, not a free reset to cash.
+  // A fold boundary is an explicit capacity-constrained liquidation, not a free reset to cash.
+  // Each asset's exit is spread over estimated ADV participation sessions; the
+  // static-price assumption is explicit because no post-fold price path is available.
   const grossAtEnd=[...closeWeights.values()].reduce((s,x)=>s+x,0);
   const terminalCapital=execution.initialCapital*nav;
-  let terminalCostNotional=0;
+  let terminalCostNotional=0,terminalLiquidationNotional=0,terminalLiquidationDays=0,terminalLiquidationSessions=0;
   for(const [symbol,weight] of closeWeights){
     const asset=assetBySymbol.get(symbol)!;
     const liquidity=trailingLiquidity(barMaps.get(asset.permanentId)!,endExclusive-1,sessions[endExclusive-1].close);
     const notional=weight*terminalCapital,adv=liquidity?.averageDollarVolume??0;
-    const participation=adv>0?notional/adv:1;
-    const impactBps=execution.impactCoefficient*(liquidity?.dailyVolatility??0)*Math.sqrt(participation)*10000;
-    terminalCostNotional+=notional*(baseCostBps+impactBps)/10000;
+    if(!finite(adv)||adv<=0)throw new Error('Terminal position '+symbol+' has no positive trailing ADV and cannot be capacity-liquidated.');
+    const estimate=estimateMultiDayLiquidationCost({
+      orderNotional:notional,averageDailyDollarVolume:adv,maxParticipationPct:execution.maximumParticipationPct,
+      dailyVolatilityDecimal:liquidity?.dailyVolatility??0,
+      commissionBpsPerSide:execution.transactionCostBpsPerSide,
+      fixedSlippageBpsPerSide:execution.slippageBpsPerSide,impactCoefficient:execution.impactCoefficient,
+    });
+    terminalCostNotional+=estimate.estimatedOneWayCost;
+    terminalLiquidationNotional+=notional;
+    terminalLiquidationDays=Math.max(terminalLiquidationDays,estimate.estimatedLiquidationDays);
+    terminalLiquidationSessions=Math.max(terminalLiquidationSessions,estimate.estimatedLiquidationSessions);
   }
-  if(!finite(terminalCapital)||terminalCapital<=0||!finite(terminalCostNotional))throw new Error('Terminal portfolio valuation overflowed.');
+  if(!finite(terminalCapital)||terminalCapital<=0||!finite(terminalCostNotional)||!finite(terminalLiquidationNotional))throw new Error('Terminal portfolio valuation overflowed.');
   const liquidationCost=terminalCostNotional/terminalCapital;
+  const terminalLiquidationCostPct=liquidationCost*100;
   if(!finite(liquidationCost)||liquidationCost>=1)throw new Error("Terminal liquidation friction consumes the entire portfolio value.");
   if(returns.length&&liquidationCost>0){
     const priorNav=nav/(1+returns[returns.length-1]);
@@ -353,7 +366,9 @@ function simulate(
     turnovers[turnovers.length-1]+=grossAtEnd/2;
     costs[costs.length-1]+=liquidationCost;
   }
-  return {returns,turnover:turnovers,costs,selectedCounts,requestedOrderNotional,filledOrderNotional,partialFillCount};
+  return {returns,turnover:turnovers,costs,selectedCounts,requestedOrderNotional,filledOrderNotional,partialFillCount,
+    terminalLiquidationNotional,terminalLiquidationCostNotional:terminalCostNotional,terminalLiquidationCostPct,
+    terminalLiquidationDays,terminalLiquidationSessions};
 }
 function benchmarkReturns(start:number,end:number,benchmark:ResearchBar[],sessions:ParsedSession[]):number[] {
   const map=new Map(benchmark.map((b,i)=>[i,b]));
@@ -526,8 +541,13 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
       requestedOrderNotional:test.requestedOrderNotional,filledOrderNotional:test.filledOrderNotional,
       fillRatioPct:test.requestedOrderNotional>0?test.filledOrderNotional/test.requestedOrderNotional*100:null,
       partialFillCount:test.partialFillCount,
+      terminalLiquidationNotional:test.terminalLiquidationNotional,
+      terminalLiquidationCostNotional:test.terminalLiquidationCostNotional,
+      terminalLiquidationCostPct:test.terminalLiquidationCostPct,
+      terminalLiquidationDays:test.terminalLiquidationDays,
+      terminalLiquidationSessions:test.terminalLiquidationSessions,
       selectedSymbols:[...test.selectedCounts.entries()].sort((a,b)=>b[1]-a[1]).slice(0,20).map(([symbol,rebalances])=>({symbol,rebalances})),
-      executionModel:"Next-session open execution proxy; total-return-adjusted OHLC; spread/impact approximated only by explicit per-side bps."
+      executionModel:"Next-session open execution proxy; per-side friction, ADV-capped partial fills, square-root impact and capacity-constrained multi-session terminal liquidation. Terminal liquidation assumes static prices/volatility and charges total exit cost at the fold boundary."
     };
     outerFolds.push(fold);
     robustnessFolds.push({fold:fold.fold,selectedCandidate:winner.id,strategyReturns:[...test.returns],benchmarkReturns:[...benchmarkReturnsForFold],candidateRanking:candidateScores.map(c=>({candidateId:c.candidateId,selectionScore:c.selectionScore,worstDrawdownPct:c.worstInnerDrawdownPct}))});
@@ -563,7 +583,12 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
       filledOrderNotional:outerFolds.reduce((s,f)=>s+f.filledOrderNotional,0),
       fillRatioPct:outerFolds.reduce((s,f)=>s+f.requestedOrderNotional,0)>0?
         outerFolds.reduce((s,f)=>s+f.filledOrderNotional,0)/outerFolds.reduce((s,f)=>s+f.requestedOrderNotional,0)*100:null,
-      partialFillCount:outerFolds.reduce((s,f)=>s+f.partialFillCount,0)},
+      partialFillCount:outerFolds.reduce((s,f)=>s+f.partialFillCount,0),
+      terminalLiquidationNotional:outerFolds.reduce((s,f)=>s+f.terminalLiquidationNotional,0),
+      terminalLiquidationCostNotional:outerFolds.reduce((s,f)=>s+f.terminalLiquidationCostNotional,0),
+      meanTerminalLiquidationCostPct:mean(outerFolds.map(f=>f.terminalLiquidationCostPct)),
+      maximumTerminalLiquidationDays:Math.max(...outerFolds.map(f=>f.terminalLiquidationDays)),
+      maximumTerminalLiquidationSessions:Math.max(...outerFolds.map(f=>f.terminalLiquidationSessions))},
     benchmark:{symbol:benchmark.symbol,currency,performance:benchmarkAggregate},
     candidateSelectionCounts:candidates.map(c=>({candidateId:c.id,outerFoldsSelected:outerFolds.filter(f=>f.selectedCandidate===c.id).length})),
     dataLineage:{assetCount:assets.length,sessionCount:sessions.length,barCount:assets.reduce((s,a)=>s+a.bars.length,0)+benchmark.bars.length,
@@ -575,7 +600,7 @@ export function runEndToEndNestedResearch(input:EndToEndNestedInput) {
       maximumParticipationPct:input.maximumParticipationPct,impactCoefficient:input.impactCoefficient,drawdownPenalty:penalty},
     warnings:[
       "This is a deterministic research simulator, not broker execution. Total-return-adjusted OHLC open prices are synthetic proxies; raw fills, split processing and dividend cash ledgers require a corporate-action-aware execution feed.",
-      "Partial fills are capped by trailing 20-session average dollar volume participation. Square-root impact is a stylised coefficient model, not calibrated market impact; order-book depth, halts, borrow, funding and taxes remain excluded. Terminal fold liquidation assumes a complete closing execution and may understate capacity risk for illiquid holdings.",
+      "Partial fills and terminal exits are capped by trailing 20-session average dollar volume participation. Terminal liquidation spreads fills across estimated sessions using static price/volatility, then charges total exit cost at the fold boundary; post-fold price gaps, order-book depth, halts, borrow, funding and taxes remain excluded. Square-root impact is a stylised coefficient model, not calibrated market impact.",
       "Point-in-time membership and vendor lineage are validated as supplied, not independently authenticated. Licensed delisted-security and historical-universe coverage remains a data-vendor responsibility.",
       "The candidate grid and strategy family are researcher-specified. Nested validation reduces but does not eliminate data-snooping, regime and model-selection risk.",
       "Only one reporting currency is supported. FX translation, cash yield, financing and corporate-action cash flows are not modelled.",
