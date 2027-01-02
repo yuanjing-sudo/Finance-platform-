@@ -209,3 +209,6 @@ assert.throws(()=>analyzeIndependentMarketExperiments([
   marketExperiment("MKT_A","dataset-a",0),
   {...marketExperiment("MKT_B","dataset-b",.7),candidateFamilySha256:"f".repeat(64)}
 ]),/identical candidate-family/);
+
+assert.ok(result.outerFolds.every((fold) => Number.isFinite(fold.terminalLiquidationDays) && fold.terminalLiquidationDays >= 0));
+assert.ok(result.outerFolds.every((fold) => Number.isFinite(fold.terminalLiquidationCostPct) && fold.terminalLiquidationCostPct >= 0));
