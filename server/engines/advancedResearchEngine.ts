@@ -105,15 +105,28 @@ function empiricalPValue(observed: number, samples: number[]) {
   return (1 + samples.filter((x) => x >= observed).length) / (samples.length + 1);
 }
 
+function isValidCalendarDateOnly(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const timestamp = Date.parse(value + 'T00:00:00.000Z');
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === value;
+}
+
 export function buildMarketIntelligenceGraph(
   ds: ResearchDataset,
   entities: GraphEntityInput[] = [],
   relations: GraphRelationInput[] = [],
 ) {
+  if (!isValidCalendarDateOnly(ds.asOf)) throw new Error('Research dataset as-of must be a valid calendar date.');
+  if (!Array.isArray(entities) || entities.length > 1_000 || !Array.isArray(relations) || relations.length > 500) {
+    throw new Error('Market intelligence graph input exceeds entity/relation limits.');
+  }
   const { returns } = alignedReturns(ds);
   const correlations = correlationMatrixFor(returns);
   const entitySymbols = new Set<string>();
   for (const entity of entities) {
+    if (!entity || typeof entity.symbol !== 'string' || !entity.symbol.trim() || entity.symbol.length > 32) {
+      throw new Error('Graph entity symbols must be non-empty strings of at most 32 characters.');
+    }
     const symbol = entity.symbol.trim().toUpperCase();
     if (!symbol || entitySymbols.has(symbol)) throw new Error('Graph entity symbols must be non-empty and unique after normalization.');
     entitySymbols.add(symbol);
