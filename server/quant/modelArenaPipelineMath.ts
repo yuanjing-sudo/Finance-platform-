@@ -17,9 +17,24 @@ const mean=(v:number[])=>v.length?v.reduce((s,x)=>s+x,0)/v.length:0;
 const sd=(v:number[])=>{if(v.length<2)return 0;const m=mean(v);return Math.sqrt(v.reduce((s,x)=>s+(x-m)**2,0)/(v.length-1));};
 const median=(v:number[])=>{const a=[...v].sort((x,y)=>x-y);if(!a.length)return 0;const m=Math.floor(a.length/2);return a.length%2?a[m]:(a[m-1]+a[m])/2;};
 const iso=(date:string)=>date+'T23:59:59.000Z';
-function cleanBars(bars:OHLCVBar[],cutoffDate:string):OHLCVBar[]{
+function cleanBars(bars:OHLCVBar[],cutoffDate:string,label:string):OHLCVBar[]{
+  if(!Array.isArray(bars))throw new Error(label+' bars must be an array.');
   const seen=new Map<string,OHLCVBar>();
-  for(const b of bars){if(!/^\d{4}-\d{2}-\d{2}$/.test(b.time)||b.time>=cutoffDate||!Number.isFinite(b.close)||b.close<=0)continue;seen.set(b.time,b);}
+  for(const b of bars){
+    if(!b||typeof b.time!=='string'||!/^\\d{4}-\\d{2}-\\d{2}$/.test(b.time)||
+      !Number.isFinite(Date.parse(b.time+'T00:00:00.000Z'))||
+      new Date(Date.parse(b.time+'T00:00:00.000Z')).toISOString().slice(0,10)!==b.time)
+      throw new Error(label+' contains an invalid daily bar date.');
+    if(b.time>=cutoffDate)continue;
+    if(seen.has(b.time))throw new Error(label+' contains duplicate daily bars for '+b.time+'.');
+    if(![b.open,b.high,b.low,b.close,b.volume].every(Number.isFinite)||
+      b.open<=0||b.high<=0||b.low<=0||b.close<=0||b.volume<0||
+      b.high<Math.max(b.open,b.close,b.low)||b.low>Math.min(b.open,b.close))
+      throw new Error(label+' contains an invalid OHLCV bar for '+b.time+'.');
+    if(b.vwap!==undefined&&(!Number.isFinite(b.vwap)||b.vwap<=0))
+      throw new Error(label+' contains an invalid VWAP for '+b.time+'.');
+    seen.set(b.time,b);
+  }
   return [...seen.values()].sort((a,b)=>a.time.localeCompare(b.time));
 }
 function lowerBound(values:number[],target:number):number{let lo=0,hi=values.length;while(lo<hi){const mid=(lo+hi)>>>1;if(values[mid]<target)lo=mid+1;else hi=mid;}return lo;}
