@@ -381,3 +381,51 @@ In `feat/quantitative-reference-validation-final`, I reviewed `calculateExtremeT
 - Nested temporal walk-forward CI found that fold prevalence probabilities were rounded to six decimals before a strict 1e-8 comparison against the full-precision purged-training prevalence. The worker now retains full precision in per-prediction baseline probabilities (`b76c629c`). New full CI was in progress at last poll.
 - Alpha Arena CI found that the daily-bar date regex had been double-escaped and rejected every valid date. Corrected the regex in `f64893e8`; new Backend integrity checks were in progress at last poll.
 - The earlier Alpha Arena CI failure was therefore a real implementation defect, not a fixture-only issue. Both the invalid fixture bounds and the regex defect are recorded; neither is described as passing until the new run completes.
+
+
+## Confirmed merged pull-request baselines (2027-01-02 recheck)
+
+A fresh GitHub `is:merged` query returned 10 merged PRs. This corrects the earlier provisional count of zero; that earlier count was wrong.
+
+### Merged directly into `main` (4 PRs)
+
+- #15 — integrated eight-pillar quantitative research platform.
+- #18 — end-to-end point-in-time nested portfolio research.
+- #21 — research platform data, database and release foundations.
+- #22 — advanced research intelligence and ensemble model governance.
+
+### Merged into feature integration branches (6 PRs)
+
+- #7 — independent quantitative formula verification → `feat/quantitative-research-mainline`.
+- #10 — quantitative workbench/model validation → `feat/quantitative-research-mainline`.
+- #11 — scheduled model monitoring/governance → `feat/quantitative-research-mainline`.
+- #14 — eight institutional quantitative research upgrades → `feat/quantitative-research-mainline`.
+- #20 — deeper eight-domain research → `feat/quantitative-research-mainline`.
+- #31 — temporal OOF calibration leakage fix → `feat/nested-temporal-hyperparameter-tuning`.
+
+### Why this does not mean all 37 feature branches are finished
+
+- Four branches with PRs merged directly to `main` still have non-empty current-head deltas relative to `main`: `feat/eight-pillar-quant-research` (5 ahead / 8 behind; 9 files), `feat/nested-pit-research-integration` (3 ahead / 3 behind; 5 files), `feat/research-platform-hardening` (11 ahead / 2 behind; 9 files), and `feat/advanced-research-intelligence` (29 ahead / 1 behind; 20 files). These are post-merge changes that still need accounting.
+- The five PRs merged into `feat/quantitative-research-mainline` do not reach `main` until the mainline PR #4 is reconciled and validated.
+- PR #31's OOF branch still has a distinct 7-commit delta relative to the nested-temporal branch; its fold-local calibration design is present in the newer candidate, but its remaining code/test differences still need review.
+- Therefore the confirmed status is **10 merged PRs, 4 direct mainline merges, 6 branch-to-branch merges, and 0 of the 37 feature branches certified complete at their current heads**. No PR has been force-merged as part of this audit.
+
+## HAC challenger / statistical inference second-pass audit (PR #19 track)
+
+- CSCV/PBO now partitions the entire aligned return history using proportional block boundaries; remainder observations are no longer silently discarded.
+- Statistical inference validates candidate/benchmark arrays, return bounds, annualization, seed and candidate counts, and enforces a combined bootstrap+CSCV operation budget.
+- Forecast calibration and regime-risk inputs now require valid calendar timestamps with explicit timezones; malformed calendar dates are rejected. Duplicate confidence levels and malformed regime records are rejected.
+- Robustness confidence intervals now resample each outer OOS fold independently; moving blocks cannot bridge disjoint folds. Regime-conditioned reporting uses mean-period returns and per-observation Sharpe, not synthetic cumulative returns/drawdowns compounded across non-contiguous regime episodes.
+- Robustness folds/candidates/rankings and independent-market experiments now receive explicit bounds and integrity checks; cross-market source dataset IDs and market IDs are normalized for duplicate detection.
+- The first CI run exposed a TypeScript narrowing issue in the new CSCV test; it was fixed in `5c6625f1`. The latest follow-up includes compute-budget controls (`25ebb960`) and was awaiting a new workflow result at the last poll.
+- The earlier PR #19 comment about Hill/Pareto quantiles and turnover-aware walk-forward costs actually referred to the separate `feat/quantitative-reference-validation-final` branch (PR #13), not PR #19's HAC challenger head. This is corrected in the PR comments and tracked separately.
+
+## Model-tier / challenger / Gemini second-pass audit (PR #26 track)
+
+- Found and fixed inner AutoGluon tuning leakage: its earlier split used feature `asOf` only, allowing a fit row's forward label to become available during the tuning period. The new split purges fit rows unless `labelAvailableAt` is strictly before the first tuning feature date; diagnostics report purged rows and the purge rule.
+- Weighted-ensemble fitting now runs only when the weighted-ensemble challenger was requested, and diagnostics report the actual state.
+- Gemini multi-agent responses now require exactly six unique registered specialists, bounded text/list sizes, valid confidence values, and evidence/risk lists. Unknown output fields are not passed through.
+- Gemini Model Arena reviewer and synthesis responses now have strict bounded contracts; model assessments must reference model IDs present in the submitted report.
+- Semantic search now validates query/limit/vector dimensions, rejects non-finite or mismatched embedding vectors, and uses a single-flight embedding-index promise to avoid duplicate concurrent full-universe embedding requests.
+- The Model Arena UI clears stale results/reviews when a new request starts.
+- Added `tabularChallenger.test.py` and `geminiService.test.ts` to the CI test script. Latest branch workflow was not yet visible after the final update at the last poll.
