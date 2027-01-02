@@ -54,9 +54,7 @@ function boundedToolOutput(value: unknown, budget = { remaining: 12_000 }, depth
     return text;
   }
   if (depth >= 5) {
-    let text: string;
-    try { text = JSON.stringify(value); } catch { text = '[unserializable]'; }
-    text = (text ?? String(value)).slice(0, Math.min(500, budget.remaining));
+    const text = '[TRUNCATED: nested tool value omitted]';
     budget.remaining -= text.length;
     return text;
   }
