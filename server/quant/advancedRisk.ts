@@ -16,6 +16,16 @@ export interface LiquidityPositionInput {
 }
 
 const finite = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
+function strictTimestamp(value: string): number {
+  const pattern = /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-](?:0\d|1[0-4]):[0-5]\d)$/;
+  if (typeof value !== "string" || !pattern.test(value)) throw new Error("Regime observation time must be timezone-qualified ISO-8601.");
+  const time = Date.parse(value), datePart = value.slice(0, 10), dateMs = Date.parse(datePart + "T00:00:00.000Z");
+  const offset = value.match(/[+-](\d{2}):(\d{2})$/);
+  if (!Number.isFinite(time) || !Number.isFinite(dateMs) ||
+      new Date(dateMs).toISOString().slice(0, 10) !== datePart ||
+      (offset && Number(offset[1]) === 14 && Number(offset[2]) !== 0)) throw new Error("Regime observation time is invalid.");
+  return time;
+}
 const quantile = (sorted: number[], p: number): number => {
   const k = (sorted.length - 1) * p;
   const lo = Math.floor(k);
@@ -35,14 +45,15 @@ export function calculateRegimeConditionalTailRisk(
 ) {
   if (!Array.isArray(observations) || observations.length < 60 || observations.length > 100000 ||
       !Number.isInteger(minimumRegimeObservations) || minimumRegimeObservations < 20 ||
-      minimumRegimeObservations > 1000 || confidenceLevels.length < 1 || confidenceLevels.length > 3 ||
-      confidenceLevels.some(x => !finite(x) || x <= 0.5 || x >= 1)) {
+      minimumRegimeObservations > 1000 || !Array.isArray(confidenceLevels) || confidenceLevels.length < 1 || confidenceLevels.length > 3 ||
+      confidenceLevels.some(x => !finite(x) || x <= 0.5 || x >= 1) ||
+      new Set(confidenceLevels).size !== confidenceLevels.length) {
     throw new Error("Invalid regime-conditioned tail-risk inputs.");
   }
   const rows = observations.map(x => ({
-    time: Date.parse(x.time),
+    time: strictTimestamp(x.time),
     value: x.value,
-    regime: x.regime.trim(),
+    regime: typeof x.regime === "string" ? x.regime.trim() : "",
   }));
   if (rows.some(x => !Number.isFinite(x.time) || !finite(x.value) || x.value <= -1 || !x.regime) ||
       rows.some((x, i) => i > 0 && x.time <= rows[i - 1].time)) {
@@ -101,6 +112,7 @@ export function calculateLiquidityRisk(
   impactCoefficient = 0.75,
 ) {
   if (!Array.isArray(positions) || positions.length < 1 || positions.length > 100 ||
+      positions.some(x => !x || typeof x.symbol !== "string") ||
       new Set(positions.map(x => x.symbol.trim().toUpperCase())).size !== positions.length ||
       !finite(impactCoefficient) || impactCoefficient <= 0 || impactCoefficient > 3) {
     throw new Error("Invalid liquidity-risk configuration.");
