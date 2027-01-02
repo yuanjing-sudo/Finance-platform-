@@ -21,3 +21,14 @@ assert.notEqual(
 assert.equal(fingerprintCanonicalResearchValue({ nested: { a: 1, b: 2 } }).length, 64);
 
 console.log("Canonical experiment recorder fingerprint tests passed.");
+
+
+// Fingerprints must reject values whose JSON serialization is lossy or ambiguous.
+assert.throws(() => fingerprintCanonicalResearchValue({ metric: Number.NaN }), /finite numbers/);
+assert.throws(() => fingerprintCanonicalResearchValue({ metric: Number.POSITIVE_INFINITY }), /finite numbers/);
+assert.throws(() => fingerprintCanonicalResearchValue({ date: new Date('2026-01-01T00:00:00.000Z') }), /plain JSON objects/);
+const circular: Record<string, unknown> = {};
+circular.self = circular;
+assert.throws(() => fingerprintCanonicalResearchValue(circular), /circular references/);
+assert.throws(() => fingerprintCanonicalResearchValue({ nested: [undefined] }), /JSON-compatible/);
+console.log("Experiment recorder rejects lossy and non-canonical JSON inputs.");
