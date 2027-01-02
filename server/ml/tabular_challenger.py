@@ -49,8 +49,11 @@ def enabled() -> bool:
     return os.getenv("TABULAR_CHALLENGER_ENABLE", "").strip() == "1"
 
 
-def _utc_day(row):
-    value = row["asOf"].replace("Z", "+00:00")
+def _utc_day(row, field="asOf"):
+    value = row.get(field)
+    if not isinstance(value, str):
+        raise ValueError("Challenger " + field + " timestamps must be timezone-aware ISO strings.")
+    value = value.replace("Z", "+00:00")
     parsed = datetime.fromisoformat(value)
     if parsed.tzinfo is None:
         raise ValueError("Challenger timestamps must include timezone offsets.")
@@ -58,20 +61,36 @@ def _utc_day(row):
 
 
 def split_historical_tuning(rows, minimum_rows=20):
-    """Split by whole UTC dates; the later segment is tuning-only, never fit data."""
-    days = sorted({_utc_day(row) for row in rows})
-    if len(days) < 6:
+    """Split by as-of date and purge fit labels not yet available at tuning start."""
+    if not isinstance(rows, list) or len(rows) > 100_000:
+        raise ValueError("AutoGluon inner split requires a list of at most 100,000 rows.")
+    asof_days = sorted({_utc_day(row) for row in rows})
+    if len(asof_days) < 6:
         raise ValueError("At least six distinct dates are required for the AutoGluon inner split.")
-    boundary = max(1, min(len(days) - 1, int(len(days) * 0.8)))
-    tuning_start = days[boundary]
-    fit_rows = [row for row in rows if _utc_day(row) < tuning_start]
+    for row in rows:
+        asof_day = _utc_day(row)
+        label_day = _utc_day(row, "labelAvailableAt")
+        if label_day <= asof_day:
+            raise ValueError("Every challenger labelAvailableAt must be later than its feature asOf date.")
+        if row.get("target") not in (0, 1):
+            raise ValueError("Challenger targets must be binary labels.")
+    boundary = max(1, min(len(asof_days) - 1, int(len(asof_days) * 0.8)))
+    tuning_start = asof_days[boundary]
+    # A row whose feature snapshot predates tuning but whose forward label
+    # arrives on/after tuning start is purged from the fit partition.
+    fit_rows = [
+        row for row in rows
+        if _utc_day(row) < tuning_start and _utc_day(row, "labelAvailableAt") < tuning_start
+    ]
     tuning_rows = [row for row in rows if _utc_day(row) >= tuning_start]
     if len(fit_rows) < minimum_rows or len(tuning_rows) < minimum_rows:
-        raise ValueError("The chronological AutoGluon fit/tuning partitions are too small.")
+        raise ValueError("The purged chronological AutoGluon fit/tuning partitions are too small.")
     if len({row["target"] for row in fit_rows}) < 2 or len({row["target"] for row in tuning_rows}) < 2:
         raise ValueError("Both classes must appear in the AutoGluon fit and tuning partitions.")
     if max(_utc_day(row) for row in fit_rows) >= min(_utc_day(row) for row in tuning_rows):
-        raise RuntimeError("AutoGluon fit and tuning dates overlap.")
+        raise RuntimeError("AutoGluon fit and tuning feature dates overlap.")
+    if max(_utc_day(row, "labelAvailableAt") for row in fit_rows) >= min(_utc_day(row) for row in tuning_rows):
+        raise RuntimeError("AutoGluon fit labels overlap the tuning feature period.")
     return fit_rows, tuning_rows, tuning_start.isoformat()
 
 
@@ -125,6 +144,8 @@ def _autogluon_predict(train_rows, predict_rows, feature_names, categorical_name
         "status": "started",
         "fitRows": len(fit_rows),
         "tuningRows": len(tuning_rows),
+        "purgedRows": len(train_rows) - len(fit_rows) - len(tuning_rows),
+        "purgeRule": "fit labels must be available strictly before the first tuning feature date",
         "tuningStart": tuning_start,
         "fitTuningDateOverlap": False,
         "timeLimitSeconds": time_limit,
@@ -163,7 +184,7 @@ def _autogluon_predict(train_rows, predict_rows, feature_names, categorical_name
             hyperparameters=hyperparameters,
             num_bag_folds=0,
             num_stack_levels=0,
-            fit_weighted_ensemble=True,
+            fit_weighted_ensemble=("autogluon_weighted_ensemble" in requested),
             fit_full_last_level_weighted_ensemble=False,
             dynamic_stacking=False,
             num_cpus=cpus,
