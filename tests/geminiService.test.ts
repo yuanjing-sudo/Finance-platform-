@@ -36,3 +36,32 @@ assert.throws(() => validateMultiAgentResearchResponse(JSON.stringify({
 }), { ticker: 'TEST', question: 'q', sources: [] }), /confidence label/);
 assert.throws(() => validateMultiAgentResearchResponse('not-json', { ticker: 'TEST', question: 'q', sources: [] }), /invalid JSON/);
 console.log('Multi-agent Gemini response contract tests passed.');
+
+
+const modelArenaReport = { models: ['rf', 'xgb'], comparison: [{ model: 'rf' }, { model: 'xgb' }] };
+const reviewerPass = validateModelArenaPassOutput(JSON.stringify({
+  findings: ['The OOS sample is small.'], strengths: [], risks: ['Calibration drift.'],
+  evidenceGaps: ['No independent live sample.'], questions: ['Was the label horizon purged?'], extra: 'discarded',
+}), 'Quantitative Validation Reviewer');
+assert.equal(reviewerPass.reviewer, 'Quantitative Validation Reviewer');
+assert.equal('extra' in reviewerPass, false);
+const synthesis = validateModelArenaSynthesisOutput(JSON.stringify({
+  executiveSummary: 'Evidence is mixed.',
+  validationVerdict: 'MIXED_RESEARCH_EVIDENCE',
+  modelAssessments: [{ modelId: 'rf', family: 'tree', interpretation: 'Calibration is adequate.', strengths: [], weaknesses: ['Sample size'], evidenceReferences: ['holdout.metrics'] }],
+  ensembleInsights: [], disagreementAnalysis: [], riskFlags: [], dataGaps: [], nextResearchSteps: [],
+  confidence: .55, confidenceExplanation: 'Uncertainty remains material.', ignored: true,
+}), modelArenaReport);
+assert.equal(synthesis.modelAssessments[0].modelId, 'rf');
+assert.equal('ignored' in synthesis, false);
+assert.throws(() => validateModelArenaSynthesisOutput(JSON.stringify({
+  executiveSummary: 'Evidence is mixed.', validationVerdict: 'MIXED_RESEARCH_EVIDENCE',
+  modelAssessments: [{ modelId: 'invented', family: 'tree', interpretation: 'Unsupported.', strengths: [], weaknesses: [], evidenceReferences: [] }],
+  ensembleInsights: [], disagreementAnalysis: [], riskFlags: [], dataGaps: [], nextResearchSteps: [],
+  confidence: .5, confidenceExplanation: 'Limited.',
+}), modelArenaReport), /absent from the supplied report/);
+assert.throws(() => validateModelArenaSynthesisOutput(JSON.stringify({
+  executiveSummary: 'Evidence is mixed.', validationVerdict: 'MIXED_RESEARCH_EVIDENCE',
+  modelAssessments: [], ensembleInsights: [], disagreementAnalysis: [], riskFlags: [], dataGaps: [], nextResearchSteps: [],
+  confidence: 1.5, confidenceExplanation: 'Limited.',
+}), modelArenaReport), /between zero and one/);
