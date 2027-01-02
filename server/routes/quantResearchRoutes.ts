@@ -30,6 +30,7 @@ import { LIVE_RESEARCH_UNIVERSE } from '../data/liveResearchUniverse.ts';
 import { evaluateMonitoringSnapshot, type ModelMonitoringThresholds } from '../quant/modelMonitoring.ts';
 import { calculateLiquidityRisk, calculateRegimeConditionalTailRisk } from '../quant/advancedRisk.ts';
 import { runEndToEndNestedResearch } from '../quant/nestedResearchEngine.ts';
+import { computeExperimentRunHashes, EXPERIMENT_RUN_METADATA_MAX_BYTES, fingerprintExperimentValue, isValidExperimentTimestamp, serializeExperimentValue, verifyExperimentRunIntegrity } from '../quant/experimentRunLedger.ts';
 
 export const quantResearchRouter = Router();
 const researchLimit = createDistributedRateLimit({ namespace: 'quant-research', limit: 30, windowSeconds: 60 });
@@ -51,23 +52,9 @@ quantResearchRouter.use((req, res, next) => {
   return requireAuth(req, res, next);
 }, researchLimit);
 
-const timestamp = z.string().datetime({ offset: true });
-
-function canonicalizeExperimentValue(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonicalizeExperimentValue);
-  if (value && typeof value === 'object') {
-    return Object.fromEntries(Object.entries(value as Record<string, unknown>)
-      .filter(([, item]) => item !== undefined)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([key, item]) => [key, canonicalizeExperimentValue(item)]));
-  }
-  return value;
-}
-function fingerprintExperimentValue(value: unknown): string {
-  return createHash('sha256')
-    .update(JSON.stringify(canonicalizeExperimentValue(value)))
-    .digest('hex');
-}
+const timestamp = z.string().datetime({ offset: true }).refine(isValidExperimentTimestamp, {
+  message: 'Timestamp must be a valid calendar date and time.',
+});
 const periodicReturn = z.object({ time: timestamp, return: z.number().finite().gt(-1) });
 const factorObservation = z.object({
   time: timestamp, portfolioReturn: z.number().finite().gt(-1),
@@ -136,7 +123,7 @@ quantResearchRouter.get('/experiments', async (req: AuthRequest, res) => {
     );
     return res.json({ experiments: result.rows });
   } catch {
-    return res.status(503).json({ error: 'Research experiment history is unavailable; apply migration 0010.' });
+    return res.status(503).json({ error: 'Research experiment history is unavailable; apply migration 0011.' });
   }
 });
 
@@ -152,7 +139,7 @@ quantResearchRouter.get('/experiments/:id/runs', async (req: AuthRequest, res) =
     if (!experiment.rowCount) return res.status(404).json({ error: 'Research experiment not found.' });
     const result = await pool.query(
       `SELECT id,run_number,run_key,status,started_at,finished_at,recorded_at,
-              code_revision,data_manifest_sha256,config_sha256,result_sha256,
+              code_revision,data_manifest_sha256,config_sha256,result_sha256,hash_version,
               data_fingerprints_json,parameters_json,metrics_json,artifacts_json,
               warnings_json,tags_json,summary,created_by
          FROM research_experiment_runs
@@ -161,9 +148,14 @@ quantResearchRouter.get('/experiments/:id/runs', async (req: AuthRequest, res) =
         LIMIT $3`,
       [req.auth!.tenantId, req.params.id, rawLimit],
     );
-    return res.json({ runs: result.rows });
+    const runs = result.rows.map((row) => ({
+      ...row,
+      integrityStatus: Number(row.hash_version) === 1 ? 'LEGACY_UNVERIFIED' :
+        verifyExperimentRunIntegrity(row) ? 'VERIFIED' : 'CORRUPT',
+    }));
+    return res.json({ runs });
   } catch {
-    return res.status(503).json({ error: 'Research run history is unavailable; apply migration 0010.' });
+    return res.status(503).json({ error: 'Research run history is unavailable; apply migration 0011.' });
   }
 });
 
@@ -188,16 +180,22 @@ quantResearchRouter.post('/experiments/:id/runs', async (req: AuthRequest, res) 
   if (Date.parse(parsed.data.startedAt) > Date.parse(parsed.data.finishedAt)) {
     return res.status(400).json({ error: 'finishedAt must not precede startedAt.' });
   }
-  const payloadBytes = Buffer.byteLength(JSON.stringify(parsed.data), 'utf8');
-  if (payloadBytes > 131072) return res.status(413).json({ error: 'Experiment run metadata exceeds the 128 KiB limit.' });
+  let serializedPayload: string;
+  try { serializedPayload = serializeExperimentValue(parsed.data); }
+  catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Experiment metadata is not valid bounded JSON.' }); }
+  const payloadBytes = Buffer.byteLength(serializedPayload, 'utf8');
+  if (payloadBytes > EXPERIMENT_RUN_METADATA_MAX_BYTES) return res.status(413).json({ error: 'Experiment run metadata exceeds the 128 KiB limit.' });
 
-  const dataManifestSha256 = fingerprintExperimentValue(parsed.data.dataFingerprints);
-  const configSha256 = fingerprintExperimentValue({ parameters: parsed.data.parameters, tags: parsed.data.tags });
-  const resultSha256 = fingerprintExperimentValue({
-    status: parsed.data.status, startedAt: parsed.data.startedAt, finishedAt: parsed.data.finishedAt,
-    metrics: parsed.data.metrics, artifacts: parsed.data.artifacts,
-    warnings: parsed.data.warnings, summary: parsed.data.summary,
-  });
+  let hashes: ReturnType<typeof computeExperimentRunHashes>;
+  try {
+    hashes = computeExperimentRunHashes({
+      dataFingerprints: parsed.data.dataFingerprints, parameters: parsed.data.parameters, tags: parsed.data.tags,
+      status: parsed.data.status, startedAt: parsed.data.startedAt, finishedAt: parsed.data.finishedAt,
+      codeRevision: parsed.data.codeRevision, metrics: parsed.data.metrics, artifacts: parsed.data.artifacts,
+      warnings: parsed.data.warnings, summary: parsed.data.summary,
+    });
+  } catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Experiment run fingerprinting failed.' }); }
+  const { dataManifestSha256, configSha256, resultSha256 } = hashes;
   // Pool.connect has callback and promise overloads; ReturnType resolves to the
   // callback overload (void), so use the concrete client type explicitly.
   let client: PoolClient;
@@ -217,19 +215,25 @@ quantResearchRouter.post('/experiments/:id/runs', async (req: AuthRequest, res) 
       return res.status(404).json({ error: 'Research experiment not found.' });
     }
     const existing = await client.query(
-      `SELECT id,run_number,status,code_revision,data_manifest_sha256,config_sha256,result_sha256,recorded_at
+      `SELECT id,run_number,status,code_revision,data_manifest_sha256,config_sha256,result_sha256,hash_version,
+              started_at,finished_at,data_fingerprints_json,parameters_json,metrics_json,artifacts_json,
+              warnings_json,tags_json,summary,recorded_at
          FROM research_experiment_runs
         WHERE tenant_id=$1 AND experiment_id=$2 AND run_key=$3`,
       [req.auth!.tenantId, req.params.id, parsed.data.runKey],
     );
     if (existing.rowCount) {
       const prior = existing.rows[0];
+      if (Number(prior.hash_version) === 2 && !verifyExperimentRunIntegrity(prior)) {
+        await client.query('COMMIT');
+        return res.status(409).json({ error: 'Stored run failed its immutable payload integrity check; do not overwrite or replay it.' });
+      }
       const samePayload = prior.data_manifest_sha256 === dataManifestSha256 &&
         prior.config_sha256 === configSha256 && prior.result_sha256 === resultSha256 &&
         prior.code_revision === parsed.data.codeRevision && prior.status === parsed.data.status;
       await client.query('COMMIT');
       if (!samePayload) return res.status(409).json({ error: 'runKey was already used for a different immutable run payload.' });
-      return res.status(200).json({ run: prior, idempotentReplay: true });
+      return res.status(200).json({ run: prior, integrityStatus: Number(prior.hash_version) === 1 ? 'LEGACY_UNVERIFIED' : 'VERIFIED', idempotentReplay: true });
     }
     const sequence = await client.query(
       'SELECT COALESCE(MAX(run_number),0)::INTEGER + 1 AS next_run_number FROM research_experiment_runs WHERE tenant_id=$1 AND experiment_id=$2',
@@ -241,12 +245,12 @@ quantResearchRouter.post('/experiments/:id/runs', async (req: AuthRequest, res) 
         tenant_id,experiment_id,run_key,run_number,status,started_at,finished_at,
         code_revision,data_manifest_sha256,config_sha256,result_sha256,
         data_fingerprints_json,parameters_json,metrics_json,artifacts_json,
-        warnings_json,tags_json,summary,created_by
+        warnings_json,tags_json,summary,created_by,hash_version
       ) VALUES (
         $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13::jsonb,$14::jsonb,
-        $15::jsonb,$16::jsonb,$17::jsonb,$18,$19
+        $15::jsonb,$16::jsonb,$17::jsonb,$18,$19,2
       ) RETURNING id,run_number,run_key,status,started_at,finished_at,recorded_at,
-        code_revision,data_manifest_sha256,config_sha256,result_sha256,
+        code_revision,data_manifest_sha256,config_sha256,result_sha256,hash_version,
         data_fingerprints_json,parameters_json,metrics_json,artifacts_json,
         warnings_json,tags_json,summary,created_by`,
       [
@@ -260,7 +264,7 @@ quantResearchRouter.post('/experiments/:id/runs', async (req: AuthRequest, res) 
       ],
     );
     await client.query('COMMIT');
-    return res.status(201).json({ run: inserted.rows[0], idempotentReplay: false });
+    return res.status(201).json({ run: inserted.rows[0], integrityStatus: verifyExperimentRunIntegrity(inserted.rows[0]) ? 'VERIFIED' : 'CORRUPT', idempotentReplay: false });
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);
     if ((error as { code?: string })?.code === '23505') return res.status(409).json({ error: 'A conflicting run number or idempotency key was recorded; retry with a new runKey.' });
