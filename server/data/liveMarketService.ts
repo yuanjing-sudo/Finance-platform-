@@ -283,6 +283,18 @@ export function isTickerLive(ticker: string): boolean {
   return liveSyncedTickers.has(ticker.trim().toUpperCase());
 }
 
+export function isBenchmarkLive(): boolean {
+  return liveIndexSymbols.has('SPY');
+}
+
+export async function resolveSecurityPermanentId(ticker: string): Promise<{ permanentId: string; identity: 'SEC_CIK' | 'PROVISIONAL_TICKER' }> {
+  const symbol = ticker.trim().toUpperCase();
+  const cik = await resolveCik(symbol);
+  return cik
+    ? { permanentId: `CIK:${cik}`, identity: 'SEC_CIK' }
+    : { permanentId: `TICKER:${symbol}`, identity: 'PROVISIONAL_TICKER' };
+}
+
 export function getLiveStatusSummary(): LiveStatusSummary {
   const td = getTwelveDataMeta();
   const freshnessWindowMs = 15 * 60 * 1000;
