@@ -16,6 +16,8 @@ import {
   SPY_BARS,
 } from './marketData.ts';
 import { getTwelveDataMeta, isTwelveDataConfigured } from './twelveDataService.ts';
+import { assessCrossVenueConsensus, normalizeQuoteCandidate, validPositivePrices } from './marketDataIntegrity.ts';
+import { fetchWithResilience } from './providerResilience.ts';
 
 const YF_HEADERS = {
   'User-Agent': 'Mozilla/5.0 (compatible; MeridianTerminal/2.0)',
@@ -187,11 +189,11 @@ const providerRegistry = new Map<string, LiveProviderStatus>([
       id: 'sec_edgar',
       name: 'SEC EDGAR',
       coverage: 'Official 10-K, 10-Q, 8-K, DEF 14A & Form 4 Filings',
-      status: 'Live',
+      status: 'Syncing',
       latencyMs: null,
       lastSync: null,
       recordsLoaded: 0,
-      note: 'Official data.sec.gov submissions API',
+      note: 'Official data.sec.gov submissions API; awaiting first successful request',
     },
   ],
   [
@@ -226,11 +228,11 @@ const providerRegistry = new Map<string, LiveProviderStatus>([
       id: 'finnhub',
       name: 'Finnhub / Polygon / FRED',
       coverage: 'Institutional Tick, News, Options & Macro Series',
-      status: process.env.FINNHUB_API_KEY || process.env.POLYGON_API_KEY || process.env.FRED_API_KEY ? 'Live' : 'Key Required',
+      status: 'Not Integrated',
       latencyMs: null,
       lastSync: null,
       recordsLoaded: 0,
-      note: 'Optional: add FINNHUB_API_KEY, POLYGON_API_KEY, or FRED_API_KEY in Secrets',
+      note: 'Reserved provider slots only; these API adapters are not wired into this build.',
     },
   ],
   [
@@ -239,12 +241,12 @@ const providerRegistry = new Map<string, LiveProviderStatus>([
       id: 'twelvedata',
       name: 'Twelve Data',
       coverage: 'Real-Time Equities, ETFs, Crypto & Intraday OHLCV Cross-Check',
-      status: isTwelveDataConfigured() ? 'Live' : 'Key Required',
+      status: isTwelveDataConfigured() ? 'Syncing' : 'Key Required',
       latencyMs: null,
       lastSync: null,
       recordsLoaded: 0,
       note: isTwelveDataConfigured()
-        ? 'Server-side TWELVE_DATA_API_KEY active (cached to respect plan limits)'
+        ? 'API key configured; awaiting a successful quote or series response'
         : 'Set TWELVE_DATA_API_KEY in Secrets to enable live Twelve Data quotes',
     },
   ],
@@ -282,31 +284,37 @@ export function isTickerLive(ticker: string): boolean {
 
 export function getLiveStatusSummary(): LiveStatusSummary {
   const td = getTwelveDataMeta();
+  const freshnessWindowMs = 15 * 60 * 1000;
+  const twelveDataAge = td.lastSync ? Date.now() - Date.parse(td.lastSync) : Number.POSITIVE_INFINITY;
+  const twelveDataHasFreshRecords = td.cachedSymbols > 0 && Number.isFinite(twelveDataAge) && twelveDataAge >= 0 && twelveDataAge <= freshnessWindowMs;
   updateProvider('twelvedata', {
-    status: td.configured ? 'Live' : 'Key Required',
+    status: !td.configured ? 'Key Required' : twelveDataHasFreshRecords ? 'Live' : 'Syncing',
     latencyMs: td.latencyMs,
     lastSync: td.lastSync,
     recordsLoaded: td.cachedSymbols,
-    note: td.configured
-      ? td.usage
-        ? `Live (${td.usage.planCategory}) · ${td.usage.dailyUsage}/${td.usage.planDailyLimit} daily credits used`
-        : 'Server-side TWELVE_DATA_API_KEY active (3m quote / 5m series cache)'
-      : 'Set TWELVE_DATA_API_KEY in Secrets to enable live Twelve Data quotes',
+    note: !td.configured
+      ? 'Set TWELVE_DATA_API_KEY in Secrets to enable Twelve Data.'
+      : twelveDataHasFreshRecords && td.usage
+      ? `Live (${td.usage.planCategory}) · ${td.usage.dailyUsage}/${td.usage.planDailyLimit} daily credits used`
+      : twelveDataHasFreshRecords
+      ? 'Successful quote or series response cached server-side.'
+      : 'API key configured; awaiting a successful quote or series response.',
   });
 
   const providers = Array.from(providerRegistry.values());
-  const hasLiveEquities = liveEquitiesCount > 0;
-  const hasLiveCrypto = Boolean(cryptoCache);
+  const equitySyncAge = lastEquitySync ? Date.now() - Date.parse(lastEquitySync) : Number.POSITIVE_INFINITY;
+  const hasLiveEquities = liveEquitiesCount > 0 && Number.isFinite(equitySyncAge) && equitySyncAge >= 0 && equitySyncAge <= freshnessWindowMs;
+  const hasLiveCrypto = Boolean(cryptoCache && Date.now() - cryptoCache.fetchedAt <= freshnessWindowMs);
   const mode: LiveStatusSummary['mode'] =
     hasLiveEquities && liveEquitiesCount >= Math.floor(totalEquitiesTracked * 0.6)
       ? 'Live'
-      : hasLiveEquities || hasLiveCrypto || td.configured
+      : hasLiveEquities || hasLiveCrypto
       ? 'Hybrid'
       : 'Reference Fallback';
 
   return {
     mode,
-    activeDataSource: td.configured && !activeDataSource.includes('Twelve Data')
+    activeDataSource: twelveDataHasFreshRecords && !activeDataSource.includes('Twelve Data')
       ? `${activeDataSource} + Twelve Data`
       : activeDataSource,
     lastEquitySync,
@@ -371,7 +379,7 @@ export async function fetchYahooChart(symbol: string, range = '1y'): Promise<{ b
   if (!/^[A-Z0-9^.=/-]{1,12}$/.test(safeSymbol)) return null;
 
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(safeSymbol)}?range=${encodeURIComponent(range)}&interval=1d`;
-  const resp = await fetch(url, { headers: YF_HEADERS, signal: AbortSignal.timeout(7000) });
+  const resp = await fetchWithResilience(url, { headers: YF_HEADERS }, { providerId: 'yahoo', timeoutMs: 7_000, maxAttempts: 2 });
   if (!resp.ok) return null;
   const json = (await resp.json()) as { chart?: { result?: YahooChartResult[] } };
   const result = json.chart?.result?.[0];
@@ -472,7 +480,7 @@ export async function syncLiveEquitiesAndIndices(
     if (equitiesSynced > 0 || indicesSynced > 0) {
       lastEquitySync = nowIso;
       liveTimestamp = nowIso;
-      activeDataSource = `Live Yahoo Finance (${equitiesSynced}/${tickers.length} equities) + CoinGecko/Coinbase/Binance + SEC EDGAR`;
+      activeDataSource = `Live Yahoo Finance (${equitiesSynced}/${tickers.length} equities)`;
       updateProvider('yahoo', {
         status: equitiesSynced >= Math.floor(tickers.length * 0.6) ? 'Live' : 'Degraded',
         latencyMs: Math.round(elapsed / Math.max(1, equitiesSynced + indicesSynced)),
@@ -503,6 +511,13 @@ export async function syncSingleSecurityLive(ticker: string, onUpdated?: () => v
   liveSyncedTickers.add(tk);
   liveEquitiesCount = liveSyncedTickers.size;
   liveTimestamp = new Date().toISOString();
+  lastEquitySync = liveTimestamp;
+  updateProvider('yahoo', {
+    status: 'Live',
+    lastSync: liveTimestamp,
+    recordsLoaded: liveSyncedTickers.size,
+    note: `${liveSyncedTickers.size} individual equity quotes/bars verified`,
+  });
   if (onUpdated) onUpdated();
   return true;
 }
@@ -522,10 +537,11 @@ export async function fetchLiveCrypto(force = false): Promise<LiveCryptoResponse
   const cgStart = Date.now();
   try {
     const [gRes, mRes] = await Promise.all([
-      fetch('https://api.coingecko.com/api/v3/global', { signal: AbortSignal.timeout(7000) }),
-      fetch(
+      fetchWithResilience('https://api.coingecko.com/api/v3/global', {}, { providerId: 'coingecko', timeoutMs: 7_000, maxAttempts: 2 }),
+      fetchWithResilience(
         'https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=25&page=1&sparkline=true&price_change_percentage=24h,7d',
-        { signal: AbortSignal.timeout(8000) }
+        {},
+        { providerId: 'coingecko', timeoutMs: 8_000, maxAttempts: 2 },
       ),
     ]);
     if (gRes.ok) {
@@ -568,25 +584,31 @@ export async function fetchLiveCrypto(force = false): Promise<LiveCryptoResponse
         circulating_supply?: number;
         sparkline_in_7d?: { price?: number[] };
       }>;
-      assets = list.map((c) => ({
-        id: c.id,
-        symbol: c.symbol.toUpperCase(),
-        name: c.name,
-        image: c.image,
-        price: c.current_price ?? 0,
-        marketCap: c.market_cap ?? 0,
-        marketCapRank: c.market_cap_rank ?? 0,
-        volume24h: c.total_volume ?? 0,
-        change24hPct: Number((c.price_change_percentage_24h ?? 0).toFixed(2)),
-        change7dPct: Number((c.price_change_percentage_7d_in_currency ?? 0).toFixed(2)),
-        high24h: c.high_24h ?? 0,
-        low24h: c.low_24h ?? 0,
-        ath: c.ath ?? 0,
-        athChangePct: Number((c.ath_change_percentage ?? 0).toFixed(2)),
-        circulatingSupply: Math.round(c.circulating_supply ?? 0),
-        sparkline7d: (c.sparkline_in_7d?.price ?? []).filter((_, idx) => idx % 4 === 0),
-        source: 'CoinGecko',
-      }));
+      assets = list
+        .map((c) => {
+          const quote = normalizeQuoteCandidate({ symbol: c.symbol, source: 'CoinGecko', price: c.current_price });
+          if (!quote) return null;
+          return {
+            id: c.id,
+            symbol: quote.symbol,
+            name: c.name,
+            image: c.image,
+            price: quote.price,
+            marketCap: c.market_cap ?? 0,
+            marketCapRank: c.market_cap_rank ?? 0,
+            volume24h: c.total_volume ?? 0,
+            change24hPct: Number((c.price_change_percentage_24h ?? 0).toFixed(2)),
+            change7dPct: Number((c.price_change_percentage_7d_in_currency ?? 0).toFixed(2)),
+            high24h: c.high_24h ?? 0,
+            low24h: c.low_24h ?? 0,
+            ath: c.ath ?? 0,
+            athChangePct: Number((c.ath_change_percentage ?? 0).toFixed(2)),
+            circulatingSupply: Math.round(c.circulating_supply ?? 0),
+            sparkline7d: (c.sparkline_in_7d?.price ?? []).filter((_, idx) => idx % 4 === 0),
+            source: 'CoinGecko' as const,
+          };
+        })
+        .filter((asset): asset is LiveCryptoAsset => asset !== null);
       sourcesActive.push('CoinGecko');
       updateProvider('coingecko', {
         status: 'Live',
@@ -618,17 +640,20 @@ export async function fetchLiveCrypto(force = false): Promise<LiveCryptoResponse
   await Promise.all(
     CRYPTO_PAIRS.map(async (pair) => {
       try {
-        const r = await fetch(`https://api.exchange.coinbase.com/products/${pair.cbProduct}/ticker`, {
+        const r = await fetchWithResilience(`https://api.exchange.coinbase.com/products/${pair.cbProduct}/ticker`, {
           headers: { 'User-Agent': 'MeridianTerminal/2.0' },
-          signal: AbortSignal.timeout(5000),
-        });
+        }, { providerId: 'coinbase', timeoutMs: 5_000, maxAttempts: 2 });
         if (!r.ok) return;
         const j = (await r.json()) as { price?: string; bid?: string; ask?: string };
-        if (j.price) {
+        const quote = normalizeQuoteCandidate({
+          symbol: pair.symbol, source: 'Coinbase', price: j.price,
+          bid: j.bid ?? j.price, ask: j.ask ?? j.price,
+        });
+        if (quote) {
           cbPrices.set(pair.symbol, {
-            price: Number(j.price),
-            bid: Number(j.bid ?? j.price),
-            ask: Number(j.ask ?? j.price),
+            price: quote.price,
+            bid: quote.bid ?? quote.price,
+            ask: quote.ask ?? quote.price,
           });
         }
       } catch {
@@ -653,15 +678,17 @@ export async function fetchLiveCrypto(force = false): Promise<LiveCryptoResponse
   await Promise.all(
     CRYPTO_PAIRS.map(async (pair) => {
       try {
-        const r = await fetch(`https://api.binance.com/api/v3/ticker/24hr?symbol=${pair.bnSymbol}`, {
-          signal: AbortSignal.timeout(5000),
+        const r = await fetchWithResilience(`https://api.binance.com/api/v3/ticker/24hr?symbol=${pair.bnSymbol}`, {}, {
+          providerId: 'binance', timeoutMs: 5_000, maxAttempts: 2,
         });
         if (!r.ok) return;
         const j = (await r.json()) as { lastPrice?: string; priceChangePercent?: string };
-        if (j.lastPrice) {
+        const quote = normalizeQuoteCandidate({ symbol: pair.symbol, source: 'Binance', price: j.lastPrice });
+        if (quote) {
+          const change24h = Number(j.priceChangePercent ?? 0);
           bnPrices.set(pair.symbol, {
-            price: Number(j.lastPrice),
-            change24h: Number(j.priceChangePercent ?? 0),
+            price: quote.price,
+            change24h: Number.isFinite(change24h) ? change24h : 0,
           });
         }
       } catch {
@@ -688,23 +715,23 @@ export async function fetchLiveCrypto(force = false): Promise<LiveCryptoResponse
     const cmcStart = Date.now();
     try {
       const syms = CRYPTO_PAIRS.map((p) => p.symbol).join(',');
-      const r = await fetch(`https://pro-api.coinmarketcap.com/v1/cryptocurrency/quotes/latest?symbol=${syms}&convert=USD`, {
+      const r = await fetchWithResilience(`https://pro-api.coinmarketcap.com/v1/cryptocurrency/quotes/latest?symbol=${syms}&convert=USD`, {
         headers: { 'X-CMC_PRO_API_KEY': cmcKey, Accept: 'application/json' },
-        signal: AbortSignal.timeout(6000),
-      });
+      }, { providerId: 'coinmarketcap', timeoutMs: 6_000, maxAttempts: 2 });
       if (r.ok) {
         const j = (await r.json()) as { data?: Record<string, { quote?: { USD?: { price?: number } } }> };
         for (const p of CRYPTO_PAIRS) {
           const val = j.data?.[p.symbol]?.quote?.USD?.price;
-          if (typeof val === 'number') cmcPrices.set(p.symbol, val);
+          const quote = normalizeQuoteCandidate({ symbol: p.symbol, source: 'CoinMarketCap', price: val });
+          if (quote) cmcPrices.set(p.symbol, quote.price);
         }
         sourcesActive.push('CoinMarketCap');
         updateProvider('coinmarketcap', {
-          status: 'Live',
+          status: cmcPrices.size > 0 ? 'Live' : 'Degraded',
           latencyMs: Date.now() - cmcStart,
           lastSync: nowIso,
           recordsLoaded: cmcPrices.size,
-          note: `${cmcPrices.size} quotes verified via CoinMarketCap Pro`,
+          note: cmcPrices.size > 0 ? `${cmcPrices.size} quotes accepted via CoinMarketCap Pro` : 'No valid quote records returned by CoinMarketCap Pro',
         });
       } else {
         updateProvider('coinmarketcap', { status: 'Degraded', note: `HTTP ${r.status} from CoinMarketCap Pro` });
@@ -719,13 +746,19 @@ export async function fetchLiveCrypto(force = false): Promise<LiveCryptoResponse
     const cb = cbPrices.get(pair.symbol) ?? null;
     const bn = bnPrices.get(pair.symbol) ?? null;
     const cmc = cmcPrices.get(pair.symbol) ?? null;
-    const prices = [cg, cb?.price ?? null, bn?.price ?? null, cmc].filter((p): p is number => typeof p === 'number' && p > 0);
+    const prices = validPositivePrices([cg, cb?.price ?? null, bn?.price ?? null, cmc]);
     let maxSpreadBps: number | null = null;
     if (prices.length >= 2) {
       const minP = Math.min(...prices);
       const maxP = Math.max(...prices);
       maxSpreadBps = Number((((maxP - minP) / minP) * 10000).toFixed(1));
     }
+    const consensus = assessCrossVenueConsensus([
+      { source: 'CoinGecko', price: cg },
+      { source: 'Coinbase', price: cb?.price ?? null },
+      { source: 'Binance', price: bn?.price ?? null },
+      { source: 'CoinMarketCap', price: cmc },
+    ]);
     return {
       symbol: pair.symbol,
       coinGeckoPrice: cg,
@@ -736,6 +769,7 @@ export async function fetchLiveCrypto(force = false): Promise<LiveCryptoResponse
       binanceChange24hPct: bn?.change24h ?? null,
       coinMarketCapPrice: cmc,
       maxSpreadBps,
+      ...consensus,
       updatedAt: nowIso,
     };
   });
@@ -762,8 +796,8 @@ export async function fetchCryptoChart(coinId: string, days = 30): Promise<Array
   const safeId = coinId.trim().toLowerCase();
   if (!/^[a-z0-9-]{2,40}$/.test(safeId)) return [];
   const safeDays = [7, 30, 90, 180, 365].includes(days) ? days : 30;
-  const r = await fetch(`https://api.coingecko.com/api/v3/coins/${safeId}/market_chart?vs_currency=usd&days=${safeDays}`, {
-    signal: AbortSignal.timeout(8000),
+  const r = await fetchWithResilience(`https://api.coingecko.com/api/v3/coins/${safeId}/market_chart?vs_currency=usd&days=${safeDays}`, {}, {
+    providerId: 'coingecko', timeoutMs: 8_000, maxAttempts: 2,
   });
   if (!r.ok) return [];
   const j = (await r.json()) as { prices?: Array<[number, number]>; total_volumes?: Array<[number, number]> };
