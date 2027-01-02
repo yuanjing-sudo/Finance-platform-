@@ -4,11 +4,11 @@ export const EXPERIMENT_RUN_METADATA_MAX_BYTES = 128 * 1024;
 
 export function isValidExperimentTimestamp(value: unknown): value is string {
   if (typeof value !== 'string') return false;
-  const pattern = /^\\d{4}-\\d{2}-\\d{2}T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d{1,9})?(?:Z|[+-](?:0\\d|1[0-4]):[0-5]\\d)$/;
+  const pattern = /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-](?:0\d|1[0-4]):[0-5]\d)$/;
   if (!pattern.test(value) || !Number.isFinite(Date.parse(value))) return false;
   const datePart = value.slice(0, 10);
   const day = Date.parse(datePart + 'T00:00:00.000Z');
-  const offset = value.match(/[+-](\\d{2}):(\\d{2})$/);
+  const offset = value.match(/[+-](\d{2}):(\d{2})$/);
   return Number.isFinite(day) && new Date(day).toISOString().slice(0, 10) === datePart &&
     (!offset || Number(offset[1]) < 14 || Number(offset[2]) === 0);
 }
