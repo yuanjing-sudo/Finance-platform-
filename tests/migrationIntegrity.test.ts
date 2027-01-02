@@ -66,3 +66,8 @@ assert.match(m10, /result_sha256/);
 assert.match(m10, /research_experiments_append_only/);
 assert.match(m10, /research_experiment_runs_append_only/);
 assert.match(m10, /FOREIGN KEY \(tenant_id, experiment_id\)/);
+
+const m10 = readFileSync("sql/migrations/0010_research_experiment_run_ledger.sql", "utf8");
+assert.match(m10, /ON DELETE SET NULL \(created_by\)/);
+assert.match(m10, /CREATE OR REPLACE FUNCTION reject_quantitative_audit_mutation/);
+assert.match(m10, /pg_trigger_depth\(\) > 1/);
