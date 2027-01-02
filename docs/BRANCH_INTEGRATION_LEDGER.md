@@ -276,3 +276,23 @@ The first CI run after the Alpha Arena validation patch failed type-checking at 
 - Alpha Arena corrected test head `4773d19f21572194bccae3f56d4a8cc88caf0a44`: no completed workflow result observed yet.
 
 All branches remain preserved; no merge to `main` has been performed.
+
+
+## Statistical tail-risk and bounded-agent CI update
+
+### Hill/Pareto tail extrapolation correction
+
+In `feat/quantitative-reference-validation-final`, I reviewed `calculateExtremeTailRisk` and found that the Hill log-excess estimate was combined with a mean-excess term as though it were a generalized-Pareto scale parameter. That produced a tail quantile formula inconsistent with the Hill/Pareto estimator.
+
+- Corrected the extrapolation to `u × (N_u / (N × (1-p))) ^ mean(log(X/u))`, where `u` is the threshold and `N_u` is the number of exceedances.
+- Added a deterministic Pareto(alpha=2) test with a known 99% quantile; the expected estimator is close to the theoretical quantile.
+- Implementation commit: `d7a18d07d569126399516395f979a1e323cd6060`.
+- Regression test commit: `b5f16471ccbb6de3471ed7dbe54a3fadbad8c2cf`.
+- Backend integrity checks run `53267446498` was still in progress at the latest poll. Pending.
+
+### Research-agent bounded context CI
+
+- Latest agent/tool payload test commit `65ad31fcbbe7c69d2e3c7d091caf46233df513e3`: both `verify` and `ml-model-integration` passed.
+- Latest model-monitoring telemetry coverage test commit `ab8fddd942338560b3d8cfc5529bfdf652ea0167`: Backend integrity checks passed.
+- Experiment recorder commit `c272766849cf74cf44c704151ef106be8d459410`: `verify` passed; `ml-model-integration` remained in progress.
+- Alpha Arena corrected test commit `4773d19f21572194bccae3f56d4a8cc88caf0a44`: ML-model integration passed; `verify` remained in progress.
