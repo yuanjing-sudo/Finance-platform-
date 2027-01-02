@@ -84,3 +84,15 @@ A branch can be marked **integrated** only after:
 A branch can be marked **already represented** only after a file/content and behavior comparison demonstrates that its unique work is present on `main`. A zero-file compare by itself is not enough.
 
 **Current completion:** 0 of 37 feature branches certified integrated; 37 retained for audit. PRs #38–#40 are still drafts and have not been merged.
+
+
+## First-pass conflict audit (source-level evidence)
+
+The three PRs are not safe to merge as independent whole-file changes:
+
+- **`server.ts`**: PR #38 adds the technical-indicator endpoint, email and quantitative research routers, and live setup scan bootstrapping; it changes the JSON body limit to 8 MB. PR #39 adds provider-health/resilience and multiple research endpoints directly in the server entrypoint, installs request-context/error-hardening middleware, and replaces the existing in-process AI limiter; it keeps a 1 MB strict JSON limit. PR #40 registers the advanced-research router and changes the JSON body limit to 24 MB. A correct integration must preserve all route registrations and middleware protections while selecting a deliberate, documented payload policy (prefer route-specific limits over globally raising the limit).
+- **`package.json`**: all three PRs extend the test command differently. PR #38 adds a broad suite of technical-indicator, research, portfolio, PIT, monitoring and model-arena tests; PR #39 adds feed-integrity, provider-resilience, persistence and research analytics tests plus a migration script; PR #40 adds advanced-research tests and Drizzle database scripts. Reconcile scripts and dependencies rather than replacing one branch's scripts with another's.
+- **`server/data/liveMarketService.ts`**: PR #38 adds adjusted-close normalization, permanent security identifiers, benchmark-live tracking and sync coordination. PR #39 adds provider integrity checks, resilient fetches, persistence, and more truthful provider status/freshness reporting. These changes affect the same data path and require a merged implementation with regression tests for adjusted prices, provider freshness, retries, and persistence.
+- **`src/db/schema.ts`**: PR #38 adds email preference/delivery tables and expands PIT fundamentals with permanent identifiers and availability/ingestion timestamps; PR #40 adds model registry and experiment ledger tables. Keep both schema families and reconcile migrations/indexes/constraints. Schema declarations alone are not proof that deployed databases can migrate safely.
+
+**Important:** these are source-level patch observations, not a completed merge. No conflict has been resolved by dropping one side. The current three track PRs remain separate and unmerged while this reconciliation is pending.
