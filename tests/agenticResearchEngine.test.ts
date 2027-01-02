@@ -12,12 +12,16 @@ assert.equal(RESEARCH_SPECIALISTS.length, 6);
 assert.ok(RESEARCH_SPECIALISTS.some(x => x.id === 'BULL_CASE'));
 assert.ok(RESEARCH_SPECIALISTS.some(x => x.id === 'BEAR_CASE'));
 const allowed = new Set(ledger.map(x => x.id));
-const normalized = normalizeSpecialistAssessment({ stance: 'BULLISH', conclusion: 'Positive but conditional.', evidenceIds: [ledger[0].id, 'E999', ledger[0].id], confidence: 1.7, risks: ['Valuation'], limitations: [] }, RESEARCH_SPECIALISTS[0], allowed);
+const normalized = normalizeSpecialistAssessment({ stance: 'BULLISH', conclusion: 'Positive but conditional.', evidenceIds: [ledger[0].id, 'E999', ledger[0].id], confidence: .7, risks: [' Valuation ', ''], limitations: [] }, RESEARCH_SPECIALISTS[0], allowed);
 assert.ok(normalized);
 assert.deepEqual(normalized.evidenceIds, [ledger[0].id]);
-assert.equal(normalized.confidence, 1);
+assert.equal(normalized.confidence, .7);
+assert.deepEqual(normalized.risks, ['Valuation']);
+assert.equal(normalizeSpecialistAssessment({ stance: 'BULLISH', conclusion: 'Overconfident.', evidenceIds: [ledger[0].id], confidence: 1.7 }, RESEARCH_SPECIALISTS[0], allowed), null);
 assert.equal(normalizeSpecialistAssessment({ stance: 'UNKNOWN', conclusion: 'x' }, RESEARCH_SPECIALISTS[0], allowed), null);
-const disagreement = summarizeSpecialistDisagreement([{ ...normalized!, stance: 'BULLISH' }, { ...normalized!, stance: 'BEARISH' }]);
+const bearish = normalizeSpecialistAssessment({ stance: 'BEARISH', conclusion: 'Downside case.', evidenceIds: [ledger[0].id], confidence: .6 }, RESEARCH_SPECIALISTS[1], allowed)!;
+const disagreement = summarizeSpecialistDisagreement([{ ...normalized!, stance: 'BULLISH' }, bearish]);
+assert.throws(() => summarizeSpecialistDisagreement([{ ...normalized! }, { ...normalized! }]), /one assessment per registered agent/);
 assert.equal(disagreement.status, 'MATERIAL_DISAGREEMENT');
 assert.equal(disagreement.split, true);
 assert.equal(disagreement.completedAgents, 2);
@@ -33,6 +37,7 @@ const debate = normalizeResearchDebateReview({
 assert.ok(debate);
 assert.deepEqual(debate.evidenceIds, [ledger[0].id]);
 assert.equal(normalizeResearchDebateReview({ bullRebuttal: [], bearRebuttal: ['x'], judgeFindings: ['y'] }, allowed), null);
+assert.equal(normalizeResearchDebateReview({ bullRebuttal: ['x'], bearRebuttal: ['y'], judgeFindings: ['z'], evidenceIds: ['E999'] }, allowed), null);
 console.log('Research debate normalization tests passed.');
 
 
