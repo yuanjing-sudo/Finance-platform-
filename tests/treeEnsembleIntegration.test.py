@@ -250,11 +250,11 @@ class TreeEnsembleIntegrationTests(unittest.TestCase):
         classifier_tuning = result["modelConfiguration"]["nestedTemporalTuning"]["finalInferenceSelection"]
         self.assertEqual(classifier_tuning["status"], "COMPLETED")
         self.assertEqual(classifier_tuning["tunedModelCount"], 16)
-        self.assertTrue(all(len(item["candidates"]) == 3 for item in classifier_tuning["models"].values()
+        self.assertTrue(all(len(item["candidates"]) == 4 for item in classifier_tuning["models"].values()
                             if item.get("status") == "TUNED"))
         self.assertIn("nestedTemporalTuning", result["returnRegression"])
         self.assertTrue(result["returnRegression"]["holdoutMetricsByModel"])
-        self.assertTrue(all(len(item["candidates"]) == 3 for item in result["returnRegression"]["nestedTemporalTuning"]["models"].values()
+        self.assertTrue(all(len(item["candidates"]) == 4 for item in result["returnRegression"]["nestedTemporalTuning"]["models"].values()
                             if item.get("status") == "TUNED"))
         self.assertGreaterEqual(result["evaluation"]["calibrationObservations"], 30)
         for model in result["models"]:
