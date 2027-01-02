@@ -1,4 +1,4 @@
-export type WorkbenchModuleId = "returns" | "robustness" | "portfolio" | "risk" | "registry" | "multiasset" | "data" | "alpha" | "frontier";
+export type WorkbenchModuleId = "returns" | "robustness" | "portfolio" | "risk" | "registry" | "multiasset" | "data" | "alpha" | "frontier" | "orchestrator";
 export type WorkbenchOperation = {
   id: string;
   label: string;
@@ -253,7 +253,39 @@ export const QUANT_RESEARCH_MODULES: WorkbenchModule[] = [
       { id: "evt-tail", label: "Peaks-over-threshold EVT", method: "POST", endpoint: "/api/research/institutional/risk/evt", description: "Generalized Pareto tail extrapolation with exceedance diagnostics.", requirements: "At least 120 chronological returns and 30 exceedances.", template: json({ observations: [], confidence: 0.99, thresholdQuantile: 0.9 }) },
     ],
   },
-];
+  {
+    id: "orchestrator",
+    title: "Unified institutional pipeline",
+    subtitle: "Point-in-time evidence, alpha, portfolio, regimes and governance",
+    description: "Runs the integrated eight-workstream research pipeline over a single immutable dataset fingerprint. It is a diagnostic orchestrator, not an investment recommendation or execution system.",
+    operations: [{
+      id: "institutional-orchestrator",
+      label: "Run institutional pipeline",
+      method: "POST",
+      endpoint: "/api/research/institutional/run",
+      description: "Runs point-in-time data checks, chronological validation, alpha diagnostics, capped portfolio construction, regime inference, multi-asset dependence and model-governance gates.",
+      requirements: "Analyst/admin only. Supply at least 100 point-in-time cross-sectional observations and 2 asset return series with 60+ observations. Use canonical dataset fingerprints and matured labels.",
+      template: json({
+        datasetId: "replace-with-immutable-dataset-id",
+        sourceFingerprint: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        asOf: "2026-12-20T00:00:00.000Z",
+        observations: [],
+        assets: [
+          { symbol: "ASSET_A", assetClass: "equity", currency: "USD", observations: [] },
+          { symbol: "ASSET_B", assetClass: "fixed_income", currency: "USD", observations: [] }
+        ],
+        scoreThreshold: 70,
+        trainFraction: 0.7,
+        transactionCostBps: 5,
+        slippageBps: 3,
+        periodsPerYear: 252,
+        riskFreeRateAnnual: 0.03,
+        maxAssetWeight: 0.7,
+        stressShocks: { ASSET_A: -0.2, ASSET_B: -0.08 }
+      })
+    }]
+  },
+]; 
 
 export function parseWorkbenchPayload(source: string): { ok: true; value: unknown } | { ok: false; message: string } {
   if (source.length > 25 * 1024 * 1024) return { ok: false, message: "Request payload exceeds the 25 MB workbench limit." };
