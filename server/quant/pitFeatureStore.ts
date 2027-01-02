@@ -9,6 +9,19 @@ export interface PITFeatureInput {
   observedAt?: string; sourceIngestedAt?: string;
   sourceRecordId: string; features: Record<string, number | string | null>;
 }
+const NON_MODEL_PROVENANCE_FEATURES = new Set([
+  'fundamentalsVendor','fundamentalsDatasetId','fundamentalsSourceRecordId','fundamentalsAvailableAt','fundamentalsSourceIngestedAt',
+  'estimatesVendor','estimatesDatasetId','estimatesSourceRecordId','estimatesAvailableAt','estimatesSourceIngestedAt',
+  'guidanceVendor','guidanceDatasetId','guidanceSourceRecordId','guidanceAvailableAt','guidanceSourceIngestedAt',
+  'catalystVendor','catalystDatasetId','catalystSourceRecordId','catalystAvailableAt','catalystSourceIngestedAt',
+]);
+function modelFeaturePayload(value: unknown): Record<string, number | string | null> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value as Record<string, unknown>)
+    .filter(([key, item]) => !NON_MODEL_PROVENANCE_FEATURES.has(key) &&
+      (item === null || typeof item === 'number' || typeof item === 'string'))) as Record<string, number | string | null>;
+}
+
 export interface PITLabelInput {
   snapshotId: string; target: 0 | 1; realizedExcessReturn?: number; labelAvailableAt: string; sourceRecordId: string;
 }
@@ -154,7 +167,7 @@ export async function loadPITModelTrainingRows(input: {
     permanentId: row.permanentId, symbol: row.symbol,
     asOf: new Date(row.asOf).toISOString(), featureAvailableAt: new Date(row.featureAvailableAt).toISOString(),
     labelAvailableAt: new Date(row.labelAvailableAt).toISOString(), target: Number(row.target) as 0 | 1,
-    realizedExcessReturn: Number(row.realizedExcessReturn), features: row.features as Record<string, number | string | null>,
+    realizedExcessReturn: Number(row.realizedExcessReturn), features: modelFeaturePayload(row.features),
   }));
 }
 
@@ -166,7 +179,7 @@ export async function saveModelValidationRun(input: {
   await pool.query(
     'INSERT INTO model_validation_runs (id,tenant_id,model_family,model_version,feature_schema_version,target_definition_version,evaluation_cutoff,training_fingerprint,result_payload) ' +
     "VALUES ($1,$2,'TREE_ENSEMBLE',$3,$4,$5,$6,$7,$8::jsonb)",
-    [id, input.tenantId, 'tree-ensemble-walk-forward-3.2.0', input.featureSchemaVersion,
+    [id, input.tenantId, 'tree-ensemble-walk-forward-3.3.0', input.featureSchemaVersion,
       input.targetDefinitionVersion, input.evaluationCutoff, input.trainingFingerprint, JSON.stringify(input.result)],
   );
   return id;
