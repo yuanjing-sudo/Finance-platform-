@@ -58,3 +58,16 @@ assert.equal(clientError.status, 404);
 assert.equal(getProviderResilienceSnapshot()[0].state, 'CLOSED');
 
 console.log('✓ Provider resilience tests passed (retry, breaker and non-retryable responses).');
+
+
+resetProviderResilienceForTests();
+assert.throws(() => fetchWithResilience('https://provider.example/quote', {}, {
+  providerId: 'invalid-options', maxAttempts: Number.NaN,
+}, async () => ok()), /maxAttempts must be an integer/);
+assert.throws(() => fetchWithResilience('https://provider.example/quote', {}, {
+  providerId: 'invalid-timeout', timeoutMs: -1,
+}, async () => ok()), /timeoutMs must be an integer/);
+assert.throws(() => fetchWithResilience('https://provider.example/quote', {}, {
+  providerId: '   ',
+}, async () => ok()), /providerId must be a non-empty identifier/);
+assert.equal(getProviderResilienceSnapshot().length, 0, 'invalid options must be rejected before acquiring or mutating a circuit');
