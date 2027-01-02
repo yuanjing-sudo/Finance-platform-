@@ -64,3 +64,15 @@ assert.equal(catalystSummary.result.omittedCatalystCount, 50);
 assert.equal(analogueSummary.result.sampleCount, 50);
 assert.equal(analogueSummary.result.sourceSampleCount, 100);
 assert.equal(analogueSummary.result.omittedCount, 50);
+
+
+const invalidCatalystTool = runResearchTools({
+  catalysts: [{ title: 'Impossible event', date: '2027-02-31' }, { title: 'Valid event', date: '2027-02-28' }],
+}, ['catalysts']).find(x => x.toolId === 'catalyst_calendar')!;
+assert.equal(invalidCatalystTool.result.datedCatalystCount, 1);
+assert.equal((invalidCatalystTool.result.catalysts as Array<Record<string, unknown>>)[0].date, null);
+assert.equal((invalidCatalystTool.result.catalysts as Array<Record<string, unknown>>)[0].dateStatus, 'INVALID_OR_MISSING_DATE');
+assert.throws(() => selectResearchTools(['fundamentals'], Number.NaN), /maxTools must be an integer/);
+assert.throws(() => selectResearchTools(null as unknown as string[]), /focus keys must be an array/);
+const bounded = runResearchTools({ technicalDeepDive: { large: 'x'.repeat(50_000) } }, ['technicalDeepDive']);
+assert.ok(JSON.stringify(bounded).length < 13_000);
