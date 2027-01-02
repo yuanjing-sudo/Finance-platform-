@@ -70,6 +70,21 @@ const foldWindows=[{start:champion[0].time,end:champion[36].time},{start:champio
 const review=evaluateModelChallenger({championReturns:champion,challengerReturns:challenger,periodsPerYear:252,championMaxDrawdownPct:12,challengerMaxDrawdownPct:12.5,featureDriftPsi:.08,dataCompleteness:.999,foldWindows});
 assert.equal(review.eligibleForIndependentReview,true);
 assert.equal(review.decision,"REVIEW_REQUIRED_NOT_PROMOTED");
+assert.equal(review.pairedHacInference.method,"Newey-West HAC with Bartlett kernel");
+assert.equal(review.pairedHacInference.bandwidth,Math.floor(4*Math.pow(150/100,2/9)));
+assert.equal(review.foldDiagnostics.length,4);
+assert.equal(review.foldDiagnostics.reduce((sum,fold)=>sum+fold.observations,0),150);
+assert.equal(review.positiveMeanFoldPct,100);
+assert.ok(review.pairedHacInference.approximate95PctConfidenceIntervalBps[0] <= review.pairedHacInference.approximate95PctConfidenceIntervalBps[1]);
+assert.match(review.pairedHacInference.foldBoundaryTreatment,/never bridge fold boundaries/);
+
+// Serially correlated paired differences should use a wider HAC uncertainty estimate
+// than the naive IID standard error for this positive-autocorrelation fixture.
+const serialChallenger=champion.map((x,i)=>({...x,value:x.value+.0001+Math.sin(i*.13)*.0003}));
+const serialReview=evaluateModelChallenger({championReturns:champion,challengerReturns:serialChallenger,periodsPerYear:252,championMaxDrawdownPct:12,challengerMaxDrawdownPct:12,featureDriftPsi:.08,dataCompleteness:.999,foldWindows});
+const iidSe=Math.sqrt(serialChallenger.reduce((sum,x,i)=>sum+(x.value-champion[i].value-.0001)**2,0)/149)/Math.sqrt(150);
+assert.ok(serialReview.pairedHacInference.standardErrorBps/10000 > iidSe);
+assert.equal(serialReview.foldDiagnostics.length,4);
 const losingReview=evaluateModelChallenger({championReturns:champion,challengerReturns:champion.map(x=>({...x,value:x.value-.0005})),periodsPerYear:252,championMaxDrawdownPct:12,challengerMaxDrawdownPct:12,featureDriftPsi:.08,dataCompleteness:.999,foldWindows});
 assert.equal(losingReview.eligibleForIndependentReview,false);
 assert.throws(()=>evaluateModelChallenger({championReturns:champion,challengerReturns:challenger,periodsPerYear:252,championMaxDrawdownPct:12,challengerMaxDrawdownPct:12,featureDriftPsi:.08,dataCompleteness:.999,foldWindows:[foldWindows[0],foldWindows[0],foldWindows[2],foldWindows[3]]}));

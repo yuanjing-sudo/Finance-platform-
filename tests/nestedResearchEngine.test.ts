@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { runEndToEndNestedResearch, type EndToEndNestedInput, type ResearchBar } from "../server/quant/nestedResearchEngine.ts";
 import { calculateSelectionInference } from "../server/quant/statisticalInference.ts";
-import { analyzeIndependentMarketExperiments } from "../server/quant/researchRobustness.ts";
+import { analyzeIndependentMarketExperiments, buildResearchRobustness } from "../server/quant/researchRobustness.ts";
 
 const sessionDates: {openTime:string;closeTime:string}[]=[];
 const cursor=new Date(Date.UTC(2024,0,1));
@@ -81,6 +81,9 @@ assert.equal(result.outOfSample.dailyReturns.length,result.outOfSample.observati
 assert.ok(result.robustness.walkForwardStability.folds.length>=3);
 assert.ok(result.robustness.parameterSensitivity.momentumVolatilitySurface.length>0);
 assert.ok(result.robustness.activeReturnBootstrap.available);
+assert.equal(result.robustness.activeReturnBootstrap.foldBlockLengths.length,result.foldCount);
+assert.match(result.robustness.activeReturnBootstrap.foldBoundaryTreatment,/no block crosses a fold boundary/);
+assert.ok(result.robustness.regimeConditionedPerformance.every(x=>Number.isFinite(x.strategyMeanReturnPct)&&!('strategyTotalReturnPct' in x)));
 const bootstrapCI=result.robustness.activeReturnBootstrap.confidenceInterval95Bps;
 assert.ok(bootstrapCI!==null);
 assert.ok(bootstrapCI![0]<=bootstrapCI![1]);
@@ -209,3 +212,46 @@ assert.throws(()=>analyzeIndependentMarketExperiments([
   marketExperiment("MKT_A","dataset-a",0),
   {...marketExperiment("MKT_B","dataset-b",.7),candidateFamilySha256:"f".repeat(64)}
 ]),/identical candidate-family/);
+
+const invalidRobustnessCandidate={...candidates[0],maximumWeight:1.5};
+const dummyRobustnessFolds=[0,1].map(fold=>({
+  fold,selectedCandidate:invalidRobustnessCandidate.id,strategyReturns:[.01],benchmarkReturns:[0],
+  candidateRanking:[{candidateId:invalidRobustnessCandidate.id,selectionScore:0,worstDrawdownPct:0}],
+}));
+assert.throws(()=>buildResearchRobustness(dummyRobustnessFolds,[invalidRobustnessCandidate],252,.02,1),/invalid strategy parameters/);
+
+
+const inferenceDates=Array.from({length:43},(_,i)=>i);
+const inference=calculateSelectionInference({
+  candidateReturns:{
+    candidate_a:inferenceDates.map(i=>.0003+Math.sin(i*.17)*.001),
+    candidate_b:inferenceDates.map(i=>.0001+Math.cos(i*.13)*.001),
+  },
+  benchmarkReturns:inferenceDates.map(i=>.00005+Math.sin(i*.11)*.0005),
+  annualRiskFreeRate:.02,periodsPerYear:252,bootstrapReplicates:99,seed:123,
+});
+assert.equal(inference.pbo.partitions,70);
+assert.ok(inference.pbo.blockLengths);
+assert.equal(inference.pbo.blockLengths!.reduce((sum,value)=>sum+value,0),43);
+assert.equal(inference.pbo.discardedTailObservations,0);
+assert.throws(()=>calculateSelectionInference({
+  candidateReturns:{candidate_a:[.01],candidate_b:null as unknown as number[]},
+  benchmarkReturns:Array(30).fill(0),annualRiskFreeRate:.02,periodsPerYear:252,
+}));
+assert.throws(()=>calculateSelectionInference({
+  candidateReturns:{candidate_a:Array(30).fill(.01),candidate_b:Array(30).fill(.02)},
+  benchmarkReturns:Array(30).fill(0),annualRiskFreeRate:.02,periodsPerYear:252,seed:-1,
+}));
+
+assert.throws(()=>analyzeIndependentMarketExperiments([
+  marketExperiment("MKT_A","dataset-a",0),
+  {...marketExperiment("MKT_B","dataset-b",.7),dailyReturns:[...marketExperiment("MKT_B","dataset-b",.7).dailyReturns.slice(0,79),NaN]},
+]),/aligned finite daily returns/);
+assert.throws(()=>analyzeIndependentMarketExperiments([
+  marketExperiment("MKT_A","dataset-a",0),
+  marketExperiment("mkt_a","dataset-b",.7),
+]),/valid identifiers/);
+assert.throws(()=>analyzeIndependentMarketExperiments([
+  marketExperiment("MKT_A","dataset-a",0),
+  {...marketExperiment("MKT_B","dataset-b",.7),periodsPerYear:500},
+]),/valid identifiers/);
