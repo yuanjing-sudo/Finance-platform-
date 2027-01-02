@@ -38,6 +38,13 @@ assert.equal(row.features.analystEpsRevision30d, 0.9 / 0.85 - 1);
 assert.equal(row.features.hasGuidance, 1);
 assert.equal(row.features.catalystType, 'earnings');
 assert.ok(typeof row.sourceRecordId === 'string' && row.sourceRecordId.length > 0);
+assert.equal(row.sourceRecordId.length, 'pit-fundamental:'.length + 64);
+assert.equal(row.features.fundamentalsVendor, 'LicensedProvider');
+assert.equal(row.features.fundamentalsDatasetId, 'fundamentals-v1');
+assert.equal(row.features.fundamentalsSourceRecordId, 'fundamentals:2026Q1:issuer-1');
+assert.equal(row.features.estimatesDatasetId, 'estimates-v1');
+assert.equal(row.features.guidanceSourceRecordId, 'guidance:2026-05-10');
+assert.equal(row.features.catalystAvailableAt, vintage.availableAt);
 
 const futureOnly = buildPITFundamentalFeatures({
   permanentId: 'CIK:0000000002', ticker: 'FUTR', observedAt,
@@ -46,12 +53,17 @@ const futureOnly = buildPITFundamentalFeatures({
 });
 assert.equal(futureOnly.features.hasFundamentals, 0);
 assert.equal(futureOnly.features.hasAnalystEstimates, 1);
+assert.equal(futureOnly.features.fundamentalsSourceRecordId, null);
 assert.throws(() => buildPITFundamentalFeatures({
   permanentId: 'CIK:0000000003', ticker: 'NONE', observedAt,
-  fundamentals: { ...vintage, availableAt: '2026-07-01T00:00:00.000Z', values: { revenueTtm: 1 } },
+  fundamentals: { ...vintage, availableAt: '2026-07-01T00:00:00.000Z', sourceIngestedAt: '2026-07-01T00:05:00.000Z', values: { revenueTtm: 1 } },
 }), /At least one source vintage/);
 assert.throws(() => buildPITFundamentalFeatures({
   permanentId: 'CIK:0000000004', ticker: 'BAD', observedAt,
   fundamentals: { ...vintage, values: { revenueTtm: Number.NaN } },
 }), /must be finite/);
+assert.throws(() => buildPITFundamentalFeatures({
+  permanentId: 'CIK:0000000005', ticker: 'TIME', observedAt,
+  fundamentals: { ...vintage, sourceIngestedAt: '2026-05-01T11:00:00.000Z', values: { revenueTtm: 1 } },
+}), /cannot precede vendor availability/);
 console.log('Point-in-time multi-domain feature tests passed.');
