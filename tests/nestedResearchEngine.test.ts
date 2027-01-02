@@ -216,3 +216,28 @@ assert.throws(()=>analyzeIndependentMarketExperiments([
 const invalidRobustnessInput=structuredClone(input);
 invalidRobustnessInput.candidates[0].maximumWeight=1.5;
 assert.throws(()=>runEndToEndNestedResearch(invalidRobustnessInput),/invalid strategy parameters/);
+
+
+const inferenceDates=Array.from({length:43},(_,i)=>i);
+const inference=calculateSelectionInference({
+  candidateReturns:{
+    candidate_a:inferenceDates.map(i=>.0003+Math.sin(i*.17)*.001),
+    candidate_b:inferenceDates.map(i=>.0001+Math.cos(i*.13)*.001),
+  },
+  benchmarkReturns:inferenceDates.map(i=>.00005+Math.sin(i*.11)*.0005),
+  annualRiskFreeRate:.02,periodsPerYear:252,bootstrapReplicates:99,seed:123,
+});
+assert.equal(inference.pbo.partitions,70);
+assert.ok("blockLengths" in inference.pbo);
+if("blockLengths" in inference.pbo){
+  assert.equal(inference.pbo.blockLengths.reduce((sum,value)=>sum+value,0),43);
+  assert.equal(inference.pbo.discardedTailObservations,0);
+}
+assert.throws(()=>calculateSelectionInference({
+  candidateReturns:{candidate_a:[.01],candidate_b:null as unknown as number[]},
+  benchmarkReturns:Array(30).fill(0),annualRiskFreeRate:.02,periodsPerYear:252,
+}));
+assert.throws(()=>calculateSelectionInference({
+  candidateReturns:{candidate_a:Array(30).fill(.01),candidate_b:Array(30).fill(.02)},
+  benchmarkReturns:Array(30).fill(0),annualRiskFreeRate:.02,periodsPerYear:252,seed:-1,
+}));
