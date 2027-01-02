@@ -1228,7 +1228,7 @@ def run(payload):
         independent_models = final_return_regression.get("models", {})
         results.append({
             "permanentId": row.get("permanentId"), "symbol": row["symbol"].upper(), "asOf": row["asOf"],
-            "baselineProbability": round(baseline_probability, 6), "models": models,
+            "baselineProbability": baseline_probability, "models": models,
             "independentReturnForecast": round(float(independent_return[i]), 6) if i < len(independent_return) else None,
             "independentReturnRegressors": {
                 model_id: round(float(values["predictions"][i]), 6)
