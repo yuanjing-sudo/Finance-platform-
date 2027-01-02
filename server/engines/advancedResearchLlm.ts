@@ -87,7 +87,7 @@ export async function synthesizeAdvancedResearch(packet: AdvancedResearchPacket)
       'If the packet does not contain evidence, say it is unknown. Highlight disagreements between alpha, systemic-risk and governance signals.',
       'Return concise JSON. Every material finding must cite one or more evidenceRefs from the supplied allowlist.',
     ].join('\n'),
-    input: `DATASET: ${packet.datasetId} | AS OF: ${packet.asOf}\nEVIDENCE ALLOWLIST: ${JSON.stringify(evidenceIds)}\nQUANTITATIVE PACKET:\n${JSON.stringify(packet)}`,
+    input: `DATASET: ${packet.datasetId} | AS OF: ${packet.asOf}\nEVIDENCE ALLOWLIST: ${JSON.stringify(evidenceIds)}\nQUANTITATIVE PACKET:\n${serializedPacket}`,
     response_format: {
       type: 'text',
       mime_type: 'application/json',
