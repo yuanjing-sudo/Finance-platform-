@@ -3,7 +3,10 @@ import { buildArenaPanel, type ArenaSeriesInput } from '../server/quant/modelAre
 import type { OHLCVBar } from '../src/types/terminal.ts';
 
 const dates=Array.from({length:520},(_,i)=>new Date(Date.UTC(2024,0,1+i)).toISOString().slice(0,10));
-const benchmarkBars:OHLCVBar[]=dates.map((time,i)=>({time,open:100+i*.08,high:101+i*.08,low:99+i*.08,close:100+i*.08+Math.sin(i/11)*1.4,volume:2_000_000}));
+const benchmarkBars:OHLCVBar[]=dates.map((time,i)=>{
+ const open=100+i*.08,close=open+Math.sin(i/11)*1.4;
+ return {time,open,high:Math.max(open,close)*1.01,low:Math.min(open,close)*.99,close,volume:2_000_000};
+});
 const securities:ArenaSeriesInput[]=Array.from({length:24},(_,asset)=>{
  const sector=asset%3===0?'Technology':asset%3===1?'Healthcare':'Industrials';
  const bars=dates.map((time,i)=>{
