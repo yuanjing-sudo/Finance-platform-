@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import type { PoolClient } from 'pg';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { auditMarketData, runNestedWalkForward, verifySymmetricMatrix, calculateExtremeTailRisk, evaluateModelChallenger } from '../quant/qualityAssurance.ts';
 import { pool } from '../../src/db/index.ts';
@@ -197,7 +198,9 @@ quantResearchRouter.post('/experiments/:id/runs', async (req: AuthRequest, res) 
     metrics: parsed.data.metrics, artifacts: parsed.data.artifacts,
     warnings: parsed.data.warnings, summary: parsed.data.summary,
   });
-  let client: Awaited<ReturnType<typeof pool.connect>>;
+  // Pool.connect has callback and promise overloads; ReturnType resolves to the
+  // callback overload (void), so use the concrete client type explicitly.
+  let client: PoolClient;
   try {
     client = await pool.connect();
   } catch {
