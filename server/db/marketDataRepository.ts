@@ -19,15 +19,15 @@ export async function persistOhlcvBatch(input:unknown[]):Promise<PersistBarsResu
  let inserted=0,unchanged=0,revisions=0;
  await inTransaction(async client=>{
   for(const bar of batch.accepted){
-   const key=[bar.provider.toLowerCase(),bar.symbol,bar.interval,bar.time].join("|");
+   const key=[bar.provider,bar.symbol,bar.interval,bar.time,bar.currency].join("|");
    await client.query("SELECT pg_advisory_xact_lock(hashtext($1))",[key]);
    const prior=await client.query<{revision:number;payload_hash:string}>(
-    "SELECT revision,payload_hash FROM market_bars WHERE provider=$1 AND symbol=$2 AND interval=$3 AND bar_time=$4 AND is_current FOR UPDATE",
-    [bar.provider,bar.symbol,bar.interval,bar.time]);
+    "SELECT revision,payload_hash FROM market_bars WHERE provider=$1 AND symbol=$2 AND interval=$3 AND bar_time=$4 AND currency=$5 AND is_current FOR UPDATE",
+    [bar.provider,bar.symbol,bar.interval,bar.time,bar.currency]);
    const hash=sha256(bar);
    if(prior.rows[0]?.payload_hash===hash){unchanged++;continue;}
    const revision=(prior.rows[0]?.revision??0)+1;
-   if(prior.rows[0]){await client.query("UPDATE market_bars SET is_current=FALSE WHERE provider=$1 AND symbol=$2 AND interval=$3 AND bar_time=$4 AND is_current",[bar.provider,bar.symbol,bar.interval,bar.time]);revisions++;}
+   if(prior.rows[0]){await client.query("UPDATE market_bars SET is_current=FALSE WHERE provider=$1 AND symbol=$2 AND interval=$3 AND bar_time=$4 AND currency=$5 AND is_current",[bar.provider,bar.symbol,bar.interval,bar.time,bar.currency]);revisions++;}
    await client.query(`INSERT INTO market_bars(provider,symbol,interval,bar_time,currency,open,high,low,close,volume,observed_at,ingested_at,source_record_id,revision,is_current,payload_hash)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,TRUE,$15)`,
     [bar.provider,bar.symbol,bar.interval,bar.time,bar.currency,bar.open,bar.high,bar.low,bar.close,bar.volume,bar.observedAt,bar.ingestedAt,bar.sourceRecordId??null,revision,hash]);
@@ -45,15 +45,15 @@ export async function persistFundamentalBatch(input:unknown[]):Promise<PersistFu
  let inserted=0,unchanged=0,revisions=0;
  await inTransaction(async client=>{
   for(const item of accepted){
-   const key=[item.ticker,item.metric,item.periodEnd,item.source].join("|");
+   const key=[item.ticker,item.metric,item.periodEnd,item.source,item.unit].join("|");
    await client.query("SELECT pg_advisory_xact_lock(hashtext($1))",[key]);
    const prior=await client.query<{revision:number;payload_hash:string}>(
-    "SELECT revision,payload_hash FROM fundamental_observations WHERE ticker=$1 AND metric=$2 AND period_end=$3 AND source=$4 AND is_current FOR UPDATE",
-    [item.ticker,item.metric,item.periodEnd,item.source]);
+    "SELECT revision,payload_hash FROM fundamental_observations WHERE ticker=$1 AND metric=$2 AND period_end=$3 AND source=$4 AND unit=$5 AND is_current FOR UPDATE",
+    [item.ticker,item.metric,item.periodEnd,item.source,item.unit]);
    const hash=sha256(item);
    if(prior.rows[0]?.payload_hash===hash){unchanged++;continue;}
    const revision=(prior.rows[0]?.revision??0)+1;
-   if(prior.rows[0]){await client.query("UPDATE fundamental_observations SET is_current=FALSE WHERE ticker=$1 AND metric=$2 AND period_end=$3 AND source=$4 AND is_current",[item.ticker,item.metric,item.periodEnd,item.source]);revisions++;}
+   if(prior.rows[0]){await client.query("UPDATE fundamental_observations SET is_current=FALSE WHERE ticker=$1 AND metric=$2 AND period_end=$3 AND source=$4 AND unit=$5 AND is_current",[item.ticker,item.metric,item.periodEnd,item.source,item.unit]);revisions++;}
    await client.query(`INSERT INTO fundamental_observations(ticker,metric,period_end,published_at,ingested_at,source,accession_number,value,unit,revision,is_current,payload_hash)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,TRUE,$11)`,
     [item.ticker,item.metric,item.periodEnd,item.publishedAt,item.ingestedAt,item.source,item.accessionNumber??null,item.value,item.unit,revision,hash]);
