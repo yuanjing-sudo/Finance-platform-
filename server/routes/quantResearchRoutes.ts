@@ -979,9 +979,10 @@ quantResearchRouter.post('/jobs/model-drift-monitor', async (_req, res) => {
       if (!thresholds || typeof thresholds !== 'object') continue;
       const baseline = row.metrics as { auc?: number | null; brier?: number | null };
       const breaches = evaluateMonitoringSnapshot(baseline, {
-        auc: row.auc, brier: row.brier,
-        calibrationError: row.calibration_error,
-        featureDriftScore: row.feature_drift_score,
+        auc: row.auc as number | null,
+        brier: row.brier as number | null,
+        calibrationError: row.calibration_error as number | null,
+        featureDriftScore: row.feature_drift_score as number | null,
       }, thresholds);
       const client = await pool.connect();
       try {
