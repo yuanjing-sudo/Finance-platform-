@@ -223,7 +223,7 @@ export async function loadLatestSecFundamentalFeatures(
   const priorRevenue = prior ? Number(prior.revenue_m) : null;
   const priorEps = prior ? Number(prior.eps_diluted) : null;
   const priorShares = prior ? Number(prior.shares_diluted_m) : null;
-  const availableMs = latest ? new Date(latest.available_at).getTime() : NaN;
+  const availableMs = latest ? new Date(String(latest.available_at)).getTime() : NaN;
   const ageDays = Number.isFinite(availableMs) ? Math.max(0, (cutoff.getTime() - availableMs) / 86_400_000) : null;
   const features: Record<string, number | string | null> = {
     secFundamentalsAvailable: latest ? 1 : 0,
@@ -243,7 +243,7 @@ export async function loadLatestSecFundamentalFeatures(
   return {
     features,
     sourceRecordId: latest ? [String(latest.source_record_id), prior ? String(prior.source_record_id) : null].filter(Boolean).join('|').slice(0, 240) : null,
-    availableAt: latest ? new Date(latest.available_at).toISOString() : null,
+    availableAt: latest ? new Date(String(latest.available_at)).toISOString() : null,
   };
 }
 
