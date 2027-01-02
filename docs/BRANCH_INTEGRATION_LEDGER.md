@@ -202,3 +202,39 @@ A second audit found an EWMA initialization defect in `server/quant/portfolioRis
 - Portfolio-risk latest regression-test commit `db0a23dcaed9d8ddd9febdb4bf015022e65dab79`: no completed workflow run observed; pending.
 
 All work above remains on source branches. No feature branch has been merged into `main` as part of this audit.
+
+
+## Second-pass reliability work (2027-01-02)
+
+### Model monitoring: make telemetry gaps explicit
+
+The original scheduled monitor treated missing observed metrics as "no breach" because the evaluator returned an empty breach list when a value was absent. The cron route then wrote a durable evaluation row, preventing the missing observation from being retried or distinguished from a healthy model.
+
+Fixes on `feat/automated-model-drift-monitoring`:
+- Added `assessMonitoringCoverage`, which validates the registered thresholds and checks that every configured metric has the required baseline/observed telemetry.
+- Absolute calibration-error and feature-drift thresholds require observed telemetry but do not incorrectly require a baseline.
+- Scheduled monitoring now records `evaluationStatus: EVALUABLE|NOT_EVALUABLE`, configured metrics and missing metric names in the append-only evidence JSON.
+- The cron response includes a `notEvaluable` count; missing telemetry is no longer silently represented as a healthy evaluation.
+- Implementation commits: `95736e13`, `25d2f6ba`, `63a1473c`.
+- Regression tests for missing telemetry, invalid threshold manifests and absolute-threshold coverage: `ddffb341`, `ab8fddd9`.
+- The first latest-head workflow was cancelled by a subsequent push; the most recent test commit should be used for CI certification. Pending.
+
+### Immutable experiment recorder: reject ambiguous fingerprints
+
+The first-pass recorder used `JSON.stringify`-style canonicalization that could silently collapse non-finite numbers to `null`, convert dates differently from plain objects, or recurse indefinitely on circular metadata. Idempotent replay also did not include the original run timestamps and creating user in its payload equality check.
+
+Fixes on `feat/nested-research-run-recorder`:
+- Added recursive validation for finite, acyclic JSON values and plain objects.
+- Added validation for tenant/experiment/user identifiers, source-vintage fingerprints, optional record counts, artifact manifests, warnings, tags and summary bounds.
+- Included start/end timestamps and user identity in the configuration fingerprint and idempotent replay comparison.
+- Replaced locale-sensitive key ordering with deterministic code-unit ordering.
+- Implementation commits: `038a5dc8`, `c2727668`.
+- Regression tests for NaN, Infinity, Date objects, circular values and undefined array elements: `0be117f0`.
+- The branch's test script includes `tests/experimentRecorder.test.ts`. Latest CI has a passing `verify` job; ML integration was still running when last checked, and a newer canonical-ordering source commit has since been pushed. Latest head therefore remains pending.
+
+### Updated branch acceptance notes
+
+- PR #5 remains open/unmerged; the Alpha Arena and portfolio-risk fixes are source-branch work, not mainline integration.
+- PR #9 remains open/unmerged; telemetry coverage is now explicitly persisted, but latest-head CI is pending.
+- PR #37 remains open/unmerged; recorder input validation and idempotency hardening are committed, with latest-head CI pending.
+- The source branch for each fix remains intact. No mainline merge is claimed.
