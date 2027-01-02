@@ -26,6 +26,7 @@ import {
   queryPitFundamentals,
 } from '../server/data/pitDataService.ts';
 import { getSecurityByTicker } from '../server/engines/quantEngine.ts';
+import { enqueueAiJob, heartbeatAiJobAttempt, completeAiJobAttempt, failAiJobAttempt } from '../server/engines/aiJobQueue.ts';
 
 async function main() {
   const runTag = crypto.randomBytes(4).toString('hex');
@@ -94,6 +95,42 @@ async function main() {
         { id: 'pos-msft', ticker: 'MSFT', shares: 10, avgEntry: 400, stopLevel: 380, strategyTag: 'Test' },
       ],
     });
+
+    // 2a. Verify stale AI workers cannot mutate a job reclaimed by a later attempt.
+    const fencedJob = await enqueueAiJob({
+      tenantId: tenantA,
+      userId: userA,
+      prompt: 'integration-only lease fencing fixture',
+      idempotencyKey: `lease-fencing-${runTag}`,
+    });
+    await pool.query(
+      "UPDATE ai_jobs SET status='running',attempts=1,locked_until=now()-interval '1 second' WHERE id=$1",
+      [fencedJob.id],
+    );
+    const reclaimed = await pool.query(
+      "UPDATE ai_jobs SET attempts=2,locked_until=now()+interval '3 minutes',updated_at=now() WHERE id=$1 AND status='running' AND locked_until < now()",
+      [fencedJob.id],
+    );
+    assert.equal(reclaimed.rowCount, 1, 'A second worker should reclaim the expired lease as attempt 2.');
+    assert.equal(await heartbeatAiJobAttempt(fencedJob.id, 1), false, 'Stale attempt 1 must not extend attempt 2 lease.');
+    assert.equal(await completeAiJobAttempt(fencedJob.id, 1, { stale: true } as any), false, 'Stale attempt 1 must not complete attempt 2.');
+    assert.equal(await failAiJobAttempt(fencedJob.id, 1, 'stale failure', true, 0), false, 'Stale attempt 1 must not fail attempt 2.');
+    const stillOwned = await pool.query(
+      'SELECT status,attempts,result FROM ai_jobs WHERE id=$1',
+      [fencedJob.id],
+    );
+    assert.equal(stillOwned.rows[0]?.status, 'running');
+    assert.equal(Number(stillOwned.rows[0]?.attempts), 2);
+    assert.equal(stillOwned.rows[0]?.result, null, 'Stale completion must not write a result.');
+    assert.equal(await completeAiJobAttempt(fencedJob.id, 2, { current: true } as any), true, 'Current attempt 2 should complete successfully.');
+    const completedFence = await pool.query(
+      'SELECT status,attempts,result FROM ai_jobs WHERE id=$1',
+      [fencedJob.id],
+    );
+    assert.equal(completedFence.rows[0]?.status, 'succeeded');
+    assert.equal(Number(completedFence.rows[0]?.attempts), 2);
+    assert.deepEqual(completedFence.rows[0]?.result, { current: true });
+    console.log('✓ AI job lease fencing passed (stale heartbeat/completion/failure rejected; current attempt accepted).');
 
     // 2b. Verify new research registries are durable and tenant-isolated.
     const modelTemplate = {
