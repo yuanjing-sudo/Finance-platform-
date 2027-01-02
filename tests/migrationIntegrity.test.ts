@@ -57,3 +57,8 @@ assert.match(m9, /TG_OP = 'DELETE' AND pg_trigger_depth\(\) > 1/);
 assert.match(m9, /RETURN OLD/);
 assert.match(m9, /RAISE EXCEPTION/);
 console.log("✓ Research memory privacy-cascade migration checks passed.");
+
+assert.match(m9, /users_tenant_id_id_uq/);
+assert.match(m9, /agent_research_runs_tenant_user_fk/);
+assert.match(m9, /FOREIGN KEY \(tenant_id, user_id\) REFERENCES users \(tenant_id, id\) ON DELETE CASCADE/);
+assert.match(m9, /user\/tenant ownership mismatch/);
