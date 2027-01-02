@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { buildResearchEvidenceLedger, normalizeSpecialistAssessment, normalizeResearchDebateReview, RESEARCH_SPECIALISTS, summarizeSpecialistDisagreement } from '../server/engines/agenticResearchEngine.ts';
+import { buildResearchEvidenceLedger, normalizeSpecialistAssessment, normalizeResearchDebateReview, RESEARCH_SPECIALISTS, summarizeSpecialistDisagreement, sanitizeEvidenceIds } from '../server/engines/agenticResearchEngine.ts';
 const ledger = buildResearchEvidenceLedger({ ticker: 'TEST', price: 42, fundamentals: { revenueGrowthYoY: 12 }, news: [{ headline: 'Example headline' }], catalysts: [{ title: 'Earnings' }], analoguesSummary: [{ ticker: 'ABC', fwd60d: 8 }], researchTools: [{ toolId: 'fundamental_quality' }], priorResearch: [{ generatedAt: '2026-12-01T00:00:00Z', investmentCase: 'Old thesis' }] });
 assert.ok(ledger.length >= 5);
 assert.equal(ledger[0].id, 'E001');
@@ -49,3 +49,7 @@ const oversizedEvidence = buildResearchEvidenceLedger({
 });
 assert.ok(oversizedEvidence.length <= 100);
 assert.ok(oversizedEvidence.some(item => item.label === 'Evidence omitted by bounded context limit'));
+
+const manyIds=Array.from({length:100},(_,i)=>'E'+String(i+1).padStart(3,'0'));
+const cappedIds=sanitizeEvidenceIds(manyIds,new Set(manyIds));
+assert.equal(cappedIds.length,20);
