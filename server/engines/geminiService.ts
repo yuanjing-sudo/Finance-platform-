@@ -18,6 +18,7 @@ import {
   normalizeResearchDebateReview,
   RESEARCH_SPECIALISTS,
   summarizeSpecialistDisagreement,
+  sanitizeEvidenceIds,
 } from './agenticResearchEngine.ts';
 
 function getClient(): GoogleGenAI {
