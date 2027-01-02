@@ -162,7 +162,7 @@ export function buildMarketIntelligenceGraph(
   const correlationEdges: Edge[] = [];
   for (let i = 0; i < ds.assets.length; i++) for (let j = i + 1; j < ds.assets.length; j++) {
     const c = correlations[i][j];
-    if (c !== null && Math.abs(c) >= 0.65) correlationEdges.push({ from: ds.assets[i].symbol, to: ds.assets[j].symbol, type: 'return-correlation', weight: Number(Math.abs(c).toFixed(4)), evidence: 'return-derived' });
+    if (c !== null && Math.abs(c) >= 0.65) correlationEdges.push({ from: ds.assets[i].symbol.trim().toUpperCase(), to: ds.assets[j].symbol.trim().toUpperCase(), type: 'return-correlation', weight: Number(Math.abs(c).toFixed(4)), evidence: 'return-derived' });
   }
   edges.push(...correlationEdges);
   const degree = new Map<string, number>();
@@ -237,7 +237,7 @@ function blockRealityCheck(candidateReturns: number[][], replicates = 1000, bloc
 function estimatePbo(matrix: number[][], blocks = 8): number | null {
   const n = matrix[0]?.length ?? 0;
   if (matrix.length < 2 || n < blocks * 8) return null;
-  const blockSize = Math.floor(n / blocks), half = Math.floor(blocks / 2);
+  const half = Math.floor(blocks / 2);
   const combinations: number[][] = [];
   const choose = (start: number, picked: number[]) => {
     if (picked.length === half) { combinations.push([...picked]); return; }
