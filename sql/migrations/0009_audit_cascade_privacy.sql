@@ -1,17 +1,18 @@
 -- Keep audit rows immutable during normal application operation while permitting
--- referential cleanup when a tenant/user is deleted. PostgreSQL executes FK
--- cascade row triggers at a nested trigger depth; direct DELETE remains blocked.
+-- nested FK cleanup actions (cascade DELETE and anonymizing SET NULL UPDATE).
+-- Direct UPDATE/DELETE remains blocked.
 CREATE OR REPLACE FUNCTION reject_quantitative_audit_mutation() RETURNS trigger AS $$
 BEGIN
-  IF TG_OP = 'DELETE' AND pg_trigger_depth() > 1 THEN
-    RETURN OLD;
+  IF pg_trigger_depth() > 1 THEN
+    IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+    IF TG_OP = 'UPDATE' THEN RETURN NEW; END IF;
   END IF;
-  RAISE EXCEPTION 'quantitative audit records are append-only outside referential cleanup';
+  RAISE EXCEPTION 'quantitative audit records are append-only';
 END;
 $$ LANGUAGE plpgsql;
 
 COMMENT ON FUNCTION reject_quantitative_audit_mutation() IS
-  'Rejects direct UPDATE/DELETE of audit rows while allowing nested FK cascade deletes for privacy and tenant lifecycle cleanup.';
+  'Rejects direct UPDATE/DELETE of audit rows while allowing nested FK cascade and SET NULL actions for privacy and tenant lifecycle cleanup.';
 
 
 -- The memory row's tenant and user references must describe the same tenant.
