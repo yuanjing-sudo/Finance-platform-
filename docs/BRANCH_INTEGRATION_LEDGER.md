@@ -238,3 +238,41 @@ Fixes on `feat/nested-research-run-recorder`:
 - PR #9 remains open/unmerged; telemetry coverage is now explicitly persisted, but latest-head CI is pending.
 - PR #37 remains open/unmerged; recorder input validation and idempotency hardening are committed, with latest-head CI pending.
 - The source branch for each fix remains intact. No mainline merge is claimed.
+
+
+## Latest audit outcomes and CI-driven correction
+
+### Alpha Arena CI correction
+
+The first CI run after the Alpha Arena validation patch failed type-checking at the two new `cleanBars(..., label)` call sites: the call sites had been updated to pass a diagnostic label, but the function signature replacement had not applied. I corrected the function itself and retained the stricter duplicate/date/OHLCV/VWAP checks.
+
+- Type-check failure observed on commit `db0a23dcaed9d8ddd9febdb4bf015022e65dab79`: `modelArenaPipelineMath.ts` expected two arguments but received three at lines 96 and 99.
+- Corrected implementation: `d40edfb02271d018d4e9c2a939f00e76e78daf9d`.
+- Added malformed-calendar-date and inconsistent-OHLC regression cases: `4773d19f21572194bccae3f56d4a8cc88caf0a44`.
+- The latest corrected head has not yet returned a workflow run in the Actions API; the earlier type-check failure is not being hidden or described as passed.
+
+### Research agent / tool payload bounds
+
+- `feat/research-agent-tooling-and-debate` was audited for unbounded catalyst/news/analogue expansion into specialist context.
+- The evidence ledger now caps expanded records at 100 and emits an explicit omission record; catalyst, news and analogue feeds are individually bounded.
+- Registered catalyst and analogue tools cap output payloads and report omitted counts/source sample count.
+- Implementation commits: `f69c432d`, `dc11bcb5`; regression commits: `bb186a89`, `65ad31fc`.
+- Latest workflow run `53267288146` was in progress at the last poll.
+
+### Branch ancestry / consolidation evidence
+
+- `feat/skfolio-inspired-portfolio-risk-suite` compares as 0 commits ahead / 30 behind `feat/nested-research-run-recorder`, with no changed paths. Its current tree is therefore already represented in the nested run-recorder candidate; this is candidate-to-candidate containment, not integration into `main`.
+- `feat/qlib-inspired-experiment-run-ledger` compares as 0 ahead / 18 behind the same candidate, also with no changed paths. Its current tree is likewise represented in that candidate, not yet in `main`.
+- `feat/research-agent-tooling-and-debate` and `feat/tradingagents-multiagent-research` contain a shared broad platform snapshot plus distinct agent/tool registry, memory migration and debate/evidence features. Preserve the distinct files, but avoid merging the large divergent snapshots wholesale.
+- `feat/quantitative-workbench-full-integration` contributes a focused UI/workbench delta and corresponding expansion tests.
+- `feat/quantitative-reference-validation-final` contains additional quality-assurance engines, route changes and governance SQL beyond the independent-reference-validation branch; it remains a separate reconciliation requirement.
+- The large `feat/lean-inspired-execution-models` diff includes generated bundle and state/lockfile churn; treat it as a source for selectively extracted execution-model capabilities, not a safe whole-branch merge.
+
+### Current CI evidence
+
+- Model monitoring latest test commit `ab8fddd942338560b3d8cfc5529bfdf652ea0167`: Backend integrity checks passed.
+- Experiment recorder test commit `0be117f02c53781c749abe0f920db140ff68536a`: verify passed; ML-model integration was still in progress. A later deterministic-ordering source commit `c2727668` is also pending full validation.
+- Research-agent latest test commit `65ad31fcbbe7c69d2e3c7d091caf46233df513e3`: workflow in progress.
+- Alpha Arena corrected test head `4773d19f21572194bccae3f56d4a8cc88caf0a44`: no completed workflow result observed yet.
+
+All branches remain preserved; no merge to `main` has been performed.
