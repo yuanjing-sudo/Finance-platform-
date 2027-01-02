@@ -101,3 +101,17 @@ assert.equal(twoEligible.ensemble.unallocatedWeightPct, 30);
 assert.throws(() => evaluateModelGovernance([{ ...baseModel, modelId: 'dup', family: 'linear' }, { ...baseModel, modelId: 'dup', family: 'neural' }]), /Duplicate/);
 
 console.log('Advanced research engine tests passed.');
+
+
+assert.throws(() => buildMarketIntelligenceGraph(dataset, [{ symbol: 'PRIVATE' }, { symbol: 'private' }]), /unique after normalization/);
+assert.throws(() => buildMarketIntelligenceGraph(dataset, [{ symbol: 'PRIVATE' }], [
+  { from: 'AAA', to: 'PRIVATE', type: 'supplier', source: 'invalid date fixture', observedAt: '2025-02-31' },
+]), /valid observedAt date/);
+
+const validGraph = buildMarketIntelligenceGraph(dataset, [{ symbol: 'PRIVATE' }], [
+  { from: 'AAA', to: 'PRIVATE', type: 'supplier', source: 'verified filing', observedAt: '2025-02-28' },
+]);
+assert.ok(validGraph.edges.some(edge => edge.from === 'AAA' && edge.to === 'PRIVATE'));
+assert.throws(() => buildMarketIntelligenceGraph(dataset, [{ symbol: 'PRIVATE' }], [
+  { from: 'AAA', to: 'PRIVATE', type: 'supplier', source: 'future fixture', observedAt: '2025-08-01' },
+]), /no later than the dataset as-of date/);
