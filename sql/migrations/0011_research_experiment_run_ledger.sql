@@ -77,3 +77,18 @@ DROP TRIGGER IF EXISTS research_experiment_runs_append_only ON research_experime
 CREATE TRIGGER research_experiment_runs_append_only
   BEFORE UPDATE OR DELETE ON research_experiment_runs
   FOR EACH ROW EXECUTE FUNCTION reject_quantitative_audit_mutation();
+
+ALTER TABLE research_experiment_runs
+  ADD COLUMN IF NOT EXISTS hash_version SMALLINT NOT NULL DEFAULT 1;
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'research_experiment_runs_hash_version_ck'
+      AND conrelid = 'research_experiment_runs'::regclass
+  ) THEN
+    ALTER TABLE research_experiment_runs
+      ADD CONSTRAINT research_experiment_runs_hash_version_ck
+      CHECK (hash_version IN (1, 2));
+  END IF;
+END $$;
