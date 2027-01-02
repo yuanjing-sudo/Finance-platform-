@@ -1,0 +1,86 @@
+# Branch Integration Ledger
+
+**Purpose:** preserve and account for every feature branch before integration into `main`.
+**Policy:** no feature branch is considered integrated merely because a related PR exists or because its diff is empty against one comparison branch. Verify unique commits, file content, tests, and runtime contracts. Do not delete source branches or discard either side of a conflict.
+
+## Integration tracks
+
+| Track | Pull request | Scope | Current state |
+|---|---:|---|---|
+| Institutional model suite | [#38](https://github.com/yuanjing-sudo/Finance-platform-/pull/38) | Specialist models, model governance, nested tuning, walk-forward, portfolio risk and model arena | Open draft; not merged |
+| Research data plane | [#39](https://github.com/yuanjing-sudo/Finance-platform-/pull/39) | Market-data integrity, PIT data, persistence, factor/backtest and risk foundations | Open draft; not merged |
+| Advanced research intelligence | [#40](https://github.com/yuanjing-sudo/Finance-platform-/pull/40) | Advanced research engine, LLM/AI gateway, ML worker and workbench | Open draft; not merged |
+
+## CI evidence
+
+The latest inspected workflow runs for the three integration tracks completed successfully:
+- PR #38: `Backend integrity checks`; jobs `verify` and `ml-model-integration` succeeded.
+- PR #39: `Backend integrity checks`; job `verify` succeeded.
+- PR #40: `Quant Research CI`; jobs `verify` and `ml-worker-smoke` succeeded.
+
+Passing branch CI is necessary but not sufficient: cross-branch integration and full `main` validation remain outstanding.
+
+## Cross-track overlap requiring reconciliation
+
+The changed-file comparison found:
+- #38 and #39 share 18 paths, including `server.ts`, `package.json`, `server/data/liveMarketService.ts`, multiple `server/quant/*` engines, terminal types, and corresponding tests.
+- #38 and #40 share 6 paths: `.env.example`, `package.json`, `requirements-ml.txt`, `server.ts`, `server/routes/analyticsRoutes.ts`, and `src/db/schema.ts`.
+- #39 and #40 share 2 paths: `package.json` and `server.ts`.
+
+These overlaps must be merged additively and reviewed for route registration, dependency versions, schema/migration compatibility, and duplicate exports. Do not resolve by blindly choosing one branch's whole file.
+
+## Feature branch inventory
+
+All 37 feature branches are retained. Status is **audit pending** until their unique commits and resulting behavior are accounted for in an integration PR or proven already present in `main`.
+
+| # | Feature branch | Initial routing / note | Status |
+|---:|---|---|---|
+| 1 | `feat/advanced-research-intelligence` | Track #40 | Audit pending |
+| 2 | `feat/ai-gateway-job-orchestration` | Track #40; overlaps advanced research/AI gateway | Audit pending |
+| 3 | `feat/automated-model-drift-monitoring` | Model governance track; verify PR coverage | Audit pending |
+| 4 | `feat/daily-stock-analysis-evidence-integration` | Evidence fusion / research agents | Audit pending |
+| 5 | `feat/deepen-eight-research-domains` | Research-domain expansion | Audit pending |
+| 6 | `feat/eight-pillar-quant-research` | Advanced research track; verify unique delta | Audit pending |
+| 7 | `feat/eight-pillar-research-platform` | Research platform expansion | Audit pending |
+| 8 | `feat/end-to-end-nested-research` | Nested research / validation | Audit pending |
+| 9 | `feat/hac-challenger-inference` | Model validation / challenger inference | Audit pending |
+| 10 | `feat/independent-quant-reference-validation` | Reference validation | Audit pending |
+| 11 | `feat/institutional-16-model-arena-hardening` | Model arena; zero-file compare against model-suite branch needs content verification | Audit pending |
+| 12 | `feat/institutional-eight-upgrades` | Institutional research upgrades | Audit pending |
+| 13 | `feat/institutional-model-suite-hardening` | Track #38 | Audit pending |
+| 14 | `feat/institutional-platform-foundation` | Platform foundation | Audit pending |
+| 15 | `feat/institutional-quant-platform-v1` | Quant platform foundation | Audit pending |
+| 16 | `feat/knn-temporal-resampling-fix` | Model-suite regression fix; verify latest tests and worker contract | Audit pending |
+| 17 | `feat/lean-inspired-execution-models` | Execution-cost / capacity research | Audit pending |
+| 18 | `feat/market-data-integrity-v2` | Historical predecessor candidate of Track #39; verify content before marking covered | Audit pending |
+| 19 | `feat/model-monitoring-automation-integration` | Monitoring automation | Audit pending |
+| 20 | `feat/model-monitoring-ops-current` | Monitoring operations; zero-file compare requires content verification | Audit pending |
+| 21 | `feat/model-tier-controls-gemini-orchestration` | Model tiers and Gemini orchestration | Audit pending |
+| 22 | `feat/model-validation-milestone` | Model validation | Audit pending |
+| 23 | `feat/nested-pit-research-integration` | Nested PIT research | Audit pending |
+| 24 | `feat/nested-research-run-recorder` | Immutable research run ledger | Audit pending |
+| 25 | `feat/nested-temporal-hyperparameter-tuning` | Nested temporal tuning | Audit pending |
+| 26 | `feat/nested-tuning-oof-crossfit` | OOF/cross-fit tuning | Audit pending |
+| 27 | `feat/qlib-inspired-experiment-run-ledger` | Experiment ledger | Audit pending |
+| 28 | `feat/quantitative-reference-validation-clean` | Reference validation | Audit pending |
+| 29 | `feat/quantitative-reference-validation-final` | Reference validation | Audit pending |
+| 30 | `feat/quantitative-research-mainline` | Quantitative research mainline | Audit pending |
+| 31 | `feat/quantitative-workbench-full-integration` | Research workbench | Audit pending |
+| 32 | `feat/research-agent-tooling-and-debate` | Agent tooling / evidence debate | Audit pending |
+| 33 | `feat/research-data-plane-v1` | Track #39 | Audit pending |
+| 34 | `feat/research-platform-hardening` | Advanced platform hardening; compare against Track #40 | Audit pending |
+| 35 | `feat/skfolio-inspired-portfolio-risk-suite` | Portfolio risk suite | Audit pending |
+| 36 | `feat/tradingagents-multiagent-research` | Multi-agent research | Audit pending |
+| 37 | `feat/16-specialist-model-suite-v2` | Specialist model suite; substantial divergence from main requires full audit | Audit pending |
+
+## Completion criteria
+
+A branch can be marked **integrated** only after:
+1. Its unique commits and file-level changes are mapped to the integration PR(s).
+2. Every overlapping file is reconciled additively, retaining behavior from both sides or documenting a justified replacement.
+3. Relevant unit, integration, migration, type-check, build, and ML-worker tests pass on the combined integration branch.
+4. The final integrated PR is merged into `main` and the branch's functionality is verified on `main`.
+
+A branch can be marked **already represented** only after a file/content and behavior comparison demonstrates that its unique work is present on `main`. A zero-file compare by itself is not enough.
+
+**Current completion:** 0 of 37 feature branches certified integrated; 37 retained for audit. PRs #38–#40 are still drafts and have not been merged.
