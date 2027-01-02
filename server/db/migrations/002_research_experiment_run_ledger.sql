@@ -27,7 +27,7 @@ COMMENT ON FUNCTION reject_quantitative_audit_mutation() IS
 -- Runs and experiment definitions are immutable evidence, not promotion decisions.
 CREATE UNIQUE INDEX IF NOT EXISTS users_tenant_id_id_uq ON users (tenant_id, id);
 
-CREATE TABLE IF NOT EXISTS research_experiments (
+CREATE TABLE IF NOT EXISTS quant_research_experiments (
   id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
   tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
   name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 160),
@@ -38,12 +38,12 @@ CREATE TABLE IF NOT EXISTS research_experiments (
   UNIQUE (tenant_id, id),
   FOREIGN KEY (tenant_id, created_by) REFERENCES users (tenant_id, id) ON DELETE SET NULL (created_by)
 );
-CREATE UNIQUE INDEX IF NOT EXISTS research_experiments_tenant_name_uq
-  ON research_experiments (tenant_id, lower(name));
-CREATE INDEX IF NOT EXISTS research_experiments_tenant_created_idx
-  ON research_experiments (tenant_id, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS quant_research_experiments_tenant_name_uq
+  ON quant_research_experiments (tenant_id, lower(name));
+CREATE INDEX IF NOT EXISTS quant_research_experiments_tenant_created_idx
+  ON quant_research_experiments (tenant_id, created_at DESC);
 
-CREATE TABLE IF NOT EXISTS research_experiment_runs (
+CREATE TABLE IF NOT EXISTS quant_research_experiment_runs (
   id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
   tenant_id TEXT NOT NULL,
   experiment_id TEXT NOT NULL,
@@ -72,52 +72,52 @@ CREATE TABLE IF NOT EXISTS research_experiment_runs (
   UNIQUE (tenant_id, experiment_id, run_key),
   UNIQUE (tenant_id, experiment_id, run_number),
   FOREIGN KEY (tenant_id, experiment_id)
-    REFERENCES research_experiments (tenant_id, id) ON DELETE CASCADE,
+    REFERENCES quant_research_experiments (tenant_id, id) ON DELETE CASCADE,
   FOREIGN KEY (tenant_id, created_by)
     REFERENCES users (tenant_id, id) ON DELETE SET NULL (created_by)
 );
-CREATE INDEX IF NOT EXISTS research_runs_tenant_experiment_time_idx
-  ON research_experiment_runs (tenant_id, experiment_id, recorded_at DESC);
-CREATE INDEX IF NOT EXISTS research_runs_tenant_status_time_idx
-  ON research_experiment_runs (tenant_id, status, recorded_at DESC);
+CREATE INDEX IF NOT EXISTS quant_research_runs_tenant_experiment_time_idx
+  ON quant_research_experiment_runs (tenant_id, experiment_id, recorded_at DESC);
+CREATE INDEX IF NOT EXISTS quant_research_runs_tenant_status_time_idx
+  ON quant_research_experiment_runs (tenant_id, status, recorded_at DESC);
 
 -- Reassert creator-anonymization FK actions for databases where these tables
 -- may already exist from an earlier version of this migration.
-ALTER TABLE research_experiments
-  DROP CONSTRAINT IF EXISTS research_experiments_tenant_id_created_by_fkey;
-ALTER TABLE research_experiments
-  ADD CONSTRAINT research_experiments_tenant_id_created_by_fkey
+ALTER TABLE quant_research_experiments
+  DROP CONSTRAINT IF EXISTS quant_research_experiments_tenant_id_created_by_fkey;
+ALTER TABLE quant_research_experiments
+  ADD CONSTRAINT quant_research_experiments_tenant_id_created_by_fkey
   FOREIGN KEY (tenant_id, created_by) REFERENCES users (tenant_id, id)
   ON DELETE SET NULL (created_by);
 
-ALTER TABLE research_experiment_runs
-  DROP CONSTRAINT IF EXISTS research_experiment_runs_tenant_id_created_by_fkey;
-ALTER TABLE research_experiment_runs
-  ADD CONSTRAINT research_experiment_runs_tenant_id_created_by_fkey
+ALTER TABLE quant_research_experiment_runs
+  DROP CONSTRAINT IF EXISTS quant_research_experiment_runs_tenant_id_created_by_fkey;
+ALTER TABLE quant_research_experiment_runs
+  ADD CONSTRAINT quant_research_experiment_runs_tenant_id_created_by_fkey
   FOREIGN KEY (tenant_id, created_by) REFERENCES users (tenant_id, id)
   ON DELETE SET NULL (created_by);
 
-DROP TRIGGER IF EXISTS research_experiments_append_only ON research_experiments;
-CREATE TRIGGER research_experiments_append_only
-  BEFORE UPDATE OR DELETE ON research_experiments
+DROP TRIGGER IF EXISTS quant_research_experiments_append_only ON quant_research_experiments;
+CREATE TRIGGER quant_research_experiments_append_only
+  BEFORE UPDATE OR DELETE ON quant_research_experiments
   FOR EACH ROW EXECUTE FUNCTION reject_quantitative_audit_mutation();
 
-DROP TRIGGER IF EXISTS research_experiment_runs_append_only ON research_experiment_runs;
-CREATE TRIGGER research_experiment_runs_append_only
-  BEFORE UPDATE OR DELETE ON research_experiment_runs
+DROP TRIGGER IF EXISTS quant_research_experiment_runs_append_only ON quant_research_experiment_runs;
+CREATE TRIGGER quant_research_experiment_runs_append_only
+  BEFORE UPDATE OR DELETE ON quant_research_experiment_runs
   FOR EACH ROW EXECUTE FUNCTION reject_quantitative_audit_mutation();
 
-ALTER TABLE research_experiment_runs
+ALTER TABLE quant_research_experiment_runs
   ADD COLUMN IF NOT EXISTS hash_version SMALLINT NOT NULL DEFAULT 1;
 DO $$
 BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint
-    WHERE conname = 'research_experiment_runs_hash_version_ck'
-      AND conrelid = 'research_experiment_runs'::regclass
+    WHERE conname = 'quant_research_experiment_runs_hash_version_ck'
+      AND conrelid = 'quant_research_experiment_runs'::regclass
   ) THEN
-    ALTER TABLE research_experiment_runs
-      ADD CONSTRAINT research_experiment_runs_hash_version_ck
+    ALTER TABLE quant_research_experiment_runs
+      ADD CONSTRAINT quant_research_experiment_runs_hash_version_ck
       CHECK (hash_version IN (1, 2));
   END IF;
 END $$;
