@@ -113,7 +113,7 @@ BEGIN
 END $$;
 
 
--- Migration 0010: experiment definitions and completed run evidence are immutable and tenant-scoped.
+-- Migration 0011: experiment definitions and completed run evidence are immutable and tenant-scoped.
 DO $$
 DECLARE
   experiment_id_value TEXT;
@@ -193,7 +193,7 @@ END $$;
 SELECT 'PostgreSQL experiment recorder integration checks passed.' AS result;
 
 
--- Migration 0010: experiment definitions/runs are append-only, but creator
+-- Migration 0011: experiment definitions/runs are append-only, but creator
 -- deletion anonymizes the creator rather than blocking account privacy cleanup.
 INSERT INTO users (id,tenant_id,email,display_name)
 VALUES ('qa-experiment-user','qa-tenant-a','qa-experiment@example.invalid','QA Experiment User')
